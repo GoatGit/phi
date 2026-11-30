@@ -368,10 +368,16 @@ async fn each_run_gets_its_own_worktree_and_the_card_travels_with_it() {
 
     let spec = dispatcher.dispatched.lock().unwrap()[0].clone();
     let cwd = spec.cwd.clone().expect("worktree cwd");
-    // git 返回的是真实路径（macOS 的 /var 是 /private/var 的软链），先归一化再比。
-    let repo = std::fs::canonicalize(&workspace.root).expect("canonical");
-    let expected = format!("{}/.worktrees/task-1", repo.to_string_lossy());
-    assert_eq!(cwd, expected, "工作树路径要可预期：返工靠它找回同一棵树");
+    // 两边都归一化再比：macOS 的 /var 是 /private/var 的软链；Windows 上 git 给的
+    // 是 `C:/...` 正斜杠，canonicalize 给的是 `\\?\C:\...`，字面不同但指同一棵树。
+    let expected = std::fs::canonicalize(
+        std::path::Path::new(&workspace.root)
+            .join(".worktrees")
+            .join("task-1"),
+    )
+    .expect("canonical expected");
+    let actual = std::fs::canonicalize(&cwd).expect("canonical worktree");
+    assert_eq!(actual, expected, "工作树路径要可预期：返工靠它找回同一棵树");
     assert_eq!(spec.workdir(), cwd);
     assert!(
         std::path::Path::new(&cwd).join(&spec.file).is_file(),
