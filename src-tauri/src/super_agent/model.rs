@@ -43,6 +43,28 @@ pub const MIN_MONITOR_SECONDS: i64 = 15;
 /// 「等你看」多久没人处理就自动继续（秒）。
 pub const DEFAULT_NEEDS_YOU_SECONDS: i64 = 3600;
 
+/// worker 后端（R-LF-1）。
+pub const WORKER_BACKEND_AUTO: &str = "auto";
+/// 只有 zellij：不可用时如实报错，不偷偷降级。
+pub const WORKER_BACKEND_ZELLIJ: &str = "zellij";
+/// 只有托管终端：关窗口就结束，这是老行为。
+pub const WORKER_BACKEND_TERMINAL: &str = "terminal";
+
+/// 控制面默认端口（R-CT-1）。只监听 127.0.0.1。
+pub const DEFAULT_CONTROL_PORT: u16 = 47824;
+/// 单个智能体在一次运行内允许的写操作次数（R-CT-6）。
+pub const DEFAULT_CONTROL_WRITE_LIMIT: usize = 30;
+/// 一次注入给智能体的记忆上限（字符数，R-MEM-4）。
+pub const DEFAULT_MEMORY_LIMIT_CHARS: usize = 6000;
+/// 记忆归档后保留在 `memory.md` 的上限比例；超过上限就按最旧优先搬走。
+/// 这里只留一个兜底常数：真正的上限由设置决定，两者取小的那个。
+pub const DEFAULT_EVENT_DEDUPE_MINUTES: i64 = 60;
+
+/// 老配置里没有这个字段时的默认去重窗口。
+fn default_dedupe_minutes() -> i64 {
+    DEFAULT_EVENT_DEDUPE_MINUTES
+}
+
 /// 「怎样才算完成」：交付标准 + 必须给出的自查证据。
 ///
 /// 它与任务的验收标准是叠加关系，不是替代：任务的验收是这张卡的真相，这一份是
@@ -149,11 +171,49 @@ pub struct RouterSettings {
     pub cooldown_seconds: i64,
     /// 判官模型。留空表示用用户名下的默认路由。
     pub judge_model: String,
+    /// 每个运行开一份 git 工作树（R-WT）。
+    ///
+    /// 关掉它就是以前的行为：worker 直接在用户工作区里跑，两张卡会改同一批文件。
+    /// 不是 git 仓库的工作区不受影响，一律原地执行。
+    pub worktree_enabled: bool,
+    /// 成功运行的工作树与分支保留多久（天）。到期后连同分支一起清掉。
+    /// 0 表示不自动清（工作树会一直留在 `.worktrees/` 下）。
+    pub worktree_keep_days: i64,
+    /// 失败 / 超时 / 取消时，除了删工作树，是否连分支一起删。
+    ///
+    /// 默认删：这两个状态下的分支是「没跑成的那一版」，留着只会让下次返工
+    /// 从旧代码接着改，越改越偏。想留证据就把它关掉，那时代码还在分支上。
+    pub worktree_delete_branch_on_failure: bool,
     /// 调度器自己用的模型。空 = 不用模型，只按确定性规则判断。
     ///
     /// 取值是 phi 网关认的模型名；界面上给的是路由组别名 `group/<组名>`，
     /// 由网关展开成组内成员。没配、或网关没在监听，就退回规则版。
     pub episode_model: String,
+    /// worker 后端（R-LF-1）：`auto` / `zellij` / `terminal`。
+    ///
+    /// `auto` 是有 zellij 就用它、没有就退回托管终端；`zellij` 是「必须是它」，
+    /// 不可用时降到托管终端并在卡片上写明降级原因（R-LF-5）；`terminal` 是明确
+    /// 选择「关窗口就结束」的老行为。
+    pub worker_backend: String,
+    /// 是否允许智能体反向驱动 phi（R-CT）。关闭时既不监听本地端口，也拒绝对外
+    /// 暴露写入口——「没开」应该是真的没开，而不是靠调用方自觉。
+    pub control_enabled: bool,
+    /// 控制面监听端口。只绑 127.0.0.1（非目标：不对外网暴露）。
+    pub control_port: u16,
+    /// 控制面令牌。为空时首次启动生成一个并落盘；它的作用是不让同机的别的进程
+    /// 随手就能派活，不是多用户权限体系。
+    pub control_token: String,
+    /// 单个智能体在一次运行内的写操作上限（R-CT-6）。0 表示不限。
+    pub control_write_limit: usize,
+    /// 每个智能体在这个仓库里的长期记忆是否启用（R-MEM）。
+    pub memory_enabled: bool,
+    /// 注入上下文时 `memory.md` 的字符上限（R-MEM-4）。0 表示不注入。
+    pub memory_limit_chars: usize,
+    /// 事件触发源（R-EV）。按仓库各配各的。
+    pub event_triggers: Vec<EventTrigger>,
+    /// webhook 用的共享密钥。为空时 `/events/webhook` 直接拒绝（501），
+    /// 不给「没配密钥所以谁都能建卡」留口子。
+    pub event_webhook_secret: String,
 }
 
 impl Default for RouterSettings {
@@ -178,10 +238,57 @@ impl Default for RouterSettings {
             lease_seconds: 90,
             cooldown_seconds: 120,
             judge_model: "jev-latest".into(),
+            worktree_enabled: true,
+            worktree_keep_days: 7,
+            worktree_delete_branch_on_failure: true,
             // 默认不用模型：先把确定性路径跑稳，模型是后来加上去的。
             episode_model: String::new(),
+            // 打包态默认就用 zellij（R-LF-1 的拍板结论），没有它时自动退回托管终端。
+            worker_backend: WORKER_BACKEND_AUTO.into(),
+            control_enabled: false,
+            control_port: DEFAULT_CONTROL_PORT,
+            control_token: String::new(),
+            control_write_limit: DEFAULT_CONTROL_WRITE_LIMIT,
+            memory_enabled: true,
+            memory_limit_chars: DEFAULT_MEMORY_LIMIT_CHARS,
+            event_triggers: Vec::new(),
+            event_webhook_secret: String::new(),
         }
     }
+}
+
+/// 一个事件触发源（R-EV-1）。
+///
+/// 存进 RouterSettings 的 JSON 里：它是「这台机器上的调度配置」，不是用户仓库的
+/// 文件。卡片里的东西是用户的资产，phi 的触发器不该混进去。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EventTrigger {
+    pub id: String,
+    /// 哪个仓库（工作区根目录的绝对路径）。
+    pub root: String,
+    /// `pr-checks`（检查失败）/ `pr-review`（新评审意见）/ `webhook`（通用 JSON）。
+    pub kind: String,
+    pub enabled: bool,
+    /// `owner/name`。为空时从仓库的 git remote 推断；推断不出来就不轮询。
+    pub repo: String,
+    /// 分支前缀匹配。为空表示任意分支（R-EV-4）。
+    pub branch: String,
+    /// 建卡时打的标签，也用于匹配「同一类活」的结论记录。
+    pub labels: Vec<String>,
+    /// 建卡落在哪一列。为空用看板默认列。
+    pub status: String,
+    /// 指派给谁。为空表示不指派，交给判官选人。
+    pub agent: String,
+    /// 卡片标题模板，支持 `{{number}}` `{{title}}` `{{branch}}` `{{reason}}`。
+    pub title: String,
+    /// 卡片描述模板，同样的占位符。
+    pub body: String,
+    /// 去重窗口（分钟，R-EV-3）。同一 PR 的同一类事件在窗口内只建一张卡。
+    #[serde(default = "default_dedupe_minutes")]
+    pub dedupe_minutes: i64,
+    /// 触发前置条件：仓库里必须存在的标签（都满足才触发）。
+    pub require_labels: Vec<String>,
 }
 
 /// 首次安装时在册的三个智能体。
@@ -420,7 +527,76 @@ pub struct TaskRun {
     pub card_fingerprint: Option<String>,
     /// 这条记录来自影子模式（只记「本来会派谁」，没有真的派发）。
     pub shadow: bool,
+    /// 实际干活的后端：`zellij` / `terminal`（R-LF-1）。没有派发时为空。
+    pub backend: Option<String>,
+    /// 这一次运行开始的时刻（毫秒）。重派会重置它，所以耗时只算当前这一轮。
+    pub started_at: Option<i64>,
+    /// 结束时刻（毫秒）。还没结束时为空。
+    pub ended_at: Option<i64>,
+    /// worker 自己的退出码。只有真的拿到时才记，不补 0（R-LF-3）。
+    pub exit_code: Option<i32>,
+    /// worker 在卡片里报告的验证命令与结果（R-RV-2）。未报告时为 `None`。
+    pub evidence: Option<RunEvidence>,
     pub updated_at: i64,
+}
+
+impl TaskRun {
+    /// 这一轮跑了多久（毫秒）。起点或终点缺失时返回 `None`，不拿当前时间凑。
+    pub fn duration_ms(&self) -> Option<i64> {
+        let start = self.started_at?;
+        let end = self.ended_at?;
+        (end >= start).then_some(end - start)
+    }
+}
+
+/// worker 对「我验证了什么」的报告（R-RV-2）。
+///
+/// 来源是卡片正文的「验证」段：那是智能体自己写的，phi 不替它编造。
+/// `reported=false` 时界面上必须写「未运行」，而不是摆一个空白表格。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RunEvidence {
+    pub reported: bool,
+    pub commands: Vec<VerifyCommand>,
+}
+
+impl RunEvidence {
+    /// 什么也没报。空记录不该被当成「验过了」。
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
+    /// 写回卡片的那几行（R-RV-2）。
+    ///
+    /// worker 自己已经写进卡片就不再重复：同一个验证记录在一张卡上出现两遍，
+    /// 以后谁也不知道哪一遍是原话。
+    pub fn lines(&self) -> Vec<String> {
+        if !self.reported {
+            return Vec::new();
+        }
+        self.commands
+            .iter()
+            .map(|command| {
+                let note = command.note.trim();
+                if note.is_empty() {
+                    format!("`{}` — {}", command.command, command.status)
+                } else {
+                    format!("`{}` — {}（{}）", command.command, command.status, note)
+                }
+            })
+            .collect()
+    }
+}
+
+/// 一条验证记录：跑的是什么、结果如何。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VerifyCommand {
+    pub command: String,
+    /// `pass` / `fail` / `unknown`。认不出来的一律 `unknown`，不猜成通过。
+    pub status: String,
+    /// 智能体写的补充说明（例如用例数量、失败原因）。
+    pub note: String,
 }
 
 /// 一个候选任务：看板上的卡片加上它当前的运行态。
@@ -659,16 +835,29 @@ pub struct DispatchSpec {
     pub title: String,
     /// 要续接的 CLI 会话 id；只在支持按 id 续接的应用上才会派发。
     pub session: Option<String>,
+    /// worker 的工作目录。开了工作树时是树内路径，没开时退回 `root`。
+    ///
+    /// 卡片路径（`file`）是相对仓库根的，而两种情况下卡片都在这个目录里可读：
+    /// 工作树里那份是派发前拷进去的（`worktree::materialize`）。
+    pub cwd: Option<String>,
+    /// 这个智能体在这个仓库里的记忆（R-MEM-2）。注入时已经带上出处，
+    /// 派发层不再拼接，也不再判断它是不是「本次要求」。
+    pub memory: Option<String>,
 }
 
 impl DispatchSpec {
+    /// worker 该在哪个目录里干活：有工作树就是树内，否则就是用户工作区。
+    pub fn workdir(&self) -> &str {
+        self.cwd.as_deref().unwrap_or(&self.root)
+    }
+
     /// 交给 CLI 的初始指令。一句话，不做花活：worker 自己会读卡片。
     ///
     /// 生产路径已经直接走 `self.agent.launch_arguments`（要带上智能体的 arguments
     /// 与 model），所以这里只留给测试断言「两条入口说的是同一句话」。
     #[cfg(test)]
     pub fn prompt(&self) -> String {
-        self.agent.task_prompt(&self.file)
+        self.agent.prompt_with(&self.file, self.memory.as_deref())
     }
 }
 
@@ -721,4 +910,87 @@ pub fn human_question(body: &str) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DispatchOutcome {
     pub session_id: String,
+    /// 实际落在哪个后端上（R-LF-1）。它可能与配置想要的不一致：想要的不可用时
+    /// 会降级，那就得写进 `degraded`。
+    pub backend: crate::super_agent::store::WorkerBackend,
+    /// 降级原因（R-LF-5）。`Some` 表示「本该用 A，实际用了 B」，卡片上要写清楚。
+    pub degraded: Option<String>,
+}
+
+impl DispatchOutcome {
+    pub fn new(
+        session_id: impl Into<String>,
+        backend: crate::super_agent::store::WorkerBackend,
+    ) -> Self {
+        Self {
+            session_id: session_id.into(),
+            backend,
+            degraded: None,
+        }
+    }
+}
+
+/// 一张行级批注（R-RV-3）。
+///
+/// `line` 是**新文件**里的行号（`side = "new"`，新增行与上下文行都算），
+/// 或者**旧文件**里的行号（`side = "old"`，被删掉的那行）。两套行号不能混着存，
+/// 否则「改第 30 行」在一份带删除的补丁里会指到另一处。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewNote {
+    pub id: String,
+    pub root: String,
+    pub task_id: String,
+    /// 相对仓库根的文件路径，与 diff 里的路径一致。
+    pub file: String,
+    /// 行号。0 表示整文件（没指到具体行）。
+    pub line: i64,
+    /// `new` / `old`。
+    pub side: String,
+    pub text: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// 已经发回智能体（写进卡片并重新排过一次）。
+    ///
+    /// 发过的不再重复发：同一句话发两遍只会让 worker 以为人催了两次。
+    pub sent: bool,
+}
+
+/// 审阅队列里的一项（R-RV-5）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewItem {
+    pub root: String,
+    pub task_id: String,
+    pub title: String,
+    pub status: String,
+    pub state: RunState,
+    pub detail: Option<String>,
+    /// 智能体名字（派发时的快照）。
+    pub agent_name: Option<String>,
+    pub session_id: Option<String>,
+    pub updated_at: i64,
+    pub duration_ms: Option<i64>,
+    pub exit_code: Option<i32>,
+    /// worker 报告的验证记录；`reported=false` 就是「未运行」。
+    pub evidence: Option<RunEvidence>,
+    /// 验收标准逐条对照（R-RV-2）。
+    pub acceptance: Vec<ReviewAcceptance>,
+    /// diff 摘要（改动文件数与合计增删）。没有工作树时三项都是 0 且 `diff_note` 说明原因。
+    pub files: usize,
+    pub added: i64,
+    pub deleted: i64,
+    pub diff_note: Option<String>,
+    /// 已经留了几条批注。
+    pub notes: usize,
+    /// 有未发出的批注。
+    pub unsent_notes: usize,
+}
+
+/// 验收标准的一条。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewAcceptance {
+    pub text: String,
+    pub done: bool,
 }

@@ -6244,7 +6244,8 @@
       "openTasks": "{{count}} 張在辦",
       "addUnassigned": "新增一張還沒定給誰的任務",
       "focusHint": "點一個智慧體，看它手上的任務",
-      "focusNode": "查看 {{name}} 的任務"
+      "focusNode": "查看 {{name}} 的任務",
+      "review": "審閱"
     },
     "router": {
       "button": "自動調度",
@@ -6438,7 +6439,61 @@
       "seconds": "{{count}} 秒",
       "minutes": "{{count}} 分鐘",
       "hours": "{{count}} 小時",
-      "forever": "一直等"
+      "forever": "一直等",
+      "worktree": "每個執行單獨一棵工作樹",
+      "worktreeHint": "派發前開一棵 git 工作樹，worker 在裡面改程式、跑測試。關掉就是舊行為：兩張卡同時開工会改同一份檔案。",
+      "worktreeKeep": "成功的執行保留",
+      "worktreeKeepDays": "{{count}} 天",
+      "worktreeKeepNever": "直到手動清理",
+      "runtime": {
+        "title": "執行環境",
+        "backend": "worker 後端",
+        "backend_auto": "自動（zellij 優先）",
+        "backend_zellij": "zellij",
+        "backend_terminal": "託管終端",
+        "backendHint": "兩種後端的差別：託管終端活在 phi 的視窗裡——關掉窗格就 SIGHUP、結束應用就一起結束；zellij 的 worker 活在 phi 之外的會話裡，結束應用也繼續跑，重開 phi 能重新接管。退出碼兩種都會記，拿不到就寫「未知」，不補 0。",
+        "control": "允許智慧體反向驅動 phi",
+        "controlHint": "開啟後只在本機 127.0.0.1 上監聽控制面，智慧體才能讀執行態、改卡片。",
+        "controlPort": "埠",
+        "controlLimit": "每次執行的寫入操作上限（0 不限）",
+        "controlLimitHint": "超出上限後寫入被拒：一個跑飛的智慧體不該有機會把看板刷一遍。",
+        "controlTokenEmpty": "儲存後產生",
+        "copyToken": "複製權杖",
+        "copied": "已複製",
+        "copyFailed": "複製失敗",
+        "mcpHint": "要給別的 CLI 掛 MCP 就用 phi mcp（stdio 轉發），身分寫在 PHI_CALLER 裡。",
+        "memory": "讓智慧體記住這個倉庫",
+        "memoryHint": "每個智慧體在倉庫的 .phi/agents/ 下有自己的人設與記憶；成功跑完一輪會追加一條經驗。",
+        "memoryLimit": "記憶上限（字元）"
+      },
+      "events": {
+        "title": "事件觸發",
+        "add": "加一條",
+        "hint": "外部發生的事自動變成一張卡：PR 檢查失敗、有人留了審閱，或一條 webhook。去重視窗內只建一張。",
+        "none": "還沒有事件觸發源。",
+        "kind": "事件類型",
+        "kind_pr_checks": "PR 檢查失敗",
+        "kind_pr_review": "PR 有新審閱",
+        "kind_webhook": "通用 webhook",
+        "enabled": "啟用",
+        "remove": "刪掉這一條",
+        "repo": "倉庫 owner/name（留空按 git remote）",
+        "branch": "分支（支援 feature/*）",
+        "titleTemplate": "卡片標題模板",
+        "agent": "派給誰",
+        "secret": "webhook 密鑰",
+        "secretPlaceholder": "留空則拒絕外部請求",
+        "secretHint": "外部請求要帶 x-phi-signature（HMAC-SHA256），校驗不過的一律丟棄。",
+        "root": "建在哪張看板上（倉庫）",
+        "status": "建卡落在哪一欄",
+        "statusDefault": "看板預設欄",
+        "requireLabels": "必須帶這些標籤（逗號分隔）",
+        "dedupe": "去重視窗",
+        "dedupeUnit": "分鐘"
+      },
+      "backendLine": "後端 {{backend}}",
+      "worktreeDeleteBranch": "失敗時連分支一起刪",
+      "worktreeDeleteBranchHint": "關掉就只刪工作樹、保留 phi/<任務> 分支，方便回看失敗那一輪寫過什麼。"
     },
     "errors": {
       "noBacklog": "這個目錄裡沒有 backlog/config.yml",
@@ -6497,6 +6552,26 @@
       "missing": "檔案不在了",
       "link": "連結"
     },
+    "worktree": {
+      "title": "執行環境",
+      "branch": "分支",
+      "path": "工作樹",
+      "empty": "這次執行沒有獨立的工作樹：工作區不是 git 倉庫，或已在設定中關閉。",
+      "reveal": "在資料夾中顯示"
+    },
+    "diff": {
+      "title": "改動",
+      "files": "{{count}} 個檔案",
+      "loading": "正在算這次執行改了什麼…",
+      "empty": "這次執行沒有改動任何檔案。",
+      "noWorktree": "沒有工作樹，改動歸屬不清，不在這裡統計。",
+      "noBase": "沒記下基線提交，算不出這次的改動。",
+      "failed": "算不出改動：{{error}}",
+      "show": "展開補丁",
+      "hide": "收起補丁",
+      "truncated": "補丁過長，已截斷",
+      "untracked": "新檔案"
+    },
     "process": {
       "title": "執行紀錄（{{count}} 段）"
     },
@@ -6531,6 +6606,62 @@
         "h": "小時",
         "d": "天"
       }
+    },
+    "review": {
+      "loading": "正在讀審閱佇列…",
+      "loadFailed": "讀不到審閱佇列：{{error}}",
+      "empty": "沒有等著審閱的執行。跑完一輪的卡會出現在這裡。",
+      "count": "{{count}} 條等著你看",
+      "noAgent": "沒指派智慧體",
+      "needYou": "等你看",
+      "done": "已完成，待收",
+      "notes": "{{count}} 條批註",
+      "noDiff": "沒有歸屬得清的改動",
+      "duration": "跑了 {{seconds}} 秒",
+      "exitCode": "退出碼 {{code}}",
+      "exitCodeUnknown": "沒拿到退出碼",
+      "forceEnd": "強制結束",
+      "forceEndDone": "已強制結束並清理",
+      "send": "發回並重做（{{count}}）",
+      "sendDone": "意見已寫回卡片，這張卡重新排隊了",
+      "openCard": "開啟卡片",
+      "checks": "這次驗了什麼",
+      "checksMissing": "智慧體沒有回報驗證記錄，下面這些結論都沒有指令支撐。",
+      "checksEmpty": "智慧體回報了驗證記錄，但一條指令也沒列出來。",
+      "clickLineHint": "點補丁裡的任一行可以留一條批註；批註意見會連著位置一起發回給智慧體。",
+      "oldSide": "（被刪掉的那一行）",
+      "notePlaceholder": "這一行要怎麼改",
+      "noteSave": "記下",
+      "noteDelete": "刪掉這條批註",
+      "cancel": "取消",
+      "sent": "已發回",
+      "accept": "收下",
+      "acceptDone": "已收下：卡片標記完成",
+      "reject": "退回重做",
+      "rejectDone": "已退回：這張卡會重新排一次",
+      "park": "掛起",
+      "parkDone": "已掛起：稍後在看板上再處理",
+      "noteEdit": "編輯這條批註",
+      "routeRequeue": "發回並重做（{{count}}）",
+      "routeResume": "原會話續做（{{count}}）",
+      "routeRework": "開返工卡（{{count}}）",
+      "routeHint": "回饋給誰、怎麼繼續：原會話能接上同一段上下文；新會話較乾淨；開返工卡會把意見搬進一張新卡，原卡留在隊列外。",
+      "resumeUnavailable": "這條運行沒有留下可續接的會話，只能用新會話或返工卡"
+    },
+    "audit": {
+      "title": "誰改過這張卡"
+    },
+    "memory": {
+      "title": "這個智慧體的記憶",
+      "show": "檢視與編輯",
+      "hide": "收起",
+      "hint": "{{agent}} 在這個倉庫裡的兩份記憶：persona 是它穩定的做事風格，memory 是它累積的經驗（每成功跑完一輪追加一條）。寫錯記憶不會讓卡被誤判為完成。",
+      "archived": "歸檔裡還有 {{count}} 個字元的舊條目。",
+      "persona": "persona.md（做事風格與界線）",
+      "personaPlaceholder": "例如：改程式前先看一遍現有測試的風格；不確定時先問，不要猜。",
+      "memory": "memory.md（累積的經驗）",
+      "memoryPlaceholder": "留空就是清空這份記憶：下一次派發不會帶上任何經驗。",
+      "save": "儲存"
     }
   }
 }

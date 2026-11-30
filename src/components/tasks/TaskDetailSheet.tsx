@@ -52,6 +52,9 @@ import type {
 import { cn } from "@/lib/utils";
 import { AutoRouterSection } from "./AutoRouterSection";
 import { ResumeSessionField } from "./ResumeSessionField";
+import { RunDiffSection } from "./RunDiffSection";
+import { AgentMemorySection } from "./AgentMemorySection";
+import { TaskAuditSection } from "./TaskAuditSection";
 import {
   INTERVAL_UNITS,
   MAX_INTERVAL_MINUTES,
@@ -119,10 +122,14 @@ interface TaskDetailSheetProps {
   focusDiscussion?: boolean;
   /** 在文件管理器中显示一个产物 */
   onRevealArtifact: (path: string) => void;
+  /** 在文件管理器中显示一个绝对路径（工作树是目录，不在产物白名单里） */
+  onRevealPath: (path: string) => void;
   onClose: () => void;
   onAutoStart: () => void;
   onAutoPause: () => void;
   onAutoResume: () => void;
+  /** 强制结束（R-LF-4）：连不上 worker 也要能收尾。 */
+  onAutoForceEnd?: () => void;
   /** 设置里的全部智能体（下拉只列允许参与派发的那些） */
   agents?: RouterAgent[];
   allowedAgents?: string[];
@@ -165,6 +172,7 @@ export function TaskDetailSheet({
   discussionReplying,
   discussionFirstMessage,
   onRevealArtifact,
+  onRevealPath,
   onClose,
   onSetStatus,
   onArchive,
@@ -173,6 +181,7 @@ export function TaskDetailSheet({
   onAutoStart,
   onAutoPause,
   onAutoResume,
+  onAutoForceEnd,
   agents = [],
   allowedAgents = [],
   onAssign,
@@ -251,6 +260,25 @@ export function TaskDetailSheet({
                       outcome={detail.outcome}
                       artifacts={detail.artifacts}
                       onRevealArtifact={onRevealArtifact}
+                    />
+                  )}
+
+                  {/* 结果之后才看它：卡做完时人先要拿走结果，再关心它是在哪跑的。 */}
+                  {task.kind === "discussion" ? null : (
+                    <WorktreeSection
+                      branch={task.branch}
+                      path={task.worktree}
+                      onRevealPath={onRevealPath}
+                    />
+                  )}
+
+                  {/* 有独立工作树才有归属得清的改动；没有时那块已经在上面的
+                      「运行环境」里说明白了，不必在这里再重复一次「没有」。 */}
+                  {task.kind === "discussion" || !task.worktree ? null : (
+                    <RunDiffSection
+                      root={repoRoot ?? null}
+                      taskId={task.id}
+                      fingerprint={task.fingerprint}
                     />
                   )}
 
@@ -462,6 +490,7 @@ export function TaskDetailSheet({
                       onStart={onAutoStart}
                       onPause={onAutoPause}
                       onResume={onAutoResume}
+                      onForceEnd={onAutoForceEnd}
                       assignees={task.assignees}
                       taskStatus={task.status}
                       agents={agents}
@@ -484,6 +513,19 @@ export function TaskDetailSheet({
                         onSave={onSetSession}
                       />
                     ) : null}
+
+                    {/* 记忆属于「这个智能体在这个仓库里」，所以跟着卡片的归属智能体走。 */}
+                    <AgentMemorySection
+                      root={repoRoot ?? null}
+                      agentId={run?.agentId ?? null}
+                      agentName={run?.agentName ?? null}
+                    />
+
+                    <TaskAuditSection
+                      root={repoRoot ?? null}
+                      taskId={task.id}
+                      fingerprint={task.fingerprint}
+                    />
 
                     <ScheduleSection
                       schedule={task.schedule}
@@ -691,6 +733,61 @@ function ResultSection({
           ))}
         </ul>
       ) : null}
+    </section>
+  );
+}
+
+/** 运行环境：这次运行在哪棵工作树、哪个分支上（R-WT-3）。
+ *
+ * 只展示不提供操作：树的命运由运行结果决定（失败就拆、成功留一周），
+ * 人能做的就是去看一眼。所以这里只有一个「在文件夹中显示」。
+ */
+function WorktreeSection({
+  branch,
+  path,
+  onRevealPath,
+}: {
+  branch: string | null;
+  path: string | null;
+  onRevealPath: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section aria-label={t("tasks.worktree.title")} className="space-y-2">
+      <h3 className="m-0 text-body font-medium text-fg-1">
+        {t("tasks.worktree.title")}
+      </h3>
+      {path === null ? (
+        <p className="m-0 text-caption leading-relaxed text-fg-3">
+          {t("tasks.worktree.empty")}
+        </p>
+      ) : (
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-caption">
+          {branch ? (
+            <>
+              <dt className="text-fg-3">{t("tasks.worktree.branch")}</dt>
+              <dd className="m-0 truncate font-mono text-fg-2" title={branch}>
+                {branch}
+              </dd>
+            </>
+          ) : null}
+          <dt className="text-fg-3">{t("tasks.worktree.path")}</dt>
+          <dd className="m-0 flex min-w-0 items-center gap-2">
+            <code className="min-w-0 truncate font-mono text-fg-2" title={path}>
+              {path}
+            </code>
+            <Button
+              variant="ghost"
+              size="compact"
+              className="shrink-0"
+              onClick={() => onRevealPath(path)}
+            >
+              <FolderOpen data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+              {t("tasks.worktree.reveal")}
+            </Button>
+          </dd>
+        </dl>
+      )}
     </section>
   );
 }

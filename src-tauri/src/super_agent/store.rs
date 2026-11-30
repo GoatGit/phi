@@ -72,6 +72,11 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             detail TEXT,
             card_fingerprint TEXT,
             shadow INTEGER NOT NULL DEFAULT 0,
+            backend TEXT,
+            started_at INTEGER,
+            ended_at INTEGER,
+            exit_code INTEGER,
+            evidence TEXT,
             updated_at INTEGER NOT NULL,
             -- 任务 id 只在单个仓库内唯一：不同 backlog 仓库都会有自己的 TASK-1，
             -- 所以键必须是 (仓库, 任务) 的组合，不能只用任务 id。
@@ -154,7 +159,61 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             task_id TEXT NOT NULL,
             last_fired_at INTEGER NOT NULL,
             PRIMARY KEY (root, task_id)
-        );",
+        );
+        -- 行级审阅批注（R-RV-3）。存 sqlite 而不是卡片：它是审阅动作的中间产物，
+        -- 发回智能体之后就变成卡片正文的一部分，本表只留「谁在哪一行说了什么」。
+        CREATE TABLE IF NOT EXISTS review_notes (
+            id TEXT PRIMARY KEY,
+            root TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            file TEXT NOT NULL,
+            line INTEGER NOT NULL DEFAULT 0,
+            side TEXT NOT NULL DEFAULT 'new',
+            text TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            sent_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_review_notes_task
+            ON review_notes(root, task_id);
+        -- 控制面的写操作审计（R-CT-3）。调用者身份与结果都在这里，
+        -- 卡片详情页按它显示「这步是哪个智能体改的」。
+        CREATE TABLE IF NOT EXISTS control_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            root TEXT,
+            task_id TEXT,
+            caller_kind TEXT NOT NULL,
+            caller_id TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            ok INTEGER NOT NULL,
+            error TEXT,
+            at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_control_audit_task
+            ON control_audit(root, task_id, at);
+        -- 写操作频次记数（R-CT-6）。按「调用者 + 运行」开窗，重启不丢。
+        CREATE TABLE IF NOT EXISTS control_writes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            caller_kind TEXT NOT NULL,
+            caller_id TEXT NOT NULL,
+            at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_control_writes_caller
+            ON control_writes(caller_kind, caller_id, at);
+        -- 事件触发的事实记录（R-EV-3）：既做去重，也留「发生了什么」的账。
+        CREATE TABLE IF NOT EXISTS event_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            root TEXT NOT NULL,
+            trigger_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            task_id TEXT,
+            detail TEXT,
+            at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_event_log_dedupe
+            ON event_log(root, trigger_id, fingerprint, at);",
     )
     .map_err(error)
 }
@@ -206,7 +265,8 @@ impl Database {
             .prepare(
                 "SELECT r.task_id, r.root, r.state, r.worker_app, r.session_id, r.attempts,
                         r.detail, r.card_fingerprint, r.shadow, r.updated_at,
-                        a.agent_id, a.agent_name, a.model
+                        a.agent_id, a.agent_name, a.model,
+                        r.backend, r.started_at, r.ended_at, r.exit_code, r.evidence
                  FROM router_task_runs r
                  LEFT JOIN router_run_agents a
                         ON a.root = r.root AND a.task_id = r.task_id",
@@ -215,6 +275,7 @@ impl Database {
         let rows = statement
             .query_map([], |row| {
                 let state: String = row.get(2)?;
+                let evidence: Option<String> = row.get(17)?;
                 Ok(TaskRun {
                     task_id: row.get(0)?,
                     root: row.get(1)?,
@@ -229,6 +290,13 @@ impl Database {
                     agent_id: row.get(10)?,
                     agent_name: row.get(11)?,
                     agent_model: row.get(12)?,
+                    backend: row.get(13)?,
+                    started_at: row.get(14)?,
+                    ended_at: row.get(15)?,
+                    exit_code: row.get::<_, Option<i64>>(16)?.map(|code| code as i32),
+                    // 老的 / 手改的证据 JSON 解不开就当没有：一条读不懂的证据
+                    // 不能把整张卡的运行态一起弄丢。
+                    evidence: evidence.and_then(|raw| serde_json::from_str(&raw).ok()),
                 })
             })
             .map_err(error)?;
@@ -318,6 +386,59 @@ impl Database {
                 agent.model,
                 at
             ],
+        )
+        .map_err(error)?;
+        Ok(())
+    }
+
+    /// 这一次运行真的开始了：记下后端与起点，同时把上一轮的结果字段清掉。
+    ///
+    /// 为什么单独一条而不并进 [`Self::put_router_run`]：那个入口有十几处调用，
+    /// 每次都要多传四个「与它无关」的参数；而“开始/结束”这两个事实只有派发与
+    /// 收尾两处知道，集中在这里更难写错。
+    pub(crate) fn begin_router_run(
+        &self,
+        root: &str,
+        task_id: &str,
+        backend: &str,
+        at: i64,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE router_task_runs
+                SET backend = ?3, started_at = ?4, ended_at = NULL,
+                    exit_code = NULL, evidence = NULL
+              WHERE root = ?1 AND task_id = ?2",
+            params![root, task_id, backend, at],
+        )
+        .map_err(error)?;
+        Ok(())
+    }
+
+    /// 这一次运行结束了：记下终点、退出码与 worker 报告的验证记录（R-RV-2）。
+    ///
+    /// `exit_code` 与 `evidence` 为 `None` 时保留已有值：先到的那个数字就是事实，
+    /// 后来的重复收尾不能把它抹成「不知道」。
+    pub(crate) fn finish_router_run(
+        &self,
+        root: &str,
+        task_id: &str,
+        exit_code: Option<i32>,
+        evidence: Option<&super::model::RunEvidence>,
+        at: i64,
+    ) -> Result<(), AppError> {
+        let raw = evidence
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(error)?;
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE router_task_runs
+                SET ended_at = COALESCE(ended_at, ?3),
+                    exit_code = COALESCE(?4, exit_code),
+                    evidence = COALESCE(?5, evidence)
+              WHERE root = ?1 AND task_id = ?2",
+            params![root, task_id, at, exit_code, raw],
         )
         .map_err(error)?;
         Ok(())
@@ -622,6 +743,325 @@ impl Database {
             .map_err(error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(error)
     }
+
+    // ------------------------------------------------------- review notes (R-RV-3)
+
+    /// 新增或更新一条批注。id 已存在就改内容与时间，不另起一行。
+    pub(crate) fn put_review_note(
+        &self,
+        note: &crate::super_agent::model::ReviewNote,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO review_notes
+                (id, root, task_id, file, line, side, text, created_at, updated_at, sent_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
+             ON CONFLICT(id) DO UPDATE SET
+                file = excluded.file,
+                line = excluded.line,
+                side = excluded.side,
+                text = excluded.text,
+                updated_at = excluded.updated_at,
+                -- 改了内容就是一条新意见，不能还挂着「已发出」。
+                sent_at = NULL",
+            params![
+                note.id,
+                note.root,
+                note.task_id,
+                note.file,
+                note.line,
+                note.side,
+                note.text,
+                note.created_at,
+                note.updated_at
+            ],
+        )
+        .map_err(error)?;
+        Ok(())
+    }
+
+    pub(crate) fn review_notes(
+        &self,
+        root: &str,
+        task_id: &str,
+    ) -> Result<Vec<crate::super_agent::model::ReviewNote>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn
+            .prepare(
+                "SELECT id, file, line, side, text, created_at, updated_at, sent_at
+                   FROM review_notes WHERE root = ?1 AND task_id = ?2
+                  ORDER BY file, line, created_at",
+            )
+            .map_err(error)?;
+        let rows = statement
+            .query_map(params![root, task_id], |row| {
+                Ok(crate::super_agent::model::ReviewNote {
+                    id: row.get(0)?,
+                    root: root.to_string(),
+                    task_id: task_id.to_string(),
+                    file: row.get(1)?,
+                    line: row.get(2)?,
+                    side: row.get(3)?,
+                    text: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    sent: row.get::<_, Option<i64>>(7)?.is_some(),
+                })
+            })
+            .map_err(error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(error)
+    }
+
+    /// 还没发回智能体的批注。发过的不再重复发：同一句话发两遍只会让 worker
+    /// 以为人催了两次。
+    pub(crate) fn unsent_review_notes(
+        &self,
+        root: &str,
+        task_id: &str,
+    ) -> Result<Vec<crate::super_agent::model::ReviewNote>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn
+            .prepare(
+                "SELECT id, file, line, side, text, created_at, updated_at, sent_at
+                   FROM review_notes
+                  WHERE root = ?1 AND task_id = ?2 AND sent_at IS NULL
+                  ORDER BY file, line, created_at",
+            )
+            .map_err(error)?;
+        let rows = statement
+            .query_map(params![root, task_id], |row| {
+                Ok(crate::super_agent::model::ReviewNote {
+                    id: row.get(0)?,
+                    root: root.to_string(),
+                    task_id: task_id.to_string(),
+                    file: row.get(1)?,
+                    line: row.get(2)?,
+                    side: row.get(3)?,
+                    text: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    sent: row.get::<_, Option<i64>>(7)?.is_some(),
+                })
+            })
+            .map_err(error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(error)
+    }
+
+    pub(crate) fn delete_review_note(
+        &self,
+        root: &str,
+        task_id: &str,
+        id: &str,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "DELETE FROM review_notes WHERE root = ?1 AND task_id = ?2 AND id = ?3",
+            params![root, task_id, id],
+        )
+        .map_err(error)?;
+        Ok(())
+    }
+
+    /// 把一批批注标成「已发回」。只动本次真的写进卡片里的那几条。
+    pub(crate) fn mark_review_notes_sent(
+        &self,
+        root: &str,
+        task_id: &str,
+        ids: &[String],
+        at: i64,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        for id in ids {
+            conn.execute(
+                "UPDATE review_notes SET sent_at = ?4
+                  WHERE root = ?1 AND task_id = ?2 AND id = ?3",
+                params![root, task_id, id, at],
+            )
+            .map_err(error)?;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------ control plane (R-CT)
+
+    /// 记一笔控制面写操作（R-CT-3）。失败也记：被拒的调用同样要能回查。
+    pub(crate) fn record_control_audit(
+        &self,
+        entry: &crate::super_agent::control::AuditEntry,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO control_audit
+                (root, task_id, caller_kind, caller_id, tool, summary, ok, error, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                entry.root,
+                entry.task_id,
+                entry.caller_kind,
+                entry.caller_id,
+                entry.tool,
+                entry.summary,
+                entry.ok as i64,
+                entry.error,
+                entry.at
+            ],
+        )
+        .map_err(error)?;
+        Ok(())
+    }
+
+    /// 一张卡的调用记录，按时间倒序。界面只展示最近几十条。
+    pub(crate) fn control_audit(
+        &self,
+        root: &str,
+        task_id: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::super_agent::control::AuditEntry>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn
+            .prepare(
+                "SELECT root, task_id, caller_kind, caller_id, tool, summary, ok, error, at
+                   FROM control_audit WHERE root = ?1 AND task_id = ?2
+                  ORDER BY at DESC, id DESC LIMIT ?3",
+            )
+            .map_err(error)?;
+        let rows = statement
+            .query_map(params![root, task_id, limit as i64], |row| {
+                Ok(crate::super_agent::control::AuditEntry {
+                    root: row.get(0)?,
+                    task_id: row.get(1)?,
+                    caller_kind: row.get(2)?,
+                    caller_id: row.get(3)?,
+                    tool: row.get(4)?,
+                    summary: row.get(5)?,
+                    ok: row.get::<_, i64>(6)? != 0,
+                    error: row.get(7)?,
+                    at: row.get(8)?,
+                })
+            })
+            .map_err(error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(error)
+    }
+
+    /// 某个调用者自 `since` 以来已经写了多少次（R-CT-6）。
+    pub(crate) fn control_write_count(
+        &self,
+        caller_kind: &str,
+        caller_id: &str,
+        since: i64,
+    ) -> Result<usize, AppError> {
+        let conn = lock_conn!(self.conn);
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM control_writes
+                  WHERE caller_kind = ?1 AND caller_id = ?2 AND at >= ?3",
+                params![caller_kind, caller_id, since],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        Ok(count as usize)
+    }
+
+    /// 记一次写：先计数再执行，超限的请求不会留下计数。
+    pub(crate) fn record_control_write(
+        &self,
+        caller_kind: &str,
+        caller_id: &str,
+        at: i64,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO control_writes (caller_kind, caller_id, at) VALUES (?1, ?2, ?3)",
+            params![caller_kind, caller_id, at],
+        )
+        .map_err(error)?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- events (R-EV)
+
+    /// 同一条事件在窗口内已经处理过吗（R-EV-3）。
+    pub(crate) fn event_seen(
+        &self,
+        root: &str,
+        trigger_id: &str,
+        fingerprint: &str,
+        since: i64,
+    ) -> Result<bool, AppError> {
+        let conn = lock_conn!(self.conn);
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM event_log
+                  WHERE root = ?1 AND trigger_id = ?2 AND fingerprint = ?3 AND at >= ?4",
+                params![root, trigger_id, fingerprint, since],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        Ok(count > 0)
+    }
+
+    pub(crate) fn record_event(
+        &self,
+        origin: EventOrigin<'_>,
+        task_id: Option<&str>,
+        detail: Option<&str>,
+        at: i64,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO event_log
+                (root, trigger_id, kind, fingerprint, task_id, detail, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                origin.root,
+                origin.trigger_id,
+                origin.kind,
+                origin.fingerprint,
+                task_id,
+                detail,
+                at
+            ],
+        )
+        .map_err(error)?;
+        Ok(())
+    }
+
+    /// 最近的事件记录（只读展示用）。
+    pub(crate) fn recent_events(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::super_agent::event::EventRecord>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn
+            .prepare(
+                "SELECT root, trigger_id, kind, fingerprint, task_id, detail, at
+                   FROM event_log ORDER BY at DESC, id DESC LIMIT ?1",
+            )
+            .map_err(error)?;
+        let rows = statement
+            .query_map(params![limit as i64], |row| {
+                Ok(crate::super_agent::event::EventRecord {
+                    root: row.get(0)?,
+                    trigger_id: row.get(1)?,
+                    kind: row.get(2)?,
+                    fingerprint: row.get(3)?,
+                    task_id: row.get(4)?,
+                    detail: row.get(5)?,
+                    at: row.get(6)?,
+                })
+            })
+            .map_err(error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(error)
+    }
+}
+
+/// 一条事件记录的来源字段。参数收成一个结构体，避免一长串同类型的 `&str`
+/// 在调用处靠位置区分——那些位置一旦写反，插进库里的就是另一条事件。
+pub(crate) struct EventOrigin<'a> {
+    pub root: &'a str,
+    pub trigger_id: &'a str,
+    pub kind: &'a str,
+    pub fingerprint: &'a str,
 }
 
 /// 让 trace 的 JSON 与前端一致：决策数组原样存，读回时容忍坏数据。

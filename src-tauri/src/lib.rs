@@ -5,6 +5,7 @@ mod auto_launch;
 mod claude_desktop_config;
 mod claude_mcp;
 mod claude_plugin;
+mod cli;
 mod codex_config;
 mod codex_history_migration;
 mod codex_rollout_file;
@@ -358,6 +359,14 @@ async fn update_tray_menu(
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// 命令行入口：给 `main` 用。
+///
+/// 返回 `Some(code)` 表示「这是一次命令行调用，已经跑完」，调用方直接退出，
+/// 不要开窗口；`None` 就是「按桌面应用启动」。
+pub fn cli_entry(args: Vec<String>) -> Option<i32> {
+    cli::dispatch(&args)
+}
+
 pub fn run() {
     // 设置 panic hook，在应用崩溃时记录日志到 <app_config_dir>/crash.log（默认 ~/.phi/crash.log）
     panic_hook::setup_panic_hook();
@@ -1221,6 +1230,15 @@ pub fn run() {
             // 定时器只负责节拍。
             super_agent::runtime::spawn(app.handle().clone());
 
+            // 控制面（R-CT）：按设置起本地服务。没开启就什么都不做，
+            // 也不会留下一个能被连上的端口。
+            {
+                let state = app.state::<crate::store::AppState>();
+                if let Ok(settings) = state.db.router_settings() {
+                    super_agent::control::restart(app.handle(), &settings);
+                }
+            }
+
             // 初始化 SkillService
             let skill_service = SkillService::new();
             app.manage(commands::skill::SkillServiceState(Arc::new(skill_service)));
@@ -1499,6 +1517,7 @@ pub fn run() {
             super_agent::commands::router_status,
             super_agent::commands::router_tick,
             super_agent::commands::router_pause_task,
+            super_agent::commands::router_force_end_task,
             super_agent::commands::router_resume_task,
             super_agent::commands::router_resolve_task,
             super_agent::commands::router_start_task,
@@ -1506,8 +1525,20 @@ pub fn run() {
             super_agent::commands::router_agent_draft,
             super_agent::commands::router_agent_suggestions,
             super_agent::commands::router_plan,
+            super_agent::commands::router_run_diff,
+            super_agent::commands::router_review_queue,
+            super_agent::commands::router_review_notes,
+            super_agent::commands::router_review_note_add,
+            super_agent::commands::router_review_note_delete,
+            super_agent::commands::router_review_send,
+            super_agent::commands::router_review_resolve,
+            super_agent::commands::router_review_note_update,
+            super_agent::commands::router_agent_memory,
+            super_agent::commands::router_event_log,
+            super_agent::commands::router_save_agent_memory,
             super_agent::commands::task_session_arguments,
             super_agent::commands::task_open_worker,
+            super_agent::control::control_task_audit,
             super_agent::commands::router_worker_state,
             commands::get_gateway_catalog,
             commands::gateway_subscription_action,

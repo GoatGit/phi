@@ -44,6 +44,10 @@ export interface TaskCard {
   assignees: string[];
   /** 这张卡要续接的 CLI 会话 id；`null` 表示每次新起一个 */
   session: string | null;
+  /** 这次运行用的 git 分支（卡片上的 `phi_branch`）；没有工作树时为 `null` */
+  branch: string | null;
+  /** 工作树目录的绝对路径（卡片上的 `phi_worktree`） */
+  worktree: string | null;
   priority: string | null;
   labels: string[];
   dependencies: string[];

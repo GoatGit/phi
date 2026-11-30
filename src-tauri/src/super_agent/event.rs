@@ -1,0 +1,928 @@
+//! 事件触发（R-EV）：由「发生了什么」建卡，而不是「到点了」。
+//!
+//! 首版两类来源：
+//!
+//! - **轮询**：按 `RouterSettings.event_triggers` 读 GitHub 的 PR 检查与评审状态
+//!   （`pr-checks` / `pr-review`）；
+//! - **webhook**：控制面的 `POST /events/webhook` 收一份通用 JSON（见
+//!   [`crate::super_agent::control`]）。
+//!
+//! 三条硬约定：
+//!
+//! 1. **去重先于建卡**（R-EV-3）。同一个 PR 的同一类事件在窗口期内只建一张卡，
+//!    否则一个 flaky 检查能刷出十张卡。
+//! 2. **不匹配只记日志**（R-EV-4）。分支 / 标签不满足时写一条事件日志就结束，
+//!    不建卡、也不报错。
+//! 3. **建出来的卡走同一条调度链路**（R-EV-5）。它只是仓库里的一张普通卡片，
+//!    没有旁路，所以排期、依赖、判官选人全都照旧生效。
+
+use serde::Serialize;
+
+use crate::super_agent::model::EventTrigger;
+use crate::super_agent::store::EventOrigin;
+use crate::Database;
+
+/// 事件日志的一行（也是 `event_log` 表的读模型）。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventRecord {
+    pub root: String,
+    pub trigger_id: String,
+    pub kind: String,
+    pub fingerprint: String,
+    pub task_id: Option<String>,
+    pub detail: Option<String>,
+    pub at: i64,
+}
+
+/// 一次事件被处理后的结论。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventOutcome {
+    pub trigger_id: String,
+    pub kind: String,
+    /// `created`（新建了卡）/ `reused`（追加到已有未完成卡）/ `duplicate`（窗口内重复）
+    /// / `skipped`（前置条件不匹配）/ `failed`。
+    pub action: String,
+    pub task_id: Option<String>,
+    pub detail: Option<String>,
+}
+
+/// 归一化之后的一件事。轮询与 webhook 都先走成这个形状，后面只有一条处理路径。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct IncomingEvent {
+    /// PR 号；webhook 里没有就是 0。
+    pub number: u64,
+    /// `owner/name`。webhook 里可能给 URL，读进来先归一成同一形状（R-EV-4）。
+    pub repo: String,
+    pub title: String,
+    pub branch: String,
+    pub labels: Vec<String>,
+    /// 回查链接，写进卡片正文。
+    pub url: String,
+    /// 一句话说清「发生了什么」，写进卡片描述。
+    pub reason: String,
+    /// 去重键。同一件事重复上报时它必须一样，所以只能由事件本身决定，
+    /// 不能用时间戳。
+    pub fingerprint: String,
+}
+
+impl IncomingEvent {
+    /// 模板占位符的实际取值。
+    fn values(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("number", self.number.to_string()),
+            ("title", self.title.clone()),
+            ("branch", self.branch.clone()),
+            ("repo", self.repo.clone()),
+            ("url", self.url.clone()),
+            ("reason", self.reason.clone()),
+        ]
+    }
+}
+
+/// 前置条件是否满足（R-EV-4）。不满足时返回原因，调用方只记日志。
+pub(crate) fn precondition(trigger: &EventTrigger, event: &IncomingEvent) -> Result<(), String> {
+    // 仓库先比：一条规则配了仓库就只接这个仓库的事，别的仓库来的事件
+    // 连分支都不用看（R-EV-4）。事件说不清自己属于哪个仓库时按不匹配处理：
+    // 宁可不建卡，也不要把 A 仓库的 PR 建成 B 仓库的卡。
+    let repo = normalize_repo(&trigger.repo);
+    if !repo.is_empty() {
+        let incoming = normalize_repo(&event.repo);
+        if incoming.is_empty() {
+            return Err("repo-unknown".into());
+        }
+        if incoming != repo {
+            return Err(format!("repo-mismatch:{incoming}"));
+        }
+    }
+    let branch = trigger.branch.trim();
+    if !branch.is_empty() && !event.branch.is_empty() {
+        let matched = if let Some(prefix) = branch.strip_suffix('*') {
+            event.branch.starts_with(prefix)
+        } else {
+            event.branch == branch || event.branch.starts_with(&format!("{branch}/"))
+        };
+        if !matched {
+            return Err(format!("branch-mismatch:{}", event.branch));
+        }
+    }
+    for required in &trigger.require_labels {
+        let required = required.trim();
+        if required.is_empty() {
+            continue;
+        }
+        if !event
+            .labels
+            .iter()
+            .any(|label| label.eq_ignore_ascii_case(required))
+        {
+            return Err(format!("label-missing:{required}"));
+        }
+    }
+    Ok(())
+}
+
+/// 把各种写法的仓库名归一成 `owner/name` 小写形式。
+///
+/// webhook 里 `repository.full_name`、`https://github.com/o/n.git`、手填的
+/// `o/n` 都会出现；不归一就得让人记住「这里要写成哪种」。
+fn normalize_repo(raw: &str) -> String {
+    let mut text = raw.trim().to_ascii_lowercase();
+    for prefix in [
+        "https://github.com/",
+        "http://github.com/",
+        "git@github.com:",
+    ] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            text = rest.to_string();
+        }
+    }
+    if let Some(rest) = text.strip_suffix(".git") {
+        text = rest.to_string();
+    }
+    text.trim_matches('/').to_string()
+}
+
+/// 用模板渲染标题与正文。
+pub(crate) fn render(trigger: &EventTrigger, event: &IncomingEvent) -> (String, String) {
+    let title = if trigger.title.trim().is_empty() {
+        format!(
+            "{}：{}",
+            if event.number > 0 {
+                format!("PR #{}", event.number)
+            } else {
+                trigger.kind.clone()
+            },
+            event.title
+        )
+    } else {
+        apply_template(&trigger.title, event)
+    };
+    let mut body = apply_template(&trigger.body, event);
+    if !event.url.is_empty() && !body.contains(&event.url) {
+        if !body.trim().is_empty() {
+            body.push_str("\n\n");
+        }
+        body.push_str(&format!("来源：{}", event.url));
+    }
+    if !event.reason.is_empty() && !body.contains(&event.reason) {
+        if !body.trim().is_empty() {
+            body.push_str("\n\n");
+        }
+        body.push_str(&format!("事件：{}", event.reason));
+    }
+    (title, body)
+}
+
+fn apply_template(template: &str, event: &IncomingEvent) -> String {
+    let mut out = template.to_string();
+    for (key, value) in event.values() {
+        out = out.replace(&format!("{{{{{key}}}}}"), &value);
+    }
+    out
+}
+
+/// 处理一件事：去重 → 前置条件 → 复用或建卡 → 记日志。
+///
+/// 所有写操作都走 `tasks::repository` 那条既有路径（R-EV-5）：没有第二套建卡逻辑。
+pub(crate) fn handle(
+    db: &Database,
+    trigger: &EventTrigger,
+    event: &IncomingEvent,
+    now: i64,
+) -> EventOutcome {
+    let outcome = |action: &str, task_id: Option<String>, detail: Option<String>| EventOutcome {
+        trigger_id: trigger.id.clone(),
+        kind: trigger.kind.clone(),
+        action: action.into(),
+        task_id,
+        detail,
+    };
+    let window = trigger.dedupe_minutes.max(0).saturating_mul(60 * 1000);
+    match db.event_seen(&trigger.root, &trigger.id, &event.fingerprint, now - window) {
+        Ok(true) => {
+            log::info!(
+                "event duplicated trigger={} fingerprint={}",
+                trigger.id,
+                event.fingerprint
+            );
+            return outcome("duplicate", None, None);
+        }
+        Ok(false) => {}
+        Err(error) => {
+            log::warn!("event dedupe lookup failed trigger={}: {error}", trigger.id);
+        }
+    }
+    let origin = EventOrigin {
+        root: &trigger.root,
+        trigger_id: &trigger.id,
+        kind: &trigger.kind,
+        fingerprint: &event.fingerprint,
+    };
+    if let Err(reason) = precondition(trigger, event) {
+        let _ = db.record_event(origin, None, Some(&format!("skipped:{reason}")), now);
+        log::info!("event skipped trigger={} reason={reason}", trigger.id);
+        return outcome("skipped", None, Some(reason));
+    }
+
+    // 规则没配仓库就没有落点：建到哪个看板上都是猜。记一条而不是静默成功。
+    if trigger.root.trim().is_empty() {
+        let _ = db.record_event(origin, None, Some("skipped:no-root"), now);
+        return outcome("skipped", None, Some("no-root".into()));
+    }
+    let workspace = match crate::tasks::document::open(std::path::Path::new(&trigger.root)) {
+        Ok(workspace) => workspace,
+        Err(error) => {
+            let detail = format!("no-backlog:{error}");
+            let _ = db.record_event(origin, None, Some(&detail), now);
+            return outcome("failed", None, Some(detail));
+        }
+    };
+
+    // 已经有同一来源的未完成卡：追加一句而不是再建一张（R-EV-2）。
+    // 只有「找到了那张卡」不够——新事件说了什么必须落在卡上，否则人会以为
+    // 第二次失败被吞掉了。
+    if let Some(task_id) = reuse_open_card(&workspace, event) {
+        let line = format!(
+            "{} · {}（{}）",
+            crate::tasks::document::timestamp(),
+            event.reason.trim(),
+            event.url.trim()
+        );
+        if let Err(error) = crate::tasks::repository::append_section_notes(
+            &workspace,
+            &task_id,
+            "事件",
+            &[line],
+            None,
+        ) {
+            log::warn!("event append to open card failed task={task_id}: {error}");
+        }
+        let _ = db.record_event(origin, Some(&task_id), Some("reused"), now);
+        return outcome("reused", Some(task_id), None);
+    }
+
+    // 列名写错时不要建出一张落在虚空里的卡：看板只认自己的列。
+    let status = trigger.status.trim();
+    if !status.is_empty() && !workspace.config.statuses.iter().any(|item| item == status) {
+        let detail = format!(
+            "skipped:unknown-status:{status}（看板上的列：{}）",
+            workspace.config.statuses.join(" / ")
+        );
+        let _ = db.record_event(origin, None, Some(&detail), now);
+        log::info!("event skipped trigger={} reason={detail}", trigger.id);
+        return outcome("skipped", None, Some(detail));
+    }
+
+    let (title, body) = render(trigger, event);
+    let input = crate::tasks::model::NewTask {
+        title,
+        description: Some(body),
+        status: (!trigger.status.trim().is_empty()).then(|| trigger.status.clone()),
+        assignees: (!trigger.agent.trim().is_empty())
+            .then(|| vec![trigger.agent.trim().to_string()]),
+        labels: (!trigger.labels.is_empty()).then(|| trigger.labels.clone()),
+        ..Default::default()
+    };
+    match crate::tasks::repository::create(&workspace, &input) {
+        Ok(detail) => {
+            let _ = db.record_event(origin, Some(&detail.task.id), Some("created"), now);
+            outcome("created", Some(detail.task.id), None)
+        }
+        Err(error) => {
+            let _ = db.record_event(origin, None, Some(&format!("create-failed:{error}")), now);
+            log::warn!("event card create failed trigger={}: {error}", trigger.id);
+            outcome("failed", None, Some(error))
+        }
+    }
+}
+
+/// 找一张「同来源且没完成」的卡。判据是正文里有同一个来源链接：
+/// 标题模板是可以改的，链接才是这张卡的来处。
+fn reuse_open_card(
+    workspace: &crate::tasks::document::Workspace,
+    event: &IncomingEvent,
+) -> Option<String> {
+    let key = event.url.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let tasks = crate::tasks::repository::list(workspace).ok()?;
+    for task in tasks {
+        if crate::tasks::repository::is_done_status(&task.status) {
+            continue;
+        }
+        let Ok(detail) = crate::tasks::repository::read(workspace, &task.id) else {
+            continue;
+        };
+        if detail.body.contains(key) {
+            return Some(task.id);
+        }
+    }
+    None
+}
+
+// ------------------------------------------------------------ GitHub 轮询
+
+/// 检查项里算「挂了」的结论。`skipped` 不算：一个被跳过的检查不该叫人去修。
+const FAILED_CONCLUSIONS: &[&str] = &["failure", "timed_out", "cancelled", "action_required"];
+
+/// 一次 PR 检查失败。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CheckFailure {
+    pub name: String,
+    pub conclusion: String,
+    pub url: String,
+}
+
+/// 从 `/commits/{sha}/check-runs` 的响应里挑出失败的检查。
+pub(crate) fn failed_checks(payload: &serde_json::Value) -> Vec<CheckFailure> {
+    let mut out = Vec::new();
+    let Some(runs) = payload
+        .get("check_runs")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return out;
+    };
+    for run in runs {
+        let conclusion = run
+            .get("conclusion")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_lowercase();
+        if !FAILED_CONCLUSIONS.contains(&conclusion.as_str()) {
+            continue;
+        }
+        let name = run
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("检查")
+            .to_string();
+        let url = run
+            .get("html_url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        out.push(CheckFailure {
+            name,
+            conclusion,
+            url,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// 一条「要求修改」的评审。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReviewRequest {
+    pub id: u64,
+    pub author: String,
+    pub body: String,
+}
+
+/// 从 `/pulls/{n}/reviews` 的响应里挑出要求修改的评审。
+pub(crate) fn change_requests(payload: &serde_json::Value) -> Vec<ReviewRequest> {
+    let mut out = Vec::new();
+    let Some(reviews) = payload.as_array() else {
+        return out;
+    };
+    for review in reviews {
+        let state = review
+            .get("state")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_uppercase();
+        if state != "CHANGES_REQUESTED" {
+            continue;
+        }
+        let id = review
+            .get("id")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if id == 0 {
+            continue;
+        }
+        let author = review
+            .get("user")
+            .and_then(|user| user.get("login"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("reviewer")
+            .to_string();
+        let body = review
+            .get("body")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(400)
+            .collect();
+        out.push(ReviewRequest { id, author, body });
+    }
+    out
+}
+
+/// 一个打开的 PR。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub branch: String,
+    pub sha: String,
+    pub labels: Vec<String>,
+    pub url: String,
+}
+
+pub(crate) fn pull_requests(payload: &serde_json::Value) -> Vec<PullRequest> {
+    let mut out = Vec::new();
+    let Some(items) = payload.as_array() else {
+        return out;
+    };
+    for item in items {
+        let number = item
+            .get("number")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if number == 0 {
+            continue;
+        }
+        let branch = item
+            .get("head")
+            .and_then(|head| head.get("ref"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let sha = item
+            .get("head")
+            .and_then(|head| head.get("sha"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let labels = item
+            .get("labels")
+            .and_then(serde_json::Value::as_array)
+            .map(|labels| {
+                labels
+                    .iter()
+                    .filter_map(|label| label.get("name"))
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(PullRequest {
+            number,
+            title: item
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            branch,
+            sha,
+            labels,
+            url: item
+                .get("html_url")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        });
+    }
+    out
+}
+
+/// 仓库的 `owner/name`：先看配置，再问 git remote。
+pub(crate) fn repository_slug(root: &str, configured: &str) -> Option<String> {
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        return Some(configured.to_string());
+    }
+    let dir = std::path::Path::new(root);
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    parse_remote(&url)
+}
+
+/// `git@github.com:o/n.git` / `https://github.com/o/n.git` → `o/n`。
+pub(crate) fn parse_remote(url: &str) -> Option<String> {
+    let cleaned = url.trim().trim_end_matches(".git");
+    let path = cleaned
+        .split("github.com:")
+        .nth(1)
+        .or_else(|| cleaned.split("github.com/").nth(1))?;
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    Some(format!("{}/{}", parts[0], parts[1]))
+}
+
+/// GitHub 令牌：先看环境变量，再问 `gh auth token`。
+///
+/// 不把令牌存进设置：phi 的数据库会被备份与导出，一个能改仓库的令牌不该跟着走。
+fn github_token() -> Option<String> {
+    for key in ["PHI_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.trim().is_empty() {
+                return Some(value.trim().to_string());
+            }
+        }
+    }
+    let output = std::process::Command::new("gh")
+        .args(["auth", "token"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!token.is_empty()).then_some(token)
+}
+
+async fn get(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+) -> Result<serde_json::Value, String> {
+    let response = client
+        .get(url)
+        .header("accept", "application/vnd.github+json")
+        .header("authorization", format!("Bearer {token}"))
+        .header("user-agent", "phi")
+        .send()
+        .await
+        .map_err(|error| format!("github-request:{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("github-status:{}", response.status()));
+    }
+    response
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|error| format!("github-json:{error}"))
+}
+
+/// 轮询一轮：把每个启用的轮询触发器问一遍，命中的事件交给 [`handle`]。
+///
+/// 返回值是这一轮的处理结论，交给命令层展示与排障。建出来的卡不需要在这里
+/// 做任何“推一把”的动作：它就是仓库里的一张普通卡片，下一轮 tick 自然会把
+/// 它当候选（R-EV-5）。
+pub(crate) async fn poll(
+    db: &Database,
+    settings: &crate::super_agent::model::RouterSettings,
+) -> Vec<EventOutcome> {
+    let triggers: Vec<EventTrigger> = settings
+        .event_triggers
+        .iter()
+        .filter(|trigger| trigger.enabled && trigger.kind != "webhook")
+        .cloned()
+        .collect();
+    if triggers.is_empty() {
+        return Vec::new();
+    }
+    let Some(token) = github_token() else {
+        log::debug!("event poll skipped: no github token");
+        return Vec::new();
+    };
+    // 超时必须设：轮询是挂在调度节拍上的串行 await，一个挂住的连接就会让
+    // 整轮 tick（包括 reconcile 与派发）一起停住，而不是少一次事件。
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let mut outcomes = Vec::new();
+    for trigger in triggers {
+        let Some(slug) = repository_slug(&trigger.root, &trigger.repo) else {
+            log::info!("event poll skipped trigger={}: no repository", trigger.id);
+            continue;
+        };
+        if let Err(error) = poll_trigger(db, &client, &token, &slug, &trigger, &mut outcomes).await
+        {
+            log::warn!("event poll failed trigger={}: {error}", trigger.id);
+        }
+    }
+    outcomes
+}
+
+async fn poll_trigger(
+    db: &Database,
+    client: &reqwest::Client,
+    token: &str,
+    slug: &str,
+    trigger: &EventTrigger,
+    outcomes: &mut Vec<EventOutcome>,
+) -> Result<(), String> {
+    let base = std::env::var("PHI_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".into());
+    let pulls_url = format!("{base}/repos/{slug}/pulls?state=open&per_page=50");
+    let open_pulls = get(client, &pulls_url, token).await?;
+    for pull in pull_requests(&open_pulls) {
+        let event = match trigger.kind.as_str() {
+            "pr-checks" => {
+                if pull.sha.is_empty() {
+                    continue;
+                }
+                let url = format!("{base}/repos/{slug}/commits/{}/check-runs", pull.sha);
+                let payload = get(client, &url, token).await?;
+                let failures = failed_checks(&payload);
+                if failures.is_empty() {
+                    continue;
+                }
+                // 去重键带上提交哈希：同一个提交的同一批检查重复上报算同一件事，
+                // 而新推一次提交就是新的一件事。
+                let names: Vec<String> = failures.iter().map(|f| f.name.clone()).collect();
+                IncomingEvent {
+                    number: pull.number,
+                    repo: trigger.repo.clone(),
+                    title: pull.title.clone(),
+                    branch: pull.branch.clone(),
+                    labels: pull.labels.clone(),
+                    url: pull.url.clone(),
+                    reason: format!(
+                        "这些检查挂了：{}",
+                        failures
+                            .iter()
+                            .map(|f| format!("{}（{}）", f.name, f.conclusion))
+                            .collect::<Vec<_>>()
+                            .join("、")
+                    ),
+                    fingerprint: format!(
+                        "pr:{}:checks:{}:{}",
+                        pull.number,
+                        &pull.sha[..pull.sha.len().min(12)],
+                        names.join(",")
+                    ),
+                }
+            }
+            "pr-review" => {
+                let url = format!("{base}/repos/{slug}/pulls/{}/reviews", pull.number);
+                let payload = get(client, &url, token).await?;
+                let requests = change_requests(&payload);
+                let Some(latest) = requests.last() else {
+                    continue;
+                };
+                IncomingEvent {
+                    number: pull.number,
+                    repo: trigger.repo.clone(),
+                    title: pull.title.clone(),
+                    branch: pull.branch.clone(),
+                    labels: pull.labels.clone(),
+                    url: pull.url.clone(),
+                    reason: if latest.body.is_empty() {
+                        format!("{} 要求修改", latest.author)
+                    } else {
+                        format!("{} 要求修改：{}", latest.author, latest.body)
+                    },
+                    fingerprint: format!("pr:{}:review:{}", pull.number, latest.id),
+                }
+            }
+            other => {
+                log::debug!("unknown event trigger kind={other}");
+                continue;
+            }
+        };
+        let now = crate::super_agent::store::now_ms();
+        outcomes.push(handle(db, trigger, &event, now));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ webhook
+
+/// 把一份通用 JSON 映射成事件（R-EV-1 的第三类来源）。
+///
+/// 约定的字段名（都可用默认值）：`title` / `branch` / `labels` / `url` /
+/// `reason` / `number` / `fingerprint`。顶层找不到时读 `data` 对象一层，
+/// 这样直接把 GitHub 的 webhook 原样转过来也能用。
+pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
+    let object = payload
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(payload);
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    let title = text("title")?;
+    let labels = object
+        .get("labels")
+        .and_then(serde_json::Value::as_array)
+        .map(|labels| {
+            labels
+                .iter()
+                .filter_map(|label| {
+                    label
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| label.get("name")?.as_str().map(str::to_string))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let number = object
+        .get("number")
+        .and_then(|value| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+        })
+        .unwrap_or(0);
+    let reason = text("reason").unwrap_or_default();
+    let url = text("url").unwrap_or_default();
+    // 没给指纹时按内容派生：同一个 webhook 重发两次算同一件事。
+    let fingerprint = text("fingerprint").unwrap_or_else(|| {
+        format!(
+            "webhook:{}:{}:{}",
+            number,
+            title,
+            reason.chars().take(80).collect::<String>()
+        )
+    });
+    // GitHub 把仓库放在 `repository.full_name`，也常见直接把 `repo` 塞进 payload。
+    let repo = text("repo")
+        .or_else(|| {
+            object
+                .get("repository")
+                .and_then(|value| value.get("full_name"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    Some(IncomingEvent {
+        number,
+        repo,
+        title,
+        branch: text("branch").unwrap_or_default(),
+        labels,
+        url,
+        reason,
+        fingerprint,
+    })
+}
+
+/// 交付给控制面的一次处理结果。保留独立的返回类型，免得命令层去构造内部结构。
+pub(crate) fn handle_for_root(
+    db: &Database,
+    trigger_id: &str,
+    payload: &serde_json::Value,
+    now: i64,
+) -> Result<EventOutcome, String> {
+    let settings = db.router_settings().map_err(|error| error.to_string())?;
+    let trigger = settings
+        .event_triggers
+        .iter()
+        .find(|trigger| trigger.id == trigger_id)
+        .cloned()
+        .ok_or_else(|| format!("unknown-trigger:{trigger_id}"))?;
+    if !trigger.enabled {
+        return Err("trigger-disabled".into());
+    }
+    let event = from_webhook(payload).ok_or_else(|| "event-invalid".to_string())?;
+    Ok(handle(db, &trigger, &event, now))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trigger() -> EventTrigger {
+        EventTrigger {
+            id: "t1".into(),
+            root: String::new(),
+            kind: "pr-checks".into(),
+            enabled: true,
+            repo: "o/n".into(),
+            branch: "feature/*".into(),
+            labels: vec!["bug".into()],
+            status: String::new(),
+            agent: String::new(),
+            title: "修 PR #{{number}}：{{title}}".into(),
+            body: "{{reason}}\n\n{{url}}".into(),
+            dedupe_minutes: 60,
+            require_labels: vec!["backend".into()],
+        }
+    }
+
+    fn event() -> IncomingEvent {
+        IncomingEvent {
+            number: 12,
+            repo: "o/n".into(),
+            title: "坏了".into(),
+            branch: "feature/login".into(),
+            labels: vec!["backend".into(), "bug".into()],
+            url: "https://github.com/o/n/pull/12".into(),
+            reason: "ci 挂了".into(),
+            fingerprint: "pr:12:checks:abc".into(),
+        }
+    }
+
+    #[test]
+    fn repo_gates_the_trigger_and_normalizes_urls() {
+        let mut trigger = trigger();
+        trigger.repo = "o/n".into();
+        // 事件给的仓库写成 URL、大小写不同，都该认成同一个。
+        let mut event = event();
+        event.repo = "https://github.com/O/N.git".into();
+        assert!(precondition(&trigger, &event).is_ok());
+        // 别的仓库：连分支都不用看。
+        event.repo = "other/repo".into();
+        assert_eq!(
+            precondition(&trigger, &event).unwrap_err(),
+            "repo-mismatch:other/repo"
+        );
+        // 说不清自己是哪个仓库：宁可不建卡。
+        event.repo = String::new();
+        assert_eq!(precondition(&trigger, &event).unwrap_err(), "repo-unknown");
+        // 规则没配仓库时不需要事件自报家门。
+        trigger.repo = String::new();
+        assert!(precondition(&trigger, &event).is_ok());
+    }
+
+    #[test]
+    fn branch_prefix_and_labels_gate_the_trigger() {
+        let trigger = trigger();
+        assert!(precondition(&trigger, &event()).is_ok());
+
+        let mut wrong_branch = event();
+        wrong_branch.branch = "main".into();
+        assert!(precondition(&trigger, &wrong_branch)
+            .unwrap_err()
+            .starts_with("branch-mismatch"));
+
+        let mut missing_label = event();
+        missing_label.labels = vec!["bug".into()];
+        assert!(precondition(&trigger, &missing_label)
+            .unwrap_err()
+            .starts_with("label-missing"));
+    }
+
+    #[test]
+    fn rendering_fills_the_template_and_keeps_the_source() {
+        let (title, body) = render(&trigger(), &event());
+        assert_eq!(title, "修 PR #12：坏了");
+        assert!(body.contains("ci 挂了"));
+        assert!(body.contains("https://github.com/o/n/pull/12"));
+    }
+
+    #[test]
+    fn failed_checks_ignore_skipped_ones() {
+        let payload = serde_json::json!({
+            "check_runs": [
+                {"name": "lint", "conclusion": "failure", "html_url": "u1"},
+                {"name": "docs", "conclusion": "skipped"},
+                {"name": "test", "conclusion": "timed_out"}
+            ]
+        });
+        let failures = failed_checks(&payload);
+        assert_eq!(failures.len(), 2);
+        assert_eq!(failures[0].name, "lint");
+        assert_eq!(failures[1].conclusion, "timed_out");
+    }
+
+    #[test]
+    fn only_change_requests_become_events() {
+        let payload = serde_json::json!([
+            {"id": 1, "state": "APPROVED", "user": {"login": "a"}},
+            {"id": 2, "state": "CHANGES_REQUESTED", "body": " 改一下 ", "user": {"login": "b"}}
+        ]);
+        let requests = change_requests(&payload);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].author, "b");
+        assert_eq!(requests[0].body, "改一下");
+    }
+
+    #[test]
+    fn remotes_are_normalised_to_owner_name() {
+        assert_eq!(
+            parse_remote("git@github.com:o/n.git").as_deref(),
+            Some("o/n")
+        );
+        assert_eq!(
+            parse_remote("https://github.com/o/n.git").as_deref(),
+            Some("o/n")
+        );
+        assert_eq!(parse_remote("https://gitlab.com/o/n.git"), None);
+    }
+
+    #[test]
+    fn webhook_mapping_accepts_flat_and_nested_payloads() {
+        let flat = serde_json::json!({"title": "挂了", "number": 3, "reason": "ci"});
+        let event = from_webhook(&flat).expect("event");
+        assert_eq!(event.number, 3);
+        assert!(event.fingerprint.starts_with("webhook:3"));
+
+        let nested = serde_json::json!({"data": {"title": "挂了", "branch": "dev"}});
+        let event = from_webhook(&nested).expect("event");
+        assert_eq!(event.branch, "dev");
+        assert!(from_webhook(&serde_json::json!({"number": 1})).is_none());
+    }
+}

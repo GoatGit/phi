@@ -31,6 +31,19 @@ pub struct Task {
     /// worker 会话。派发时按应用翻译成各自的 resume 参数；应用不支持或 id 不合法时不派，
     /// 不会「悄悄新起一个」。
     pub session: Option<String>,
+    /// 这次运行用的 git 分支（frontmatter 的 `phi_branch`）。没有工作树时为 `null`。
+    pub branch: Option<String>,
+    /// 工作树目录的绝对路径（frontmatter 的 `phi_worktree`）。卡片详情页用它
+    /// 「在文件管理器中打开」，运行结束按结果清掉。
+    pub worktree: Option<String>,
+    /// 工作树记录的时刻（毫秒，`phi_worktree_at`）：成功保留的树按它算到期。
+    /// 不进 JSON：前端不需要，也不应该拿它做判断。
+    #[serde(skip)]
+    pub worktree_at: Option<i64>,
+    /// 这次运行的基线提交（`phi_base`）：审阅 diff 以它为参照（R-RV-6）。
+    /// 不进 JSON：界面要的是 diff 本身，不是提交号。
+    #[serde(skip)]
+    pub base: Option<String>,
     pub priority: Option<String>,
     pub labels: Vec<String>,
     pub dependencies: Vec<String>,

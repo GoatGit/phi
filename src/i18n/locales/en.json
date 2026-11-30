@@ -6244,7 +6244,8 @@
       "openTasks": "{{count}} open",
       "addUnassigned": "New task with no owner yet",
       "focusHint": "Pick an agent to see its tasks",
-      "focusNode": "View the tasks of {{name}}"
+      "focusNode": "View the tasks of {{name}}",
+      "review": "Review"
     },
     "router": {
       "button": "Auto-run",
@@ -6438,7 +6439,61 @@
       "seconds": "{{count}} s",
       "minutes": "{{count}} min",
       "hours": "{{count}} h",
-      "forever": "Forever"
+      "forever": "Forever",
+      "worktree": "One worktree per run",
+      "worktreeHint": "Give each run its own git worktree to edit code and run tests in. Turning it off is the old behavior: two cards working at once will touch the same files.",
+      "worktreeKeep": "Keep finished runs for",
+      "worktreeKeepDays": "{{count}} days",
+      "worktreeKeepNever": "Until cleaned up",
+      "runtime": {
+        "title": "Runtime",
+        "backend": "Worker backend",
+        "backend_auto": "Auto (prefer zellij)",
+        "backend_zellij": "zellij",
+        "backend_terminal": "Managed terminal",
+        "backendHint": "How the two backends differ: the managed terminal lives inside phi's window — closing the pane sends SIGHUP and quitting phi ends the run; a zellij worker lives in a session outside phi, keeps running after phi quits, and can be re-adopted on restart. Both record the exit code, and write \"unknown\" rather than 0 when they cannot get it.",
+        "control": "Let agents drive phi back",
+        "controlHint": "Listens on 127.0.0.1 only; without it agents cannot read run state or touch cards.",
+        "controlPort": "Port",
+        "controlLimit": "Writes per run (0 = unlimited)",
+        "controlLimitHint": "Once the limit is hit, writes are refused: a runaway agent should not get to rewrite the board.",
+        "controlTokenEmpty": "generated on save",
+        "copyToken": "Copy token",
+        "copied": "Copied",
+        "copyFailed": "Copy failed",
+        "mcpHint": "To attach MCP to another CLI use phi mcp (stdio proxy); identity comes from PHI_CALLER.",
+        "memory": "Let agents remember this repo",
+        "memoryHint": "Each agent keeps its persona and memory under .phi/agents/ in the repo, and gains one lesson per successful run.",
+        "memoryLimit": "Memory cap (chars)"
+      },
+      "events": {
+        "title": "Event triggers",
+        "add": "Add",
+        "hint": "Outside events become cards: failed PR checks, a new PR review, or a webhook. Only one card per dedupe window.",
+        "none": "No event trigger yet.",
+        "kind": "Event kind",
+        "kind_pr_checks": "PR checks failed",
+        "kind_pr_review": "New PR review",
+        "kind_webhook": "Generic webhook",
+        "enabled": "Enabled",
+        "remove": "Remove this trigger",
+        "repo": "repo owner/name (blank = git remote)",
+        "branch": "Branch (feature/* supported)",
+        "titleTemplate": "Card title template",
+        "agent": "Assign to",
+        "secret": "Webhook secret",
+        "secretPlaceholder": "blank rejects external calls",
+        "secretHint": "External calls must carry x-phi-signature (HMAC-SHA256); anything else is dropped.",
+        "root": "Which board (repo) the card goes to",
+        "status": "Column the card lands in",
+        "statusDefault": "Board default column",
+        "requireLabels": "Required labels (comma separated)",
+        "dedupe": "Dedupe window",
+        "dedupeUnit": "minutes"
+      },
+      "backendLine": "backend {{backend}}",
+      "worktreeDeleteBranch": "Delete the branch too on failure",
+      "worktreeDeleteBranchHint": "Turn off to keep the phi/<task> branch (only the worktree is removed) so you can inspect what that failed run wrote."
     },
     "errors": {
       "noBacklog": "There is no backlog/config.yml in this folder",
@@ -6497,6 +6552,26 @@
       "missing": "File missing",
       "link": "Link"
     },
+    "worktree": {
+      "title": "Run environment",
+      "branch": "Branch",
+      "path": "Worktree",
+      "empty": "This run did not get its own worktree: the workspace is not a git repository, or the feature is off in settings.",
+      "reveal": "Show in folder"
+    },
+    "diff": {
+      "title": "Changes",
+      "files": "{{count}} files",
+      "loading": "Working out what this run changed…",
+      "empty": "This run did not change any file.",
+      "noWorktree": "No worktree, so these changes can't be attributed; nothing is counted here.",
+      "noBase": "No baseline commit was recorded, so this run's changes can't be computed.",
+      "failed": "Could not compute the changes: {{error}}",
+      "show": "Show patch",
+      "hide": "Hide patch",
+      "truncated": "Patch is long and was cut off",
+      "untracked": "new"
+    },
     "process": {
       "title": "Execution log ({{count}} sections)"
     },
@@ -6531,6 +6606,62 @@
         "h": "hours",
         "d": "days"
       }
+    },
+    "review": {
+      "loading": "Reading the review queue…",
+      "loadFailed": "Could not read the review queue: {{error}}",
+      "empty": "Nothing waiting for review. Runs that finish show up here.",
+      "count": "{{count}} waiting for you",
+      "noAgent": "No agent assigned",
+      "needYou": "Needs you",
+      "done": "Done, awaiting accept",
+      "notes": "{{count}} notes",
+      "noDiff": "No changes attributable to this run",
+      "duration": "ran {{seconds}}s",
+      "exitCode": "exit code {{code}}",
+      "exitCodeUnknown": "no exit code",
+      "forceEnd": "Force end",
+      "forceEndDone": "Forced end and cleaned up",
+      "send": "Send back and redo ({{count}})",
+      "sendDone": "Feedback written to the card; it is queued again",
+      "openCard": "Open card",
+      "checks": "What was verified",
+      "checksMissing": "The agent reported no verification, so none of this is backed by a command.",
+      "checksEmpty": "The agent reported verification but listed no command.",
+      "clickLineHint": "Click any line in the patch to leave a note; notes go back with their location.",
+      "oldSide": " (deleted line)",
+      "notePlaceholder": "What should change on this line",
+      "noteSave": "Save note",
+      "noteDelete": "Delete this note",
+      "cancel": "Cancel",
+      "sent": "sent",
+      "accept": "Accept",
+      "acceptDone": "Accepted: the card is marked done",
+      "reject": "Send back",
+      "rejectDone": "Sent back: the card will be queued again",
+      "park": "Park",
+      "parkDone": "Parked: pick it up on the board later",
+      "noteEdit": "Edit this note",
+      "routeRequeue": "Send back and redo ({{count}})",
+      "routeResume": "Continue in the same session ({{count}})",
+      "routeRework": "Open a rework card ({{count}})",
+      "routeHint": "Where the feedback goes: the same session keeps its context, a new one starts clean, and a rework card moves the notes into a fresh card while the original leaves the queue.",
+      "resumeUnavailable": "This run left no resumable session; use a new session or a rework card"
+    },
+    "audit": {
+      "title": "Who changed this card"
+    },
+    "memory": {
+      "title": "This agent's memory",
+      "show": "View & edit",
+      "hide": "Collapse",
+      "hint": "Two files for {{agent}} in this repo: persona is its stable style, memory is accumulated lessons (one per successful run). A wrong memory never makes a card look done.",
+      "archived": "{{count}} characters of older entries sit in the archive.",
+      "persona": "persona.md (style and boundaries)",
+      "personaPlaceholder": "e.g. read the existing tests before changing code; ask instead of guessing.",
+      "memory": "memory.md (accumulated lessons)",
+      "memoryPlaceholder": "Empty clears this memory: the next dispatch carries no lessons.",
+      "save": "Save"
     }
   }
 }

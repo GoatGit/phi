@@ -176,12 +176,22 @@ impl RouterAgent {
         text
     }
 
-    pub fn task_prompt(&self, file: &str) -> String {
-        let harness = self.harness();
-        if harness.is_empty() {
+    /// 这一次派发要交给 CLI 的一句话：角色定义 + 这个仓库里的记忆 + 这张卡。
+    ///
+    /// 三条入口（自动派发、手动开工、测试断言）都走这里：各写一份迟早会分叉，
+    /// 出现「机器派活知道带记忆、人点的会话不知道」。
+    pub fn prompt_with(&self, file: &str, memory: Option<&str>) -> String {
+        let mut text = self.harness();
+        if let Some(memory) = memory.map(str::trim).filter(|text| !text.is_empty()) {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(memory);
+        }
+        if text.is_empty() {
             task_prompt(file)
         } else {
-            format!("{harness}\n\n{}", task_prompt(file))
+            format!("{text}\n\n{}", task_prompt(file))
         }
     }
 
@@ -280,6 +290,20 @@ impl RouterAgent {
     /// 交给 CLI 的完整参数。`session` 是这张卡要续接的 CLI 会话 id：
     /// 只有支持按 id 续接的应用才会被翻译成参数，其余情况由派发前的那道检查拦住。
     pub fn launch_arguments(&self, file: &str, session: Option<&str>) -> String {
+        self.launch_arguments_with(file, session, None)
+    }
+
+    /// 同上，并带上这个智能体在这个仓库里的记忆（R-MEM-2）。
+    ///
+    /// 记忆放在角色定义之后、任务指令之前：先告诉它「你是谁、你在这个项目里
+    /// 踩过什么」，再说「这次要干什么」。放在末尾会被当成这次的额外要求，
+    /// 而它本来只是经验。
+    pub fn launch_arguments_with(
+        &self,
+        file: &str,
+        session: Option<&str>,
+        memory: Option<&str>,
+    ) -> String {
         let mut args = self.arguments.clone();
         if !self.model.is_empty() {
             args.extend(["--model".into(), self.model.clone()]);
@@ -287,7 +311,8 @@ impl RouterAgent {
         let resume: Vec<String> = session
             .and_then(|id| crate::terminal::resume_arguments(&self.app_id, id))
             .unwrap_or_default();
-        crate::terminal::worker_arguments(&self.app_id, &args, &resume, &self.task_prompt(file))
+        let prompt = self.prompt_with(file, memory);
+        crate::terminal::worker_arguments(&self.app_id, &args, &resume, &prompt)
     }
 
     /// 这张卡选的会话能不能在这个应用上续接。派发前先问一遍，别到 CLI 那一层才失败。

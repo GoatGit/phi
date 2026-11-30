@@ -139,6 +139,8 @@ const card: TaskCard = {
   artifactCount: 0,
   schedule: null,
   session: null,
+  branch: null,
+  worktree: null,
   file: "backlog/tasks/task-1.md",
   fingerprint: "12:abcd",
 };

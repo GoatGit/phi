@@ -56,6 +56,8 @@ function card(overrides: Partial<TaskCard> = {}): TaskCard {
     artifactCount: 0,
     schedule: null,
     session: null,
+    branch: null,
+    worktree: null,
     file: "backlog/tasks/task-1.md",
     fingerprint: "1:aa",
     ...overrides,
@@ -75,6 +77,11 @@ const run = (state: string, taskId = "TASK-1"): RouterTaskRun => ({
   detail: null,
   cardFingerprint: "1:aa",
   shadow: false,
+  backend: "zellij",
+  startedAt: null,
+  endedAt: null,
+  exitCode: null,
+  evidence: null,
   updatedAt: 1,
 });
 

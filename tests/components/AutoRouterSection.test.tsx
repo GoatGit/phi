@@ -23,6 +23,11 @@ const run: RouterTaskRun = {
   detail: null,
   cardFingerprint: "12:abcd",
   shadow: false,
+  backend: "zellij",
+  startedAt: null,
+  endedAt: null,
+  exitCode: null,
+  evidence: null,
   updatedAt: 1,
 };
 

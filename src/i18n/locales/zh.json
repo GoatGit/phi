@@ -6244,7 +6244,8 @@
       "openTasks": "{{count}} 张在办",
       "addUnassigned": "新建一张还没定给谁的任务",
       "focusHint": "点一个智能体，看它手上的任务",
-      "focusNode": "查看 {{name}} 的任务"
+      "focusNode": "查看 {{name}} 的任务",
+      "review": "审阅"
     },
     "router": {
       "button": "自动调度",
@@ -6438,7 +6439,61 @@
       "seconds": "{{count}} 秒",
       "minutes": "{{count}} 分钟",
       "hours": "{{count}} 小时",
-      "forever": "一直等"
+      "forever": "一直等",
+      "worktree": "每个运行单独一棵工作树",
+      "worktreeHint": "派发前开一棵 git 工作树，worker 在里面改代码、跑测试。关掉就是旧行为：两张卡同时开工会改同一份文件。",
+      "worktreeKeep": "成功的运行保留",
+      "worktreeKeepDays": "{{count}} 天",
+      "worktreeKeepNever": "直到手动清理",
+      "runtime": {
+        "title": "运行环境",
+        "backend": "worker 后端",
+        "backend_auto": "自动（zellij 优先）",
+        "backend_zellij": "zellij",
+        "backend_terminal": "托管终端",
+        "backendHint": "两种后端的差别：托管终端活在 phi 的窗口里——关掉窗格就 SIGHUP、退出应用就一起结束；zellij 的 worker 活在 phi 之外的会话里，退出应用也继续跑，重开 phi 能重新接管。退出码两种都会记，拿不到就写「未知」，不补 0。",
+        "control": "允许智能体反向驱动 phi",
+        "controlHint": "开启后只在本机 127.0.0.1 上监听控制面，智能体才能读运行态、改卡片。",
+        "controlPort": "端口",
+        "controlLimit": "每次运行的写操作上限（0 不限）",
+        "controlLimitHint": "超出上限后写操作被拒：一个跑飞的智能体不该有机会把看板刷一遍。",
+        "controlTokenEmpty": "保存后生成",
+        "copyToken": "复制令牌",
+        "copied": "已复制",
+        "copyFailed": "复制失败",
+        "mcpHint": "要给别的 CLI 挂 MCP 就用 phi mcp（stdio 转发），身份写在 PHI_CALLER 里。",
+        "memory": "让智能体记住这个仓库",
+        "memoryHint": "每个智能体在仓库的 .phi/agents/ 下有自己的 persona 与记忆；成功跑完一轮会追加一条经验。",
+        "memoryLimit": "记忆上限（字符）"
+      },
+      "events": {
+        "title": "事件触发",
+        "add": "加一条",
+        "hint": "外部发生的事自动变成一张卡：PR 检查失败、有人留了评审，或者一条 webhook。去重窗口内只建一张。",
+        "none": "还没有事件触发源。",
+        "kind": "事件类型",
+        "kind_pr_checks": "PR 检查失败",
+        "kind_pr_review": "PR 有新评审",
+        "kind_webhook": "通用 webhook",
+        "enabled": "启用",
+        "remove": "删掉这一条",
+        "repo": "仓库 owner/name（留空按 git remote）",
+        "branch": "分支（支持 feature/*）",
+        "titleTemplate": "卡片标题模板",
+        "agent": "派给谁",
+        "secret": "webhook 密钥",
+        "secretPlaceholder": "留空则拒绝外部请求",
+        "secretHint": "外部请求要带 x-phi-signature（HMAC-SHA256），校验不过的一律丢弃。",
+        "root": "建在哪张看板上（仓库）",
+        "status": "建卡落在哪一列",
+        "statusDefault": "看板默认列",
+        "requireLabels": "必须带这些标签（逗号分隔）",
+        "dedupe": "去重窗口",
+        "dedupeUnit": "分钟"
+      },
+      "backendLine": "后端 {{backend}}",
+      "worktreeDeleteBranch": "失败时连分支一起删",
+      "worktreeDeleteBranchHint": "关掉就只删工作树、保留 phi/<任务> 分支，方便回看失败那一轮写过什么。"
     },
     "errors": {
       "noBacklog": "这个目录里没有 backlog/config.yml",
@@ -6497,6 +6552,26 @@
       "missing": "文件不在了",
       "link": "链接"
     },
+    "worktree": {
+      "title": "运行环境",
+      "branch": "分支",
+      "path": "工作树",
+      "empty": "这次运行没有单独的工作树：工作区不是 git 仓库，或者已在设置里关掉。",
+      "reveal": "在文件夹中显示"
+    },
+    "diff": {
+      "title": "改动",
+      "files": "{{count}} 个文件",
+      "loading": "正在算这次运行改了什么…",
+      "empty": "这次运行没有改动任何文件。",
+      "noWorktree": "没有工作树，改动归属不清，不在这里统计。",
+      "noBase": "没记下基线提交，算不出这次的改动。",
+      "failed": "算不出改动：{{error}}",
+      "show": "展开补丁",
+      "hide": "收起补丁",
+      "truncated": "补丁过长，已截断",
+      "untracked": "新文件"
+    },
     "process": {
       "title": "执行记录（{{count}} 段）"
     },
@@ -6531,6 +6606,62 @@
         "h": "小时",
         "d": "天"
       }
+    },
+    "review": {
+      "loading": "正在读审阅队列…",
+      "loadFailed": "读不到审阅队列：{{error}}",
+      "empty": "没有等着审阅的运行。跑完一轮的卡会出现在这里。",
+      "count": "{{count}} 条等着你看",
+      "noAgent": "没指派智能体",
+      "needYou": "等你看",
+      "done": "已完成，待收",
+      "notes": "{{count}} 条批注",
+      "noDiff": "没有归属得清的改动",
+      "duration": "跑了 {{seconds}} 秒",
+      "exitCode": "退出码 {{code}}",
+      "exitCodeUnknown": "没拿到退出码",
+      "forceEnd": "强制结束",
+      "forceEndDone": "已强制结束并清理",
+      "send": "发回并重做（{{count}}）",
+      "sendDone": "意见已写回卡片，这张卡重新排队了",
+      "openCard": "打开卡片",
+      "checks": "这次验了什么",
+      "checksMissing": "智能体没有报验证记录，下面这些结论都没有命令支撑。",
+      "checksEmpty": "智能体报了验证记录，但一条命令也没列出来。",
+      "clickLineHint": "点补丁里的任意一行可以留一条批注；批注意见会连着位置一起发回给智能体。",
+      "oldSide": "（被删掉的那一行）",
+      "notePlaceholder": "这一行要怎么改",
+      "noteSave": "记下",
+      "noteDelete": "删掉这条批注",
+      "cancel": "取消",
+      "sent": "已发回",
+      "accept": "收下",
+      "acceptDone": "已收下：卡片标记完成",
+      "reject": "退回重做",
+      "rejectDone": "已退回：这张卡会重新排一次",
+      "park": "挂起",
+      "parkDone": "已挂起：稍后在看板上再处理",
+      "noteEdit": "编辑这条批注",
+      "routeRequeue": "发回并重做（{{count}}）",
+      "routeResume": "原会话续做（{{count}}）",
+      "routeRework": "开返工卡（{{count}}）",
+      "routeHint": "反馈给谁、怎么继续：原会话能接上同一段上下文；新会话更干净；开返工卡会把意见搬进一张新卡，原卡留在队列外。",
+      "resumeUnavailable": "这条运行没有留下可续接的会话，只能用新会话或返工卡"
+    },
+    "audit": {
+      "title": "谁改过这张卡"
+    },
+    "memory": {
+      "title": "这个智能体的记忆",
+      "show": "查看与编辑",
+      "hide": "收起",
+      "hint": "{{agent}} 在这个仓库里的两份记忆：persona 是它稳定的做事风格，memory 是它累积的经验（每成功跑完一轮追加一条）。写错记忆不会让卡被误判为完成。",
+      "archived": "归档里还有 {{count}} 个字符的旧条目。",
+      "persona": "persona.md（做事风格与边界）",
+      "personaPlaceholder": "例如：改代码前先看一遍现有测试的风格；不确定时先问，不要猜。",
+      "memory": "memory.md（累积的经验）",
+      "memoryPlaceholder": "留空就是清空这份记忆：下一次派发不会带上任何经验。",
+      "save": "保存"
     }
   }
 }

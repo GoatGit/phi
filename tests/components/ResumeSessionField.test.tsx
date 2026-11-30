@@ -43,6 +43,8 @@ const card = (overrides: Partial<TaskCard> = {}): TaskCard => ({
   status: "To Do",
   assignees: ["doc-writer"],
   session: null,
+  branch: null,
+  worktree: null,
   priority: null,
   labels: [],
   dependencies: [],

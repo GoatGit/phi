@@ -18,11 +18,18 @@ use crate::super_agent::prefilter;
 use crate::super_agent::snapshot;
 use crate::super_agent::store;
 use crate::super_agent::worker::{WorkerRuntime, WorkerState};
+use crate::super_agent::worktree;
+use crate::tasks::{document, repository};
 use crate::Database;
 
 /// 一次 episode 的预算。与 pi 版共用同一套口径：读一次卡算一步，提名一次算一步。
 pub(crate) const EPISODE_STEPS: usize = 8;
 pub(crate) const EPISODE_JUDGE_CALLS: usize = 5;
+
+/// 退回托管终端时运行详情里那句话（R-LF-5）。
+///
+/// 退化必须看得见：这两种后端差别很大——一个能活过应用重启，一个不能。
+const DEGRADED_BACKEND_NOTE: &str = "托管终端：应用退出即结束（zellij 不可用，已降级）";
 
 /// 一次只跑一轮 tick。
 ///
@@ -83,13 +90,18 @@ pub(crate) async fn run(ctx: TickContext<'_>, trigger: &str) -> Result<TickOutco
         ctx.now,
         &crate::exit_hook::journal_path(),
         ctx.workers,
+        ctx.judge,
         &mut report,
-    );
+    )
+    .await;
 
     if !settings.enabled {
         report.skipped = Some("disabled".into());
         return finish(ctx.db, report, steps, started);
     }
+
+    // 成功保留的工作树到期清理（R-WT-4）：在取快照之前做，删树不影响本轮候选。
+    sweep_worktrees(ctx.db, &settings, ctx.now);
 
     // ---------------------------------------------------------------- 快照
     let mut scan = snapshot::collect(ctx.db)?;
@@ -502,6 +514,11 @@ pub(crate) fn advance_schedules(
             detail: Some(detail),
             card_fingerprint: Some(fingerprint),
             shadow: settings.shadow,
+            backend: None,
+            started_at: None,
+            ended_at: None,
+            exit_code: None,
+            evidence: None,
             updated_at: now,
         });
         report
@@ -627,6 +644,315 @@ fn card_question(root: &str, task_id: &str) -> Option<String> {
     crate::super_agent::model::human_question(&detail.body)
 }
 
+/// 卡片正文。结算时用它读 worker 自己写的验证记录（R-RV-2）。
+fn card_body(root: &str, task_id: &str) -> Option<String> {
+    let workspace = crate::tasks::document::open(std::path::Path::new(root)).ok()?;
+    let detail = crate::tasks::repository::read(&workspace, task_id).ok()?;
+    Some(detail.body)
+}
+
+/// 这个智能体在这个仓库里的记忆（R-MEM-2）。关闭或没文件时返回 `None`。
+fn memory_for(settings: &RouterSettings, root: &str, agent_id: &str) -> Option<String> {
+    if !settings.memory_enabled {
+        return None;
+    }
+    crate::super_agent::memory::injection(root, agent_id, settings.memory_limit_chars)
+}
+
+/// 把这次运行的结论记进这个智能体的 `memory.md`（R-MEM-3）。
+///
+/// 只记成功的那些：失败的原因已经写在卡片与运行态里，而记忆是「下次怎么做更好」，
+/// 把每次超时也写进去只会把它淤成一份错误日报。写不进去不影响结算。
+///
+/// 「值不值得记」由判官决定（R-MEM-3）：这里只把候选摆给它，门槛仍由
+/// [`Thresholds`] 收口——概率不直接变布尔。判官不在（没配模型、没有可用路由）时
+/// 退回确定性规则并留痕：一条经验记不记，不该因为一次网络抖动而改变行为，
+/// 但也不该在判官缺席时干脆不记。
+async fn remember_outcome(
+    judge: &dyn Judge,
+    settings: &RouterSettings,
+    run: &crate::super_agent::model::TaskRun,
+    state: RunState,
+    body: Option<&str>,
+) {
+    if !settings.memory_enabled || state != RunState::Done {
+        return;
+    }
+    let Some(agent_id) = run.agent_id.as_deref().filter(|id| !id.is_empty()) else {
+        return;
+    };
+    let Some(body) = body else { return };
+    let Some(result) = section_text(body, "结果") else {
+        return;
+    };
+    // 一条经验就该是一句话：整段搬进去，下次注入时占掉半页。
+    let text: String = result.chars().take(200).collect();
+    let text = text.trim();
+    // 「值不值得记」先按确定性规则过一遍（R-MEM-3）：
+    // 太短的（「已修复」）当不成经验，重复的记第二遍只会把上下文吃满。
+    if text.chars().count() < 8 {
+        return;
+    }
+    let existing = crate::super_agent::memory::read_memory(&run.root, agent_id).unwrap_or_default();
+    if existing.contains(text) {
+        return;
+    }
+    let mut questions = BTreeMap::new();
+    questions.insert(
+        "remember".to_string(),
+        Question::noul(format!(
+            "这个智能体刚刚在「{}」这张卡上跑完一轮。下面这条结论值得写进它的长期记忆吗？\
+             值得记的是：可以复用的约定、踩过的坑、这个项目特有的做法。\
+             不值得记的是：一次性的过程描述、「已完成」「已修复」这类没有信息量的话、\
+             只对这次任务成立的细节。",
+            run.task_id
+        )),
+    );
+    let state_json = serde_json::json!({
+        "phase": "memory",
+        "agent": agent_id,
+        "task": run.task_id,
+        "result": text,
+        "known_lessons": existing.chars().rev().take(600).collect::<String>().chars().rev().collect::<String>(),
+    });
+    match judge
+        .ask(&settings.judge_model, state_json, questions)
+        .await
+    {
+        Ok(reply) => {
+            let probability = reply.noul("remember");
+            if !Thresholds::default().should_act(probability) {
+                log::info!(
+                    "router memory skipped by judge task={} agent={agent_id} p={probability:?}",
+                    run.task_id
+                );
+                return;
+            }
+        }
+        Err(error) => {
+            // 判官不可用：按确定性门槛记（能走到这里说明结果非空、不重复）。
+            log::warn!(
+                "router memory judge unavailable task={} agent={agent_id}: {}",
+                run.task_id,
+                error.reason()
+            );
+        }
+    }
+    if let Err(error) = crate::super_agent::memory::append(
+        &run.root,
+        agent_id,
+        &crate::super_agent::memory::Lesson {
+            task_id: &run.task_id,
+            text,
+        },
+        settings.memory_limit_chars,
+    ) {
+        log::warn!(
+            "router memory write failed task={} agent={agent_id}: {error}",
+            run.task_id
+        );
+    }
+}
+
+/// 卡片正文里某一段的内容（`## 结果` 之类）。段不存在时返回 `None`。
+fn section_text(body: &str, heading: &str) -> Option<String> {
+    let target = format!("## {heading}");
+    let mut started = false;
+    let mut collected: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        if !started {
+            if line.trim() == target {
+                started = true;
+            }
+            continue;
+        }
+        if line.starts_with("## ") {
+            break;
+        }
+        collected.push(line);
+    }
+    let text = collected.join("\n");
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// 把「这次验了什么」写进卡片（R-RV-2）。
+///
+/// 写不进去不影响结算：运行态里已经存了一份，卡面上少一段只是少一段展示。
+fn append_evidence_to_card(
+    root: &str,
+    task_id: &str,
+    evidence: &crate::super_agent::model::RunEvidence,
+) {
+    let lines = evidence.lines();
+    if lines.is_empty() {
+        return;
+    }
+    let Ok(workspace) = crate::tasks::document::open(std::path::Path::new(root)) else {
+        return;
+    };
+    let Ok(detail) = crate::tasks::repository::read(&workspace, task_id) else {
+        return;
+    };
+    // 卡片里已经有这段就不再写一遍：worker 自己记过的就是原话。
+    if detail.body.contains("## 运行证据") {
+        return;
+    }
+    let mut with_stamp = lines;
+    with_stamp.push(format!(
+        "（{} 由 phi 在结算时写入）",
+        crate::tasks::document::timestamp()
+    ));
+    if let Err(error) = crate::tasks::repository::append_section_notes(
+        &workspace,
+        task_id,
+        "运行证据",
+        &with_stamp,
+        None,
+    ) {
+        log::warn!("router evidence write-back failed task={task_id}: {error}");
+    }
+}
+
+// ---------------------------------------------------------------- 工作树
+/// 派发前给这次运行做准备：开工作树、把卡片带进去（R-WT-1/2/7）。
+///
+/// 返回 worker 的工作目录与「派发后」的卡片指纹——把分支与工作树路径写进卡片
+/// 本身就是一次写卡，运行态必须记新的那一份，否则收尾会把这次写入当成「别人动过卡」。
+///
+/// `Ok(None)` 有两种：设置里关了工作树，或这个工作区根本不是 git 仓库。两种都
+/// 退回原地执行（后者由命令层写进运行详情，不假装隔离成功）。
+pub(crate) fn prepare_worktree(
+    settings: &RouterSettings,
+    candidate: &Candidate,
+) -> Result<Option<(String, String)>, String> {
+    if !settings.worktree_enabled {
+        return Ok(None);
+    }
+    let Some(tree) = worktree::ensure(&candidate.root, &candidate.task_id)? else {
+        return Ok(None);
+    };
+    let workspace = document::open(std::path::Path::new(&candidate.root))
+        .map_err(|error| format!("no-backlog:{error}"))?;
+    // 返工接着同一棵树干时，基线必须是第一次开树那一刻的提交，不能拿现在的
+    // HEAD 重算：那样前一次尝试的改动会从 diff 里消失。
+    let recorded = repository::read(&workspace, &candidate.task_id)
+        .ok()
+        .and_then(|detail| detail.task.base)
+        .filter(|base| !base.is_empty());
+    let base = recorded.as_deref().unwrap_or(&tree.base);
+    let written = repository::set_worktree(
+        &workspace,
+        &candidate.task_id,
+        &tree.branch,
+        &tree.path,
+        store::now_ms(),
+        base,
+        &candidate.fingerprint,
+    )?;
+    worktree::materialize(&workspace, &tree.path, &candidate.file)?;
+    Ok(Some((tree.path, written.task.fingerprint)))
+}
+
+/// 开不出工作树时把卡片送回待办列并写明原因（R-WT-6）。
+///
+/// 留在执行列会被下一轮 tick 反复重派，而磁盘满、分支被占这类问题重试一万次
+/// 也不会好；退回待办就是「停在那儿等人看」，与失败重试是两回事。
+pub(crate) fn park_card(root: &str, task_id: &str, fingerprint: &str) -> Option<String> {
+    let workspace = document::open(std::path::Path::new(root)).ok()?;
+    if workspace.config.default_status.is_empty() {
+        return None;
+    }
+    repository::set_status(
+        &workspace,
+        task_id,
+        &workspace.config.default_status,
+        fingerprint,
+    )
+    .ok()
+    .map(|detail| detail.task.fingerprint)
+}
+
+/// 把工作树里 worker 写下的卡片并回主工作区（R-WT-7）。返回合并后的新指纹。
+///
+/// 卡片上没有工作树、树已经不在、正文没变，都只是 `None`：没东西可并不是错误。
+fn sync_worktree_card(root: &str, task_id: &str) -> Option<String> {
+    let workspace = document::open(std::path::Path::new(root)).ok()?;
+    let card = repository::read(&workspace, task_id).ok()?.task;
+    let tree = card.worktree.clone()?;
+    match worktree::sync_back(&workspace, task_id, &card.file, &tree) {
+        Ok(print) => print,
+        Err(error) => {
+            log::warn!("router worktree merge failed task={task_id}: {error}");
+            None
+        }
+    }
+}
+
+/// 拆掉一棵工作树（R-WT-4），可选连分支一起删。返回清完记录后的卡片指纹。
+pub(crate) fn drop_worktree(root: &str, task_id: &str, delete_branch: bool) -> Option<String> {
+    let workspace = document::open(std::path::Path::new(root)).ok()?;
+    let card = repository::read(&workspace, task_id).ok()?.task;
+    let tree = card.worktree.clone()?;
+    let branch = if delete_branch {
+        card.branch.as_deref()
+    } else {
+        None
+    };
+    if let Err(error) = worktree::remove(root, &tree, branch) {
+        log::warn!("router worktree cleanup failed task={task_id}: {error}");
+        return None;
+    }
+    repository::clear_worktree(&workspace, task_id, !delete_branch, &card.fingerprint)
+        .map(|detail| detail.task.fingerprint)
+        .map_err(|error| {
+            log::warn!("router worktree record clear failed task={task_id}: {error}");
+            error
+        })
+        .ok()
+}
+
+/// 成功保留的工作树到期清理（R-WT-4）。
+///
+/// 按卡片记录的创建时刻算，不按目录 mtime：人在树里改过文件，mtime 早就不是
+/// 「什么时候开出来的」了。只动已经完成的卡；失败与等人的树由各自的分支处理。
+pub(crate) fn sweep_worktrees(db: &Database, settings: &RouterSettings, now: i64) {
+    if settings.worktree_keep_days <= 0 {
+        return;
+    }
+    let keep_ms = settings
+        .worktree_keep_days
+        .saturating_mul(24 * 60 * 60 * 1000);
+    let Ok(roots) = db.task_workspaces() else {
+        return;
+    };
+    for root in roots {
+        let Ok(workspace) = document::open(std::path::Path::new(&root)) else {
+            continue;
+        };
+        let Ok(tasks) = repository::list(&workspace) else {
+            continue;
+        };
+        for task in tasks {
+            let Some(tree) = task.worktree.clone() else {
+                continue;
+            };
+            let Some(at) = task.worktree_at else {
+                continue;
+            };
+            if !prefilter::done_status(&task.status) || now.saturating_sub(at) < keep_ms {
+                continue;
+            }
+            if let Err(error) = worktree::remove(&root, &tree, task.branch.as_deref()) {
+                log::warn!("router worktree expiry failed task={}: {error}", task.id);
+                continue;
+            }
+            let _ = repository::clear_worktree(&workspace, &task.id, false, &task.fingerprint);
+            log::info!("router worktree expired task={}", task.id);
+        }
+    }
+}
+
 /// 结算已经结束的 worker。
 ///
 /// 先看退出记账，再看托管会话还在不在。顺序不能反：`session.sh` 在 CLI 退出后会
@@ -638,12 +964,13 @@ fn card_question(root: &str, task_id: &str) -> Option<String> {
 ///
 /// 「还在不在」问运行时（[`WorkerRuntime::probe`]），不问进程名也不问 pane：
 /// zellij 的 session 活着不等于任务在跑，pane 退出也不等于任务完成。
-pub(crate) fn reconcile(
+pub(crate) async fn reconcile(
     db: &Database,
     settings: &RouterSettings,
     now: i64,
     journal: &std::path::Path,
     workers: &dyn WorkerRuntime,
+    judge: &dyn Judge,
     report: &mut TickReport,
 ) {
     let Ok(runs) = db.router_runs() else { return };
@@ -694,6 +1021,8 @@ pub(crate) fn reconcile(
                 }
                 continue;
             }
+            // 被看门狗停掉的 worker 也可能已经在树里写了卡片：先并回来，再拆树。
+            let merged = sync_worktree_card(&run.root, &run.task_id);
             // 超过上限还没结束：先停掉，再按失败结算，让它进入重试而不是占着位置。
             if let Some(session) = run.session_id.as_deref() {
                 if let Err(error) = workers.cancel(session) {
@@ -715,6 +1044,17 @@ pub(crate) fn reconcile(
                     format!("worker 超过 {minutes} 分钟没有结束，已停掉它，等冷却后重派"),
                 )
             };
+            // 失败就拆树（R-WT-4）：看门狗停掉的这一版不留着，下次重派从头开始。
+            let current = if state == RunState::Failed {
+                drop_worktree(
+                    &run.root,
+                    &run.task_id,
+                    settings.worktree_delete_branch_on_failure,
+                )
+                .or(merged)
+            } else {
+                merged
+            };
             let persisted = db.put_router_run(
                 &run.root,
                 &run.task_id,
@@ -724,7 +1064,7 @@ pub(crate) fn reconcile(
                     session_id: None,
                     attempts,
                     detail: Some(&detail),
-                    card_fingerprint: run.card_fingerprint.as_deref(),
+                    card_fingerprint: current.as_deref().or(run.card_fingerprint.as_deref()),
                     shadow: run.shadow,
                 },
                 now,
@@ -743,8 +1083,10 @@ pub(crate) fn reconcile(
             continue;
         }
 
+        // worker 在树里改卡，看板读主库：结束这一刻先并回来，再判「做完没做完」（R-WT-7）。
+        let merged = sync_worktree_card(&run.root, &run.task_id);
         let task = resolve_task(db, Some(&run.root), &run.task_id);
-        let current = task.as_ref().map(|task| task.fingerprint.as_str());
+        let current = merged.or_else(|| task.as_ref().map(|task| task.fingerprint.clone()));
         // journal 是唯一事实；它没写成功时，pane 自己记的退出码还能救一次
         // （两者同源：worker.sh 拿到的就是 CLI 的退出码）。
         let exit_code = record
@@ -757,6 +1099,7 @@ pub(crate) fn reconcile(
         let (state, detail) = match exit_code {
             Some(0) => {
                 let card_changed = current
+                    .as_deref()
                     .zip(run.card_fingerprint.as_deref())
                     .is_some_and(|(current, before)| current != before);
                 let done = task
@@ -858,6 +1201,17 @@ pub(crate) fn reconcile(
             state.as_str(),
             run.attempts
         );
+        // 失败就拆树；完成与「等你决定」都留着：前者等合并，后者返工要用同一棵树（R-WT-5）。
+        let current = if state == RunState::Failed {
+            drop_worktree(
+                &run.root,
+                &run.task_id,
+                settings.worktree_delete_branch_on_failure,
+            )
+            .or(current)
+        } else {
+            current
+        };
         let persisted = db.put_router_run(
             &run.root,
             &run.task_id,
@@ -869,7 +1223,7 @@ pub(crate) fn reconcile(
                 detail: Some(&detail),
                 // 记下「这次运行结束后」的卡片指纹：下一次比较的是它，于是
                 // worker 自己改卡不会被当成「有人动过」，只有之后的外部改动才算。
-                card_fingerprint: current.or(run.card_fingerprint.as_deref()),
+                card_fingerprint: current.as_deref().or(run.card_fingerprint.as_deref()),
                 shadow: run.shadow,
             },
             now,
@@ -884,6 +1238,25 @@ pub(crate) fn reconcile(
                 .push(format!("reconcile-write-failed:{}", run.task_id));
             continue;
         }
+        // 终点、退出码与验证记录（R-LF-3 / R-RV-2）。退出码为 None 时不补 0：
+        // 「没拿到」和「拿到了 0」在排障时是两件事。
+        let body = card_body(&run.root, &run.task_id);
+        let evidence = body
+            .as_deref()
+            .map(crate::super_agent::review::evidence_from_body)
+            .filter(|evidence| !evidence.is_empty());
+        if let Err(error) =
+            db.finish_router_run(&run.root, &run.task_id, exit_code, evidence.as_ref(), now)
+        {
+            log::warn!("router run finish failed task={}: {error}", run.task_id);
+        }
+        // worker 交代了自己跑过什么的时候，把验证记录也写进卡里：
+        // 人在卡片上就能看到「它到底验了什么」，而不是只看到一句「做完了」。
+        if let Some(evidence) = evidence.as_ref() {
+            append_evidence_to_card(&run.root, &run.task_id, evidence);
+        }
+        // 成功的那一轮问一句「这条值得记吗」，值得才记（R-MEM-3）。
+        remember_outcome(judge, settings, &run, state, body.as_deref()).await;
         let _ = db.release_router_lease(&run.root, &run.task_id);
         report
             .degraded
@@ -1207,7 +1580,49 @@ fn apply(
                     continue;
                 }
 
+                // 每运行一棵树（R-WT-1）：开不出来就把卡送回待办并写明原因，
+                // 绝不退回用户工作区裸跑（R-WT-6）。
+                let (cwd, fingerprint) = match prepare_worktree(settings, candidate) {
+                    Ok(Some((cwd, print))) => (Some(cwd), print),
+                    Ok(None) => (None, candidate.fingerprint.clone()),
+                    Err(error) => {
+                        let detail = format!("worktree-failed:{error}");
+                        let parked =
+                            park_card(&candidate.root, &candidate.task_id, &candidate.fingerprint);
+                        let persisted = db.put_router_run(
+                            &candidate.root,
+                            &candidate.task_id,
+                            store::RunWrite {
+                                state: RunState::NeedsYou,
+                                worker_app: Some(&app_id),
+                                session_id: None,
+                                attempts: candidate.attempts(),
+                                detail: Some(&detail),
+                                card_fingerprint: parked
+                                    .as_deref()
+                                    .or(Some(candidate.fingerprint.as_str())),
+                                shadow: settings.shadow,
+                            },
+                            now,
+                        );
+                        if let Err(error) = persisted {
+                            log::error!(
+                                "router worktree failure write failed task={}: {error}",
+                                candidate.task_id
+                            );
+                        }
+                        let _ = db.release_router_lease(&candidate.root, &candidate.task_id);
+                        report
+                            .degraded
+                            .push(format!("worktree-failed:{}:{error}", candidate.task_id));
+                        if !settings.shadow {
+                            report.needs_you.push(candidate.task_id.clone());
+                        }
+                        continue;
+                    }
+                };
                 let spec = DispatchSpec {
+                    memory: memory_for(settings, &candidate.root, &agent.id),
                     agent,
                     task_id: candidate.task_id.clone(),
                     root: candidate.root.clone(),
@@ -1215,6 +1630,7 @@ fn apply(
                     file: candidate.file.clone(),
                     title: candidate.title.clone(),
                     session: candidate.session.clone(),
+                    cwd,
                 };
                 let result = workers.dispatch(&spec);
                 // 成功时不放租约：写入运行态之前有一个窗口，并发的另一轮 tick
@@ -1226,6 +1642,17 @@ fn apply(
 
                 match result {
                     Ok(outcome) => {
+                        let backend = outcome.backend.as_str().to_string();
+                        // 后端不是 zellij 时在这里就说清楚（R-LF-5）：那个后端只活到这个
+                        // 应用退出，人不必等到会话不见了才知道。`auto` 也写：它虽然不算降级，
+                        // 但「跑着的活会随窗口一起没」这件事必须有人看见。
+                        let note = if let Some(reason) = outcome.degraded.clone() {
+                            Some(format!("降级到托管终端（{reason}）：应用退出即结束"))
+                        } else if backend == crate::super_agent::model::WORKER_BACKEND_ZELLIJ {
+                            None
+                        } else {
+                            Some(DEGRADED_BACKEND_NOTE.to_string())
+                        };
                         // 这一段对话从现在起归这张卡：同一轮里后面还有同一段会话的卡，
                         // 它们要等下一轮，而不是在同一个 tick 里也起一个进程。
                         if let Some(session) = candidate.session.as_deref() {
@@ -1239,13 +1666,17 @@ fn apply(
                                 worker_app: Some(&app_id),
                                 session_id: Some(&outcome.session_id),
                                 attempts: candidate.attempts() + 1,
-                                detail: None,
+                                detail: note.as_deref(),
                                 // 记下派发那一刻的卡片指纹：收尾时用它判断 worker 动没动过。
-                                card_fingerprint: Some(&candidate.fingerprint),
+                                // 写工作树字段本身也是一次写卡，所以要记写完之后那个。
+                                card_fingerprint: Some(&fingerprint),
                                 shadow: false,
                             },
                             now,
                         );
+                        // 这一次运行的起点与后端（R-LF-1/3）：耗时和退出码都要有地方放。
+                        let _ =
+                            db.begin_router_run(&candidate.root, &candidate.task_id, &backend, now);
                         let _ = db.insert_router_dispatch(
                             &candidate.task_id,
                             &candidate.root,
@@ -1283,7 +1714,7 @@ fn apply(
                                 detail: Some(&format!("dispatch-failed:{error}")),
                                 // 记录里存的永远是「写入这一刻」的卡片指纹：巡检靠
                                 // 它区分「之后有人动过」与「机器自己写的」。
-                                card_fingerprint: Some(&candidate.fingerprint),
+                                card_fingerprint: Some(&fingerprint),
                                 shadow: false,
                             },
                             now,

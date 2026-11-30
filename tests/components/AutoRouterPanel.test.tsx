@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "i18next";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -17,6 +18,8 @@ vi.mock("@/lib/api/superAgent", () => ({
   superAgentApi: {
     agentModels: () =>
       Promise.resolve({ models: ["claude-opus-x"], overridable: true }),
+    // 事件日志那一块只在展开面板时读：测试里给空列表就行。
+    eventLog: () => Promise.resolve([]),
   },
 }));
 
@@ -43,10 +46,22 @@ const settings: RouterSettings = {
   monitorIntervalSeconds: 120,
   needsYouSeconds: 3600,
   trustExitZero: true,
+  worktreeEnabled: true,
+  worktreeKeepDays: 7,
+  worktreeDeleteBranchOnFailure: true,
   leaseSeconds: 90,
   cooldownSeconds: 120,
   judgeModel: "jev-latest",
   episodeModel: "",
+  workerBackend: "auto",
+  controlEnabled: false,
+  controlPort: 47600,
+  controlToken: "",
+  controlWriteLimit: 40,
+  memoryEnabled: true,
+  memoryLimitChars: 6000,
+  eventTriggers: [],
+  eventWebhookSecret: "",
 };
 
 const status: RouterStatus = {
@@ -63,6 +78,7 @@ describe("AutoRouterPanel — 影子模式", () => {
       <AutoRouterPanel
         status={{ ...status, settings: next }}
         statuses={["To Do", "In Progress"]}
+        roots={["/repo"]}
         terminalApps={["claude"]}
         onSave={async () => {}}
         onRunNow={async () => {
@@ -110,6 +126,7 @@ describe("AutoRouterPanel — 触发列", () => {
         status={status}
         // 看板上已经没有 Done 这一列了（列被改名或删掉）
         statuses={["To Do", "In Progress"]}
+        roots={["/repo"]}
         terminalApps={["claude"]}
         onSave={async () => {}}
         onRunNow={async () => {
@@ -143,6 +160,7 @@ describe("AutoRouterPanel — 智能体", () => {
       <AutoRouterPanel
         status={{ ...status, settings: next }}
         statuses={["To Do", "In Progress"]}
+        roots={["/repo"]}
         terminalApps={["claude", "codex"]}
         onSave={onSave}
         onRunNow={async () => {
@@ -474,5 +492,57 @@ describe("AutoRouterPanel — 智能体", () => {
       screen.getByRole("button", { name: zh.tasks.router.agentSave }),
     ).toBeDisabled();
     expect(screen.getByText(/角色上下文超过 6000 字/)).toBeInTheDocument();
+  });
+});
+
+describe("AutoRouterPanel — 事件触发规则可配", () => {
+  it("新加的规则默认落在当前看板与默认列，标签与去重窗口能改", async () => {
+    const user = userEvent.setup();
+    const saved: RouterSettings[] = [];
+    // 面板是受控的：onSave 之后要把新设置喂回去，否则刚加的规则立刻消失。
+    function Harness() {
+      const [current, setCurrent] = useState<RouterSettings>(settings);
+      return (
+        <AutoRouterPanel
+          status={{ ...status, settings: current }}
+          statuses={["To Do", "In Progress", "Done"]}
+          roots={["/repo"]}
+          terminalApps={["claude"]}
+          onSave={async (next) => {
+            saved.push(next);
+            setCurrent(next);
+          }}
+          onRunNow={async () => {
+            throw new Error("unused");
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+
+    await user.click(
+      screen.getByRole("button", { name: zh.tasks.router.button }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: zh.tasks.router.events.add }),
+    );
+
+    // 刚加的规则就有落点：不写仓库、不选列也能生效，否则这条规则看起来加了其实是死的。
+    expect(await screen.findByText("/repo")).toBeTruthy();
+    expect(screen.getByText(zh.tasks.router.events.statusDefault)).toBeTruthy();
+
+    const labels = screen.getByLabelText(zh.tasks.router.events.requireLabels);
+    await user.type(labels, "bug, ci");
+    const dedupe = screen.getByLabelText(zh.tasks.router.events.dedupe);
+    await user.clear(dedupe);
+    await user.type(dedupe, "30");
+
+    await waitFor(() => {
+      const trigger = saved.at(-1)?.eventTriggers.at(-1);
+      expect(trigger?.root).toBe("/repo");
+      expect(trigger?.status).toBe("");
+      expect(trigger?.requireLabels).toEqual(["bug", "ci"]);
+      expect(trigger?.dedupeMinutes).toBe(30);
+    });
   });
 });

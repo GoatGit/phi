@@ -30,13 +30,17 @@ impl WorkerRuntime for TerminalWorker {
             .ok_or_else(|| "no-window".to_string())?;
         // 指令按 shell 规则转义后作为单个 argv 传给 CLI：worker 一启动就知道
         // 该读哪张卡，不需要人再打一遍。非交互参数也走同一份，跑完才带退出码退出。
-        let arguments = spec
-            .agent
-            .launch_arguments(&spec.file, spec.session.as_deref());
+        let arguments = spec.agent.launch_arguments_with(
+            &spec.file,
+            spec.session.as_deref(),
+            spec.memory.as_deref(),
+        );
         let snapshot = crate::terminal::terminal_create(
             window,
             spec.app_id.clone(),
-            Some(spec.root.clone()),
+            // worker 的 cwd 指到它的工作树：读代码、跑测试、产日志都在树内（R-WT-2）。
+            // 没开工作树时退回仓库根，和以前一致。
+            Some(spec.workdir().to_string()),
             Some(arguments),
             uuid::Uuid::new_v4().to_string(),
             None,
@@ -66,9 +70,7 @@ impl WorkerRuntime for TerminalWorker {
         if let Err(error) = state.db.put_worker(&record) {
             log::warn!("router worker record failed task={}: {error}", spec.task_id);
         }
-        Ok(DispatchOutcome {
-            session_id: snapshot.id,
-        })
+        Ok(DispatchOutcome::new(snapshot.id, WorkerBackend::Terminal))
     }
 
     fn cancel(&self, session_id: &str) -> Result<(), String> {

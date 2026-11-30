@@ -1,0 +1,319 @@
+//! 命令行入口（R-CT-5）：`phi task` / `phi run` / `phi mcp`。
+//!
+//! 三条规矩：
+//!
+//! 1. **没有第二套实现**。所有命令都是拿同一份 HTTP 请求打给正在运行的 phi 的
+//!    控制面，工具语义、权限、限流、审计全在服务端那一份里。
+//! 2. **没有 app 就直说**。控制面没开或 phi 没在跑时，报错要说清是哪种，
+//!    而不是抛一个连接被拒。
+//! 3. **`phi mcp` 只是转发**。它把 stdin 的 JSON-RPC 原样转给 `/mcp`，
+//!    所以命令行挂载的 MCP 与直接连 HTTP 的行为一模一样。
+
+use serde_json::{json, Value};
+
+use crate::super_agent::control::{endpoint, tools};
+
+/// 处理一次命令行调用。返回 `None` 表示「这不是命令行参数，照常开窗口」。
+pub fn dispatch(args: &[String]) -> Option<i32> {
+    let command = args.first()?.as_str();
+    if !matches!(command, "task" | "run" | "control" | "mcp" | "tools") {
+        return None;
+    }
+    let code = match command {
+        "mcp" => serve_stdio(),
+        "tools" => {
+            for spec in tools() {
+                let name = spec.get("name").and_then(Value::as_str).unwrap_or_default();
+                let description = spec
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                println!("{name}\t{description}");
+            }
+            0
+        }
+        "control" => {
+            let tool = args.get(1).cloned().unwrap_or_default();
+            let arguments = args
+                .get(2)
+                .map(|raw| serde_json::from_str(raw).unwrap_or_else(|_| json!({})))
+                .unwrap_or_else(|| json!({}));
+            report(call(&tool, arguments))
+        }
+        other => {
+            let group = other;
+            let action = args.get(1).map(String::as_str).unwrap_or("list");
+            let options = Options::parse(&args[2..]);
+            match (group, action) {
+                ("task", "list") => report(call("board.list", options.args(json!({})))),
+                ("task", "show") => report(call("task.get", options.args(json!({})))),
+                ("task", "create") => {
+                    let mut arguments = options.args(json!({}));
+                    arguments["title"] = json!(options.title);
+                    if let Some(description) = &options.description {
+                        arguments["description"] = json!(description);
+                    }
+                    report(call("task.create", arguments))
+                }
+                ("task", "status") => report(call(
+                    "task.set_status",
+                    options.args(json!({ "status": options.status })),
+                )),
+                ("task", "comment") => report(call(
+                    "task.comment",
+                    options.args(json!({ "text": options.title })),
+                )),
+                ("run", "status") => {
+                    // 没给卡片就查全部：`phi run status` 是最常见的用法。
+                    let mut arguments = options.args(json!({}));
+                    if arguments.get("taskId").is_none() {
+                        arguments
+                            .as_object_mut()
+                            .map(|object| object.remove("taskId"));
+                    }
+                    report(call("run.status", arguments))
+                }
+                ("run", "start") => report(call("run.start", options.args(json!({})))),
+                ("run", "stop") => report(call("run.stop", options.args(json!({})))),
+                (group, action) => {
+                    eprintln!("未知命令：phi {group} {action}");
+                    eprintln!("{}", usage());
+                    2
+                }
+            }
+        }
+    };
+    Some(code)
+}
+
+fn usage() -> &'static str {
+    "用法：
+  phi task list [--root <仓库>]            看板
+  phi task show --root <仓库> --task <id>   一张卡：正文、验收、运行态、调用历史
+  phi task create --root <仓库> --title <标题> [--status <列>] [--description <说明>]
+  phi task status --root <仓库> --task <id> --status <列>
+  phi task comment --root <仓库> --task <id> --title <一句话>
+  phi run status [--root <仓库>] [--task <id>]
+  phi run start|stop --root <仓库> --task <id>
+  phi tools                                 列出控制面暴露的工具
+  phi control <工具> [JSON 参数]            直接调一个工具
+  phi mcp                                   stdio MCP 服务（给 Claude Code / Codex 挂载）"
+}
+
+/// 把结果打到 stdout。错误进 stderr 并返回非零。
+fn report(result: Result<Value, String>) -> i32 {
+    match result {
+        Ok(value) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+
+/// 命令行参数。只解析长选项，够用且不引第三方库。
+struct Options {
+    root: Option<String>,
+    task: Option<String>,
+    status: Option<String>,
+    title: String,
+    description: Option<String>,
+}
+
+impl Options {
+    fn parse(args: &[String]) -> Self {
+        let mut options = Options {
+            root: None,
+            task: None,
+            status: None,
+            title: String::new(),
+            description: None,
+        };
+        let mut index = 0;
+        while index < args.len() {
+            let key = args[index].as_str();
+            let value = args.get(index + 1).cloned().unwrap_or_default();
+            match key {
+                "--root" => options.root = Some(value),
+                "--task" | "--task-id" => options.task = Some(value),
+                "--status" => options.status = Some(value),
+                "--title" => options.title = value,
+                "--description" => options.description = Some(value),
+                _ => {}
+            }
+            index += 2;
+        }
+        options
+    }
+
+    /// 把公共参数合进具体工具的参数里。值为 `None` 的键直接去掉：
+    /// 服务端看到 `taskId: null` 会当成「传了一个空字符串」。
+    fn args(&self, extra: Value) -> Value {
+        let mut object = match extra {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        if let Some(root) = &self.root {
+            object.insert("root".into(), json!(root));
+        }
+        if let Some(task) = &self.task {
+            object.insert("taskId".into(), json!(task));
+        }
+        if let Some(status) = &self.status {
+            if !object.contains_key("status") {
+                object.insert("status".into(), json!(status));
+            }
+        }
+        if let Some(title) = object
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        {
+            if title.is_empty() {
+                object.remove("title");
+            }
+        }
+        Value::Object(object)
+    }
+}
+
+fn caller() -> String {
+    std::env::var("PHI_CALLER").unwrap_or_else(|_| "cli:phi".into())
+}
+
+/// 控制面地址、令牌与一个当前线程的运行时。
+///
+/// 刻意不用 `reqwest::blocking`：那会再拉一套独立的运行时；这里只是把
+/// 一次性的请求放进同一个 runtime 里跑完就丢。
+fn client() -> Result<(String, String, reqwest::Client, tokio::runtime::Runtime), String> {
+    let (port, token) = endpoint().ok_or_else(|| {
+        "phi 的控制面没有在运行：先在 phi 设置里打开「控制面」，或确认 phi 已经启动".to_string()
+    })?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("runtime:{error}"))?;
+    let client = reqwest::Client::new();
+    Ok((format!("http://127.0.0.1:{port}"), token, client, runtime))
+}
+
+fn call(tool: &str, arguments: Value) -> Result<Value, String> {
+    let (base, token, client, runtime) = client()?;
+    let response = runtime.block_on(async {
+        client
+            .post(format!("{base}/control"))
+            .header("x-phi-token", token)
+            .header("x-phi-caller", caller())
+            .json(&json!({ "tool": tool, "args": arguments }))
+            .send()
+            .await
+            .map_err(|error| format!("control-request:{error}"))
+    })?;
+    let status = response.status();
+    let body: Value = runtime
+        .block_on(response.json())
+        .map_err(|error| format!("control-json:{error}"))?;
+    if !status.is_success() {
+        return Err(body
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("control-failed")
+            .to_string());
+    }
+    Ok(body.get("result").cloned().unwrap_or(Value::Null))
+}
+
+/// `phi mcp`：把 stdin 的 JSON-RPC 逐行转给控制面，再把响应打回 stdout。
+///
+/// 不自己实现 MCP 的语义：这里一旦开始「顺便处理一下 initialize」，
+/// 就会出现两套工具清单，迟早对不上。
+fn serve_stdio() -> i32 {
+    use std::io::{BufRead, Write};
+
+    let (base, token, client, runtime) = match client() {
+        Ok(parts) => parts,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    let stdout = std::io::stdout();
+    let stdin = std::io::stdin();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let response = runtime.block_on(async {
+            client
+                .post(format!("{base}/mcp"))
+                .header("x-phi-token", token.clone())
+                .header("x-phi-caller", caller())
+                .header("content-type", "application/json")
+                .body(line.clone())
+                .send()
+                .await
+        });
+        let mut out = stdout.lock();
+        match response {
+            Ok(response) => {
+                // 通知请求服务端回 202 无 body：那就什么都不写，MCP 客户端看得懂。
+                let status = response.status();
+                let body = runtime.block_on(response.text()).unwrap_or_default();
+                if status.is_success() && !body.trim().is_empty() {
+                    let _ = writeln!(out, "{body}");
+                }
+            }
+            Err(error) => {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": Value::Null,
+                        "error": { "code": -32000, "message": format!("phi 控制面不可达：{error}") }
+                    })
+                );
+            }
+        }
+        let _ = out.flush();
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn only_known_commands_take_over_the_process() {
+        assert!(dispatch(&args(&["--hidden"])).is_none());
+        assert!(dispatch(&args(&[])).is_none());
+    }
+
+    #[test]
+    fn options_fold_into_tool_arguments() {
+        let options = Options::parse(&args(&["--root", "/r", "--task", "TASK-1"]));
+        let merged = options.args(json!({"status": "Done"}));
+        assert_eq!(merged["root"], json!("/r"));
+        assert_eq!(merged["taskId"], json!("TASK-1"));
+        assert_eq!(merged["status"], json!("Done"));
+    }
+
+    #[test]
+    fn empty_title_is_dropped_instead_of_becoming_a_blank_card() {
+        let options = Options::parse(&args(&["--root", "/r", "--title", ""]));
+        let merged = options.args(json!({"title": ""}));
+        assert!(merged.get("title").is_none());
+    }
+}

@@ -54,6 +54,10 @@ import {
   withAgentSaved,
 } from "./agentSettings";
 import { AgentStudioPanel } from "./AgentStudioPanel";
+import {
+  EventTriggerSection,
+  RuntimeSettingsSection,
+} from "./RouterRuntimeSettings";
 import { AgentArgumentsField } from "./AgentArgumentsField";
 import { AgentDraftRail } from "./AgentDraftRail";
 import {
@@ -71,6 +75,8 @@ interface AutoRouterPanelProps {
   status: RouterStatus | null;
   /** 看板上实际存在的列，用作触发列的可选项 */
   statuses: string[];
+  /** 已登记的看板仓库：事件触发规则要落在其中一个上，否则建卡没地方去。 */
+  roots: string[];
   /** 这台机器能开终端会话的应用；空数组表示当前平台不支持 */
   terminalApps: string[];
   /** 读取状态失败时的原因；面板不能停在「正在读取」上让人干等 */
@@ -86,6 +92,8 @@ const RULE_ONLY = "__rules__";
 const MONITOR_INTERVALS = [30, 60, 120, 300];
 /** 「等你看」的忍耐时长（秒）。0 表示一直等。 */
 const NEEDS_YOU_WINDOWS = [600, 1800, 3600, 14400, 0];
+/** 成功运行的工作树保留多久（天）。0 表示不自动清。 */
+const WORKTREE_KEEP_DAYS = [1, 3, 7, 14, 30, 0];
 
 function durationText(
   t: (key: string, options?: Record<string, unknown>) => string,
@@ -125,6 +133,7 @@ function skippedText(t: (key: string) => string, code: string): string {
 export function AutoRouterPanel({
   status,
   statuses,
+  roots,
   terminalApps,
   error,
   onSave,
@@ -164,6 +173,8 @@ export function AutoRouterPanel({
   const settings = status?.settings ?? null;
   const enabled = settings?.enabled ?? false;
   const shadow = settings?.shadow ?? true;
+  // 没读到设置时按默认开：这是新行为，默认开着才是「并行派活不会互相踩」的体验。
+  const worktreeEnabled = settings?.worktreeEnabled ?? true;
   // 保存过的触发列可能已经不在看板上（列被改名或删掉）。这时要把这一项照实
   // 补进下拉里：退回显示第一列会让人以为触发列已经换了，而实际派发一直不发生。
   const columnOptions =
@@ -345,6 +356,100 @@ export function AutoRouterPanel({
                     onCheckedChange={(value) => void patch({ shadow: value })}
                   />
                 </label>
+
+                {/* 工作树：并行派活的底座。两张卡同时开工时，它们改的是同样的文件；
+                    不开这个，冲突与验证结果都无法归因（R-WT）。 */}
+                <label className="flex items-start justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="block text-caption font-medium text-fg-1">
+                      {t("tasks.router.worktree")}
+                    </span>
+                    <span className="mt-0.5 block text-caption leading-relaxed text-fg-3">
+                      {t("tasks.router.worktreeHint")}
+                    </span>
+                  </span>
+                  <Switch
+                    checked={worktreeEnabled}
+                    disabled={busy}
+                    size="sm"
+                    aria-label={t("tasks.router.worktree")}
+                    onCheckedChange={(value) =>
+                      void patch({ worktreeEnabled: value })
+                    }
+                  />
+                </label>
+
+                {worktreeEnabled ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-caption text-fg-2">
+                      {t("tasks.router.worktreeKeep")}
+                    </span>
+                    <Select
+                      value={String(settings.worktreeKeepDays)}
+                      disabled={busy}
+                      onValueChange={(value) =>
+                        void patch({ worktreeKeepDays: Number(value) })
+                      }
+                    >
+                      <SelectTrigger
+                        className="h-7 w-[132px] text-caption"
+                        aria-label={t("tasks.router.worktreeKeep")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {WORKTREE_KEEP_DAYS.map((days) => (
+                          <SelectItem key={days} value={String(days)}>
+                            {days === 0
+                              ? t("tasks.router.worktreeKeepNever")
+                              : t("tasks.router.worktreeKeepDays", {
+                                  count: days,
+                                })}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+
+                {worktreeEnabled ? (
+                  // 失败那一轮要不要连分支一起删掉（R-WT-4）。默认删：
+                  // 一个失败的分支留在仓库里，下次 `git branch` 就会撞名。
+                  <label className="flex items-start justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block text-caption text-fg-2">
+                        {t("tasks.router.worktreeDeleteBranch")}
+                      </span>
+                      <span className="mt-0.5 block text-caption leading-relaxed text-fg-3">
+                        {t("tasks.router.worktreeDeleteBranchHint")}
+                      </span>
+                    </span>
+                    <Switch
+                      checked={settings.worktreeDeleteBranchOnFailure}
+                      disabled={busy}
+                      size="sm"
+                      aria-label={t("tasks.router.worktreeDeleteBranch")}
+                      onCheckedChange={(value) =>
+                        void patch({ worktreeDeleteBranchOnFailure: value })
+                      }
+                    />
+                  </label>
+                ) : null}
+
+                <RuntimeSettingsSection
+                  settings={settings}
+                  busy={busy}
+                  patch={patch}
+                />
+
+                <EventTriggerSection
+                  settings={settings}
+                  agents={agents}
+                  statuses={statuses}
+                  roots={roots}
+                  busy={busy}
+                  patch={patch}
+                />
 
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-caption text-fg-2">

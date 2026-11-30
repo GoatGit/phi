@@ -222,12 +222,15 @@ impl WorkerRuntime for ZellijWorkers {
         let session_id = uuid::Uuid::new_v4().to_string();
         let journal = crate::exit_hook::journal_path();
         // 与托管终端同一句话、同一份参数：两条入口不能各说一套。
-        let arguments = spec
-            .agent
-            .launch_arguments(&spec.file, spec.session.as_deref());
+        let arguments = spec.agent.launch_arguments_with(
+            &spec.file,
+            spec.session.as_deref(),
+            spec.memory.as_deref(),
+        );
         let launch = crate::terminal::prepare_worker(
             &spec.app_id,
-            &spec.root,
+            // pane 开在 worker 的工作树里（R-WT-2），不是用户工作区。
+            spec.workdir(),
             &arguments,
             crate::terminal::ExitHookEnv {
                 terminal_id: &session_id,
@@ -274,7 +277,7 @@ impl WorkerRuntime for ZellijWorkers {
             let _ = self.close_pane(&pane_id);
             return Err(format!("worker-record-failed:{error}"));
         }
-        Ok(DispatchOutcome { session_id })
+        Ok(DispatchOutcome::new(session_id, WorkerBackend::Zellij))
     }
 
     fn cancel(&self, session_id: &str) -> Result<(), String> {

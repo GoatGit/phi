@@ -6244,7 +6244,8 @@
       "openTasks": "{{count}} 件対応中",
       "addUnassigned": "担当未定のタスクを作成",
       "focusHint": "エージェントを選ぶと、そのタスクが見えます",
-      "focusNode": "{{name}} のタスクを見る"
+      "focusNode": "{{name}} のタスクを見る",
+      "review": "レビュー"
     },
     "router": {
       "button": "自動実行",
@@ -6438,7 +6439,61 @@
       "seconds": "{{count}} 秒",
       "minutes": "{{count}} 分",
       "hours": "{{count}} 時間",
-      "forever": "ずっと待つ"
+      "forever": "ずっと待つ",
+      "worktree": "実行ごとにワークツリーを分ける",
+      "worktreeHint": "実行前に git ワークツリーを作り、worker はその中でコードを書き換えテストを実行します。オフにすると従来通り、同時に走る2枚のカードが同じファイルを触ります。",
+      "worktreeKeep": "完了した実行の保持期間",
+      "worktreeKeepDays": "{{count}} 日",
+      "worktreeKeepNever": "手動で消すまで",
+      "runtime": {
+        "title": "実行環境",
+        "backend": "worker バックエンド",
+        "backend_auto": "自動（zellij 優先）",
+        "backend_zellij": "zellij",
+        "backend_terminal": "管理ターミナル",
+        "backendHint": "2 つのバックエンドの違い：管理ターミナルは phi のウィンドウ内で動くため、ペインを閉じると SIGHUP、アプリを終了すると一緒に終わります。zellij の worker は phi の外のセッションで動き、終了後も走り続け、再起動時に引き継げます。終了コードはどちらも記録し、取れないときは 0 ではなく「不明」と書きます。",
+        "control": "エージェントから phi を操作できるようにする",
+        "controlHint": "127.0.0.1 のみで待ち受けます。これがないとエージェントは実行状態を読めず、カードも変更できません。",
+        "controlPort": "ポート",
+        "controlLimit": "1 実行あたりの書き込み上限（0 は無制限）",
+        "controlLimitHint": "上限を超えた書き込みは拒否します。暴走したエージェントにボードを書き換えさせないためです。",
+        "controlTokenEmpty": "保存時に生成",
+        "copyToken": "トークンをコピー",
+        "copied": "コピーしました",
+        "copyFailed": "コピーに失敗しました",
+        "mcpHint": "他の CLI に MCP を繋ぐ場合は phi mcp（stdio 転送）を使い、身元は PHI_CALLER で渡します。",
+        "memory": "エージェントにこのリポジトリを記憶させる",
+        "memoryHint": "各エージェントはリポジトリの .phi/agents/ にペルソナと記憶を持ち、成功した実行ごとに学びを 1 件追加します。",
+        "memoryLimit": "記憶の上限（文字）"
+      },
+      "events": {
+        "title": "イベントトリガー",
+        "add": "追加",
+        "hint": "外部の出来事をカードにします：PR チェック失敗、新しいレビュー、汎用 webhook。重複排除の期間内は 1 枚だけ作ります。",
+        "none": "イベントトリガーはまだありません。",
+        "kind": "イベント種別",
+        "kind_pr_checks": "PR チェック失敗",
+        "kind_pr_review": "PR に新しいレビュー",
+        "kind_webhook": "汎用 webhook",
+        "enabled": "有効",
+        "remove": "このトリガーを削除",
+        "repo": "リポジトリ owner/name（空なら git remote）",
+        "branch": "ブランチ（feature/* 可）",
+        "titleTemplate": "カードタイトルのテンプレート",
+        "agent": "割り当て先",
+        "secret": "webhook シークレット",
+        "secretPlaceholder": "空なら外部リクエストを拒否",
+        "secretHint": "外部リクエストには x-phi-signature（HMAC-SHA256）が必要で、合わないものは破棄します。",
+        "root": "どのボード（リポジトリ）に作るか",
+        "status": "カードを置く列",
+        "statusDefault": "ボードの既定の列",
+        "requireLabels": "必須ラベル（カンマ区切り）",
+        "dedupe": "重複排除の窓",
+        "dedupeUnit": "分"
+      },
+      "backendLine": "バックエンド {{backend}}",
+      "worktreeDeleteBranch": "失敗時にブランチも削除",
+      "worktreeDeleteBranchHint": "オフにすると phi/<タスク> ブランチを残します（ワークツリーだけ削除）。失敗した実行の中身を後から確認できます。"
     },
     "errors": {
       "noBacklog": "このフォルダに backlog/config.yml がありません",
@@ -6497,6 +6552,26 @@
       "missing": "ファイルがありません",
       "link": "リンク"
     },
+    "worktree": {
+      "title": "実行環境",
+      "branch": "ブランチ",
+      "path": "ワークツリー",
+      "empty": "この実行には専用のワークツリーがありません（ワークスペースが git リポジトリでないか、設定で無効になっています）。",
+      "reveal": "フォルダに表示"
+    },
+    "diff": {
+      "title": "変更",
+      "files": "{{count}} ファイル",
+      "loading": "今回の実行の変更を計算しています…",
+      "empty": "今回の実行ではファイルを変更していません。",
+      "noWorktree": "ワークツリーがないため、変更の帰属が不明でここには集計しません。",
+      "noBase": "基準コミットが記録されていないため、今回の変更を計算できません。",
+      "failed": "変更を計算できません: {{error}}",
+      "show": "パッチを開く",
+      "hide": "パッチを閉じる",
+      "truncated": "パッチが長いため切り詰めました",
+      "untracked": "新規"
+    },
     "process": {
       "title": "実行ログ（{{count}} 件）"
     },
@@ -6531,6 +6606,62 @@
         "h": "時間",
         "d": "日"
       }
+    },
+    "review": {
+      "loading": "レビュー待ちを読み込み中…",
+      "loadFailed": "レビュー待ちを読めませんでした：{{error}}",
+      "empty": "レビュー待ちの実行はありません。完了した実行がここに並びます。",
+      "count": "{{count}} 件があなたの判断待ち",
+      "noAgent": "エージェント未割り当て",
+      "needYou": "判断待ち",
+      "done": "完了・受け取り待ち",
+      "notes": "コメント {{count}} 件",
+      "noDiff": "この実行に帰属できる変更はありません",
+      "duration": "{{seconds}} 秒",
+      "exitCode": "終了コード {{code}}",
+      "exitCodeUnknown": "終了コードなし",
+      "forceEnd": "強制終了",
+      "forceEndDone": "強制終了して後片付けしました",
+      "send": "返してやり直す（{{count}}）",
+      "sendDone": "指摘をカードに書き戻し、再度キューに入れました",
+      "openCard": "カードを開く",
+      "checks": "検証した内容",
+      "checksMissing": "エージェントから検証記録がありません。以下の結論はコマンドで裏付けられていません。",
+      "checksEmpty": "検証記録はありますが、コマンドが一つも書かれていません。",
+      "clickLineHint": "パッチの任意の行をクリックするとコメントを残せます。位置と一緒にエージェントへ返します。",
+      "oldSide": "（削除された行）",
+      "notePlaceholder": "この行をどう直すか",
+      "noteSave": "記録",
+      "noteDelete": "このコメントを削除",
+      "cancel": "キャンセル",
+      "sent": "送信済み",
+      "accept": "受け取る",
+      "acceptDone": "受け取りました：カードを完了にしました",
+      "reject": "差し戻す",
+      "rejectDone": "差し戻しました：このカードは再びキューに入ります",
+      "park": "保留",
+      "parkDone": "保留しました：あとでボードから再開できます",
+      "noteEdit": "この注釈を編集",
+      "routeRequeue": "差し戻してやり直す（{{count}}）",
+      "routeResume": "同じセッションで続行（{{count}}）",
+      "routeRework": "やり直しカードを作る（{{count}}）",
+      "routeHint": "フィードバックの行き先：同じセッションは文脈を引き継ぎ、新しいセッションはまっさらから、手直しカードは意見を新しいカードに移します（元のカードはキューから外れます）。",
+      "resumeUnavailable": "この実行には再開できるセッションがないため、新しいセッションか手直しカードを使ってください"
+    },
+    "audit": {
+      "title": "このカードを変更した相手"
+    },
+    "memory": {
+      "title": "このエージェントの記憶",
+      "show": "表示と編集",
+      "hide": "閉じる",
+      "hint": "{{agent}} のこのリポジトリでの 2 つのファイル：persona は安定した進め方、memory は積み上がった学び（成功した実行ごとに 1 件）。記憶が誤っていてもカードが完了扱いになることはありません。",
+      "archived": "アーカイブに {{count}} 文字の古い項目があります。",
+      "persona": "persona.md（進め方と境界）",
+      "personaPlaceholder": "例：コードを変える前に既存テストの書き方を読む。曖昧なら推測せずに聞く。",
+      "memory": "memory.md（積み上がった学び）",
+      "memoryPlaceholder": "空にすると記憶を消します：次のディスパッチには何も引き継がれません。",
+      "save": "保存"
     }
   }
 }

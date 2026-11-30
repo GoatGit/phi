@@ -118,6 +118,22 @@ fn to_task(workspace: &Workspace, path: &Path, raw: &str) -> Result<Task, String
             .string("session")
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty()),
+        // 空串等于没设：干净的手写卡片不该显示成「有一个空工作树」。
+        branch: doc
+            .string("phi_branch")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty()),
+        worktree: doc
+            .string("phi_worktree")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty()),
+        worktree_at: doc
+            .string("phi_worktree_at")
+            .and_then(|value| value.trim().parse().ok()),
+        base: doc
+            .string("phi_base")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty()),
         priority: doc.string("priority"),
         labels: doc.list("labels"),
         dependencies: doc.list("dependencies"),
@@ -919,6 +935,254 @@ pub fn set_session(
     read(workspace, id)
 }
 
+/// 记录这次运行的工作树与分支（R-WT-3）。
+///
+/// 不动 `updated_date`：改的是运行环境，不是任务内容（与改归属、改续接会话同一条约定）。
+/// 两个值会进 git 命令与文件系统，写之前先把不可能的值挡掉。
+///
+/// `at` 是这次记录的毫秒时间戳：成功保留的分支到期靠它判断「多久了」。
+pub fn set_worktree(
+    workspace: &Workspace,
+    id: &str,
+    branch: &str,
+    path: &str,
+    at: i64,
+    base: &str,
+    expected_fingerprint: &str,
+) -> Result<TaskDetail, String> {
+    let branch = branch.trim();
+    if !branch_name_ok(branch) {
+        return Err("invalid-branch".into());
+    }
+    let path = path.trim();
+    if !Path::new(path).is_absolute() || !path_is_single_line(path) {
+        return Err("invalid-worktree".into());
+    }
+    // 基线缺失不拦：不是每次运行都算得出提交号（空仓库、异常的 HEAD）。
+    let base = base.trim();
+    if !commit_id_ok(base) {
+        return Err("invalid-base".into());
+    }
+    let file = find_file(workspace, id)?;
+    let raw = read_to_string(&file)?;
+    if fingerprint(&raw) != expected_fingerprint {
+        return Err(STALE.into());
+    }
+    let doc = Document::parse(&raw).ok_or_else(|| "invalid-task-file".to_string())?;
+    let next = doc.with_field("phi_branch", FieldValue::Scalar(branch));
+    let next = Document::parse(&next)
+        .ok_or_else(|| "invalid-task-file".to_string())?
+        .with_field("phi_worktree", FieldValue::Scalar(path));
+    let next = Document::parse(&next)
+        .ok_or_else(|| "invalid-task-file".to_string())?
+        .with_field("phi_worktree_at", FieldValue::Scalar(&at.to_string()));
+    let next = if base.is_empty() {
+        next
+    } else {
+        Document::parse(&next)
+            .ok_or_else(|| "invalid-task-file".to_string())?
+            .with_field("phi_base", FieldValue::Scalar(base))
+    };
+    write_atomic(&file, &next)?;
+    read(workspace, id)
+}
+
+/// 清掉卡片上的工作树记录。
+///
+/// `keep_branch` 为真时只删路径、保留分支名（人还想接着看那个分支）；为假时
+/// 连分支名一起删——分支已经被删掉了，留在卡上只会让人去找一个不存在的东西。
+pub fn clear_worktree(
+    workspace: &Workspace,
+    id: &str,
+    keep_branch: bool,
+    expected_fingerprint: &str,
+) -> Result<TaskDetail, String> {
+    let file = find_file(workspace, id)?;
+    let raw = read_to_string(&file)?;
+    if fingerprint(&raw) != expected_fingerprint {
+        return Err(STALE.into());
+    }
+    let doc = Document::parse(&raw).ok_or_else(|| "invalid-task-file".to_string())?;
+    let next = doc.without_field("phi_worktree");
+    let next = Document::parse(&next)
+        .ok_or_else(|| "invalid-task-file".to_string())?
+        .without_field("phi_worktree_at");
+    let next = Document::parse(&next)
+        .ok_or_else(|| "invalid-task-file".to_string())?
+        .without_field("phi_base");
+    let next = if keep_branch {
+        next
+    } else {
+        Document::parse(&next)
+            .ok_or_else(|| "invalid-task-file".to_string())?
+            .without_field("phi_branch")
+    };
+    write_atomic(&file, &next)?;
+    read(workspace, id)
+}
+
+/// 把工作树里 worker 写下的卡片并回主工作区（R-WT-7）。
+///
+/// 只接受正文、`status` 与 `updated_date` 三项：分支、工作树、归属、排期这些是
+/// phi 与人的事，worker 改不动它们。正文没变就是一次无意义的拆写，直接返回旧指纹。
+/// 返回合并后的新指纹，调用方用它更新运行态，避免把这次合并当成「别人动过卡片」。
+pub fn merge_card(workspace: &Workspace, id: &str, worktree_raw: &str) -> Result<String, String> {
+    let path = find_file(workspace, id)?;
+    let raw = read_to_string(&path)?;
+    let theirs = Document::parse(worktree_raw).ok_or_else(|| "invalid-task-file".to_string())?;
+    let ours = Document::parse(&raw).ok_or_else(|| "invalid-task-file".to_string())?;
+    let status = theirs
+        .string("status")
+        .map(|value| value.trim().to_string())
+        .filter(|value| workspace.config.statuses.iter().any(|item| item == value));
+    let current_status = ours.string("status").map(|value| value.trim().to_string());
+    // 树里写了一个不在看板上的状态时不算「改了」：写进去也只会让这张卡从列里
+    // 消失，不如保留原状态，把正文与验收的变化留下。
+    let next_status = status.filter(|value| Some(value) != current_status.as_ref());
+    if next_status.is_none() && theirs.body() == ours.body() {
+        return Ok(fingerprint(&raw));
+    }
+    let mut head = match next_status.as_deref() {
+        Some(status) => ours.with_field("status", FieldValue::Scalar(status)),
+        None => raw.clone(),
+    };
+    if next_status.is_some() {
+        let doc = Document::parse(&head).ok_or_else(|| "invalid-task-file".to_string())?;
+        head = doc.with_field("updated_date", FieldValue::Scalar(&document::timestamp()));
+    }
+    let body_start = head.len()
+        - Document::parse(&head)
+            .ok_or_else(|| "invalid-task-file".to_string())?
+            .body()
+            .len();
+    let mut next = head[..body_start].to_string();
+    next.push_str(theirs.body());
+    if !next.ends_with('\n') {
+        next.push('\n');
+    }
+    let print = fingerprint(&next);
+    if print != fingerprint(&raw) {
+        write_atomic(&path, &next)?;
+    }
+    Ok(print)
+}
+
+/// 往卡片正文的某一段里追加几行。
+///
+/// 用于两件事：控制面追加评论（R-CT-2）与审阅意见写回卡片（R-RV-4）。
+/// 它们都是「人 / 外部程序写进卡片」的内容，所以走和界面同一条写回路径：
+/// 比对指纹、原子写。
+///
+/// 段不存在时在正文末尾新建一段，不会静默地丢掉这次写入。
+pub fn append_section_notes(
+    workspace: &Workspace,
+    id: &str,
+    heading: &str,
+    lines: &[String],
+    expected_fingerprint: Option<&str>,
+) -> Result<TaskDetail, String> {
+    let heading = heading.trim().trim_start_matches('#').trim();
+    if heading.is_empty() {
+        return Err("invalid-heading".into());
+    }
+    if lines.is_empty() {
+        return read(workspace, id);
+    }
+    let file = find_file(workspace, id)?;
+    let raw = read_to_string(&file)?;
+    if let Some(expected) = expected_fingerprint {
+        if fingerprint(&raw) != expected {
+            return Err(STALE.into());
+        }
+    }
+    let doc = Document::parse(&raw).ok_or_else(|| "invalid-task-file".to_string())?;
+    let body = doc.body().to_string();
+    let block: String = lines
+        .iter()
+        .map(|line| {
+            let line = line.trim_end();
+            if line.starts_with('-') || line.is_empty() {
+                format!("{line}\n")
+            } else {
+                format!("- {line}\n")
+            }
+        })
+        .collect();
+
+    // 已经有一段同名标题就续在后面：同一张卡上的五条意见不该变成五个标题。
+    let target = format!("## {heading}");
+    let mut next_body = String::new();
+    let mut inserted = false;
+    let mut cursor = 0usize;
+    for line in body.split_inclusive('\n') {
+        cursor += line.len();
+        next_body.push_str(line);
+        if inserted || line.trim() != target {
+            continue;
+        }
+        // 跳过这一段的其余内容，直到下一个二级标题。
+        let rest = &body[cursor..];
+        let end = rest
+            .match_indices("\n## ")
+            .next()
+            .map(|(index, _)| cursor + index + 1)
+            .unwrap_or(body.len());
+        let mut section = body[cursor..end].to_string();
+        if !section.is_empty() && !section.ends_with('\n') {
+            section.push('\n');
+        }
+        section.push_str(&block);
+        next_body.push_str(&section);
+        if end < body.len() {
+            next_body.push('\n');
+            next_body.push_str(&body[end..]);
+        }
+        inserted = true;
+        break;
+    }
+    if !inserted {
+        next_body = body.trim_end().to_string();
+        if !next_body.is_empty() {
+            next_body.push_str("\n\n");
+        }
+        next_body.push_str(&format!("## {heading}\n\n"));
+        next_body.push_str(&block);
+    }
+
+    let head = &raw[..raw.len() - body.len()];
+    let mut next = head.to_string();
+    next.push_str(&next_body);
+    if !next.ends_with('\n') {
+        next.push('\n');
+    }
+    write_atomic(&file, &next)?;
+    read(workspace, id)
+}
+
+/// git 分支名：不允许空白、`..`、结尾斜线这类会被 git 拒掉或意义不明的写法。
+fn branch_name_ok(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && value.chars().count() <= 200
+        && !value.contains("..")
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+}
+
+/// 提交号：空串（没有基线）或 7–64 位十六进制。它要进 git 命令行。
+fn commit_id_ok(value: &str) -> bool {
+    value.is_empty()
+        || (6..=64).contains(&value.chars().count()) && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn path_is_single_line(value: &str) -> bool {
+    !value.contains(['\n', '\r']) && !value.contains('\0')
+}
+
 /// CLI 会话 id 的字符集与长度。太宽松会让一个带空白的值把命令行拆坏。
 /// 开头必须是字母或数字：`--resume` 这种写法字符集合法，放进命令行却会被当成开关。
 pub fn session_id_ok(value: &str) -> bool {
@@ -1011,6 +1275,110 @@ mod tests {
         assert_eq!(detail.sections[0].title, "Description");
         assert_eq!(detail.acceptance.len(), 2);
         assert!(detail.body.starts_with("## Description"));
+    }
+
+    #[test]
+    fn worker_card_merges_body_and_status_only() {
+        let (_temp, workspace) = workspace();
+        write_task(&workspace, "task-1 - First-task.md", SAMPLE);
+        // worker 在树里写了：状态改了、正文改了，还想顺手改归属。
+        let theirs = SAMPLE
+            .replace("status: To Do", "status: Done")
+            .replace("assignee: ['@codex']", "assignee: ['@someone-else']")
+            .replace("Do it.", "Do it.\n\n## 结果\n改完了。");
+        let print = merge_card(&workspace, "task-1", &theirs).expect("merge");
+
+        let detail = read(&workspace, "task-1").expect("read");
+        assert_eq!(detail.task.status, "Done");
+        assert!(detail.body.contains("改完了。"));
+        assert_eq!(
+            detail.task.assignees,
+            vec!["@codex"],
+            "归属是人的事，worker 改不动"
+        );
+        assert_eq!(detail.task.fingerprint, print, "返回的指纹要是合并后那份");
+    }
+
+    #[test]
+    fn a_status_off_the_board_is_not_merged() {
+        let (_temp, workspace) = workspace();
+        write_task(&workspace, "task-1 - First-task.md", SAMPLE);
+        let theirs = SAMPLE.replace("status: To Do", "status: Halfway");
+        let print = merge_card(&workspace, "task-1", &theirs).expect("merge");
+        let detail = read(&workspace, "task-1").expect("read");
+        assert_eq!(detail.task.status, "To Do", "不在看板上的列会让卡片消失");
+        assert_eq!(print, detail.task.fingerprint, "没东西可写就不该动文件");
+    }
+
+    #[test]
+    fn worktree_fields_round_trip_and_clear() {
+        let (_temp, workspace) = workspace();
+        write_task(&workspace, "task-1 - First-task.md", SAMPLE);
+        let detail = read(&workspace, "task-1").expect("read");
+        let written = set_worktree(
+            &workspace,
+            "task-1",
+            "phi/task-1",
+            "/repo/.worktrees/task-1",
+            1_700_000_000_000,
+            "0123456789abcdef0123456789abcdef01234567",
+            &detail.task.fingerprint,
+        )
+        .expect("set");
+        assert_eq!(written.task.branch.as_deref(), Some("phi/task-1"));
+        assert_eq!(
+            written.task.worktree.as_deref(),
+            Some("/repo/.worktrees/task-1")
+        );
+        assert_eq!(written.task.worktree_at, Some(1_700_000_000_000));
+        assert_eq!(
+            written.task.base.as_deref(),
+            Some("0123456789abcdef0123456789abcdef01234567")
+        );
+        // 写工作树不是改任务内容，更新日期不动。
+        assert_eq!(written.task.updated_date, detail.task.updated_date);
+
+        let cleared =
+            clear_worktree(&workspace, "task-1", false, &written.task.fingerprint).expect("clear");
+        assert!(cleared.task.branch.is_none());
+        assert!(cleared.task.worktree.is_none());
+        assert!(cleared.task.worktree_at.is_none());
+        assert!(cleared.task.base.is_none());
+    }
+
+    #[test]
+    fn worktree_path_must_be_absolute_and_branch_must_be_sane() {
+        let (_temp, workspace) = workspace();
+        write_task(&workspace, "task-1 - First-task.md", SAMPLE);
+        let print = read(&workspace, "task-1").expect("read").task.fingerprint;
+        assert_eq!(
+            set_worktree(
+                &workspace,
+                "task-1",
+                "phi/task-1",
+                "relative/dir",
+                0,
+                "0123456",
+                &print
+            )
+            .err()
+            .as_deref(),
+            Some("invalid-worktree")
+        );
+        assert_eq!(
+            set_worktree(
+                &workspace,
+                "task-1",
+                "phi/../escape",
+                "/repo/.worktrees/task-1",
+                0,
+                "0123456",
+                &print
+            )
+            .err()
+            .as_deref(),
+            Some("invalid-branch")
+        );
     }
 
     #[test]

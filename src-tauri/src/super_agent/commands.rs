@@ -8,7 +8,8 @@ use tauri::State;
 use crate::store::AppState;
 use crate::super_agent::judge::SystemOneJudge;
 use crate::super_agent::model::{
-    Candidate, DispatchSpec, RouterSettings, RouterStatus, RunState, TickReport,
+    Candidate, DispatchSpec, ReviewAcceptance, ReviewItem, RouterSettings, RouterStatus, RunState,
+    TickReport,
 };
 use crate::super_agent::runtime;
 use crate::super_agent::store::{self, RunWrite};
@@ -61,6 +62,9 @@ pub fn router_save_settings(
         .db
         .save_router_settings(&settings)
         .map_err(|e| e.to_string())?;
+    // 控制面开关、端口、令牌都在这份设置里：保存后立刻按新配置重启，
+    // 而不是要人重启应用才算生效。
+    crate::super_agent::control::restart(&app, &settings);
     runtime::kick(&app);
     state.db.router_settings().map_err(|e| e.to_string())
 }
@@ -279,6 +283,552 @@ pub fn router_plan(
     state.db.router_plan(&task_id).map_err(|e| e.to_string())
 }
 
+/// 这次运行改了什么（R-RV）。
+///
+/// 不传工作树与基线：它们记在卡片里，由后端自己读——前端只负责说「哪张卡、哪个仓库」，
+/// 否则一个陈旧的路径就能让 diff 变成另一个东西的 diff。
+#[tauri::command]
+pub fn router_run_diff(
+    root: String,
+    task_id: String,
+) -> Result<crate::super_agent::review::RunDiff, String> {
+    let workspace =
+        crate::tasks::document::open(std::path::Path::new(&root)).map_err(|e| e.to_string())?;
+    let card = crate::tasks::repository::read(&workspace, &task_id)
+        .map_err(|e| e.to_string())?
+        .task;
+    Ok(crate::super_agent::review::run_diff(
+        card.worktree.as_deref(),
+        card.base.as_deref(),
+        &card.file,
+    ))
+}
+
+// ------------------------------------------------------------ 审阅队列（R-RV-5）
+
+/// 审阅队列：等着人决定「收还是退」的运行。
+///
+/// 收进来的只有两种运行态：`needs-you`（跑完了但不能自动认定完成）与 `done`
+/// （已完成、等工作树合并）。`failed` 不进队列——它要么会自己重试，要么已经
+/// 在卡片上写着原因，排进审阅队列只会把队列淤成长列表。
+#[tauri::command]
+pub fn router_review_queue(state: State<'_, AppState>) -> Result<Vec<ReviewItem>, String> {
+    review_queue(&state.db)
+}
+
+/// 队列的内容。抽成不依赖 tauri 状态的函数：它的取舍（谁进队列、谁不进）
+/// 需要能被直接断言，而不是只能靠开应用点一遍。
+pub(crate) fn review_queue(db: &crate::Database) -> Result<Vec<ReviewItem>, String> {
+    let runs = db.router_runs().map_err(|e| e.to_string())?;
+    let mut items = Vec::new();
+    for run in runs {
+        if !matches!(run.state, RunState::NeedsYou | RunState::Done) {
+            continue;
+        }
+        let Ok(workspace) = crate::tasks::document::open(std::path::Path::new(&run.root)) else {
+            continue;
+        };
+        let Ok(detail) = crate::tasks::repository::read(&workspace, &run.task_id) else {
+            continue;
+        };
+        let diff = crate::super_agent::review::run_diff(
+            detail.task.worktree.as_deref(),
+            detail.task.base.as_deref(),
+            &detail.task.file,
+        );
+        let notes = db.review_notes(&run.root, &run.task_id).unwrap_or_default();
+        let unsent = notes.iter().filter(|note| !note.sent).count();
+        items.push(ReviewItem {
+            root: run.root.clone(),
+            task_id: run.task_id.clone(),
+            title: detail.task.title.clone(),
+            status: detail.task.status.clone(),
+            state: run.state,
+            detail: run.detail.clone(),
+            agent_name: run.agent_name.clone(),
+            session_id: run.session_id.clone(),
+            updated_at: run.updated_at,
+            duration_ms: run.duration_ms(),
+            exit_code: run.exit_code,
+            evidence: run.evidence.clone(),
+            acceptance: detail
+                .acceptance
+                .iter()
+                .map(|item| ReviewAcceptance {
+                    text: item.text.clone(),
+                    done: item.done,
+                })
+                .collect(),
+            files: diff.files.len(),
+            added: diff.added,
+            deleted: diff.deleted,
+            diff_note: diff.note.clone(),
+            notes: notes.len(),
+            unsent_notes: unsent,
+        });
+    }
+    // 新的排前面：审阅是一件「趁热」的事。
+    items.sort_by_key(|item| std::cmp::Reverse(item.updated_at));
+    Ok(items)
+}
+
+/// 一张卡上已有的批注（R-RV-3）。
+#[tauri::command]
+pub fn router_review_notes(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+) -> Result<Vec<crate::super_agent::model::ReviewNote>, String> {
+    state
+        .db
+        .review_notes(&root, &task_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 新增一条行级批注。
+#[tauri::command]
+pub fn router_review_note_add(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    file: String,
+    line: i64,
+    side: String,
+    text: String,
+) -> Result<crate::super_agent::model::ReviewNote, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("empty-note".into());
+    }
+    if file.trim().is_empty() {
+        return Err("missing-file".into());
+    }
+    // 只有两套行号体系：新文件与旧文件。写成别的值，等下发回智能体时
+    // 它会去改错的那一行。
+    let side = match side.trim() {
+        "old" => "old",
+        "" | "new" => "new",
+        other => return Err(format!("invalid-side:{other}")),
+    };
+    let now = store::now_ms();
+    let note = crate::super_agent::model::ReviewNote {
+        id: uuid::Uuid::new_v4().to_string(),
+        root,
+        task_id,
+        file,
+        line: line.max(0),
+        side: side.into(),
+        text,
+        created_at: now,
+        updated_at: now,
+        sent: false,
+    };
+    state.db.put_review_note(&note).map_err(|e| e.to_string())?;
+    Ok(note)
+}
+
+/// 改一条批注（R-RV-3：可编辑、可删）。
+///
+/// 改过的批注一律退回「未发」：不改标记就发出去的是旧文本，人以为自己的修改
+/// 已经给到智能体了，其实它看到的是上一版。
+#[tauri::command]
+pub fn router_review_note_update(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    id: String,
+    text: String,
+) -> Result<crate::super_agent::model::ReviewNote, String> {
+    update_review_note(&state.db, &root, &task_id, &id, &text)
+}
+
+pub(crate) fn update_review_note(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+    id: &str,
+    text: &str,
+) -> Result<crate::super_agent::model::ReviewNote, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("empty-note".into());
+    }
+    let existing = db
+        .review_notes(root, task_id)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|note| note.id == id)
+        .ok_or("note-not-found")?;
+    if existing.text == text {
+        return Ok(existing);
+    }
+    let note = crate::super_agent::model::ReviewNote {
+        text,
+        sent: false,
+        updated_at: store::now_ms(),
+        ..existing
+    };
+    db.put_review_note(&note).map_err(|e| e.to_string())?;
+    Ok(note)
+}
+
+#[tauri::command]
+pub fn router_review_note_delete(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_review_note(&root, &task_id, &id)
+        .map_err(|e| e.to_string())
+}
+
+/// 审阅队列上的三个决定（R-RV-5）。
+///
+/// 队列要能一屏走完「收下 / 退回 / 挂起」，否则人还得回卡片抽屉点一遍，
+/// 那队列就只是「去别处操作」的目录。
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReviewAction {
+    /// 收下：卡片置 Done，运行态离开队列。
+    Accept,
+    /// 退回重做：没写批注也退回，附一行说明这次退回没有具体意见。
+    Reject,
+    /// 挂起：先不决定，留在队列外面（状态是「暂停」），人之后还能回来。
+    Park,
+}
+
+/// 在队列里直接处理一个运行（R-RV-5）。
+///
+/// 三种动作都改变运行态，因此都会让这张卡离开审阅队列：
+/// 收下 → idle、退回 → queued、挂起 → paused。留在队列里的只有「还等你决定」。
+#[tauri::command]
+pub fn router_review_resolve(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    action: ReviewAction,
+) -> Result<(), String> {
+    let kick = resolve_review(&state.db, &root, &task_id, action)?;
+    if kick {
+        runtime::kick(&app);
+    }
+    Ok(())
+}
+
+/// 队列上的决定，返回值表示「要不要立刻踢一轮调度」。
+pub(crate) fn resolve_review(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+    action: ReviewAction,
+) -> Result<bool, String> {
+    let run = db
+        .router_run(root, task_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("run-not-found")?;
+    let now = store::now_ms();
+    match action {
+        ReviewAction::Accept => {
+            // 收下就是「人已经看过并认了」：卡片进 Done，运行态转 idle。
+            // 工作树不在这里删——成功的树按设置保留 7 天供回查，由 sweep 收。
+            let workspace = crate::tasks::commands::open_in(db, root)?;
+            let detail =
+                crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+            if detail.task.status != "Done" {
+                crate::tasks::repository::set_status(
+                    &workspace,
+                    task_id,
+                    "Done",
+                    &detail.task.fingerprint,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            db.set_router_state(
+                root,
+                task_id,
+                RunState::Idle,
+                Some("审阅通过（已收下）"),
+                now,
+            )
+            .map_err(|e| e.to_string())?;
+            db.release_router_lease(root, task_id)
+                .map_err(|e| e.to_string())?;
+            Ok(false)
+        }
+        ReviewAction::Reject => {
+            // 没有批注也要留一句：下一次跑的人得知道「上一轮被退过」，
+            // 而不是看到一张什么都没发生的卡。
+            let workspace = crate::tasks::commands::open_in(db, root)?;
+            let lines = vec![format!(
+                "{} · 审阅退回（没有写具体批注）：请重新检查改动与验证记录后再交付",
+                crate::tasks::document::timestamp()
+            )];
+            crate::tasks::repository::append_section_notes(
+                &workspace,
+                task_id,
+                "审阅意见",
+                &lines,
+                None,
+            )?;
+            queue_again(db, &run)?;
+            Ok(true)
+        }
+        ReviewAction::Park => {
+            db.set_router_state(
+                root,
+                task_id,
+                RunState::Paused,
+                Some("审阅挂起（人稍后再看）"),
+                now,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(false)
+        }
+    }
+}
+
+/// 把没发过的批注写回卡片，并让这张卡重新排一次（R-RV-4）。
+///
+/// 顺序是先写卡片、再标已发、最后排队：写卡片失败时批注仍然是「未发」，
+/// 人还能再按一次；反过来先标已发，那次反馈就静静消失了。
+/// 批注回给智能体的三条路（R-RV-4：飞回原会话与新建返工卡都要有）。
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReviewRoute {
+    /// 重新排队，按常规派发（新会话）。
+    #[default]
+    Requeue,
+    /// 回到原来那条会话继续：会话还在就接着聊，反馈才落在同一个上下文里。
+    Resume,
+    /// 新建一张返工卡：原卡停在「等你看」，返工卡带着批注独立推进。
+    Rework,
+}
+
+#[tauri::command]
+pub fn router_review_send(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    route: Option<ReviewRoute>,
+) -> Result<usize, String> {
+    let sent = send_review(&state.db, &root, &task_id, route.unwrap_or_default())?;
+    if sent > 0 {
+        // 三条路都让这张卡换了去处，踢一轮让调度器自己接上。
+        runtime::kick(&app);
+    }
+    Ok(sent)
+}
+
+/// 把批注发回去。返回值是「发出去了几条」，0 表示没有未发的批注。
+pub(crate) fn send_review(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+    route: ReviewRoute,
+) -> Result<usize, String> {
+    let notes = db
+        .unsent_review_notes(root, task_id)
+        .map_err(|e| e.to_string())?;
+    if notes.is_empty() {
+        return Ok(0);
+    }
+    let workspace = crate::tasks::commands::open_in(db, root)?;
+    let detail = crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+    let run = db.router_run(root, task_id).map_err(|e| e.to_string())?;
+    // 「回原会话」的前置检查必须发生在写卡片与标已发之前：批注一旦标成已发，
+    // 再报错就等于把这条反馈吞了——人会以为再点一次能重试，实际已经是 0 条。
+    let resume_session = match route {
+        ReviewRoute::Resume => Some(
+            run.as_ref()
+                .and_then(|run| run.session_id.clone())
+                .filter(|id| !id.trim().is_empty())
+                .ok_or("no-session-to-resume")?,
+        ),
+        _ => None,
+    };
+    let mut lines = vec![format!(
+        "{} · 人给的反馈，共 {} 条；请在当前工作树里逐条处理，并在正文里写清改了什么",
+        crate::tasks::document::timestamp(),
+        notes.len()
+    )];
+    // 带上该行附近三行：智能体看见的是自己写的那段代码，而不是一个行号。
+    let tree = detail.task.worktree.as_deref().map(std::path::Path::new);
+    lines.extend(crate::super_agent::review::feedback_lines_with_context(
+        tree, &notes, 3,
+    ));
+    crate::tasks::repository::append_section_notes(&workspace, task_id, "审阅意见", &lines, None)?;
+    let ids: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
+    db.mark_review_notes_sent(root, task_id, &ids, store::now_ms())
+        .map_err(|e| e.to_string())?;
+
+    let run = db.router_run(root, task_id).map_err(|e| e.to_string())?;
+    match route {
+        ReviewRoute::Requeue => {
+            // 发回之后让它再跑一轮：反馈留在卡片里不会自己生效。
+            if let Some(run) = run.as_ref() {
+                queue_again(db, run)?;
+            }
+        }
+        ReviewRoute::Resume => {
+            // 保留 session_id，下一轮派发就落在同一条会话上（`DispatchSpec.session`）。
+            let session = resume_session.as_deref().unwrap_or_default();
+            let run = run.as_ref().ok_or("run-not-found")?;
+            queue_again_in_session(db, run, session)?;
+        }
+        ReviewRoute::Rework => {
+            let detail =
+                crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+            let title = format!("返工：{}", detail.task.title);
+            let body = vec![
+                format!(
+                    "原卡：{task_id}（`{}`）——上一轮的改动已被人退回，按下面的意见返工。",
+                    detail.task.file
+                ),
+                String::new(),
+                "## 审阅意见".into(),
+                String::new(),
+            ]
+            .into_iter()
+            .chain(
+                crate::super_agent::review::feedback_lines(&notes)
+                    .into_iter()
+                    .map(|line| format!("- {line}")),
+            )
+            .collect::<Vec<_>>()
+            .join("\n");
+            crate::tasks::repository::create(
+                &workspace,
+                &crate::tasks::model::NewTask {
+                    title,
+                    description: Some(body),
+                    dependencies: Some(vec![task_id.to_string()]),
+                    assignees: run
+                        .as_ref()
+                        .and_then(|run| run.agent_id.clone())
+                        .filter(|id| !id.is_empty())
+                        .map(|id| vec![id]),
+                    labels: Some(detail.task.labels.clone()),
+                    ..Default::default()
+                },
+            )?;
+            // 原卡不重跑：意见已经搬进返工卡，这里只把运行态收回到「等人决定」之后
+            // 那一步，让它从队列里退出去，免得两张卡同时在队列里。
+            db.set_router_state(
+                root,
+                task_id,
+                RunState::Paused,
+                Some("已开返工卡，原卡暂停"),
+                store::now_ms(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(notes.len())
+}
+
+/// 排队，但保留会话 id：下一轮派发会续接同一条会话。
+fn queue_again_in_session(
+    db: &crate::Database,
+    run: &crate::super_agent::model::TaskRun,
+    session: &str,
+) -> Result<(), String> {
+    db.put_router_run(
+        &run.root,
+        &run.task_id,
+        RunWrite {
+            state: RunState::Queued,
+            worker_app: run.worker_app.as_deref(),
+            session_id: Some(session),
+            attempts: 0,
+            detail: Some("人给了反馈，回到原会话继续"),
+            card_fingerprint: run.card_fingerprint.as_deref(),
+            shadow: false,
+        },
+        store::now_ms(),
+    )
+    .map_err(|e| e.to_string())?;
+    db.release_router_lease(&run.root, &run.task_id)
+        .map_err(|e| e.to_string())
+}
+
+/// 最近的事件记录（R-EV）：让「事件触发到底动过什么」看得见。
+///
+/// 只读、只列最近这些条：这是一份排障用的流水，不是报表。
+#[tauri::command]
+pub fn router_event_log(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::super_agent::event::EventRecord>, String> {
+    state
+        .db
+        .recent_events(limit.unwrap_or(20).clamp(1, 100))
+        .map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------ 智能体记忆（R-MEM）
+
+/// 一个智能体在这个仓库里的两份记忆文件。
+///
+/// 人是可编辑的（R-MEM-1 的 persona 本来就是要人来写），所以这里返回原文与路径，
+/// 不是处理过的片段。`memory` 返回全文：注入时按上限取尾部是注入层的事，
+/// 编辑界面该看到的就是文件本来长什么样。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentMemory {
+    pub persona: String,
+    pub memory: String,
+    /// 归档里有多少个字符：界面据此提示「旧的条目被挤到归档了」。
+    pub archive_chars: usize,
+    pub dir: String,
+}
+
+#[tauri::command]
+pub fn router_agent_memory(root: String, agent_id: String) -> Result<AgentMemory, String> {
+    let dir = crate::super_agent::memory::dir(&root, &agent_id);
+    let archive = std::fs::read_to_string(dir.join("memory.archive.md")).unwrap_or_default();
+    Ok(AgentMemory {
+        persona: crate::super_agent::memory::read_persona(&root, &agent_id).unwrap_or_default(),
+        memory: crate::super_agent::memory::read_memory(&root, &agent_id).unwrap_or_default(),
+        archive_chars: archive.chars().count(),
+        dir: dir.to_string_lossy().into_owned(),
+    })
+}
+
+/// 写回 persona / memory。空字符串 = 清空这份文件（删除）。
+///
+/// 不碰 `memory.archive.md`：归档是历史，改记忆不该连带删掉它。
+#[tauri::command]
+pub fn router_save_agent_memory(
+    state: State<'_, AppState>,
+    root: String,
+    agent_id: String,
+    persona: String,
+    memory: String,
+) -> Result<(), String> {
+    // 只允许写已登记的仓库：一个手误的 root 就能往任意目录建 `.phi/agents/`。
+    let workspace = crate::tasks::commands::open_in(&state.db, &root)?;
+    let root = workspace.root.to_string_lossy().into_owned();
+    let dir = crate::super_agent::memory::dir(&root, &agent_id);
+    if persona.trim().is_empty() {
+        let _ = std::fs::remove_file(dir.join("persona.md"));
+    } else {
+        crate::super_agent::memory::write_persona(&root, &agent_id, &persona)?;
+    }
+    let path = dir.join("memory.md");
+    if memory.trim().is_empty() {
+        let _ = std::fs::remove_file(path);
+    } else {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        crate::tasks::repository::write_atomic(&path, &memory)?;
+    }
+    Ok(())
+}
+
 /// 暂停一张卡：先停进程，再写状态。停不掉就保留运行态，避免恢复后重复派发。
 #[tauri::command]
 pub async fn router_pause_task(
@@ -288,12 +838,22 @@ pub async fn router_pause_task(
     task_id: String,
 ) -> Result<(), String> {
     let _guard = tick::TICK_LOCK.lock().await;
+    pause_task_locked(&app, &state.db, &root, &task_id).await
+}
+
+/// 「暂停」的实际动作。调用方必须已经持有 [`tick::TICK_LOCK`]。
+///
+/// 控制面的 `run.stop` 走的也是这里（R-CT-2）：外部程序停一张卡与人在看板上
+/// 停一张卡是同一件事，不该有两套清理逻辑。
+pub(crate) async fn pause_task_locked(
+    app: &tauri::AppHandle,
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+) -> Result<(), String> {
     // 运行态按仓库定位：不同仓库都会有 TASK-1 这种 id。
-    let run = state
-        .db
-        .router_run(&root, &task_id)
-        .map_err(|e| e.to_string())?;
-    let workers = runtime::workers_for(&app);
+    let run = db.router_run(root, task_id).map_err(|e| e.to_string())?;
+    let workers = runtime::workers_for(app);
     if let Some(session) = run.as_ref().and_then(|run| run.session_id.as_deref()) {
         workers.cancel(session).map_err(|error| {
             log::warn!("router pause failed task={task_id}: {error}");
@@ -304,28 +864,88 @@ pub async fn router_pause_task(
         .as_ref()
         .map(|run| run.root.clone())
         .filter(|value| !value.is_empty())
-        .unwrap_or(root);
-    state
-        .db
-        .release_router_lease(&root, &task_id)
+        .unwrap_or_else(|| root.to_string());
+    db.release_router_lease(&root, task_id)
         .map_err(|e| e.to_string())?;
-    state
-        .db
-        .put_router_run(
-            &root,
-            &task_id,
-            RunWrite {
-                state: RunState::Paused,
-                worker_app: run.as_ref().and_then(|run| run.worker_app.as_deref()),
-                session_id: None,
-                attempts: run.as_ref().map(|run| run.attempts).unwrap_or(0),
-                detail: None,
-                card_fingerprint: run.as_ref().and_then(|run| run.card_fingerprint.as_deref()),
-                shadow: false,
-            },
-            store::now_ms(),
-        )
-        .map_err(|e| e.to_string())
+    db.put_router_run(
+        &root,
+        task_id,
+        RunWrite {
+            state: RunState::Paused,
+            worker_app: run.as_ref().and_then(|run| run.worker_app.as_deref()),
+            session_id: None,
+            attempts: run.as_ref().map(|run| run.attempts).unwrap_or(0),
+            detail: None,
+            card_fingerprint: run.as_ref().and_then(|run| run.card_fingerprint.as_deref()),
+            shadow: false,
+        },
+        store::now_ms(),
+    )
+    .map_err(|e| e.to_string())?;
+    // 「停掉」就是这次不算数：工作树与分支一起清掉（R-WT-4）。
+    // 先写状态再拆树：拆树失败时卡片仍停在「已暂停」，人看得到发生了什么。
+    let settings = db.router_settings().map_err(|e| e.to_string())?;
+    tick::drop_worktree(&root, task_id, settings.worktree_delete_branch_on_failure);
+    Ok(())
+}
+
+/// 强制结束（R-LF-4）：不去确认 worker 是否还在，直接断尾巴。
+///
+/// 与「暂停」的区别只在容错：卡死或多路复用会话失联时，`cancel` 本身就可能失败，
+/// 而人已经确定不要这次结果了。所以这里把停进程当尽力而为，真正保证的是
+/// 「运行态收掉 + 工作树清掉」，卡片停在「已暂停」——它不会自己再派出去。
+#[tauri::command]
+pub async fn router_force_end_task(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+) -> Result<(), String> {
+    let _guard = tick::TICK_LOCK.lock().await;
+    force_end_locked(&app, &state.db, &root, &task_id).await
+}
+
+/// 调用方必须已经持有 [`tick::TICK_LOCK`]。
+pub(crate) async fn force_end_locked(
+    app: &tauri::AppHandle,
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+) -> Result<(), String> {
+    let run = db.router_run(root, task_id).map_err(|e| e.to_string())?;
+    if let Some(session) = run.as_ref().and_then(|run| run.session_id.as_deref()) {
+        if let Err(error) = runtime::workers_for(app).cancel(session) {
+            // 进程已经没了、会话已经丢了：这本来就是强制结束要处理的情形，
+            // 不把它当成失败，但得留在日志里。
+            log::warn!("router force-end cancel failed task={task_id}: {error}");
+        }
+    }
+    let root = run
+        .as_ref()
+        .map(|run| run.root.clone())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| root.to_string());
+    let _ = db.release_router_lease(&root, task_id);
+    db.put_router_run(
+        &root,
+        task_id,
+        RunWrite {
+            state: RunState::Paused,
+            worker_app: run.as_ref().and_then(|run| run.worker_app.as_deref()),
+            session_id: None,
+            attempts: run.as_ref().map(|run| run.attempts).unwrap_or(0),
+            detail: Some("已强制结束（人手动终止），这一版的工作树已清理"),
+            card_fingerprint: run.as_ref().and_then(|run| run.card_fingerprint.as_deref()),
+            shadow: false,
+        },
+        store::now_ms(),
+    )
+    .map_err(|e| e.to_string())?;
+    // 先写状态再拆树：拆树失败时卡片仍停在「已暂停」，人看得到发生了什么。
+    let settings = db.router_settings().map_err(|e| e.to_string())?;
+    tick::drop_worktree(&root, task_id, settings.worktree_delete_branch_on_failure);
+    log::info!("router force-ended task={task_id}");
+    Ok(())
 }
 
 #[tauri::command]
@@ -432,7 +1052,30 @@ pub(crate) async fn start_task_locked(
     }
 
     let workers = runtime::workers_for(app);
+    // 手动「开始」与自动派发用同一套工作树规则（R-WT-1/6）：开不出来就把卡送回
+    // 待办并报错，不退回用户工作区裸跑。
+    let (cwd, fingerprint) = match tick::prepare_worktree(&settings, &candidate) {
+        Ok(Some((cwd, print))) => (Some(cwd), print),
+        Ok(None) => (None, fingerprint),
+        Err(error) => {
+            let _ = tick::park_card(&candidate.root, task_id, &candidate.fingerprint);
+            let _ = db.release_router_lease(&candidate.root, task_id);
+            return Err(format!("worktree-failed:{error}"));
+        }
+    };
     let spec = DispatchSpec {
+        // 手动开工也带记忆：同一个智能体不该因为「这次是机器派的还是人点的」
+        // 而少一半上下文（R-MEM-2）。
+        memory: settings
+            .memory_enabled
+            .then(|| {
+                crate::super_agent::memory::injection(
+                    &candidate.root,
+                    &agent.id,
+                    settings.memory_limit_chars,
+                )
+            })
+            .flatten(),
         agent,
         task_id: task_id.to_string(),
         root: candidate.root.clone(),
@@ -440,6 +1083,7 @@ pub(crate) async fn start_task_locked(
         file: candidate.file.clone(),
         title: candidate.title.clone(),
         session: candidate.session.clone(),
+        cwd,
     };
     let result = workers.dispatch(&spec);
     // 成功时保留租约直到 TTL：写入运行态之前有一个窗口，并发的 tick 会再派一次。

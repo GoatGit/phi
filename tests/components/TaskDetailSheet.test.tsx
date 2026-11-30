@@ -40,6 +40,8 @@ const task: TaskCard = {
   artifactCount: 0,
   schedule: null,
   session: null,
+  branch: null,
+  worktree: null,
   file: "backlog/tasks/task-1.md",
   fingerprint: "12:abcd",
 };
@@ -70,6 +72,7 @@ function renderSheet(
       run={undefined}
       onSetSchedule={vi.fn()}
       onRevealArtifact={vi.fn()}
+      onRevealPath={vi.fn()}
       onClose={onClose}
       onAutoStart={onAutoStart}
       onAutoPause={vi.fn()}
@@ -189,6 +192,35 @@ describe("TaskDetailSheet — 结果与产物", () => {
   it("没有结果摘要时如实说明，而不是编一段过程", () => {
     renderSheet();
     expect(screen.getByText(zh.tasks.result.empty)).toBeTruthy();
+  });
+
+  it("写明这次运行的分支与工作树，并能打开它", async () => {
+    const user = userEvent.setup();
+    const onRevealPath = vi.fn();
+    const tree = "/repo/.worktrees/task-1";
+    renderSheet({
+      detail: {
+        ...detail,
+        task: { ...task, branch: "phi/task-1", worktree: tree },
+      },
+      onRevealPath,
+    });
+
+    expect(screen.getByText("phi/task-1")).toBeTruthy();
+    // 路径不截断就看不见结尾，标题里留一份完整的
+    expect(screen.getByTitle(tree)).toBeTruthy();
+    await user.click(
+      screen.getByRole("button", { name: zh.tasks.worktree.reveal }),
+    );
+    expect(onRevealPath).toHaveBeenCalledWith(tree);
+  });
+
+  it("没有工作树时说清楚原因，不留一串空字段", () => {
+    renderSheet();
+    expect(screen.getByText(zh.tasks.worktree.empty)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: zh.tasks.worktree.reveal }),
+    ).toBeNull();
   });
 });
 
@@ -1105,6 +1137,7 @@ describe("TaskDetailSheet — 需求讨论", () => {
         onSetSession={onSetSession}
         onSetSchedule={vi.fn()}
         onRevealArtifact={vi.fn()}
+        onRevealPath={vi.fn()}
         onClose={vi.fn()}
         onAutoStart={vi.fn()}
         onAutoPause={vi.fn()}

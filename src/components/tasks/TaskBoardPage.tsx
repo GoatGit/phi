@@ -59,11 +59,13 @@ import {
   type RouterRunState,
   type RouterTaskRun,
 } from "@/lib/api/superAgent";
+import { sessionsApi } from "@/lib/api/sessions";
 import { useRouterStatus } from "@/hooks/useRouterStatus";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { AgentFlowView } from "./AgentFlowView";
 import { AutoRouterPanel, RouterAgentDialog } from "./AutoRouterPanel";
+import { ReviewQueue } from "./ReviewQueue";
 import { RunStateBadge } from "./RunStateBadge";
 import {
   blankAgent,
@@ -166,7 +168,9 @@ export function TaskBoardPage({
    *
    * 这个状态不落盘，也不跨会话记忆：每次进来先看到的是「这队人现在手上有什么」。
    */
-  const [viewMode, setViewMode] = useState<"board" | "agents">("agents");
+  const [viewMode, setViewMode] = useState<"board" | "agents" | "review">(
+    "agents",
+  );
   const [agentEditor, setAgentEditor] = useState<{
     agent: RouterAgent;
     isNew: boolean;
@@ -583,6 +587,17 @@ export function TaskBoardPage({
         renderEmptyState()
       );
     }
+    // 审阅队列：跑完等着人决定「收还是退」的那些卡，一屏看完改动与验收（R-RV-5）。
+    if (viewMode === "review") {
+      return (
+        <ReviewQueue
+          activeRoot={activeRoot}
+          busy={busy}
+          onOpenTask={(taskId) => void openTaskById(taskId)}
+          refreshKey={(router.status?.runs ?? []).length}
+        />
+      );
+    }
     // 智能体视图：一张编制图，输入 → Lead → 智能体 → 聚焦那一栏的卡。
     if (viewMode === "agents") {
       return (
@@ -936,6 +951,18 @@ export function TaskBoardPage({
     void runRouterAction(() => superAgentApi.resume(activeRoot, taskId));
   };
 
+  // 强制结束是收尾，不是「再造一次」：收完把看板重读一遍就够了。
+  const handleAutoForceEnd = () => {
+    if (!activeRoot || !detail) return;
+    const taskId = detail.task.id;
+    const root = activeRoot;
+    void runRouterAction(async () => {
+      await superAgentApi.forceEnd(root, taskId);
+      await loadBoard(root);
+      toast.success(t("tasks.review.forceEndDone"));
+    });
+  };
+
   /** 改排期：持续任务（每隔一段时间）或定时任务（指定时刻）。 */
   const handleSetSchedule = (
     recurrence: string | null,
@@ -1021,6 +1048,13 @@ export function TaskBoardPage({
       .catch((error) => toast.error(taskErrorMessage(error, t)));
   };
 
+  // 工作树是一个目录（不在产物白名单里）：直接走和会话链接同一套「在 Finder 中显示」。
+  const handleRevealPath = (path: string) => {
+    void sessionsApi
+      .revealPath(path)
+      .catch((error) => toast.error(taskErrorMessage(error, t)));
+  };
+
   // 页头那排操作：独立页放在页头，嵌进插件中心时放在内容顶部。
   // 选仓库和管仓库是一件事，合成同一个下拉：仓库列表 + 添加 + 移出。
   const headerActions =
@@ -1032,7 +1066,7 @@ export function TaskBoardPage({
           aria-label={t("tasks.agentView.switchLabel")}
           className="flex h-8 items-center rounded-control border border-border bg-surface p-0.5"
         >
-          {(["agents", "board"] as const).map((mode) => (
+          {(["agents", "board", "review"] as const).map((mode) => (
             <button
               key={mode}
               type="button"
@@ -1047,13 +1081,16 @@ export function TaskBoardPage({
             >
               {mode === "board"
                 ? t("tasks.agentView.board")
-                : t("tasks.agentView.agents")}
+                : mode === "review"
+                  ? t("tasks.agentView.review")
+                  : t("tasks.agentView.agents")}
             </button>
           ))}
         </div>
         <AutoRouterPanel
           status={router.status}
           statuses={board?.statuses ?? []}
+          roots={workspaces.map((entry) => entry.root)}
           terminalApps={terminalApps}
           error={router.error}
           onSave={router.saveSettings}
@@ -1188,6 +1225,7 @@ export function TaskBoardPage({
         onAutoStart={handleAutoStart}
         onAutoPause={handleAutoPause}
         onAutoResume={handleAutoResume}
+        onAutoForceEnd={handleAutoForceEnd}
         agents={routerAgents}
         allowedAgents={allowedAgents}
         onAssign={(agentId, start) => {
@@ -1227,6 +1265,7 @@ export function TaskBoardPage({
             : null
         }
         onRevealArtifact={handleRevealArtifact}
+        onRevealPath={handleRevealPath}
         onClose={() => {
           setDetail(null);
           setFocusDiscussion(false);

@@ -152,12 +152,34 @@ impl Workers {
 
 impl WorkerRuntime for Workers {
     fn dispatch(&self, spec: &DispatchSpec) -> Result<DispatchOutcome, String> {
-        // 随包带上的 zellij 优先：worker 要活过窗口和这次运行。
+        // 后端偏好（R-LF-1）：`terminal` 是人明确选的「关窗口就结束」，不再往后探测；
+        // 其余情况都是「有 zellij 就用它」，区别只在降级时说不说出去。
+        let preference = self
+            .app
+            .state::<crate::store::AppState>()
+            .db
+            .router_settings()
+            .map(|settings| settings.worker_backend)
+            .unwrap_or_else(|_| crate::super_agent::model::WORKER_BACKEND_AUTO.into());
+        if preference == crate::super_agent::model::WORKER_BACKEND_TERMINAL {
+            return TerminalWorker::new(self.app.clone()).dispatch(spec);
+        }
         if let Some(zellij) = self.zellij() {
             return zellij.dispatch(spec);
         }
-        log::warn!("router: zellij 不可用，worker 退回托管终端（应用退出即结束）");
-        TerminalWorker::new(self.app.clone()).dispatch(spec)
+        // 走到这里说明 zellij 不可用。用户选了 `zellij` 就必须把原因说出去（R-LF-5）：
+        // 他特意选的是「能活过应用重启」，得到的却是相反的东西。
+        log::warn!(
+            "router: zellij 不可用，worker 退回托管终端（应用退出即结束，偏好 {}）",
+            preference
+        );
+        let mut outcome = TerminalWorker::new(self.app.clone()).dispatch(spec)?;
+        // 只有「特意选了 zellij」才记降级（R-LF-5）：`auto` 本来就是「哪个能用用哪个」」，
+        // 那不是降级，写成降级会让人以为出了事。
+        if preference == crate::super_agent::model::WORKER_BACKEND_ZELLIJ {
+            outcome.degraded = Some("zellij-unavailable".into());
+        }
+        Ok(outcome)
     }
 
     fn cancel(&self, session_id: &str) -> Result<(), String> {

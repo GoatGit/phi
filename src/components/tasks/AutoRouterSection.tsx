@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  CircleSlash,
   Pause,
   Play,
   RotateCcw,
@@ -41,6 +42,8 @@ interface AutoRouterSectionProps {
   taskStatus?: string;
   /** 指派（`start` 才是第二个动作「指派并开工」） */
   onAssign?: (agentId: string | null, start: boolean) => void;
+  /** 强制结束（R-LF-4）：连不上 worker 时也要能收尾，并把工作树清掉。 */
+  onForceEnd?: () => void;
 }
 
 const STATE_DOT: Record<string, string> = {
@@ -75,6 +78,7 @@ export function AutoRouterSection({
   allowedAgents = [],
   taskStatus = "",
   onAssign,
+  onForceEnd,
 }: AutoRouterSectionProps) {
   const { t } = useTranslation();
   const [decision, setDecision] = useState<RouterHumanDecision>("continue");
@@ -134,6 +138,25 @@ export function AutoRouterSection({
           ) : null}
           {run.attempts > 0 ? (
             <span>{t("tasks.router.attempts", { count: run.attempts })}</span>
+          ) : null}
+          {/* 后端照实写：想要的不可用时会降级，人不该靠猜「它到底在哪跑的」（R-LF-5）。 */}
+          {run.backend ? (
+            <span>
+              {t("tasks.router.backendLine", { backend: run.backend })}
+            </span>
+          ) : null}
+          {run.startedAt !== null && run.endedAt !== null ? (
+            <span>
+              {t("tasks.review.duration", {
+                seconds: Math.max(
+                  0,
+                  Math.round((run.endedAt - run.startedAt) / 1000),
+                ),
+              })}
+            </span>
+          ) : null}
+          {run.exitCode !== null ? (
+            <span>{t("tasks.review.exitCode", { code: run.exitCode })}</span>
           ) : null}
         </p>
       ) : (
@@ -259,16 +282,49 @@ export function AutoRouterSection({
         </form>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          {running || state === "queued" ? (
+          {/* 跑失败或卡住时最容易「以为它还在跑」：这里给一个明确的收尾出口。 */}
+          {onForceEnd && !running && state !== "queued" && state !== "idle" ? (
             <Button
-              variant="neutral"
+              variant="ghost"
               size="compact"
               disabled={busy}
-              onClick={onPause}
+              onClick={onForceEnd}
             >
-              <Pause data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-              {t("tasks.router.pause")}
+              <CircleSlash
+                data-icon
+                className="h-3.5 w-3.5"
+                strokeWidth={1.5}
+              />
+              {t("tasks.review.forceEnd")}
             </Button>
+          ) : null}
+          {running || state === "queued" ? (
+            <>
+              <Button
+                variant="neutral"
+                size="compact"
+                disabled={busy}
+                onClick={onPause}
+              >
+                <Pause data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                {t("tasks.router.pause")}
+              </Button>
+              {onForceEnd ? (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  disabled={busy}
+                  onClick={onForceEnd}
+                >
+                  <CircleSlash
+                    data-icon
+                    className="h-3.5 w-3.5"
+                    strokeWidth={1.5}
+                  />
+                  {t("tasks.review.forceEnd")}
+                </Button>
+              ) : null}
+            </>
           ) : state === "paused" ? (
             <Button
               variant="neutral"

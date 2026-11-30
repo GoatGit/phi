@@ -348,6 +348,11 @@ mod tests {
             detail: Some("terminal-limit".into()),
             card_fingerprint: None,
             shadow: false,
+            backend: None,
+            started_at: None,
+            ended_at: None,
+            exit_code: None,
+            evidence: None,
             updated_at: 0,
         });
         let input = EpisodeInput {

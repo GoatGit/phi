@@ -48,7 +48,7 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
     let judge = SystemOneJudge::new(db.clone());
     let workers = Workers::new(app.clone());
     let episode = episode_for(app);
-    tick::run(
+    let report = tick::run(
         TickContext {
             db: db.as_ref(),
             judge: &judge,
@@ -58,8 +58,25 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
         },
         "timer",
     )
-    .await
-    .map(|_| ())
+    .await?;
+    // 事件轮询跟在同一拍上（R-EV-1）：新事件建出来的卡由下一拍的 tick 自然接走，
+    // 这里不需要也不该另外推一把。
+    let settings = db.router_settings().map_err(|error| error.to_string())?;
+    if !settings.event_triggers.is_empty() {
+        let outcomes = crate::super_agent::event::poll(db.as_ref(), &settings).await;
+        if !outcomes.is_empty() {
+            log::info!(
+                "event poll candidates={}: {}",
+                report.report.candidates,
+                outcomes
+                    .iter()
+                    .map(|outcome| format!("{}:{}", outcome.trigger_id, outcome.action))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
+    Ok(())
 }
 
 /// 选这一轮用哪个 episode。

@@ -31,5 +31,11 @@ fn main() {
         }
     }
 
+    // 命令行入口（R-CT-5）：`phi task` / `phi run` / `phi mcp` 之类直接跑完退出，
+    // 其余参数（含 macOS 启动时塞进来的 `-psn_…`）照旧开窗口。
+    if let Some(code) = phi_lib::cli_entry(std::env::args().skip(1).collect()) {
+        std::process::exit(code);
+    }
+
     phi_lib::run();
 }

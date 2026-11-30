@@ -182,6 +182,15 @@ const ROW_TONE = {
 
 const SIGN = { add: "+", del: "−", context: " " } as const;
 
+/** 点中某一行时给出去的坐标：这是批注唯一需要的东西（R-RV-3）。 */
+export interface DiffLineTarget {
+  /** 相对仓库根的文件路径，与补丁里的路径一致。 */
+  path: string;
+  /** 行号：`new` 侧是新文件行号，`old` 侧是旧文件（被删掉的那行）。 */
+  line: number;
+  side: "new" | "old";
+}
+
 export interface SessionDiffProps {
   /** unified diff / apply_patch 文本 */
   text: string;
@@ -189,7 +198,16 @@ export interface SessionDiffProps {
   /** 文件小标题显示用（相对路径） */
   formatPath?: (path: string) => string;
   className?: string;
+  /**
+   * 点行回调。给了它，行才可点——只读阅读（会话里的 diff）不该被动改成可点。
+   */
+  onLineClick?: (target: DiffLineTarget) => void;
+  /** 已有批注的行：`${path}:${side}:${line}`。命中的行会标出来。 */
+  annotatedLines?: Set<string>;
 }
+
+const annotationKey = (path: string, side: string, line: number) =>
+  `${path}:${side}:${line}`;
 
 /** unified diff 渲染：只读、横向滚动、最高 480px */
 export const SessionDiff = memo(function SessionDiff({
@@ -197,6 +215,8 @@ export const SessionDiff = memo(function SessionDiff({
   searchQuery,
   formatPath,
   className,
+  onLineClick,
+  annotatedLines,
 }: SessionDiffProps) {
   const lines = useMemo(() => parseDiff(text), [text]);
   const hasNumbers = lines.some(
@@ -214,7 +234,7 @@ export const SessionDiff = memo(function SessionDiff({
       )}
     >
       <div className="min-w-max py-1">
-        {lines.map((line, index) => {
+        {lines.map((line, index, all) => {
           if (line.type === "file") {
             return (
               <div
@@ -236,10 +256,49 @@ export const SessionDiff = memo(function SessionDiff({
               </div>
             );
           }
+          // 行号跟着补丁里的文件小节走：补丁是多个文件拼起来的，
+          // 只认「最近一个文件标题」才知道这一行属于哪个文件。
+          const path = (() => {
+            for (let cursor = index; cursor >= 0; cursor -= 1) {
+              const candidate = all[cursor];
+              if (candidate?.type === "file") return candidate.path;
+            }
+            return "";
+          })();
+          const side = line.type === "del" ? "old" : "new";
+          const number = side === "old" ? line.oldNo : line.newNo;
+          const clickable =
+            Boolean(onLineClick) && path !== "" && number !== undefined;
+          const annotated =
+            annotatedLines !== undefined &&
+            number !== undefined &&
+            annotatedLines.has(annotationKey(path, side, number));
           return (
             <div
               key={index}
-              className={cn("flex leading-5", ROW_TONE[line.type])}
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={
+                clickable
+                  ? () => onLineClick?.({ path, line: number!, side })
+                  : undefined
+              }
+              onKeyDown={
+                clickable
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onLineClick?.({ path, line: number!, side });
+                      }
+                    }
+                  : undefined
+              }
+              className={cn(
+                "flex leading-5",
+                ROW_TONE[line.type],
+                clickable && "cursor-pointer hover:bg-subtle",
+                annotated && "ring-1 ring-inset ring-ring",
+              )}
             >
               {hasNumbers && (
                 <>

@@ -121,9 +121,32 @@ export interface RouterSettings {
   needsYouSeconds: number;
   /** 退出码 0 且卡片被改过才判完成；关掉之后一律转人工确认。 */
   trustExitZero: boolean;
+  /** 每个运行开一份 git 工作树（R-WT）。关掉就是旧行为：worker 直接在用户工作区里跑。 */
+  worktreeEnabled: boolean;
+  /** 成功的运行保留工作树与分支多少天。0 表示不自动清。 */
+  worktreeKeepDays: number;
+  /** 失败 / 超时 / 取消时是否连分支一起删。 */
+  worktreeDeleteBranchOnFailure: boolean;
   leaseSeconds: number;
   cooldownSeconds: number;
   judgeModel: string;
+  /** worker 后端（R-LF-1）：`auto` / `zellij` / `terminal`。 */
+  workerBackend: string;
+  /** 让智能体反向驱动 phi（R-CT）。关闭时本地端口根本不会监听。 */
+  controlEnabled: boolean;
+  controlPort: number;
+  /** 控制面令牌：为空时后端生成一个并落盘。界面上只读展示，不必手填。 */
+  controlToken: string;
+  /** 单个智能体在一次运行内的写操作上限（R-CT-6）。0 表示不限。 */
+  controlWriteLimit: number;
+  /** 每个智能体在这个仓库里的长期记忆（R-MEM）。 */
+  memoryEnabled: boolean;
+  /** `memory.md` 的字符上限，超出时最旧的归档。0 表示不注入。 */
+  memoryLimitChars: number;
+  /** 事件触发源（R-EV）。 */
+  eventTriggers: EventTrigger[];
+  /** webhook 共享密钥：为空时 `/events/webhook` 直接拒绝。 */
+  eventWebhookSecret: string;
   /** 调度器自己用的模型。空 = 不用模型，只按确定性规则判断；
    * 非空时是网关认得的模型名（界面给的是路由组别名 `group/<组名>`）。 */
   episodeModel: string;
@@ -145,7 +168,132 @@ export interface RouterTaskRun {
   cardFingerprint: string | null;
   /** 这条记录来自影子模式：只记「本来会派谁」，没有真的派发 */
   shadow: boolean;
+  /** 实际干活的后端（`zellij` / `terminal`）；没派发时为空。 */
+  backend: string | null;
+  /** 这一轮的开始/结束时刻：重派会重置，所以耗时只算当前一轮。 */
+  startedAt: number | null;
+  endedAt: number | null;
+  /** worker 自己的退出码。拿不到就是 null，后端不补 0。 */
+  exitCode: number | null;
+  /** worker 报的验证记录；未报告为 null。 */
+  evidence: RunEvidence | null;
   updatedAt: number;
+}
+
+/** 一个事件触发源（R-EV-1）。 */
+export interface EventTrigger {
+  id: string;
+  /** 哪个仓库（工作区根目录的绝对路径）。 */
+  root: string;
+  /** `pr-checks` / `pr-review` / `webhook`。 */
+  kind: string;
+  enabled: boolean;
+  /** `owner/name`；为空时从 git remote 推断。 */
+  repo: string;
+  /** 分支前缀；支持 `feature/*`。为空表示任意分支。 */
+  branch: string;
+  labels: string[];
+  status: string;
+  agent: string;
+  /** 标题 / 正文模板，支持 `{{number}}` `{{title}}` `{{branch}}` `{{url}}` `{{reason}}`。 */
+  title: string;
+  body: string;
+  /** 去重窗口（分钟）：同一件事在窗口内只建一张卡。 */
+  dedupeMinutes: number;
+  /** 前置条件：卡片/PR 上必须有的标签。 */
+  requireLabels: string[];
+}
+
+/** 一条行级批注（R-RV-3）。 */
+export interface ReviewNote {
+  id: string;
+  root: string;
+  taskId: string;
+  file: string;
+  /** 0 表示整文件。 */
+  line: number;
+  side: "new" | "old";
+  text: string;
+  createdAt: number;
+  updatedAt: number;
+  /** 已经发回智能体；已发的不再重复发。 */
+  sent: boolean;
+}
+
+/** worker 报的一条验证记录（R-RV-2）。 */
+export interface VerifyCommand {
+  command: string;
+  /** `pass` / `fail` / `unknown`。认不出来就是 unknown，不猜成通过。 */
+  status: string;
+  note: string;
+}
+
+/** 这次运行验了什么。`reported=false` 就是「未运行」。 */
+export interface RunEvidence {
+  reported: boolean;
+  commands: VerifyCommand[];
+}
+
+export interface ReviewAcceptance {
+  text: string;
+  done: boolean;
+}
+
+/** 审阅队列里的一项（R-RV-5）。 */
+export interface ReviewItem {
+  root: string;
+  taskId: string;
+  title: string;
+  status: string;
+  state: RouterRunState;
+  detail: string | null;
+  agentName: string | null;
+  sessionId: string | null;
+  updatedAt: number;
+  durationMs: number | null;
+  exitCode: number | null;
+  evidence: RunEvidence | null;
+  acceptance: ReviewAcceptance[];
+  files: number;
+  added: number;
+  deleted: number;
+  diffNote: string | null;
+  notes: number;
+  unsentNotes: number;
+}
+
+/** 一个智能体在这个仓库里的记忆（R-MEM）。 */
+export interface AgentMemory {
+  persona: string;
+  memory: string;
+  /** 归档里的字符数：说明「旧的条目被挤到归档了」。 */
+  archiveChars: number;
+  dir: string;
+}
+
+/** 事件日志的一行（R-EV）：外部事件处理成了什么。 */
+export interface EventRecord {
+  root: string;
+  triggerId: string;
+  kind: string;
+  fingerprint: string;
+  taskId: string | null;
+  /** `created` / `reused` / `duplicate` / `skipped:...` / `failed:...`。 */
+  detail: string | null;
+  at: number;
+}
+
+/** 控制面的一笔调用（R-CT-3）：这张卡是哪个智能体改的。 */
+export interface ControlAuditEntry {
+  root: string | null;
+  taskId: string | null;
+  callerKind: string;
+  callerId: string;
+  tool: string;
+  summary: string;
+  ok: boolean;
+  error: string | null;
+  at: number;
 }
 
 /** 人工确认：继续排队、确认完成或暂停；后端校验运行版本和卡片指纹。 */
@@ -248,6 +396,32 @@ export interface AgentModelChoices {
   overridable: boolean;
 }
 
+/** 一次运行改动的一个文件。 */
+export interface RunDiffFile {
+  path: string;
+  added: number;
+  deleted: number;
+  /** 新增但还没被 git 跟踪：`git diff` 看不到，后端单独补的。 */
+  untracked: boolean;
+}
+
+/**
+ * 一次运行相对**基线提交**的改动（R-RV）。
+ *
+ * `note` 为空才有东西可看；否则它说明为什么没有：
+ * `no-worktree`（这次运行没有独立工作树）、`no-base`（没记下基线提交）、
+ * `empty`（树里没有任何改动）、`git-failed:...`。
+ */
+export interface RunDiff {
+  base: string | null;
+  files: RunDiffFile[];
+  patch: string;
+  added: number;
+  deleted: number;
+  truncated: boolean;
+  note: string | null;
+}
+
 export const superAgentApi = {
   settings: () => invoke<RouterSettings>("router_settings"),
   /**
@@ -263,6 +437,9 @@ export const superAgentApi = {
   tick: (trigger?: string) =>
     invoke<RouterTickReport>("router_tick", { trigger: trigger ?? null }),
   plan: (taskId: string) => invoke<RouterPlanNode[]>("router_plan", { taskId }),
+  /** 这次运行改了什么：只给仓库与卡号，工作树与基线都在卡片里。 */
+  runDiff: (root: string, taskId: string) =>
+    invoke<RunDiff>("router_run_diff", { root, taskId }),
   /**
    * 手动「开始会话」要交给 CLI 的参数：与自动派发同一句指令，且已由 Rust 侧转义。
    * 前端不自己拼任务描述，否则两条入口的说法迟早会分叉。
@@ -349,4 +526,68 @@ export const superAgentApi = {
    */
   workerState: (sessionId: string) =>
     invoke<WorkerSnapshot>("router_worker_state", { sessionId }),
+  /** 强制结束（R-LF-4）：连不上 worker 也要收尾，并把工作树清掉。 */
+  forceEnd: (root: string, taskId: string) =>
+    invoke<void>("router_force_end_task", { root, taskId }),
+  /** 审阅队列（R-RV-5）。 */
+  reviewQueue: () => invoke<ReviewItem[]>("router_review_queue"),
+  reviewNotes: (root: string, taskId: string) =>
+    invoke<ReviewNote[]>("router_review_notes", { root, taskId }),
+  addReviewNote: (
+    root: string,
+    taskId: string,
+    file: string,
+    line: number,
+    side: "new" | "old",
+    text: string,
+  ) =>
+    invoke<ReviewNote>("router_review_note_add", {
+      root,
+      taskId,
+      file,
+      line,
+      side,
+      text,
+    }),
+  updateReviewNote: (root: string, taskId: string, id: string, text: string) =>
+    invoke<ReviewNote>("router_review_note_update", { root, taskId, id, text }),
+  deleteReviewNote: (root: string, taskId: string, id: string) =>
+    invoke<void>("router_review_note_delete", { root, taskId, id }),
+  /** 在审阅队列里直接收下 / 退回 / 挂起（R-RV-5）。 */
+  resolveReview: (
+    root: string,
+    taskId: string,
+    action: "accept" | "reject" | "park",
+  ) => invoke<void>("router_review_resolve", { root, taskId, action }),
+  /** 把未发出的批注写回卡片并让这张卡重新排一次（R-RV-4）。 */
+  sendReview: (
+    root: string,
+    taskId: string,
+    route: "requeue" | "resume" | "rework" = "requeue",
+  ) => invoke<number>("router_review_send", { root, taskId, route }),
+  /** 一个智能体在这个仓库里的记忆。 */
+  agentMemory: (root: string, agentId: string) =>
+    invoke<AgentMemory>("router_agent_memory", { root, agentId }),
+  saveAgentMemory: (
+    root: string,
+    agentId: string,
+    persona: string,
+    memory: string,
+  ) =>
+    invoke<void>("router_save_agent_memory", {
+      root,
+      agentId,
+      persona,
+      memory,
+    }),
+  /** 最近的事件处理记录。 */
+  eventLog: (limit?: number) =>
+    invoke<EventRecord[]>("router_event_log", { limit: limit ?? null }),
+  /** 这张卡被谁改过（控制面审计）。 */
+  taskAudit: (root: string, taskId: string, limit?: number) =>
+    invoke<ControlAuditEntry[]>("control_task_audit", {
+      root,
+      taskId,
+      limit: limit ?? null,
+    }),
 };
