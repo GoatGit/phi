@@ -23,12 +23,18 @@ const ARCHIVE: &str = "memory.archive.md";
 const MEMORY: &str = "memory.md";
 const PERSONA: &str = "persona.md";
 
-/// 智能体 id → 目录名。只保留 `[a-z0-9-]`：id 来自界面输入，它不能变成路径穿越。
+/// 智能体 id → 目录名。只保留字母数字（含中日韩文字）与 `-`、`_`，其余折成 `-`。
+///
+/// 两条都是硬要求：id 来自界面输入，不能变成路径穿越；不同 id 也不能落到同一个
+/// 目录——id 允许中文与下划线（见 `agents::RouterAgent::validate`），只留 ASCII
+/// 会把所有中文名的智能体一起折成 `agent`，让它们共用一份 persona.md / memory.md。
 pub(crate) fn slug(agent_id: &str) -> String {
     let mut out = String::new();
     for ch in agent_id.trim().chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
+        if ch.is_alphanumeric() {
+            out.extend(ch.to_lowercase());
+        } else if ch == '_' {
+            out.push('_');
         } else if !out.ends_with('-') {
             out.push('-');
         }
@@ -234,6 +240,26 @@ mod tests {
         assert_eq!(slug("../etc/passwd"), "etc-passwd");
         assert_eq!(slug("Engineer"), "engineer");
         assert_eq!(slug("!!!"), "agent");
+        assert_eq!(slug("../../"), "agent");
+    }
+
+    #[test]
+    fn different_agents_never_share_a_memory_directory() {
+        // 中文名的智能体是正常路径（id 由名称派生），不能被一起折成 `agent`。
+        assert_eq!(slug("文档写手"), "文档写手");
+        assert_ne!(slug("文档写手"), slug("代码审查"));
+        // 下划线与连字符是两个合法的不同 id，不能折叠到同一目录。
+        assert_eq!(slug("doc_editor"), "doc_editor");
+        assert_ne!(slug("doc_editor"), slug("doc-editor"));
+
+        let temp = temp();
+        let root = temp.path().to_string_lossy().into_owned();
+        write_persona(&root, "文档写手", "写中文文档。").expect("persona");
+        assert!(read_persona(&root, "文档写手").is_some());
+        assert!(
+            read_persona(&root, "代码审查").is_none(),
+            "另一个智能体读到了别人的 persona"
+        );
     }
 
     #[test]
