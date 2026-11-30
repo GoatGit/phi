@@ -8,6 +8,16 @@ PHI 的所有显著变更将记录在本文件。
 > 本项目从 CC Switch v4.0.8（MIT，© Jason Young）的一次性源码快照独立发展而来。
 > 上游历史变更见上游仓库的 CHANGELOG；本文件自 PHI v1.0.0 起独立记录。
 
+## [Unreleased]
+
+### Fixed / 修复
+
+- 从 v1.3.0 之前的版本升级后，自动调度与审阅队列会一直报
+  `no such column: r.backend`：运行表缺少 `backend` / `started_at` /
+  `ended_at` / `exit_code` / `evidence` 五列，而建表语句用的是
+  `CREATE TABLE IF NOT EXISTS`，不会给已经存在的表补列。新增 v33 迁移逐列补齐，
+  老库升级后启动即自愈；历史运行没留下退出码时保持「未知」，不补 0。
+
 ## [1.3.0] - 2026-11-25
 
 ### Added / 新增

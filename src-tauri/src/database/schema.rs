@@ -656,6 +656,13 @@ impl Database {
                         Self::migrate_v31_to_v32(conn)?;
                         Self::set_user_version(conn, 32)?;
                     }
+                    32 => {
+                        log::info!(
+                            "迁移数据库从 v32 到 v33（补上运行的后端、起止时刻、退出码与证据列）"
+                        );
+                        Self::migrate_v32_to_v33(conn)?;
+                        Self::set_user_version(conn, 33)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -1885,6 +1892,41 @@ impl Database {
     ///
     /// 仍是幂等建表：升级前派发的运行没有快照，卡片上继续只显示应用，不回填。
     fn migrate_v31_to_v32(conn: &Connection) -> Result<(), AppError> {
+        crate::super_agent::create_tables(conn)
+    }
+
+    /// v32 -> v33: 补上运行的生命周期字段（后端、起止时刻、退出码、验证证据）。
+    ///
+    /// 为什么必须单列一条迁移：这几列是随 v1.3.0 的 R-LF / R-RV 一起写进
+    /// `super_agent::create_tables` 建表语句的，而 `CREATE TABLE IF NOT EXISTS`
+    /// 对已经存在的表什么都不做。从旧版本升上来的库，`user_version` 已经被
+    /// v31 -> v32 那条迁移标成 32，表里却没有这几列，于是读运行记录（审阅队列、
+    /// 每一轮调度、卡片详情里的运行状态）全部报 `no such column: r.backend`。
+    ///
+    /// 补列要逐个检查：老库可能停在任意中间形态，缺哪列补哪列，已有的不动。
+    fn migrate_v32_to_v33(conn: &Connection) -> Result<(), AppError> {
+        const COLUMNS: [(&str, &str); 5] = [
+            ("backend", "TEXT"),
+            ("started_at", "INTEGER"),
+            ("ended_at", "INTEGER"),
+            ("exit_code", "INTEGER"),
+            ("evidence", "TEXT"),
+        ];
+        for (name, column_type) in COLUMNS {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('router_task_runs') WHERE name = ?1",
+                    [name],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            if exists == 0 {
+                // 表可能压根不存在（从更早版本直接升上来），补列失败就交给建表兜底。
+                let sql = format!("ALTER TABLE router_task_runs ADD COLUMN {name} {column_type}");
+                let _ = conn.execute(&sql, []);
+            }
+        }
+        // 补列之后再走一遍建表，把同一版里新增的表（智能体快照等）也带上。
         crate::super_agent::create_tables(conn)
     }
 
@@ -4320,6 +4362,53 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(lease_columns, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v32_to_v33_backfills_the_run_lifecycle_columns() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        // v32 的库：运行表还停在没有后端、起止时刻、退出码与证据的形态。
+        conn.execute_batch(
+            "CREATE TABLE router_task_runs (
+                task_id TEXT NOT NULL,
+                root TEXT NOT NULL,
+                state TEXT NOT NULL,
+                worker_app TEXT,
+                session_id TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                detail TEXT,
+                card_fingerprint TEXT,
+                shadow INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (root, task_id)
+             );
+             INSERT INTO router_task_runs
+                (task_id, root, state, worker_app, session_id, attempts, detail,
+                 card_fingerprint, shadow, updated_at)
+             VALUES ('TASK-1', '/repo', 'working', 'codex', NULL, 1, NULL, NULL, 0, 10);",
+        )?;
+        Database::set_user_version(&conn, 32)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for column in ["backend", "started_at", "ended_at", "exit_code", "evidence"] {
+            let present: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('router_task_runs') WHERE name = ?1",
+                [column],
+                |row| row.get(0),
+            )?;
+            assert_eq!(present, 1, "迁移后仍缺列 {column}");
+        }
+        // 老行还在；没跑完的运行不补 0，退出码继续保持“拿不到”。
+        let (state, exit_code): (String, Option<i64>) = conn.query_row(
+            "SELECT state, exit_code FROM router_task_runs WHERE task_id = 'TASK-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(state, "working");
+        assert_eq!(exit_code, None);
         Ok(())
     }
 
