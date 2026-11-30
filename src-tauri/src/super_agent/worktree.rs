@@ -282,8 +282,25 @@ pub(crate) fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(),
         return Ok(());
     };
     let dir = PathBuf::from(path);
-    if !dir.starts_with(repo.join(WORKTREES_DIR)) {
+    // `starts_with` 是按组件比对的，`..` 也算一个普通组件：`<仓库>/.worktrees/../../../x`
+    // 字面上以 `<仓库>/.worktrees` 开头，展开后却在仓库外面。这里的值来自卡片
+    // frontmatter，可能是手改的或被克隆进来的，所以先把带 `..` 的一律挡掉，再比对
+    // 规范化之后的真实路径——下面那次递归删除不留试错余地。
+    if dir
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
         return Err("worktree-foreign-path".into());
+    }
+    let base = repo.join(WORKTREES_DIR);
+    if !dir.starts_with(&base) {
+        return Err("worktree-foreign-path".into());
+    }
+    // 目录已经存在时再比一次真实路径：符号链接等也能把 `starts_with` 骗过去。
+    if let (Ok(real_dir), Ok(real_base)) = (dir.canonicalize(), base.canonicalize()) {
+        if !real_dir.starts_with(&real_base) {
+            return Err("worktree-foreign-path".into());
+        }
     }
     let target = dir.to_string_lossy().into_owned();
     match git(&repo, &["worktree", "remove", "--force", &target]) {
@@ -412,6 +429,23 @@ mod tests {
         let outside = temp.path().join("elsewhere");
         std::fs::create_dir_all(&outside).expect("mkdir");
         let error = remove(&root, &outside.to_string_lossy(), None).expect_err("must refuse");
+        assert_eq!(error, "worktree-foreign-path");
+        assert!(outside.is_dir());
+    }
+
+    #[test]
+    fn removal_refuses_parent_dir_escapes() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        // 字面上以 `.worktrees` 开头，展开后是 temp 之外的目录。
+        let outside = temp.path().join("neighbour");
+        std::fs::create_dir_all(&outside).expect("mkdir");
+        let escape = format!(
+            "{}/{}/../neighbour",
+            temp.path().to_string_lossy(),
+            WORKTREES_DIR
+        );
+        let error = remove(&root, &escape, None).expect_err("must refuse");
         assert_eq!(error, "worktree-foreign-path");
         assert!(outside.is_dir());
     }

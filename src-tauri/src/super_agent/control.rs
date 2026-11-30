@@ -763,11 +763,26 @@ fn write_endpoint(path: &std::path::Path, contents: &str) -> Result<(), String> 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    std::fs::write(path, contents).map_err(|error| error.to_string())?;
+    // 先建文件时就带 0600：这个文件里是控制面的令牌，等价于同机通行证。
+    // 「先按默认权限写、写完再 chmod」会留下一个短暂的空档，同机其它账号
+    // 恰好在这个窗口里就能读到它。
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        file.write_all(contents.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -858,7 +873,12 @@ fn authorized(state: &HttpState, headers: &axum::http::HeaderMap) -> bool {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string)
         });
-    supplied.as_deref() == Some(state.token.as_str())
+    match supplied {
+        // 这个令牌是控制面的唯一门禁，用 `==` 逐个字节短路比较会把「前几位对了」
+        // 变成可测的时序差。同模块已有常量时间比较，这里没有理由不用它。
+        Some(value) => constant_time_eq(value.as_bytes(), state.token.as_bytes()),
+        None => false,
+    }
 }
 
 fn caller_from(headers: &axum::http::HeaderMap, params: Option<&Value>) -> Option<Caller> {
