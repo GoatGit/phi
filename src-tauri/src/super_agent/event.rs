@@ -738,15 +738,6 @@ pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent>
         .unwrap_or(0);
     let reason = text("reason").unwrap_or_default();
     let url = text("url").unwrap_or_default();
-    // 没给指纹时按内容派生：同一个 webhook 重发两次算同一件事。
-    let fingerprint = text("fingerprint").unwrap_or_else(|| {
-        format!(
-            "webhook:{}:{}:{}",
-            number,
-            title,
-            reason.chars().take(80).collect::<String>()
-        )
-    });
     // GitHub 把仓库放在 `repository.full_name`，也常见直接把 `repo` 塞进 payload。
     let repo = text("repo")
         .or_else(|| {
@@ -757,11 +748,26 @@ pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent>
                 .map(str::to_string)
         })
         .unwrap_or_default();
+    let branch = text("branch").unwrap_or_default();
+    // 没给指纹时按内容派生：同一个 webhook 重发两次算同一件事。
+    // 派生的键里必须带上仓库与分支：通用 JSON 入口不保证有 number，两个分支上
+    // 同名的事件（例如都叫「部署失败」）否则会折叠成同一条，后到的那件被当成重复
+    // 直接丢掉。仓库与分支排在 number 之后，保留既有的编号前缀形态。
+    let fingerprint = text("fingerprint").unwrap_or_else(|| {
+        format!(
+            "webhook:{}:{}:{}:{}:{}",
+            number,
+            repo,
+            branch,
+            title,
+            reason.chars().take(80).collect::<String>()
+        )
+    });
     Some(IncomingEvent {
         number,
         repo,
         title,
-        branch: text("branch").unwrap_or_default(),
+        branch,
         labels,
         url,
         reason,
@@ -924,5 +930,32 @@ mod tests {
         let event = from_webhook(&nested).expect("event");
         assert_eq!(event.branch, "dev");
         assert!(from_webhook(&serde_json::json!({"number": 1})).is_none());
+    }
+
+    /// 通用 JSON 入口不保证带 `number`：派生指纹要能区分不同分支上的同名事件，
+    /// 同时同一份载荷重发仍算同一件事（R-EV-1 / R-EV-3）。
+    #[test]
+    fn webhook_fingerprint_separates_repo_and_branch() {
+        let main = serde_json::json!({"title": "部署失败", "repo": "o/n", "branch": "main"});
+        let dev = serde_json::json!({"title": "部署失败", "repo": "o/n", "branch": "dev"});
+        let a = from_webhook(&main).expect("event");
+        let b = from_webhook(&dev).expect("event");
+        assert_ne!(a.fingerprint, b.fingerprint, "不同分支不该折叠成一条");
+
+        let repeat = from_webhook(&main).expect("event");
+        assert_eq!(
+            a.fingerprint, repeat.fingerprint,
+            "同一份载荷重发仍是同一件事"
+        );
+
+        let other_repo = serde_json::json!({"title": "部署失败", "repo": "o/m", "branch": "main"});
+        assert_ne!(
+            a.fingerprint,
+            from_webhook(&other_repo).expect("event").fingerprint,
+            "不同仓库不该折叠成一条"
+        );
+        // 显式给了指纹就原样用，不再派生。
+        let explicit = serde_json::json!({"title": "部署失败", "fingerprint": "given"});
+        assert_eq!(from_webhook(&explicit).expect("event").fingerprint, "given");
     }
 }
