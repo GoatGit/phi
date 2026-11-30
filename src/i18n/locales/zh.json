@@ -6661,7 +6661,8 @@
       "personaPlaceholder": "例如：改代码前先看一遍现有测试的风格；不确定时先问，不要猜。",
       "memory": "memory.md（累积的经验）",
       "memoryPlaceholder": "留空就是清空这份记忆：下一次派发不会带上任何经验。",
-      "save": "保存"
+      "save": "保存",
+      "saved": "已保存"
     }
   }
 }
