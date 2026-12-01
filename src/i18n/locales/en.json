@@ -6483,7 +6483,7 @@
         "agent": "Assign to",
         "secret": "Webhook secret",
         "secretPlaceholder": "blank rejects external calls",
-        "secretHint": "External calls must carry x-phi-signature (HMAC-SHA256); anything else is dropped.",
+        "secretHint": "External calls must carry x-hub-signature-256: sha256=<HMAC> (GitHub's native format), or x-phi-webhook: <secret> for manual testing; anything else is dropped.",
         "root": "Which board (repo) the card goes to",
         "status": "Column the card lands in",
         "statusDefault": "Board default column",
