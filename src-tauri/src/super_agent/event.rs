@@ -620,7 +620,7 @@ pub(crate) async fn poll(
     };
     // 超时必须设：轮询是挂在调度节拍上的串行 await，一个挂住的连接就会让
     // 整轮 tick（包括 reconcile 与派发）一起停住，而不是少一次事件。
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::http_client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(20))
         .build()

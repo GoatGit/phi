@@ -222,9 +222,22 @@ pub fn is_proxy_enabled() -> bool {
     get_current_proxy_url().is_some()
 }
 
+/// 统一的客户端构造入口。
+///
+/// 测试里一律直连：大量用例会自己起一个 loopback mock 当上游，而本机开着系统
+/// 代理（Clash 等）时，reqwest 会继承它、把发往 127.0.0.1 的请求交给代理，代理
+/// 回 502 空响应，看起来像被测代码坏了——同一个用例在 CI 上却是绿的。
+/// 生产保持跟随系统代理：用户可能就是靠它访问上游 API。
+pub(crate) fn builder() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    builder
+}
+
 /// 构建 HTTP 客户端
 fn build_client(proxy_url: Option<&str>) -> Result<Client, String> {
-    let mut builder = Client::builder()
+    let mut builder = builder()
         .timeout(Duration::from_secs(600))
         .connect_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(10)

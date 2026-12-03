@@ -247,7 +247,8 @@ fn interpret_response(status: u16, body: &str) -> Result<Value, String> {
     }
     let detail = body.trim();
     Err(match status {
-        401 | 403 => "控制面令牌不对：phi 重启后可能已经换了新令牌，重新运行一次命令；                     仍然不行就在设置里关掉再打开「控制面」"
+        401 | 403 => "控制面令牌不对：phi 重启后可能已经换了新令牌，重新运行一次命令；\
+                      仍然不行就在设置里关掉再打开「控制面」"
             .to_string(),
         429 => format!("控制面拒绝了这次写入（频次上限）{detail}"),
         // 4xx 的纯文本体是控制面自己写的说明（`caller-required: ...`、
@@ -351,6 +352,9 @@ mod tests {
         // 控制面拒绝时回纯文本：以前先按 JSON 解析，报的是「解析失败」。
         let error = interpret_response(401, "unauthorized").expect_err("401");
         assert!(error.contains("令牌"), "{error}");
+        // 提示语是给人读的一句话：折行留下的缩进不许漏进正文。
+        assert!(!error.contains("  "), "提示语里有多余空白: {error}");
+        assert!(error.contains("命令；仍然不行"), "{error}");
         let error = interpret_response(400, "caller-required: 传 caller").expect_err("400");
         assert_eq!(error, "caller-required: 传 caller");
         let error = interpret_response(500, "").expect_err("500");
