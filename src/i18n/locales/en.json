@@ -6661,7 +6661,8 @@
       "personaPlaceholder": "e.g. read the existing tests before changing code; ask instead of guessing.",
       "memory": "memory.md (accumulated lessons)",
       "memoryPlaceholder": "Empty clears this memory: the next dispatch carries no lessons.",
-      "save": "Save"
+      "save": "Save",
+      "saved": "Saved"
     }
   }
 }
