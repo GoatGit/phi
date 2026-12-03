@@ -164,12 +164,23 @@ fn registered(repo: &Path, dir: &Path) -> bool {
         .any(|line| Path::new(line.trim()) == dir)
 }
 
+/// 记这棵树的目录名属于哪张卡。放在 `<仓库>/.worktrees/` 下而不是树里：
+/// 树里多一个未跟踪文件，`git status` 就不干净了。
+fn owner_path(repo: &Path, task_id: &str) -> PathBuf {
+    repo.join(WORKTREES_DIR)
+        .join(format!("{}.owner", slug(task_id)))
+}
+
 /// 为这次运行准备一棵工作树。已经有一棵就用它（返工不重开一棵）。
 ///
 /// * `Ok(None)`：不是 git 仓库，调用方按原地执行处理；
 /// * `Ok(Some(..))`：树已就绪；
 /// * `Err(..)`：开不出来（分支被别的树占着、磁盘满、目录残留……）。调用方必须
 ///   把这张卡停住并写明原因，不允许退回用户工作区裸跑（R-WT-6）。
+///
+/// 目录名是 `slug(task_id)`，不是一一对应：`TASK-1` 与 `TASK-1 看板` 都会折成
+/// `task-1`。所以复用前要比对记下的主人是谁，不能只看目录在不在——否则第二张
+/// 卡会直接在别人的树、别人的分支上开工，一张卡收尾删树时又把另一张的活干掉。
 pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, String> {
     let Some(repo) = repository_root(root)? else {
         return Ok(None);
@@ -178,6 +189,7 @@ pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, Stri
     let base = head_commit(&repo);
     let dir = repo.join(WORKTREES_DIR).join(slug(task_id));
     let path = dir.to_string_lossy().into_owned();
+    let owner = owner_path(&repo, task_id);
     ignore_worktrees_dir(&repo);
 
     if dir.is_dir() {
@@ -186,6 +198,14 @@ pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, Stri
             let _ = git(&repo, &["worktree", "prune"]);
         }
         if registered(&repo, &dir) {
+            if let Ok(previous) = std::fs::read_to_string(&owner) {
+                let previous = previous.trim();
+                if !previous.is_empty() && previous != task_id.trim() {
+                    return Err(format!("worktree-owned-by-other-task:{previous}"));
+                }
+            }
+            // 老版本的树没有主人标记：写上一份，下次就能比对。
+            let _ = std::fs::write(&owner, task_id.trim());
             return Ok(Some(Worktree { path, branch, base }));
         }
         return Err(format!("worktree-path-occupied:{path}"));
@@ -222,6 +242,7 @@ pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, Stri
     if !output.status.success() {
         return Err(format!("worktree-create-failed:{}", stderr(&output)));
     }
+    let _ = std::fs::write(&owner, task_id.trim());
     Ok(Some(Worktree { path, branch, base }))
 }
 
@@ -314,6 +335,10 @@ pub(crate) fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(),
         }
     }
     let _ = git(&repo, &["worktree", "prune"]);
+    // 树没了，主人标记也一并清掉：留着它就是一条指向不存在目录的死账。
+    if let Some(name) = dir.file_name().and_then(|value| value.to_str()) {
+        let _ = std::fs::remove_file(base.join(format!("{name}.owner")));
+    }
     if let Some(branch) = branch {
         if branch.starts_with(BRANCH_PREFIX) {
             // 分支没提交过也不用特意留：它是这次运行的产物，删树就是要把它丢掉。
@@ -393,6 +418,37 @@ mod tests {
             "changed\n",
             "返工必须接着原来那棵树，不能重开一棵把改动丢了"
         );
+    }
+
+    #[test]
+    fn two_task_ids_with_the_same_slug_do_not_share_a_tree() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        // `slug` 只留字母数字，这两个 id 折成同一个 `task-9`。
+        let first = ensure(&root, "TASK-9").expect("ensure").expect("tree");
+        let error = ensure(&root, "TASK-9 看板改版").expect_err("must refuse");
+        assert!(
+            error.starts_with("worktree-owned-by-other-task"),
+            "不能把别人的树交出去：{error}"
+        );
+        assert_eq!(
+            ensure(&root, "TASK-9").expect("again").expect("tree"),
+            first,
+            "原主返工还是用自己那棵"
+        );
+    }
+
+    #[test]
+    fn removing_a_tree_clears_the_owner_mark() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        let tree = ensure(&root, "TASK-8").expect("ensure").expect("tree");
+        remove(&root, &tree.path, Some(&tree.branch)).expect("remove");
+        assert!(!temp
+            .path()
+            .join(WORKTREES_DIR)
+            .join("task-8.owner")
+            .exists());
     }
 
     #[test]
