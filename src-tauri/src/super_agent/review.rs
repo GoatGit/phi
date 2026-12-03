@@ -383,14 +383,40 @@ fn clean_command(command: &str) -> String {
 ///
 /// 默认是 `unknown` 而不是 `pass`：认不出来时给人看的是「不确定」，
 /// 把它当成通过就等于替 worker 签了字。
+///
+/// 所以两种写法都不能用子串了事：
+/// - 中文里「不通过」「没通过」都含「通过」，先看失败一侧才不会反着读；
+/// - 英文里 `broken`、`token` 都含 `ok`，按词比才不会把坏消息读成绿勾。
 fn normalize_status(result: &str) -> String {
     let text = result.to_lowercase();
-    let failed = ["失败", "未通过", "报错", "fail", "error", "✗", "❌", "✘"];
-    let passed = ["通过", "成功", "全部绿", "pass", "ok", "✓", "✅"];
-    if failed.iter().any(|mark| text.contains(mark)) {
+    let words: Vec<&str> = text
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let failed = [
+        "失败",
+        "不通过",
+        "没通过",
+        "未通过",
+        "未成功",
+        "报错",
+        "✗",
+        "❌",
+        "✘",
+    ];
+    if failed.iter().any(|mark| text.contains(mark))
+        || words.iter().any(|word| {
+            word.starts_with("fail") || word.starts_with("error") || word.starts_with("broken")
+        })
+    {
         return "fail".into();
     }
-    if passed.iter().any(|mark| text.contains(mark)) {
+    let passed = ["通过", "成功", "全部绿", "✓", "✅"];
+    if passed.iter().any(|mark| text.contains(mark))
+        || words
+            .iter()
+            .any(|word| *word == "ok" || word.starts_with("pass"))
+    {
         return "pass".into();
     }
     "unknown".into()
@@ -638,5 +664,45 @@ mod tests {
             "backlog/tasks/task-1.md",
         );
         assert_eq!(diff.note.as_deref(), Some("no-worktree"));
+    }
+
+    /// 验证结果的归一是给人看的绿勾/红叉，读反了就等于替 worker 签了字（R-RV-2）。
+    #[test]
+    fn a_negated_passing_word_is_not_a_pass() {
+        assert_eq!(normalize_status("不通过"), "fail");
+        assert_eq!(normalize_status("没通过"), "fail");
+        assert_eq!(normalize_status("未成功"), "fail");
+        assert_eq!(normalize_status("全部通过"), "pass");
+        assert_eq!(normalize_status("通过"), "pass");
+    }
+
+    /// `broken` / `token` 里都有 `ok`：英文标记按词比才不会把坏消息读成绿勾。
+    #[test]
+    fn an_english_word_that_merely_contains_ok_is_not_a_pass() {
+        assert_eq!(normalize_status("token refreshed"), "unknown");
+        assert_eq!(normalize_status("broken pipe"), "fail");
+        assert_eq!(normalize_status("all passed"), "pass");
+        assert_eq!(normalize_status("ok"), "pass");
+        assert_eq!(normalize_status("5 errors"), "fail");
+    }
+
+    /// `## 验证` 段里的列表项能读出命令与结果，段落叙述句不当命令。
+    #[test]
+    fn the_verify_section_turns_into_commands_and_results() {
+        let body = "## 结果\n改完了。\n\n## 验证\n都跑了一遍，下面是对应结果：\n- `cargo test` — 不通过\n- `pnpm typecheck` — 通过\n";
+        let evidence = evidence_from_body(body);
+        assert!(evidence.reported);
+        assert_eq!(evidence.commands.len(), 2, "段落叙述句不该被当成命令");
+        assert_eq!(evidence.commands[0].command, "cargo test");
+        assert_eq!(evidence.commands[0].status, "fail");
+        assert_eq!(evidence.commands[1].status, "pass");
+    }
+
+    /// 正文里没有验证段就是「未运行」，不能凭空穿一件绿衣服（R-RV-2）。
+    #[test]
+    fn a_body_without_verification_reports_nothing() {
+        let evidence = evidence_from_body("## 结果\n只改了文案。\n");
+        assert!(!evidence.reported);
+        assert!(evidence.commands.is_empty());
     }
 }
