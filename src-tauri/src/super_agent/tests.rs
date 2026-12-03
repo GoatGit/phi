@@ -2364,6 +2364,30 @@ async fn an_event_creates_one_card_and_a_repeat_is_deduped() {
     );
 }
 
+/// 「最新那条要求修改」按 id 算，不靠数组顺序。
+#[test]
+fn the_newest_change_request_wins_regardless_of_array_order() {
+    use crate::super_agent::event::{latest_change_request, ReviewRequest};
+    let review = |id: u64| ReviewRequest {
+        id,
+        author: format!("u{id}"),
+        body: format!("第 {id} 次要求修改"),
+    };
+
+    // 接口现在是从旧到新，将来要是反着给，结果也不能变。
+    let ascending = vec![review(100), review(200), review(300)];
+    let descending = vec![review(300), review(200), review(100)];
+    assert_eq!(
+        latest_change_request(&ascending).map(|item| item.id),
+        Some(300)
+    );
+    assert_eq!(
+        latest_change_request(&descending).map(|item| item.id),
+        Some(300)
+    );
+    assert!(latest_change_request(&[]).is_none());
+}
+
 /// PR 编号前缀不能误命中：`/pull/7` 是 `/pull/71` 的前缀。
 #[test]
 fn a_link_only_matches_its_own_number() {
