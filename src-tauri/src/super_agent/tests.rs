@@ -1724,6 +1724,118 @@ async fn cleaning_one_worktree_leaves_the_other_run_alone() {
     assert_eq!(cleaned.worktree, None, "清理掉的树不该还写在卡片上");
 }
 
+/// 强制结束（R-LF-4）：不管进程死活，尾巴必须断干净——运行转暂停、会话清空
+/// （否则下一轮 tick 会拿它去探活）、租约放开、工作树连分支一起清掉。
+#[test]
+fn force_end_settles_the_run_and_drops_its_worktree() {
+    let workspace = git_workspace(1, "In Progress");
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    let tasks = crate::tasks::repository::list(&ws).unwrap();
+    let file = tasks
+        .iter()
+        .find(|task| task.id == "TASK-1")
+        .map(|task| task.file.clone())
+        .expect("task");
+    let candidate = Candidate {
+        discussion_hold: false,
+        task_id: "TASK-1".into(),
+        root: workspace.root.clone(),
+        title: "任务 TASK-1".into(),
+        status: "In Progress".into(),
+        file,
+        fingerprint: crate::super_agent::snapshot::task_fingerprint(&workspace.root, "TASK-1")
+            .expect("fingerprint"),
+        dependencies: Vec::new(),
+        schedule: None,
+        assignees: Vec::new(),
+        labels: Vec::new(),
+        session: None,
+        run: None,
+    };
+    let (tree, _) = crate::super_agent::tick::prepare_worktree(&settings(false), &candidate)
+        .expect("worktree")
+        .expect("tree");
+    assert!(std::path::Path::new(&tree).is_dir(), "树先得开出来：{tree}");
+
+    let now = crate::super_agent::store::now_ms();
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Working,
+                worker_app: Some("claude"),
+                session_id: Some("session-1"),
+                attempts: 1,
+                detail: Some("跑着呢"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now,
+        )
+        .expect("run");
+    assert!(
+        workspace
+            .db
+            .acquire_router_lease(&workspace.root, "TASK-1", "tick", now + 60_000)
+            .expect("lease"),
+        "先得拿到租约，才测得出后面有没有放开"
+    );
+
+    crate::super_agent::commands::force_end_settle(&workspace.db, &workspace.root, "TASK-1")
+        .expect("force end");
+
+    let run = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("run")
+        .expect("row");
+    assert_eq!(
+        run.state,
+        RunState::Paused,
+        "强制结束停在暂停，不会自己再派"
+    );
+    assert!(
+        run.session_id.is_none(),
+        "会话要清空：留着下一轮还会拿它去问「还在跑吗」"
+    );
+    assert!(
+        run.detail.as_deref().unwrap_or("").contains("强制结束"),
+        "得写清这是人手动终止的：{:?}",
+        run.detail
+    );
+    assert!(!std::path::Path::new(&tree).exists(), "树要清掉：{tree}");
+    assert_eq!(
+        crate::tasks::repository::read(&ws, "TASK-1")
+            .unwrap()
+            .task
+            .worktree,
+        None,
+        "卡片上不该还挂着一棵没有的树"
+    );
+    let branches = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&workspace.root)
+        .args(["branch", "--list"])
+        .output()
+        .expect("git branch");
+    let branches = String::from_utf8_lossy(&branches.stdout).into_owned();
+    assert!(!branches.contains("phi/task-1"), "分支也要删：{branches}");
+    assert!(
+        workspace
+            .db
+            .acquire_router_lease(
+                &workspace.root,
+                "TASK-1",
+                "after",
+                crate::super_agent::store::now_ms() + 60_000
+            )
+            .expect("lease"),
+        "租约要放开，否则这张卡再也不会被派"
+    );
+}
+
 // ---------------------------------------------------------------- 审阅队列
 
 /// 一张「跑完了等人决定」的卡：运行态是 needs-you，卡片还停在触发列之后。
