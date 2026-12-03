@@ -403,6 +403,12 @@ pub(crate) struct ReviewRequest {
     pub body: String,
 }
 
+/// 最新那条要求修改的评审。按 id 取最大，**不看数组顺序**：接口返回顺序不归我们管，
+/// 靠 `last()` 碰巧对，一旦变成新的在前，就会把最旧那次当成新事件。
+pub(crate) fn latest_change_request(requests: &[ReviewRequest]) -> Option<&ReviewRequest> {
+    requests.iter().max_by_key(|request| request.id)
+}
+
 /// 从 `/pulls/{n}/reviews` 的响应里挑出要求修改的评审。
 pub(crate) fn change_requests(payload: &serde_json::Value) -> Vec<ReviewRequest> {
     let mut out = Vec::new();
@@ -686,7 +692,7 @@ async fn poll_trigger(
                 let url = format!("{base}/repos/{slug}/pulls/{}/reviews", pull.number);
                 let payload = get(client, &url, token).await?;
                 let requests = change_requests(&payload);
-                let Some(latest) = requests.last() else {
+                let Some(latest) = latest_change_request(&requests) else {
                     continue;
                 };
                 IncomingEvent {
