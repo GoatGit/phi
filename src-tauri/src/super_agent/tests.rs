@@ -1805,6 +1805,11 @@ fn force_end_settles_the_run_and_drops_its_worktree() {
         "得写清这是人手动终止的：{:?}",
         run.detail
     );
+    assert!(
+        !run.detail.as_deref().unwrap_or("").contains("没清掉"),
+        "树真的拆了，详情不该喊要人处理：{:?}",
+        run.detail
+    );
     assert!(!std::path::Path::new(&tree).exists(), "树要清掉：{tree}");
     assert_eq!(
         crate::tasks::repository::read(&ws, "TASK-1")
@@ -1833,6 +1838,75 @@ fn force_end_settles_the_run_and_drops_its_worktree() {
             )
             .expect("lease"),
         "租约要放开，否则这张卡再也不会被派"
+    );
+}
+
+/// 树没拆掉时详情不能写「已清理」：卡片上还挂着那棵树，人得知道要手动处理（R-LF-4）。
+#[test]
+fn force_end_says_so_when_the_worktree_survives() {
+    let workspace = git_workspace(1, "In Progress");
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    let card = crate::tasks::repository::read(&ws, "TASK-1").unwrap().task;
+    // 仓外路径：`worktree::remove` 会拒（worktree-foreign-path），正合「拆不掉」的形状。
+    let foreign = if cfg!(windows) {
+        "C:\\elsewhere\\task-1"
+    } else {
+        "/elsewhere/task-1"
+    };
+    crate::tasks::repository::set_worktree(
+        &ws,
+        "TASK-1",
+        "phi/task-1",
+        foreign,
+        1_700_000_000_000,
+        "0123456789abcdef0123456789abcdef01234567",
+        &card.fingerprint,
+    )
+    .expect("set worktree");
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Working,
+                worker_app: Some("claude"),
+                session_id: Some("session-1"),
+                attempts: 1,
+                detail: Some("跑着呢"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            crate::super_agent::store::now_ms(),
+        )
+        .expect("run");
+
+    crate::super_agent::commands::force_end_settle(&workspace.db, &workspace.root, "TASK-1")
+        .expect("force end");
+
+    let run = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("run")
+        .expect("row");
+    assert_eq!(run.state, RunState::Paused, "拆不掉树也得把运行收掉");
+    let detail = run.detail.unwrap_or_default();
+    assert!(
+        detail.contains("没清掉"),
+        "拆不掉就该直说，不能写「已清理」：{detail}"
+    );
+    assert!(
+        !detail.contains("已清理"),
+        "拆不掉却写已清理，等于骗人：{detail}"
+    );
+    assert_eq!(
+        crate::tasks::repository::read(&ws, "TASK-1")
+            .unwrap()
+            .task
+            .worktree
+            .as_deref(),
+        Some(foreign),
+        "没拆掉就留着记录，人才知道去哪儿收拾"
     );
 }
 
