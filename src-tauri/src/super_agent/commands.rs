@@ -947,7 +947,7 @@ pub(crate) fn force_end_settle(
             worker_app: run.as_ref().and_then(|run| run.worker_app.as_deref()),
             session_id: None,
             attempts: run.as_ref().map(|run| run.attempts).unwrap_or(0),
-            detail: Some("已强制结束（人手动终止），这一版的工作树已清理"),
+            detail: Some("已强制结束（人手动终止）"),
             card_fingerprint: run.as_ref().and_then(|run| run.card_fingerprint.as_deref()),
             shadow: false,
         },
@@ -957,8 +957,38 @@ pub(crate) fn force_end_settle(
     // 先写状态再拆树：拆树失败时卡片仍停在「已暂停」，人看得到发生了什么。
     let settings = db.router_settings().map_err(|e| e.to_string())?;
     tick::drop_worktree(&root, task_id, settings.worktree_delete_branch_on_failure);
+    // 拆干净了就不用多说；没拆掉时卡片上仍挂着那棵树，详情必须跟着说实话，
+    // 否则人读到的「已清理」与磁盘上的目录是两回事。
+    if let Some(tree) = leftover_worktree(&root, task_id) {
+        log::warn!("router force-end left the worktree behind task={task_id} tree={tree}");
+        let detail = format!("已强制结束（人手动终止），但工作树没清掉，需要手动处理：{tree}");
+        db.put_router_run(
+            &root,
+            task_id,
+            RunWrite {
+                state: RunState::Paused,
+                worker_app: run.as_ref().and_then(|run| run.worker_app.as_deref()),
+                session_id: None,
+                attempts: run.as_ref().map(|run| run.attempts).unwrap_or(0),
+                detail: Some(&detail),
+                card_fingerprint: run.as_ref().and_then(|run| run.card_fingerprint.as_deref()),
+                shadow: false,
+            },
+            store::now_ms(),
+        )
+        .map_err(|e| e.to_string())?;
+    }
     log::info!("router force-ended task={task_id}");
     Ok(())
+}
+
+/// 卡片上还挂着的树。拆树失败时 `drop_worktree` 什么也不改，所以卡片字段就是凭据。
+fn leftover_worktree(root: &str, task_id: &str) -> Option<String> {
+    let workspace = crate::tasks::document::open(std::path::Path::new(root)).ok()?;
+    let card = crate::tasks::repository::read(&workspace, task_id)
+        .ok()?
+        .task;
+    card.worktree
 }
 
 #[tauri::command]
