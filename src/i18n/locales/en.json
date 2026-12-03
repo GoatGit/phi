@@ -6454,6 +6454,8 @@
         "backendHint": "How the two backends differ: the managed terminal lives inside phi's window — closing the pane sends SIGHUP and quitting phi ends the run; a zellij worker lives in a session outside phi, keeps running after phi quits, and can be re-adopted on restart. Both record the exit code, and write \"unknown\" rather than 0 when they cannot get it.",
         "control": "Let agents drive phi back",
         "controlHint": "Listens on 127.0.0.1 only; without it agents cannot read run state or touch cards.",
+        "controlWrite": "Allow agent writes",
+        "controlWriteHint": "Off by default. While off, agents can only read (boards, cards, run status); creating cards, changing status, commenting and starting or stopping runs are refused, and the error points back here.",
         "controlPort": "Port",
         "controlLimit": "Writes per run (0 = unlimited)",
         "controlLimitHint": "Once the limit is hit, writes are refused: a runaway agent should not get to rewrite the board.",

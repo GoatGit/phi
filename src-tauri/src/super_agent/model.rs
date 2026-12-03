@@ -203,6 +203,13 @@ pub struct RouterSettings {
     /// 控制面令牌。为空时首次启动生成一个并落盘；它的作用是不让同机的别的进程
     /// 随手就能派活，不是多用户权限体系。
     pub control_token: String,
+    /// 是否放开控制面的写入口（R-CT-5）。
+    ///
+    /// 读与写分两个开关：`control_enabled` 管「端口开不开」，这一项管「开着的端口
+    /// 上能不能建卡、改状态、发批注、起停运行」。默认关闭——脚本与 CI 先用只读的
+    /// `phi task list` / `phi run status`，要写就显式打开，不给「顺手把写入口
+    /// 开着」留默认值。
+    pub control_write_enabled: bool,
     /// 单个智能体在一次运行内的写操作上限（R-CT-6）。0 表示不限。
     pub control_write_limit: usize,
     /// 每个智能体在这个仓库里的长期记忆是否启用（R-MEM）。
@@ -248,6 +255,8 @@ impl Default for RouterSettings {
             control_enabled: false,
             control_port: DEFAULT_CONTROL_PORT,
             control_token: String::new(),
+            // 写入口默认关闭：读工具照常可用，要写就得显式打开（R-CT-5）。
+            control_write_enabled: false,
             control_write_limit: DEFAULT_CONTROL_WRITE_LIMIT,
             memory_enabled: true,
             memory_limit_chars: DEFAULT_MEMORY_LIMIT_CHARS,
