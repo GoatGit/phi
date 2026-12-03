@@ -2364,6 +2364,60 @@ async fn an_event_creates_one_card_and_a_repeat_is_deduped() {
     );
 }
 
+/// PR 编号前缀不能误命中：`/pull/7` 是 `/pull/71` 的前缀。
+#[test]
+fn a_link_only_matches_its_own_number() {
+    use crate::super_agent::event::body_mentions_link;
+    let link = "https://github.com/o/n/pull/7";
+
+    assert!(body_mentions_link(&format!("检查挂了\n{link}\n"), link));
+    assert!(
+        body_mentions_link(&format!("{link}/files"), link),
+        "带后缀算同一条"
+    );
+    assert!(body_mentions_link(&format!("{link}?diff=1"), link));
+    assert!(
+        !body_mentions_link("https://github.com/o/n/pull/71", link),
+        "71 的正文不能算它在讲 7"
+    );
+    assert!(
+        !body_mentions_link("https://github.com/o/n/pull/70 和 7", link),
+        "单独的 7 不是链接"
+    );
+    // 先出现前缀命中、后面才是真命中：循环要继续找下去，不能一看是 71 就放弃整段。
+    assert!(body_mentions_link(
+        &format!("https://github.com/o/n/pull/71 复现了\n{link}"),
+        link
+    ));
+}
+
+/// 71 号 PR 未完成的卡不能被 7 号 PR 的事件复用（正文里写着 71 的链接）。
+#[tokio::test]
+async fn a_longer_pull_number_is_not_reused_for_a_shorter_one() {
+    let workspace = workspace(0, "In Progress");
+    let trigger = trigger_for(&workspace, "");
+    let now = crate::super_agent::store::now_ms();
+
+    let mut neighbor = webhook_event();
+    neighbor.number = 71;
+    neighbor.url = "https://github.com/o/n/pull/71".into();
+    neighbor.fingerprint = "pr:71:checks:abc".into();
+    let created = crate::super_agent::event::handle(&workspace.db, &trigger, &neighbor, now);
+    assert_eq!(created.action, "created");
+
+    let mut mine = webhook_event();
+    mine.fingerprint = "pr:7:checks:def".into();
+    let outcome = crate::super_agent::event::handle(&workspace.db, &trigger, &mine, now + 1000);
+    assert_eq!(
+        outcome.action, "created",
+        "7 号 PR 不该被追加到 71 号 PR 的卡上"
+    );
+    assert_ne!(outcome.task_id, created.task_id);
+
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    assert_eq!(crate::tasks::repository::list(&ws).unwrap().len(), 2);
+}
+
 /// 列名写错时只记日志、不建卡（R-EV-4）。
 #[tokio::test]
 async fn an_unknown_status_is_skipped_instead_of_creating_an_orphan() {

@@ -316,11 +316,32 @@ fn reuse_open_card(
         let Ok(detail) = crate::tasks::repository::read(workspace, &task.id) else {
             continue;
         };
-        if detail.body.contains(key) {
+        if body_mentions_link(&detail.body, key) {
             return Some(task.id);
         }
     }
     None
+}
+
+/// 正文里是否真的引用了这条链接。
+///
+/// 不能直接 `body.contains(link)`：`/pull/7` 是 `/pull/71` 的前缀，PR 7 的事件
+/// 会因此加进 PR 71 的卡，把原因和链接写到毫不相干的卡上。所以命中之后再看
+/// 紧接的那一个字符——还是数字就说明正文讲的是更长的编号，不算引用本条。
+pub(crate) fn body_mentions_link(body: &str, link: &str) -> bool {
+    let mut from = 0;
+    while let Some(offset) = body[from..].find(link) {
+        let end = from + offset + link.len();
+        let next_is_number = body[end..]
+            .chars()
+            .next()
+            .is_some_and(|value| value.is_ascii_digit());
+        if !next_is_number {
+            return true;
+        }
+        from = end;
+    }
+    false
 }
 
 // ------------------------------------------------------------ GitHub 轮询
