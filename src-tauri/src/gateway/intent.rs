@@ -244,7 +244,7 @@ async fn ask(
         }
         _ => return Err("unconfigured"),
     };
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(6))
         .build()

@@ -3596,7 +3596,9 @@ pub(crate) mod mode_tests {
                 "{}/status",
                 mirror["base_url"].as_str().unwrap().trim_end_matches("/v1")
             );
-            let client = reqwest::Client::new();
+            let client = crate::proxy::http_client::builder()
+                .build()
+                .expect("client");
             let response = client
                 .get(&status_url)
                 .bearer_auth("native-access")
@@ -5842,7 +5844,11 @@ model_provider = "c"
         assert_ne!(status.port, 0);
         assert_eq!(fs::read(settings_path()).unwrap(), before);
         assert!(!current::proxy_flags(PROXY_APPS).contains(&true));
-        let response = reqwest::get(format!("http://127.0.0.1:{}/health", status.port))
+        let response = crate::proxy::http_client::builder()
+            .build()
+            .expect("client")
+            .get(format!("http://127.0.0.1:{}/health", status.port))
+            .send()
             .await
             .unwrap();
         assert!(response.status().is_success());

@@ -535,7 +535,7 @@ async fn fetch_upstream_model_ids(
         return Ok(Vec::new());
     }
     static FETCH_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
-        reqwest::Client::builder()
+        crate::proxy::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("failed to build the model fetch client")
