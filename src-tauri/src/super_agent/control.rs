@@ -769,13 +769,18 @@ fn write_endpoint(path: &std::path::Path, contents: &str) -> Result<(), String> 
     #[cfg(unix)]
     {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
             .open(path)
+            .map_err(|error| error.to_string())?;
+        // `mode` 只在新建时生效：文件若已存在且是 0644（老版本写的、或用户自己
+        // 拷过来的），上面这行不会把它收回来，令牌会一直可被同机其它账号读。
+        // 覆盖写的同时按 0600 重设一遍，两种来源都收口。
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
             .map_err(|error| error.to_string())?;
         file.write_all(contents.as_bytes())
             .map_err(|error| error.to_string())?;
@@ -1160,6 +1165,30 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn endpoint_file_is_tightened_to_0600_even_when_it_already_existed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("control.json");
+        // 模拟老版本留下的宽松文件：内容旧、权限 0644。
+        std::fs::write(&path, r#"{"port":1,"token":"old"}"#).expect("seed");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert_eq!(
+            std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777,
+            0o644
+        );
+
+        write_endpoint(&path, r#"{"port":2,"token":"new"}"#).expect("write");
+
+        let meta = std::fs::metadata(&path).expect("meta");
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            r#"{"port":2,"token":"new"}"#
+        );
     }
 
     #[test]
