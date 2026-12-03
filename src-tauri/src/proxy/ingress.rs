@@ -439,6 +439,7 @@ mod tests {
 
     use super::*;
     use axum::{body::Body, http::Request as HttpRequest, routing::any, Router};
+    use serial_test::serial;
     use tower::Service;
 
     #[tokio::test]
@@ -584,6 +585,7 @@ mod tests {
         }
     }
     #[test]
+    #[serial]
     fn stored_tokens_survive_a_restart_and_stay_owner_only() {
         let home = std::env::temp_dir().join(format!("phi-tokens-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
