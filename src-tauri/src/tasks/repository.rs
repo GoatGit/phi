@@ -1315,21 +1315,24 @@ mod tests {
         let (_temp, workspace) = workspace();
         write_task(&workspace, "task-1 - First-task.md", SAMPLE);
         let detail = read(&workspace, "task-1").expect("read");
+        // Windows 上 "/repo/..." 有根无盘符，`is_absolute()` 为假；按平台给一个真绝对路径。
+        let worktree = if cfg!(windows) {
+            "C:\\repo\\.worktrees\\task-1"
+        } else {
+            "/repo/.worktrees/task-1"
+        };
         let written = set_worktree(
             &workspace,
             "task-1",
             "phi/task-1",
-            "/repo/.worktrees/task-1",
+            worktree,
             1_700_000_000_000,
             "0123456789abcdef0123456789abcdef01234567",
             &detail.task.fingerprint,
         )
         .expect("set");
         assert_eq!(written.task.branch.as_deref(), Some("phi/task-1"));
-        assert_eq!(
-            written.task.worktree.as_deref(),
-            Some("/repo/.worktrees/task-1")
-        );
+        assert_eq!(written.task.worktree.as_deref(), Some(worktree));
         assert_eq!(written.task.worktree_at, Some(1_700_000_000_000));
         assert_eq!(
             written.task.base.as_deref(),
