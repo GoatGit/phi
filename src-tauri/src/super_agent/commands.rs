@@ -920,6 +920,19 @@ pub(crate) async fn force_end_locked(
             log::warn!("router force-end cancel failed task={task_id}: {error}");
         }
     }
+    force_end_settle(db, root, task_id)
+}
+
+/// 强制结束里与窗口无关的那一半：收掉运行态、清掉工作树。
+///
+/// 单独拆出来只为一件事——终止进程要 `AppHandle`，收尾不要；
+/// 拆开之后这段破坏性逻辑才测得了。
+pub(crate) fn force_end_settle(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+) -> Result<(), String> {
+    let run = db.router_run(root, task_id).map_err(|e| e.to_string())?;
     let root = run
         .as_ref()
         .map(|run| run.root.clone())
