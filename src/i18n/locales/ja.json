@@ -6483,7 +6483,7 @@
         "agent": "割り当て先",
         "secret": "webhook シークレット",
         "secretPlaceholder": "空なら外部リクエストを拒否",
-        "secretHint": "外部リクエストには x-phi-signature（HMAC-SHA256）が必要で、合わないものは破棄します。",
+        "secretHint": "外部リクエストには x-hub-signature-256: sha256=<HMAC>（GitHub 標準形式）か、手動テスト用の x-phi-webhook: <secret> が必要です。合わないものは破棄します。",
         "root": "どのボード（リポジトリ）に作るか",
         "status": "カードを置く列",
         "statusDefault": "ボードの既定の列",

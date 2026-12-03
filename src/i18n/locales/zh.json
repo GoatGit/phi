@@ -6483,7 +6483,7 @@
         "agent": "派给谁",
         "secret": "webhook 密钥",
         "secretPlaceholder": "留空则拒绝外部请求",
-        "secretHint": "外部请求要带 x-phi-signature（HMAC-SHA256），校验不过的一律丢弃。",
+        "secretHint": "外部请求要带 x-hub-signature-256: sha256=<HMAC>（GitHub 原生格式），或手工调试用的 x-phi-webhook: <密钥>；校验不过的一律丢弃。",
         "root": "建在哪张看板上（仓库）",
         "status": "建卡落在哪一列",
         "statusDefault": "看板默认列",
