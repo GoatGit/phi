@@ -539,6 +539,9 @@ describe("AutoRouterPanel — 事件触发规则可配", () => {
     expect(screen.getByText(zh.tasks.router.events.secretHint)).toBeTruthy();
     expect(zh.tasks.router.events.secretHint).toContain("x-hub-signature-256");
     expect(zh.tasks.router.events.secretHint).not.toContain("x-phi-signature");
+    // 默认值要与后端模型默认值、需求文档 R-EV-3 的 60 分钟一致：这里曾经写成
+    // 360，用户照默认保存，实际去重窗口就是六小时。
+    expect((dedupe as HTMLInputElement).value).toBe("60");
     await user.clear(dedupe);
     await user.type(dedupe, "30");
 

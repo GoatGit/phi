@@ -338,7 +338,7 @@ export function EventTriggerSection({
           agent: agents[0]?.id ?? "",
           title: "[{{reason}}] {{title}}",
           body: "{{url}}",
-          dedupeMinutes: 360,
+          dedupeMinutes: 60,
           requireLabels: [],
         },
       ],
