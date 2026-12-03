@@ -215,18 +215,47 @@ fn call(tool: &str, arguments: Value) -> Result<Value, String> {
             .await
             .map_err(|error| format!("control-request:{error}"))
     })?;
-    let status = response.status();
-    let body: Value = runtime
-        .block_on(response.json())
-        .map_err(|error| format!("control-json:{error}"))?;
-    if !status.is_success() {
-        return Err(body
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("control-failed")
-            .to_string());
+    let status = response.status().as_u16();
+    // 先按文本读：控制面拒绝请求时回的是纯文本（`unauthorized`、
+    // `caller-required: ...`），先 `.json()` 会把真正的原因换成
+    // 「expected value at line 1 column 1」，用户只能看到一句解析错误。
+    let body = runtime
+        .block_on(response.text())
+        .map_err(|error| format!("control-body:{error}"))?;
+    interpret_response(status, &body)
+}
+
+/// 把控制面的响应翻译成命令行能看懂的结果。
+///
+/// 只有成功响应与工具执行失败（400 + JSON）带 JSON 体；认证失败、请求体不合法
+/// 这些是纯文本，要原样带出去，不能让调用方以为「连上了但解析不了」。
+fn interpret_response(status: u16, body: &str) -> Result<Value, String> {
+    let parsed: Option<Value> = serde_json::from_str(body).ok();
+    if (200..300).contains(&status) {
+        return Ok(parsed
+            .as_ref()
+            .and_then(|value| value.get("result"))
+            .cloned()
+            .unwrap_or(Value::Null));
     }
-    Ok(body.get("result").cloned().unwrap_or(Value::Null))
+    if let Some(error) = parsed
+        .as_ref()
+        .and_then(|value| value.get("error"))
+        .and_then(Value::as_str)
+    {
+        return Err(error.to_string());
+    }
+    let detail = body.trim();
+    Err(match status {
+        401 | 403 => "控制面令牌不对：phi 重启后可能已经换了新令牌，重新运行一次命令；                     仍然不行就在设置里关掉再打开「控制面」"
+            .to_string(),
+        429 => format!("控制面拒绝了这次写入（频次上限）{detail}"),
+        // 4xx 的纯文本体是控制面自己写的说明（`caller-required: ...`、
+        // `invalid-json`），已经是给人看的，再套一层前缀反而埋掉重点。
+        _ if status < 500 && !detail.is_empty() => detail.to_string(),
+        _ if detail.is_empty() => format!("control-failed:{status}"),
+        _ => format!("control-failed:{status} {detail}"),
+    })
 }
 
 /// `phi mcp`：把 stdin 的 JSON-RPC 逐行转给控制面，再把响应打回 stdout。
@@ -315,5 +344,31 @@ mod tests {
         let options = Options::parse(&args(&["--root", "/r", "--title", ""]));
         let merged = options.args(json!({"title": ""}));
         assert!(merged.get("title").is_none());
+    }
+
+    #[test]
+    fn plain_text_rejections_keep_their_reason() {
+        // 控制面拒绝时回纯文本：以前先按 JSON 解析，报的是「解析失败」。
+        let error = interpret_response(401, "unauthorized").expect_err("401");
+        assert!(error.contains("令牌"), "{error}");
+        let error = interpret_response(400, "caller-required: 传 caller").expect_err("400");
+        assert_eq!(error, "caller-required: 传 caller");
+        let error = interpret_response(500, "").expect_err("500");
+        assert_eq!(error, "control-failed:500");
+        let error = interpret_response(502, "  bad gateway ").expect_err("502");
+        assert_eq!(error, "control-failed:502 bad gateway");
+    }
+
+    #[test]
+    fn json_results_and_tool_errors_round_trip() {
+        let value = interpret_response(200, r#"{"ok":true,"result":{"id":"TASK-1"}}"#).expect("ok");
+        assert_eq!(value["id"], json!("TASK-1"));
+        // 工具自己失败时是 400 + JSON，原因照旧原样透出。
+        let error =
+            interpret_response(400, r#"{"ok":false,"error":"write-rate-limited:1 分钟内"}"#)
+                .expect_err("rate limited");
+        assert!(error.starts_with("write-rate-limited"), "{error}");
+        // 200 但没有 result（比如返回 null）不 panic。
+        assert_eq!(interpret_response(200, "null").expect("null"), Value::Null);
     }
 }
