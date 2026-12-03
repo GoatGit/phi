@@ -266,6 +266,10 @@ pub async fn call(
     }
 
     if is_write(tool) {
+        if let Some(reason) = write_gate(&db, tool) {
+            audit(&db, tool, args.clone(), caller, None, Err(reason.clone()));
+            return Err(format!("denied-by-policy:{reason}"));
+        }
         if let Err(error) = charge_write(&db, caller, tool) {
             audit(&db, tool, args.clone(), caller, None, Err(error.clone()));
             return Err(error);
@@ -357,6 +361,33 @@ fn summarize(tool: &str, args: &Value) -> String {
             }
         }
     }
+}
+
+/// 写入口的开关（R-CT-5）。
+///
+/// `control_enabled` 只回答「端口开不开」；写要不要放开是另一个问题：同一台机器上
+/// 的脚本拿到令牌就能建卡、改卡、起停运行，这件事应该是一次显式选择，而不是
+/// 「想用只读接口所以顺手也开了写」的副作用。所以默认关闭，拒的时候把开关名字说清。
+///
+/// 读不到设置时按关闭处理：这里问的是「能不能写」，取不到答案就不能写。
+fn write_gate(db: &Database, tool: &str) -> Option<String> {
+    let blocked = db
+        .router_settings()
+        .map(|settings| write_blocked(tool, &settings))
+        .unwrap_or_else(|_| is_write(tool));
+    if !blocked {
+        return None;
+    }
+    Some(format!(
+        "控制面写入口默认关闭，{tool} 未执行：要建卡、改状态、发批注、起停运行，\
+         请在「调度 → 运行环境 → 控制面」里打开「允许写」，或直接在看板上操作。\
+         只读工具（board.list / task.get / run.status 等）不受影响。"
+    ))
+}
+
+/// 这一工具是否属于「受写开关管控、而开关没开」的情形。抽成纯函数为了能被测。
+fn write_blocked(tool: &str, settings: &RouterSettings) -> bool {
+    is_write(tool) && !settings.control_write_enabled
 }
 
 /// 频次上限（R-CT-6）。
@@ -1185,6 +1216,33 @@ mod tests {
         assert!(is_write("run.start"));
         assert!(!is_write("board.list"));
         assert!(!is_write("run.status"));
+    }
+
+    #[test]
+    fn write_switch_is_off_by_default_and_only_blocks_writes() {
+        let off = RouterSettings::default();
+        assert!(!off.control_write_enabled, "写入口默认必须是关的");
+        // 关着的时候：四个写工具全拦，只读工具照常。
+        for tool in [
+            "task.create",
+            "task.set_status",
+            "task.comment",
+            "run.start",
+        ] {
+            assert!(write_blocked(tool, &off), "{tool} 应被拦");
+        }
+        for tool in ["board.list", "task.get", "run.status"] {
+            assert!(!write_blocked(tool, &off), "{tool} 不该被拦");
+        }
+        // 打开之后写工具放行，读工具行为不变。
+        let on = RouterSettings {
+            control_write_enabled: true,
+            ..RouterSettings::default()
+        };
+        for tool in ["task.create", "run.stop"] {
+            assert!(!write_blocked(tool, &on));
+        }
+        assert!(!write_blocked("board.list", &on));
     }
 
     #[test]

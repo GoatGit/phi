@@ -137,6 +137,8 @@ export interface RouterSettings {
   controlPort: number;
   /** 控制面令牌：为空时后端生成一个并落盘。界面上只读展示，不必手填。 */
   controlToken: string;
+  /** 控制面的写入口（R-CT-5）：关着时只能读，建卡/改状态/批注/起停运行一律被拒。 */
+  controlWriteEnabled: boolean;
   /** 单个智能体在一次运行内的写操作上限（R-CT-6）。0 表示不限。 */
   controlWriteLimit: number;
   /** 每个智能体在这个仓库里的长期记忆（R-MEM）。 */
