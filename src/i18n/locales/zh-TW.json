@@ -6661,7 +6661,8 @@
       "personaPlaceholder": "例如：改程式前先看一遍現有測試的風格；不確定時先問，不要猜。",
       "memory": "memory.md（累積的經驗）",
       "memoryPlaceholder": "留空就是清空這份記憶：下一次派發不會帶上任何經驗。",
-      "save": "儲存"
+      "save": "儲存",
+      "saved": "已儲存"
     }
   }
 }
