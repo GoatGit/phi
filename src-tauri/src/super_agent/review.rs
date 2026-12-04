@@ -18,6 +18,18 @@ use serde::Serialize;
 
 use crate::super_agent::worktree::git;
 
+/// 关掉 git 对路径的转义（`core.quotePath`）。
+///
+/// 默认开着时，`git status --porcelain` 与 `git diff --numstat` 会把中文文件名
+/// 写成 `"\344\270\255.md"`：这一串既不是磁盘上的路径（读不到行数、补不进补丁、
+/// 也打不开文件），也不是人想看到的文件名。审阅面板就是按路径列文件的，所以
+/// 这几条命令一律关掉它。
+fn git_paths(dir: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    let mut unquoted: Vec<&str> = vec!["-c", "core.quotePath=false"];
+    unquoted.extend_from_slice(args);
+    git(dir, &unquoted)
+}
+
 /// 一次运行的改动面。
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +89,7 @@ pub fn run_diff(worktree: Option<&str>, base: Option<&str>, card_file: &str) -> 
     }
     let excludes = exclude_pathspecs(card_file);
 
-    let numstat = match git(dir, &numstat_args(base, &excludes)) {
+    let numstat = match git_paths(dir, &numstat_args(base, &excludes)) {
         Ok(output) if output.status.success() => {
             String::from_utf8_lossy(&output.stdout).into_owned()
         }
@@ -150,7 +162,7 @@ fn parse_numstat(raw: &str) -> Vec<DiffFile> {
 
 /// 还没 `git add` 的新文件。它们不在 `git diff` 里，但确实是这次运行的产出。
 fn untracked_files(dir: &Path, excludes: &[String]) -> Vec<DiffFile> {
-    let Ok(output) = git(dir, &["status", "--porcelain", "--untracked-files=all"]) else {
+    let Ok(output) = git_paths(dir, &["status", "--porcelain", "--untracked-files=all"]) else {
         return Vec::new();
     };
     if !output.status.success() {
@@ -213,7 +225,7 @@ fn build_patch(dir: &Path, base: &str, excludes: &[String], files: &[DiffFile]) 
 
     let mut args = vec!["diff", "--no-color", base, "--", "."];
     args.extend(excludes.iter().map(String::as_str));
-    if let Ok(output) = git(dir, &args) {
+    if let Ok(output) = git_paths(dir, &args) {
         if output.status.success() {
             patch.push(&String::from_utf8_lossy(&output.stdout));
         }
@@ -224,7 +236,7 @@ fn build_patch(dir: &Path, base: &str, excludes: &[String], files: &[DiffFile]) 
 
     for file in files.iter().filter(|file| file.untracked) {
         // `--no-index` 对不存在的 /dev/null 比较，正是「整个文件都是新增」。
-        let Ok(output) = git(
+        let Ok(output) = git_paths(
             dir,
             &[
                 "diff",
@@ -685,6 +697,45 @@ mod tests {
             "卡片目录的改动不该进 diff：\n{}",
             diff.patch
         );
+    }
+
+    /// 文件名里有中文时，列出来的必须是磁盘上那个名字。
+    ///
+    /// git 默认会把非 ASCII 路径转成 `"\344\270\255.md"`：拿这串去读文件是读不到的，
+    /// 结果是「新增的中文文件显示 0 行、补丁里没有内容」，列表里也只是一串码点。
+    #[test]
+    fn cjk_paths_are_listed_as_they_are_on_disk() {
+        let temp = repo();
+        let root = temp.path();
+        std::fs::write(root.join("中文.md"), "第一行\n").expect("write");
+        git_ok(root, &["add", "中文.md"]);
+        git_ok(root, &["commit", "-q", "-m", "cjk"]);
+        let base = head(root);
+
+        std::fs::write(root.join("中文.md"), "第一行\n第二行\n").expect("write");
+        std::fs::write(root.join("新增文件.md"), "甲\n乙\n丙\n").expect("write");
+
+        let diff = run_diff(
+            Some(&root.to_string_lossy()),
+            Some(&base),
+            "backlog/tasks/task-1.md",
+        );
+        assert_eq!(diff.note, None);
+        let paths: Vec<&str> = diff.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, vec!["中文.md", "新增文件.md"]);
+        let fresh = diff
+            .files
+            .iter()
+            .find(|file| file.path == "新增文件.md")
+            .expect("untracked cjk file");
+        assert!(fresh.untracked);
+        assert_eq!(fresh.added, 3, "读得到文件才数得出行数");
+        assert!(
+            diff.patch.contains("+丙"),
+            "新增的中文文件要进补丁：\n{}",
+            diff.patch
+        );
+        assert!(diff.patch.contains("中文.md"), "{} ", diff.patch);
     }
 
     #[test]
