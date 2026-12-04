@@ -259,6 +259,10 @@ fn base_builder() -> reqwest::ClientBuilder {
 ///
 /// 判据只看 URL 本身，不做 DNS 解析：一是转发链路上不该多一次解析，二是解析
 /// 结果会变，而「要不要走代理」必须在发请求前就定下来。
+///
+/// 除了 127.0.0.0/8 与 ::1，也认 `0.0.0.0` / `::`：它们作为**目标**地址时连的就
+/// 是本机（Ollama 的文档和不少教程给的就是这个写法），不认就会退回系统代理、
+/// 复现同一个 502。IPv4-mapped 的 `::ffff:127.0.0.1` 同理。
 pub fn is_loopback_url(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
@@ -268,8 +272,12 @@ pub fn is_loopback_url(url: &str) -> bool {
             let domain = domain.to_ascii_lowercase();
             domain == "localhost" || domain.ends_with(".localhost")
         }
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
         None => false,
     }
 }
@@ -435,6 +443,9 @@ mod tests {
             "http://LocalHost/v1",
             "http://api.localhost/v1",
             "http://[::1]:11434/v1/models",
+            "http://0.0.0.0:11434/v1/models",
+            "http://[::]:11434/v1/models",
+            "http://[::ffff:127.0.0.1]:11434/v1/models",
         ] {
             assert!(is_loopback_url(url), "{url} 应判定为本机地址");
         }
