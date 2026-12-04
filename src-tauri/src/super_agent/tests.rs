@@ -1910,6 +1910,63 @@ fn force_end_says_so_when_the_worktree_survives() {
     );
 }
 
+/// 拆树其实成了、只是卡片上的记录没写回去（拆的过程中卡片被改过，指纹对不上）：
+/// 这种死账要能自己收，不然人会拿着一个不存在的路径去找「没清掉的东西」。
+#[test]
+fn a_stale_worktree_record_for_a_gone_directory_is_cleaned_up() {
+    let workspace = git_workspace(1, "In Progress");
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    let card = crate::tasks::repository::read(&ws, "TASK-1").unwrap().task;
+    let gone = format!("{}/.worktrees/task-1", workspace.root.trim_end_matches('/'));
+    crate::tasks::repository::set_worktree(
+        &ws,
+        "TASK-1",
+        "phi/task-1",
+        &gone,
+        1_700_000_000_000,
+        "0123456789abcdef0123456789abcdef01234567",
+        &card.fingerprint,
+    )
+    .expect("set worktree");
+    assert!(crate::super_agent::worktree::owns_path(
+        &workspace.root,
+        &gone
+    ));
+
+    crate::super_agent::commands::clear_stale_worktree_record(&workspace.root, "TASK-1", true);
+
+    let task = crate::tasks::repository::read(&ws, "TASK-1").unwrap().task;
+    assert_eq!(task.worktree, None, "目录都不在了，记录不该留着当死账");
+    assert_eq!(
+        task.branch.as_deref(),
+        Some("phi/task-1"),
+        "keep_branch 时留分支"
+    );
+}
+
+/// 仓外路径不归我们管：即使目录不存在也不当自己的树处理。
+#[test]
+fn a_path_outside_the_worktrees_directory_is_not_ours() {
+    let workspace = git_workspace(1, "In Progress");
+    let inside = format!("{}/.worktrees/task-1", workspace.root.trim_end_matches('/'));
+    assert!(crate::super_agent::worktree::owns_path(
+        &workspace.root,
+        &inside
+    ));
+    assert!(!crate::super_agent::worktree::owns_path(
+        &workspace.root,
+        "/elsewhere/task-1"
+    ));
+    let escape = format!(
+        "{}/.worktrees/../../../etc",
+        workspace.root.trim_end_matches('/')
+    );
+    assert!(
+        !crate::super_agent::worktree::owns_path(&workspace.root, &escape),
+        "带 .. 的路径不能算自己的"
+    );
+}
+
 // ---------------------------------------------------------------- 审阅队列
 
 /// 一张「跑完了等人决定」的卡：运行态是 needs-you，卡片还停在触发列之后。

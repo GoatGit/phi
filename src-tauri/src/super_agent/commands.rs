@@ -960,23 +960,36 @@ pub(crate) fn force_end_settle(
     // 拆干净了就不用多说；没拆掉时卡片上仍挂着那棵树，详情必须跟着说实话，
     // 否则人读到的「已清理」与磁盘上的目录是两回事。
     if let Some(tree) = leftover_worktree(&root, task_id) {
-        log::warn!("router force-end left the worktree behind task={task_id} tree={tree}");
-        let detail = format!("已强制结束（人手动终止），但工作树没清掉，需要手动处理：{tree}");
-        db.put_router_run(
-            &root,
-            task_id,
-            RunWrite {
-                state: RunState::Paused,
-                worker_app: run.as_ref().and_then(|run| run.worker_app.as_deref()),
-                session_id: None,
-                attempts: run.as_ref().map(|run| run.attempts).unwrap_or(0),
-                detail: Some(&detail),
-                card_fingerprint: run.as_ref().and_then(|run| run.card_fingerprint.as_deref()),
-                shadow: false,
-            },
-            store::now_ms(),
-        )
-        .map_err(|e| e.to_string())?;
+        let ours = crate::super_agent::worktree::owns_path(&root, &tree);
+        if !std::path::Path::new(&tree).exists() && ours {
+            // 目录已经不在、路径也确实是自己的 `.worktrees` 下：拆树其实成了，
+            // 只是卡片上那条记录没写回去（拆的过程中卡片被别人改过，指纹对不上）。
+            // 这种死账重读一次卡片再清一遍，别让人去处理一个不存在的路径。
+            log::warn!("router force-end left a stale worktree record task={task_id} tree={tree}");
+            clear_stale_worktree_record(
+                &root,
+                task_id,
+                !settings.worktree_delete_branch_on_failure,
+            );
+        } else {
+            log::warn!("router force-end left the worktree behind task={task_id} tree={tree}");
+            let detail = format!("已强制结束（人手动终止），但工作树没清掉，需要手动处理：{tree}");
+            db.put_router_run(
+                &root,
+                task_id,
+                RunWrite {
+                    state: RunState::Paused,
+                    worker_app: run.as_ref().and_then(|run| run.worker_app.as_deref()),
+                    session_id: None,
+                    attempts: run.as_ref().map(|run| run.attempts).unwrap_or(0),
+                    detail: Some(&detail),
+                    card_fingerprint: run.as_ref().and_then(|run| run.card_fingerprint.as_deref()),
+                    shadow: false,
+                },
+                store::now_ms(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
     log::info!("router force-ended task={task_id}");
     Ok(())
@@ -989,6 +1002,28 @@ fn leftover_worktree(root: &str, task_id: &str) -> Option<String> {
         .ok()?
         .task;
     card.worktree
+}
+
+/// 清掉一条指向已不存在目录的工作树记录。
+///
+/// 拆树已经把目录删了，但写回卡片时指纹对不上（拆的过程中人改过卡片）或写盘失败，
+/// 于是记录留了下来。这里现读一次卡片拿当前指纹再清：不是绕过并发校验，
+/// 而是「以当下状态为基准重试一次」。清不掉就只记日志——它已经不影响磁盘真相。
+pub(crate) fn clear_stale_worktree_record(root: &str, task_id: &str, keep_branch: bool) {
+    let Ok(workspace) = crate::tasks::document::open(std::path::Path::new(root)) else {
+        return;
+    };
+    let Ok(card) = crate::tasks::repository::read(&workspace, task_id) else {
+        return;
+    };
+    if let Err(error) = crate::tasks::repository::clear_worktree(
+        &workspace,
+        task_id,
+        keep_branch,
+        &card.task.fingerprint,
+    ) {
+        log::warn!("router force-end kept the stale worktree record task={task_id}: {error}");
+    }
 }
 
 #[tauri::command]

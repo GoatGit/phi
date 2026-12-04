@@ -294,6 +294,52 @@ pub(crate) fn sync_back(
     crate::tasks::repository::merge_card(workspace, task_id, &raw).map(Some)
 }
 
+/// 这条路径是不是我们自己开的树（`<仓库>/.worktrees/` 下面）。
+///
+/// 只看路径形状、不碰磁盘：拆树之后目录已经不在了的场合，正是靠它判断
+/// 「没拆掉」还是「拆掉了但卡片上的记录没写回去」。与 [`remove`] 同一套
+/// 防线（挡 `..`、只认仓库下的那层目录），免得把仓外路径当自己的。
+pub(crate) fn owns_path(root: &str, path: &str) -> bool {
+    let Ok(Some(repo)) = repository_root(root) else {
+        return false;
+    };
+    let dir = PathBuf::from(path);
+    if dir
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    // `git rev-parse --show-toplevel` 给的是真实路径（macOS 上 `/var` 会变成
+    // `/private/var`），而卡片里存的是当时写进去的那个前缀。两边都按「最近一个
+    // 存在的祖先」归一一次再比，否则临时目录建出来的仓会永远比不中。
+    resolve_nearest(&dir).starts_with(resolve_nearest(&repo.join(WORKTREES_DIR)))
+}
+
+/// 把路径归一到真实路径；路径本身不存在时，顺着父目录往上找到第一个存在的
+/// 祖先做归一，再把剩下的尾巴拼回去。
+fn resolve_nearest(path: &Path) -> PathBuf {
+    let mut probe = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(real) = probe.canonicalize() {
+            let mut resolved = real;
+            for part in tail.iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        let Some(name) = probe.file_name().map(|name| name.to_os_string()) else {
+            return path.to_path_buf();
+        };
+        let Some(parent) = probe.parent().map(Path::to_path_buf) else {
+            return path.to_path_buf();
+        };
+        tail.push(name);
+        probe = parent;
+    }
+}
+
 /// 清掉一棵工作树，可选连分支一起删。
 ///
 /// 只删 `<仓库>/.worktrees/` 下面的目录、只删 `phi/` 前缀的分支：传入的路径与分支
