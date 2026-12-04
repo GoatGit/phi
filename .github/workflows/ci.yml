@@ -308,13 +308,16 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     strategy:
       fail-fast: false
-      # 三平台矩阵只在 PR、每周定时和手动触发（workflow_dispatch）时跑。push 到 main
-      # 只跑一台 ubuntu：主干上的树就是评审过的 head 那棵树，PR 阶段已经把三个平台验过
-      # 一遍，再跑 Windows/macOS 是纯重复计费（macOS runner 单价是 Linux 的 10 倍）。
-      # 留下一台 ubuntu 是为了盖住「评审后又合了别人的改动」这种主干才有的情况。
-      # 人工发版走 release.yml，那边的三平台构建不受这里影响。
+      # 三平台矩阵只在「每周定时」和「手动全量（workflow_dispatch）」时跑；PR 与 push 到 main
+      # 都只跑一台 ubuntu。
+      # 代价说清楚：`cfg(target_os = ...)` 里的平台专有代码在 ubuntu 上根本不会被编译，
+      # 所以 Windows/macOS 的编译错误与测试回归在 PR 上完全看不到，最长要等到下一次
+      # 定时（当前是周日）才暴露；人工发版走 release.yml 也会当场撞上。
+      # 换来的是：macOS（单价是 Linux 的 10 倍）与 Windows 不再为每次 PR 各付一遍。
+      # 两个分支都返回字符串：`X && Y || Z` 里只要 X 是布尔就安全，别写成
+      # `A || B && Y || Z`——那样 schedule 命中时会把布尔 true 交给 fromJSON。
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-22.04"]' || '["ubuntu-22.04","windows-latest","macos-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -415,11 +418,9 @@ jobs:
       # 每个测试一个进程，单测超时见 src-tauri/.config/nextest.toml。doctest 目前只有两个
       # ignored，nextest 不跑 doctest 也不漏。
       #
-      # macOS 跳过全量测试：这台机器最贵，而同一批用例在 Ubuntu/Windows 上已经整跑过。
-      # macOS 在这个 job 里的价值是「macOS 上编得过」，由上面的 fmt + clippy 负责；
-      # 全量 nextest 留给 Ubuntu/Windows 和每周定时的那一次。
+      # 这里不再按平台跳过：macOS/Windows 只会在定时全量与手动全量时出现在矩阵里，
+      # 它们一旦跑起来就该跑全量。
       - name: Run tests
-        if: matrix.os != 'macos-latest' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci
 
   backend-windows-wsl2:
@@ -427,9 +428,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     needs: changes
-    # 同 backend：main push 只留 ubuntu 一台。Windows→WSL2 这条文件系统契约在 PR 上
-    # 验一次就够，每周定时的那次全量会再跑一遍。
-    if: needs.changes.outputs.backend == 'true' && github.event_name != 'push'
+    # 同 backend 的 matrix：Windows 上的东西（含这个 WSL2 契约）只在每周定时与
+    # 手动全量时跑，PR 与 push 上都不跑。
+    if: needs.changes.outputs.backend == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
     steps:
