@@ -739,7 +739,18 @@ pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent>
             .and_then(serde_json::Value::as_str)
             .map(str::to_string)
     };
-    let title = text("title")?;
+    let nested = |outer: &str, inner: &str| {
+        object
+            .get(outer)
+            .and_then(|value| value.get(inner))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    // 原生 GitHub 载荷把标题放在事件体里（`pull_request.title` / `issue.title`），
+    // 只看顶层 `title` 会把真实的 PR 事件当成无效请求直接丢掉。
+    let title = text("title")
+        .or_else(|| nested("pull_request", "title"))
+        .or_else(|| nested("issue", "title"))?;
     let labels = object
         .get("labels")
         .and_then(serde_json::Value::as_array)
@@ -764,7 +775,10 @@ pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent>
         })
         .unwrap_or(0);
     let reason = text("reason").unwrap_or_default();
-    let url = text("url").unwrap_or_default();
+    let url = text("url")
+        .or_else(|| text("html_url"))
+        .or_else(|| nested("pull_request", "html_url"))
+        .unwrap_or_default();
     // GitHub 把仓库放在 `repository.full_name`，也常见直接把 `repo` 塞进 payload。
     let repo = text("repo")
         .or_else(|| {
@@ -775,7 +789,18 @@ pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent>
                 .map(str::to_string)
         })
         .unwrap_or_default();
-    let branch = text("branch").unwrap_or_default();
+    let branch = text("branch")
+        .or_else(|| {
+            // GitHub 的 `pull_request` 事件把分支放在 `pull_request.head.ref`。
+            object
+                .get("pull_request")
+                .and_then(|value| value.get("head"))
+                .and_then(|value| value.get("ref"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        })
+        .or_else(|| text("ref").map(|raw| short_ref(&raw)))
+        .unwrap_or_default();
     // 没给指纹时按内容派生：同一个 webhook 重发两次算同一件事。
     // 派生的键里必须带上仓库与分支：通用 JSON 入口不保证有 number，两个分支上
     // 同名的事件（例如都叫「部署失败」）否则会折叠成同一条，后到的那件被当成重复
@@ -800,6 +825,18 @@ pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent>
         reason,
         fingerprint,
     })
+}
+
+/// 把 `refs/heads/dev` 这类全名缩成分支名。
+///
+/// GitHub 的 `push` 事件就是这么给的：直接拿去和触发器的分支前缀比、或者拼进
+/// 去重指纹，`dev` 与 `refs/heads/dev` 会被当成两个分支。
+fn short_ref(raw: &str) -> String {
+    let trimmed = raw.trim();
+    trimmed
+        .strip_prefix("refs/heads/")
+        .unwrap_or(trimmed)
+        .to_string()
 }
 
 /// 交付给控制面的一次处理结果。保留独立的返回类型，免得命令层去构造内部结构。
@@ -984,5 +1021,61 @@ mod tests {
         // 显式给了指纹就原样用，不再派生。
         let explicit = serde_json::json!({"title": "部署失败", "fingerprint": "given"});
         assert_eq!(from_webhook(&explicit).expect("event").fingerprint, "given");
+    }
+
+    /// 真发过来的 GitHub 载荷分支不在顶层 `branch` 里：`push` 放 `ref`（带
+    /// `refs/heads/` 前缀），`pull_request` 放 `pull_request.head.ref`。
+    /// 不认这两个位置，分支就是空的——前缀门禁放过所有分支，两个分支上同名
+    /// 的事件又会折叠成一条。
+    #[test]
+    fn github_payloads_supply_the_branch_in_their_own_shape() {
+        let push = serde_json::json!({
+            "title": "部署失败",
+            "ref": "refs/heads/dev",
+            "repository": {"full_name": "o/n"}
+        });
+        let event = from_webhook(&push).expect("event");
+        assert_eq!(event.branch, "dev", "`refs/heads/` 前缀要去掉");
+
+        let pull = serde_json::json!({
+            "title": "检查挂了",
+            "number": 7,
+            "pull_request": {"head": {"ref": "feature/x"}}
+        });
+        assert_eq!(from_webhook(&pull).expect("event").branch, "feature/x");
+
+        // 同一标题在两条分支上仍是两件事，且标签前缀能认出分支。
+        let dev = serde_json::json!({"title": "部署失败", "ref": "refs/heads/dev"});
+        let main = serde_json::json!({"title": "部署失败", "ref": "refs/heads/main"});
+        let dev = from_webhook(&dev).expect("event");
+        let main = from_webhook(&main).expect("event");
+        assert_ne!(dev.fingerprint, main.fingerprint, "不同分支不该折叠成一条");
+
+        // 顶层 `branch` 仍然优先，旧的平铺载荷不受影响。
+        let flat =
+            serde_json::json!({"title": "部署失败", "branch": "release", "ref": "refs/heads/dev"});
+        assert_eq!(from_webhook(&flat).expect("event").branch, "release");
+    }
+
+    /// 真实 GitHub `pull_request` 事件：标题、分支、链接全在 `pull_request` 里。
+    /// 只认顶层字段的话，它会以 `event-invalid` 被丢掉——面板上就是「什么都没发生」。
+    #[test]
+    fn a_native_github_pull_request_payload_is_accepted() {
+        let payload = serde_json::json!({
+            "action": "opened",
+            "number": 42,
+            "pull_request": {
+                "title": "把登录改成两步",
+                "html_url": "https://github.com/o/n/pull/42",
+                "head": {"ref": "feature/login"}
+            },
+            "repository": {"full_name": "o/n"}
+        });
+        let event = from_webhook(&payload).expect("原生载荷要能收下");
+        assert_eq!(event.title, "把登录改成两步");
+        assert_eq!(event.branch, "feature/login");
+        assert_eq!(event.number, 42);
+        assert_eq!(event.repo, "o/n");
+        assert_eq!(event.url, "https://github.com/o/n/pull/42");
     }
 }
