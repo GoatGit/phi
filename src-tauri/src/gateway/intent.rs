@@ -244,11 +244,14 @@ async fn ask(
         }
         _ => return Err("unconfigured"),
     };
-    let client = crate::proxy::http_client::builder()
+    let mut builder = crate::proxy::http_client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(6))
-        .build()
-        .map_err(|_| "unavailable")?;
+        .timeout(std::time::Duration::from_secs(6));
+    // 判官走的也是用户填的 base_url，本机模型服务不能被系统代理接管。
+    if crate::proxy::http_client::is_loopback_url(&url) {
+        builder = builder.no_proxy();
+    }
+    let client = builder.build().map_err(|_| "unavailable")?;
     let mut request = client.post(url).json(&payload);
     request = match secret.auth_field.as_str() {
         "ANTHROPIC_API_KEY" => request.header("x-api-key", secret.api_key),

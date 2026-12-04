@@ -1130,7 +1130,7 @@ pub async fn handle_typesafe_systemone(
         } else {
             format!("{base}/v1/systemone")
         };
-        match super::http_client::get()
+        match super::http_client::for_url(&url)
             .post(&url)
             .header(http::header::CONTENT_TYPE, "application/json")
             .bearer_auth(api_key)
