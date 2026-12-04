@@ -191,7 +191,21 @@ pub async fn gateway(state: &AppState, upstreams: bool) -> Result<Report, String
                     url.set_query(None);
                     url.set_fragment(None);
                     if matches!(url.scheme(), "https" | "http") {
-                        match client.head(url).send().await {
+                        // 上游可能就在本机（Ollama 之类）：这类探测不能被系统代理接管，
+                        // 否则诊断会把一个好好跑着的本机模型报成 connect failed。
+                        let probe_client =
+                            if crate::proxy::http_client::is_loopback_url(url.as_str()) {
+                                crate::proxy::http_client::builder()
+                                    .no_proxy()
+                                    .use_rustls_tls()
+                                    .redirect(reqwest::redirect::Policy::none())
+                                    .timeout(Duration::from_secs(4))
+                                    .build()
+                                    .unwrap_or_else(|_| client.clone())
+                            } else {
+                                client.clone()
+                            };
+                        match probe_client.head(url).send().await {
                             Ok(response) => {
                                 result.state = "ok";
                                 result.code = format!("HTTP {}", response.status().as_u16());

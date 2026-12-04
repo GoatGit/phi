@@ -534,12 +534,23 @@ async fn fetch_upstream_model_ids(
     if protocol == "systemone" {
         return Ok(Vec::new());
     }
+    // 拉模型列表用的是用户填的 base_url。把 base_url 指向本机模型服务时，请求不能
+    // 被系统代理接管（代理对 loopback 的处置不一，常见是回 502），所以本机地址单独
+    // 用直连客户端；两者都禁止重定向，避免被 30x 带去别处。
     static FETCH_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
         crate::proxy::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("failed to build the model fetch client")
     });
+    static FETCH_DIRECT_CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(|| {
+            crate::proxy::http_client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("failed to build the direct model fetch client")
+        });
     let base = base_url.trim_end_matches('/');
     let url = match protocol {
         "gemini_native" if !base.ends_with("/v1beta") && !base.ends_with("/v1") => {
@@ -550,7 +561,12 @@ async fn fetch_upstream_model_ids(
         }
         _ => format!("{base}/models"),
     };
-    let mut request = FETCH_CLIENT.get(url).timeout(timeout);
+    let fetch_client = if crate::proxy::http_client::is_loopback_url(&url) {
+        &*FETCH_DIRECT_CLIENT
+    } else {
+        &*FETCH_CLIENT
+    };
+    let mut request = fetch_client.get(url).timeout(timeout);
     request = match auth_field {
         "ANTHROPIC_API_KEY" => request.header("x-api-key", api_key),
         "GEMINI_API_KEY" => request.header("x-goog-api-key", api_key),

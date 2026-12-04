@@ -16,6 +16,9 @@ static GLOBAL_CLIENT: OnceCell<RwLock<Client>> = OnceCell::new();
 /// 当前代理 URL（用于日志和状态查询）
 static CURRENT_PROXY_URL: OnceCell<RwLock<Option<String>>> = OnceCell::new();
 
+/// 直连客户端（绕过一切代理），只有发往本机地址的请求用它
+static DIRECT_CLIENT: OnceCell<Client> = OnceCell::new();
+
 /// PHI 代理服务器当前监听的端口
 static PHI_PROXY_PORT: OnceCell<RwLock<u16>> = OnceCell::new();
 
@@ -235,19 +238,70 @@ pub(crate) fn builder() -> reqwest::ClientBuilder {
     builder
 }
 
-/// 构建 HTTP 客户端
-fn build_client(proxy_url: Option<&str>) -> Result<Client, String> {
-    let mut builder = builder()
+/// 客户端公共配置（超时、连接池、关掉自动解压）。
+///
+/// 关自动解压是必须的：reqwest 解压时会改写 accept-encoding，而被转发的是上游
+/// 自己的头，篡改后上游会按我们没要的编码返回。解压由 response_processor 按
+/// content-encoding 自己做。
+fn base_builder() -> reqwest::ClientBuilder {
+    builder()
         .timeout(Duration::from_secs(600))
         .connect_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(10)
         .tcp_keepalive(Duration::from_secs(60))
-        // 禁用 reqwest 自动解压：防止 reqwest 覆盖客户端原始 accept-encoding header。
-        // 响应解压由 response_processor 根据 content-encoding 手动处理。
         .no_gzip()
         .no_brotli()
         .no_deflate()
-        .no_zstd();
+        .no_zstd()
+}
+
+/// 目标是不是本机地址。
+///
+/// 判据只看 URL 本身，不做 DNS 解析：一是转发链路上不该多一次解析，二是解析
+/// 结果会变，而「要不要走代理」必须在发请求前就定下来。
+pub fn is_loopback_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    match parsed.host() {
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.to_ascii_lowercase();
+            domain == "localhost" || domain.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// 按目标地址挑客户端：发往本机（127.0.0.1 / ::1 / localhost）的请求一律直连。
+///
+/// 系统代理对 loopback 的处置各不相同：Clash 之类常见是回 502 空响应体，
+/// 有的直接拒绝。用户把 base_url 指向本机模型服务（Ollama、vLLM、自家网关）
+/// 时，这条通路原本会被代理吃掉，报出来的却是「上游 502」。
+pub fn for_url(url: &str) -> Client {
+    if is_loopback_url(url) {
+        direct()
+    } else {
+        get()
+    }
+}
+
+/// 直连客户端（不读任何代理配置），按需构建一次。
+fn direct() -> Client {
+    DIRECT_CLIENT
+        .get_or_init(|| {
+            base_builder()
+                .no_proxy()
+                .build()
+                .expect("build direct HTTP client")
+        })
+        .clone()
+}
+
+/// 构建 HTTP 客户端
+fn build_client(proxy_url: Option<&str>) -> Result<Client, String> {
+    let mut builder = base_builder();
 
     // 有代理地址则使用代理，否则跟随系统代理
     if let Some(url) = proxy_url {
@@ -370,6 +424,61 @@ mod tests {
     fn env_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(()))
+    }
+
+    #[test]
+    fn loopback_urls_are_recognized() {
+        for url in [
+            "http://127.0.0.1:11434/v1/models",
+            "http://127.0.0.2:8080",
+            "http://localhost:11434/v1/chat/completions",
+            "http://LocalHost/v1",
+            "http://api.localhost/v1",
+            "http://[::1]:11434/v1/models",
+        ] {
+            assert!(is_loopback_url(url), "{url} 应判定为本机地址");
+        }
+        for url in [
+            "https://api.anthropic.com/v1/models",
+            "http://10.0.0.5:8000/v1",
+            "http://localhost.evil.example/v1",
+            "not a url",
+            "",
+        ] {
+            assert!(!is_loopback_url(url), "{url} 不应判定为本机地址");
+        }
+    }
+
+    /// 直连客户端不能被已配置的代理接管：这正是「把 base_url 指向本机模型服务，
+    /// 请求却被系统代理吃掉、报 502」那条通路的成因。
+    #[tokio::test]
+    async fn direct_client_ignores_a_configured_proxy() {
+        let app = axum::Router::new().route(
+            "/v1/models",
+            axum::routing::get(|| async { axum::Json(serde_json::json!({"data": []})) }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let url = format!("http://{address}/v1/models");
+        assert!(is_loopback_url(&url));
+
+        // 走代理的客户端：代理地址不存在 → 发不出去
+        let poisoned = base_builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap())
+            .build()
+            .unwrap();
+        assert!(
+            poisoned.get(&url).send().await.is_err(),
+            "配了代理的客户端不该绕过代理直连"
+        );
+
+        let response = direct().get(&url).send().await.unwrap();
+        assert!(response.status().is_success());
     }
 
     #[test]
