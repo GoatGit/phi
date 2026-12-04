@@ -124,12 +124,30 @@ pub fn run_diff(worktree: Option<&str>, base: Option<&str>, card_file: &str) -> 
 /// 只排除两类路径：卡片目录（机器写的）与工作树目录自身（永远不会进 diff，
 /// 但显式排除一次更稳）。
 fn exclude_pathspecs(card_file: &str) -> Vec<String> {
-    let card_dir = card_file.split('/').next().unwrap_or_default();
     let mut excludes = vec![":(exclude).worktrees".to_string()];
-    if !card_dir.is_empty() && card_dir != card_file && card_dir != "." {
-        excludes.push(format!(":(exclude){card_dir}"));
+    if let Some(board) = board_dir(card_file) {
+        excludes.push(format!(":(exclude){board}"));
     }
     excludes
+}
+
+/// 卡片目录本身（R-RV）。Backlog.md 的布局是 `<看板>/tasks/<卡片>.md`，
+/// 所以看板目录是 `tasks/` 上面那一层，而不是路径的第一段。
+///
+/// 只看第一段会把「看板嵌在别处」的情况放大：看板在 `docs/board` 时，
+/// 排除 `docs` 会连 worker 真正改过的文档一起藏起来，审阅面板里就「什么都没改」。
+fn board_dir(card_file: &str) -> Option<&str> {
+    let trimmed = card_file.trim().trim_end_matches('/');
+    if let Some((board, _)) = trimmed.rsplit_once("/tasks/") {
+        return (!board.is_empty()).then_some(board);
+    }
+    // 不是标准布局：至少把卡片所在目录排掉，而不是它的第一段。
+    match trimmed.rsplit_once('/') {
+        Some((parent, _)) if !parent.is_empty() => Some(parent),
+        Some(_) => None,
+        None if !trimmed.is_empty() => Some(trimmed),
+        None => None,
+    }
 }
 
 fn numstat_args<'a>(base: &'a str, excludes: &'a [String]) -> Vec<&'a str> {
@@ -736,6 +754,61 @@ mod tests {
             diff.patch
         );
         assert!(diff.patch.contains("中文.md"), "{} ", diff.patch);
+    }
+
+    #[test]
+    fn the_board_directory_is_the_one_above_tasks() {
+        // 默认布局：看板就是仓库根下的 backlog。
+        assert_eq!(board_dir("backlog/tasks/task-1.md"), Some("backlog"));
+        // 看板嵌在别处：只能排 docs/board，不能把整个 docs 都排掉。
+        assert_eq!(board_dir("docs/board/tasks/task-1.md"), Some("docs/board"));
+        // 不是标准布局：至少排掉卡片所在目录。
+        assert_eq!(board_dir("notes/task-1.md"), Some("notes"));
+        assert_eq!(board_dir("task-1.md"), Some("task-1.md"));
+        assert_eq!(board_dir(""), None);
+    }
+
+    /// 看板嵌在 `docs/board` 时，worker 改的 `docs/` 下其余文件不能被一起藏起来。
+    ///
+    /// 排卡片目录排过头，审阅面板会「什么都没改」——这比多出几条噪音更坏。
+    #[test]
+    fn a_nested_board_does_not_hide_the_rest_of_that_tree() {
+        let temp = repo();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("docs/board/tasks")).expect("mkdir");
+        std::fs::write(root.join("docs/board/config.yml"), "project_name: demo\n").expect("write");
+        std::fs::write(
+            root.join("docs/board/tasks/task-1.md"),
+            "---\nid: TASK-1\n---\n\n旧的\n",
+        )
+        .expect("write");
+        std::fs::write(root.join("docs/guide.md"), "旧的说明\n").expect("write");
+        git_ok(root, &["add", "."]);
+        git_ok(root, &["commit", "-q", "-m", "board"]);
+        let base = head(root);
+
+        // 机器写的：卡片被改了。
+        std::fs::write(
+            root.join("docs/board/tasks/task-1.md"),
+            "---\nid: TASK-1\n---\n\n新的\n",
+        )
+        .expect("write");
+        // 人要看的：worker 顺手改了文档，还新增了一篇。
+        std::fs::write(root.join("docs/guide.md"), "旧的说明\n新增一行\n").expect("write");
+        std::fs::write(root.join("docs/新增说明.md"), "甲\n").expect("write");
+
+        let diff = run_diff(
+            Some(&root.to_string_lossy()),
+            Some(&base),
+            "docs/board/tasks/task-1.md",
+        );
+        let paths: Vec<&str> = diff.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, vec!["docs/guide.md", "docs/新增说明.md"]);
+        assert!(
+            !diff.patch.contains("docs/board/"),
+            "看板自身不该进 diff：\n{}",
+            diff.patch
+        );
     }
 
     #[test]
