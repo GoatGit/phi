@@ -393,6 +393,42 @@ fn normalize_status(result: &str) -> String {
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
+    // 词序会把结论读反：`not passed` 里有 `passed`，`0 failed` 里有 `failed`。
+    // 先把这几类折成标志位并从词表里拿掉，再交给逐词判定。
+    let mut negated_pass = false;
+    let mut zero_failure = false;
+    let mut kept: Vec<&str> = Vec::with_capacity(words.len());
+    let mut cursor = 0;
+    while cursor < words.len() {
+        let word = words[cursor];
+        let next = words.get(cursor + 1).copied();
+        let negated = matches!(word, "not" | "no" | "never" | "none" | "without");
+        if negated {
+            if let Some(next) = next {
+                if is_pass_word(next) {
+                    negated_pass = true;
+                    cursor += 2;
+                    continue;
+                }
+                if is_fail_word(next) {
+                    zero_failure = true;
+                    cursor += 2;
+                    continue;
+                }
+            }
+        }
+        if matches!(word, "0" | "zero") {
+            if let Some(next) = next {
+                if is_fail_word(next) {
+                    zero_failure = true;
+                    cursor += 2;
+                    continue;
+                }
+            }
+        }
+        kept.push(word);
+        cursor += 1;
+    }
     let failed = [
         "失败",
         "不通过",
@@ -405,21 +441,32 @@ fn normalize_status(result: &str) -> String {
         "✘",
     ];
     if failed.iter().any(|mark| text.contains(mark))
-        || words.iter().any(|word| {
-            word.starts_with("fail") || word.starts_with("error") || word.starts_with("broken")
-        })
+        || kept.iter().any(|word| is_fail_word(word))
+        || negated_pass
     {
         return "fail".into();
     }
     let passed = ["通过", "成功", "全部绿", "✓", "✅"];
     if passed.iter().any(|mark| text.contains(mark))
-        || words
-            .iter()
-            .any(|word| *word == "ok" || word.starts_with("pass"))
+        || kept.iter().any(|word| is_pass_word(word))
+        || zero_failure
     {
         return "pass".into();
     }
     "unknown".into()
+}
+
+/// 英文里表示通过的词。`passed` / `passing` / `pass` 都算，后缀不同。
+fn is_pass_word(word: &str) -> bool {
+    word == "ok"
+        || word.starts_with("pass")
+        || word.starts_with("success")
+        || word.starts_with("green")
+}
+
+/// 英文里表示失败的词。`broken` 是为了兼容人写习惯，`error` 含 `errors`。
+fn is_fail_word(word: &str) -> bool {
+    word.starts_with("fail") || word.starts_with("error") || word.starts_with("broken")
 }
 
 // ------------------------------------------------------- 批注回写（R-RV-4）
@@ -684,6 +731,22 @@ mod tests {
         assert_eq!(normalize_status("all passed"), "pass");
         assert_eq!(normalize_status("ok"), "pass");
         assert_eq!(normalize_status("5 errors"), "fail");
+    }
+
+    /// 英文否定与「零个失败」也是结论，不能被子串读反。
+    #[test]
+    fn english_negation_and_zero_counts_are_read_as_written() {
+        assert_eq!(normalize_status("not passed"), "fail");
+        assert_eq!(normalize_status("tests not ok"), "fail");
+        assert_eq!(normalize_status("no passing tests"), "fail");
+        assert_eq!(normalize_status("0 failed"), "pass");
+        assert_eq!(normalize_status("zero errors"), "pass");
+        assert_eq!(normalize_status("no errors"), "pass");
+        // 两类词同时出现时，失败一侧优先
+        assert_eq!(normalize_status("no errors, but 2 failed"), "fail");
+        assert_eq!(normalize_status("not passed, 0 errors"), "fail");
+        // 「还没跑」不是结论
+        assert_eq!(normalize_status("not yet run"), "unknown");
     }
 
     /// `## 验证` 段里的列表项能读出命令与结果，段落叙述句不当命令。
