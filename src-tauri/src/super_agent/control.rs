@@ -1334,4 +1334,112 @@ mod tests {
         let other = Caller::new("run", "sess-2").expect("caller");
         assert!(ensure_allowed(&db, &root, &created.task.id, &other).is_err());
     }
+
+    fn with_write_limit(limit: usize) -> Database {
+        let db = crate::Database::memory().expect("db");
+        let mut settings = db.router_settings().expect("settings");
+        settings.control_write_limit = limit;
+        db.save_router_settings(&settings).expect("save");
+        db
+    }
+
+    fn writes_by(db: &Database, caller: &Caller) -> usize {
+        db.control_write_count(&caller.kind, &caller.id, 0)
+            .expect("count")
+    }
+
+    /// R-CT-6：上限是按「这次运行 / 最近一小时」算的写次数，不是摆设。
+    #[test]
+    fn the_write_limit_lets_the_first_writes_through_and_stops_the_rest() {
+        let db = with_write_limit(2);
+        let caller = Caller::new("agent", "engineer").expect("caller");
+        assert!(charge_write(&db, &caller, "task.create").is_ok());
+        assert!(charge_write(&db, &caller, "task.comment").is_ok());
+        let error = charge_write(&db, &caller, "task.set_status").expect_err("third write");
+        assert!(error.starts_with("write-rate-limited:"), "{error}");
+        // 被拒的那次不计数：否则一次误触就能把预算越扣越少。
+        assert_eq!(writes_by(&db, &caller), 2);
+    }
+
+    /// 一个调用者用尽预算，不该连累别人。
+    #[test]
+    fn each_caller_has_its_own_write_budget() {
+        let db = with_write_limit(1);
+        let first = Caller::new("agent", "engineer").expect("caller");
+        let second = Caller::new("agent", "reviewer").expect("caller");
+        assert!(charge_write(&db, &first, "task.comment").is_ok());
+        assert!(charge_write(&db, &first, "task.comment").is_err());
+        assert!(charge_write(&db, &second, "task.comment").is_ok());
+    }
+
+    /// 一小时的窗口是真的会滑过去：轮不到旧的写来占今天的额度。
+    #[test]
+    fn writes_older_than_the_window_do_not_count() {
+        let db = with_write_limit(1);
+        let caller = Caller::new("agent", "engineer").expect("caller");
+        let long_ago = crate::super_agent::store::now_ms() - 61 * 60 * 1000;
+        db.record_control_write(&caller.kind, &caller.id, long_ago)
+            .expect("old write");
+        assert!(charge_write(&db, &caller, "task.comment").is_ok());
+    }
+
+    /// 0 是「不设上限」，不是「一次也不许写」——这一档要有人锁住。
+    #[test]
+    fn a_zero_limit_means_unlimited_writes() {
+        let db = with_write_limit(0);
+        let caller = Caller::new("cli", "me").expect("caller");
+        for _ in 0..12 {
+            assert!(charge_write(&db, &caller, "task.comment").is_ok());
+        }
+        assert_eq!(writes_by(&db, &caller), 12);
+    }
+
+    /// 运行内的窗口从它开跑那一刻算：跑了两小时的那次运行，中途的写不该
+    /// 因为「超过一小时」而被放过。
+    #[test]
+    fn a_run_counts_writes_since_it_started() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let workspace = crate::tasks::document::initialize(temp.path(), "phi").expect("init");
+        let created = crate::tasks::repository::create(
+            &workspace,
+            &crate::tasks::model::NewTask {
+                title: "跑很久的活".into(),
+                assignees: Some(vec!["writer".into()]),
+                status: Some("In Progress".into()),
+                ..Default::default()
+            },
+        )
+        .expect("create");
+        let root = workspace.root.to_string_lossy().into_owned();
+        let db = with_write_limit(1);
+        let started = crate::super_agent::store::now_ms() - 2 * 60 * 60 * 1000;
+        db.put_router_run(
+            &root,
+            &created.task.id,
+            crate::super_agent::store::RunWrite {
+                state: crate::super_agent::model::RunState::Working,
+                worker_app: Some("claude"),
+                session_id: Some("sess-long"),
+                attempts: 1,
+                detail: None,
+                card_fingerprint: None,
+                shadow: false,
+            },
+            started,
+        )
+        .expect("run");
+        db.begin_router_run(&root, &created.task.id, "terminal", started)
+            .expect("begin");
+
+        let caller = Caller::new("run", "sess-long").expect("caller");
+        // 90 分钟前那次写：按小时的窗口早就滑过去了，按运行算还在里面。
+        db.record_control_write(
+            &caller.kind,
+            &caller.id,
+            crate::super_agent::store::now_ms() - 90 * 60 * 1000,
+        )
+        .expect("write");
+        let error = charge_write(&db, &caller, "task.comment").expect_err("over budget");
+        assert!(error.starts_with("write-rate-limited:"), "{error}");
+    }
 }
