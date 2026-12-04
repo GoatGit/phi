@@ -270,7 +270,7 @@ jobs:
       # 轮换后的 npm 签名密钥（"Cannot find matching keyid"），setup 前就失败了。
       # 版本仍以 package.json 的 packageManager 为唯一来源。
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Get pnpm store directory
         id: pnpm-store
