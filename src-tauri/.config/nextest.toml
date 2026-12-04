@@ -8,3 +8,5 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 [profile.ci]
 # 跑完全部测试再汇总失败
 fail-fast = false
+
+# 临时改动：验证 CI 矩阵口径（PR 只跑 ubuntu）。验证完关闭，不合入。
