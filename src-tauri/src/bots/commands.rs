@@ -101,33 +101,10 @@ pub async fn bots_delete(state: State<'_, AppState>, id: String) -> Result<(), S
         .save_router_settings(&settings)
         .map_err(|e| e.to_string())?;
 
-    // 清理单 Bot 线程及群组成员引用
-    if let Ok(threads) = state.db.list_bot_threads(ThreadTargetKind::Bot, trimmed) {
-        for thread in threads {
-            let _ = state.db.delete_bot_thread(&thread.id);
-        }
-    }
-    if let Ok(groups) = state.db.list_bot_groups() {
-        for mut group in groups {
-            if group.member_bot_ids.iter().any(|m| m == trimmed) {
-                group.member_bot_ids.retain(|m| m != trimmed);
-                if group.lead_bot_id.as_deref() == Some(trimmed) {
-                    group.lead_bot_id = None;
-                }
-                if group.member_bot_ids.is_empty() {
-                    let _ = state.db.delete_bot_group(&group.id);
-                } else {
-                    // Arena 模式若删到只剩 1 人，自动降级为 mention 避免保存失败
-                    if group.mode == crate::bots::model::GroupMode::Arena
-                        && group.member_bot_ids.len() < 2
-                    {
-                        group.mode = crate::bots::model::GroupMode::Mention;
-                    }
-                    let _ = state.db.save_bot_group(group);
-                }
-            }
-        }
-    }
+    state
+        .db
+        .purge_bot_references(trimmed)
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 

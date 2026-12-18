@@ -645,6 +645,9 @@ impl Database {
             } = attachment
             {
                 if let Some(winner) = candidates.iter().find(|c| c.bot_id == winner_bot_id) {
+                    if winner.error.is_some() || winner.content.trim().is_empty() {
+                        return Err(AppError::InvalidInput("arena-candidate-failed".into()));
+                    }
                     *slot = Some(winner.bot_id.clone());
                     matched_content = Some((winner.bot_name.clone(), winner.content.clone()));
                 }
@@ -712,6 +715,36 @@ impl Database {
             }
         }
         Ok(updated)
+    }
+
+    /// 级联清理被删除 Bot 的全部关联引用：删除其单 Bot 线程、移出群成员、顺延主持人、
+    /// 将成员不足 2 人的 Arena 群降级为 Mention、并删除彻底变空的群组。
+    pub fn purge_bot_references(&self, bot_id: &str) -> Result<(), AppError> {
+        let trimmed = bot_id.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        for thread in self.list_bot_threads(ThreadTargetKind::Bot, trimmed)? {
+            self.delete_bot_thread(&thread.id)?;
+        }
+        for mut group in self.list_bot_groups()? {
+            if !group.member_bot_ids.iter().any(|m| m == trimmed) {
+                continue;
+            }
+            group.member_bot_ids.retain(|m| m != trimmed);
+            if group.member_bot_ids.is_empty() {
+                self.delete_bot_group(&group.id)?;
+                continue;
+            }
+            if group.lead_bot_id.as_deref() == Some(trimmed) {
+                group.lead_bot_id = group.member_bot_ids.first().cloned();
+            }
+            if group.mode == GroupMode::Arena && group.member_bot_ids.len() < 2 {
+                group.mode = GroupMode::Mention;
+            }
+            self.save_bot_group(group)?;
+        }
+        Ok(())
     }
 }
 

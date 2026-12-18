@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, MessageSquare, Swords, Users, Workflow } from "lucide-react";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -50,6 +50,13 @@ export function WorkspaceBotsMenu({
   const { t } = useTranslation();
   const [mountedThreads, setMountedThreads] = useState<BotThread[]>([]);
 
+  const refreshThreads = useCallback(() => {
+    void botsApi
+      .listThreadsForWorkspace(workspaceRoot)
+      .then((list) => setMountedThreads(list))
+      .catch(() => setMountedThreads([]));
+  }, [workspaceRoot]);
+
   useEffect(() => {
     let active = true;
     void botsApi
@@ -75,7 +82,7 @@ export function WorkspaceBotsMenu({
   };
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => open && refreshThreads()}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
