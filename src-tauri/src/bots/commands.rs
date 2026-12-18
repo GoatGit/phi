@@ -7,9 +7,11 @@ use tauri::{AppHandle, State};
 use crate::bots::bridge::{promote_message_to_task, validate_registered_workspace};
 use crate::bots::engine;
 use crate::bots::model::{
-    BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, SendMessageResult, ThreadTargetKind,
+    BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, SendMessageResult,
+    ThreadTargetKind, WorkspaceLiveStatus,
 };
 use crate::bots::store::{append_dual_memory, read_dual_memory, save_dual_memory};
+use crate::bots::workspace_ctx::inspect_workspace_status;
 use crate::store::AppState;
 use crate::super_agent::model::RouterAgent;
 use crate::tasks::model::TaskDetail;
@@ -342,4 +344,18 @@ pub async fn bot_relay_dismiss(
         .db
         .dismiss_relay_awaiting(thread_id.trim())
         .map_err(|e| e.to_string())
+}
+
+/// 非阻塞采集已登记工作区的实时工程状态（Git 分支 / 脏文件数 / 未完成看板任务数）。
+#[tauri::command]
+pub async fn bot_workspace_status(
+    state: State<'_, AppState>,
+    workspace_root: String,
+) -> Result<WorkspaceLiveStatus, String> {
+    let validated =
+        validate_registered_workspace(state.db.as_ref(), &workspace_root)
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || inspect_workspace_status(&validated))
+        .await
+        .map_err(|e| format!("workspace-status-join-error: {e}"))
 }

@@ -17,7 +17,9 @@ import {
   Copy,
   Crown,
   Folder,
+  GitBranch,
   Globe,
+  ListChecks,
   ListPlus,
   Loader2,
   MessageSquarePlus,
@@ -56,6 +58,7 @@ import {
   type BotThread,
   type GroupMode,
   type ThreadTargetKind,
+  type WorkspaceLiveStatus,
 } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
@@ -162,6 +165,8 @@ export function BotChatPage({
   const streamEndRef = useRef<HTMLDivElement>(null);
   const activeThreadIdRef = useRef<string | null>(null);
   const appliedPreferredRef = useRef<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(null);
+  const statusSeqRef = useRef(0);
 
   const groupMembers = useMemo(() => {
     if (targetKind !== "group" || !group) return [];
@@ -253,6 +258,31 @@ export function BotChatPage({
       setActiveThreadId(preferredThreadId);
     }
   }, [preferredThreadId, threads]);
+
+  // 加载当前挂载工作区的实时工程状态（Git 分支 / 变更数 / 待办任务数）
+  useEffect(() => {
+    const wsRoot = activeThread?.workspaceRoot ?? null;
+    const seq = ++statusSeqRef.current;
+    if (!wsRoot) {
+      setLiveStatus(null);
+      return;
+    }
+    void botsApi
+      .workspaceStatus(wsRoot)
+      .then((st) => {
+        if (statusSeqRef.current === seq) {
+          setLiveStatus(st);
+        }
+      })
+      .catch(() => {
+        if (statusSeqRef.current === seq) {
+          setLiveStatus(null);
+        }
+      });
+    return () => {
+      statusSeqRef.current += 1;
+    };
+  }, [activeThread?.workspaceRoot]);
 
   // 加载当前线程的消息
   useEffect(() => {
@@ -853,6 +883,43 @@ export function BotChatPage({
         />
       )}
 
+      {/* 挂载工作区实时工程状态条（分支 / 未提交变更 / 待办任务，点击直达看板） */}
+      {activeThread?.workspaceRoot &&
+        liveStatus &&
+        (liveStatus.branch || liveStatus.openTasks > 0 || liveStatus.dirtyCount > 0) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/50 bg-subtle/30 px-6 py-1.5 text-[11px] text-fg-2">
+            {liveStatus.branch && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1">
+                <GitBranch className="h-3 w-3 text-fg-3" />
+                <span>{liveStatus.branch}</span>
+              </span>
+            )}
+            {liveStatus.dirtyCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-warning-text">
+                <span>
+                  {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
+                </span>
+              </span>
+            )}
+            {liveStatus.openTasks > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenWorkspaceBoard?.(activeThread.workspaceRoot!)
+                }
+                className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 text-fg-2 transition-colors hover:border-action/40 hover:text-fg-1"
+              >
+                <ListChecks className="h-3 w-3 text-action" />
+                <span>
+                  {t("bots.liveStatus.openTasks", {
+                    count: liveStatus.openTasks,
+                  })}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+
       {/* 群组成员条（仅群组模式显示） */}
       {targetKind === "group" && group && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 px-6 py-2">
@@ -993,9 +1060,49 @@ export function BotChatPage({
           )}
 
           {sending && (
-            <div className="flex items-center gap-2 text-caption text-fg-3">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>{t("bots.thinking")}</span>
+            <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
+              {targetKind === "group" && composerMode === "arena" ? (
+                <>
+                  <span className="flex shrink-0 items-center -space-x-1.5">
+                    {groupMembers.slice(0, 4).map((m) => (
+                      <AgentAvatar
+                        key={m.id}
+                        agentId={m.id}
+                        avatar={m.avatar}
+                        size={20}
+                        className="animate-pulse rounded-full ring-1 ring-surface"
+                      />
+                    ))}
+                  </span>
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                  <span>
+                    {t("bots.thinkingArena", {
+                      count: Math.min(groupMembers.length, 4),
+                    })}
+                  </span>
+                </>
+              ) : targetKind === "group" && composerMode === "relay" ? (
+                <>
+                  <Workflow className="h-4 w-4 shrink-0 text-action" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                  <span>
+                    {t("bots.thinkingRelay", { hops: composerMaxHops })}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {bot && (
+                    <AgentAvatar
+                      agentId={bot.id}
+                      avatar={bot.avatar}
+                      size={20}
+                      className="shrink-0 rounded-full"
+                    />
+                  )}
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                  <span>{t("bots.thinking")}</span>
+                </>
+              )}
             </div>
           )}
           <div ref={streamEndRef} />

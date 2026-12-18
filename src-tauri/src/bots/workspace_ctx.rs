@@ -8,6 +8,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::bots::model::WorkspaceLiveStatus;
+
 /// 实时工作区快照注入上限（字符数）。
 pub const WORKSPACE_CTX_MAX_CHARS: usize = 2400;
 const MAX_DIRTY_LINES: usize = 16;
@@ -37,6 +39,59 @@ fn clip_chars(text: &str, max_chars: usize) -> String {
     format!("{prefix}\n…（快照已按上限截断）")
 }
 
+fn is_own_git_root(path: &Path) -> bool {
+    path.canonicalize()
+        .ok()
+        .zip(
+            run_git(path, &["rev-parse", "--show-toplevel"])
+                .and_then(|top| Path::new(&top).canonicalize().ok()),
+        )
+        .map(|(canon_self, canon_top)| canon_self == canon_top)
+        .unwrap_or(false)
+}
+
+/// 采集工作区的结构化实时工程状态（Git 分支 / 脏文件数 / 未完成看板任务数），
+/// 严格禁止普通非 Git 子目录向上遍历泄露父仓库信息。
+pub fn inspect_workspace_status(workspace_root: &str) -> WorkspaceLiveStatus {
+    let raw = workspace_root.trim();
+    if raw.is_empty() || raw.contains('\0') {
+        return WorkspaceLiveStatus::default();
+    }
+    let path = Path::new(raw);
+    if !path.is_dir() {
+        return WorkspaceLiveStatus::default();
+    }
+
+    let own_git = is_own_git_root(path);
+    let (branch, dirty_count) = if own_git {
+        let br = run_git(path, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        let dirty = run_git(path, &["status", "--short"])
+            .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+            .unwrap_or(0);
+        (br, dirty)
+    } else {
+        (None, 0)
+    };
+
+    let open_tasks = crate::tasks::document::open(path)
+        .ok()
+        .and_then(|ws| crate::tasks::repository::list(&ws).ok())
+        .map(|tasks| {
+            tasks
+                .into_iter()
+                .filter(|t| !t.status.eq_ignore_ascii_case("done"))
+                .count()
+        })
+        .unwrap_or(0);
+
+    WorkspaceLiveStatus {
+        is_git_repo: own_git,
+        branch,
+        dirty_count,
+        open_tasks,
+    }
+}
+
 /// 收集挂载工作区的轻量实时工程快照（Git 分支、脏文件摘要、最近提交、未完成看板任务）。
 pub fn collect_workspace_context(workspace_root: Option<&str>) -> Option<String> {
     let raw = workspace_root?.trim();
@@ -51,19 +106,7 @@ pub fn collect_workspace_context(workspace_root: Option<&str>) -> Option<String>
     let mut sections: Vec<String> = Vec::new();
     sections.push(format!("根目录：{raw}"));
 
-    // 仅当该目录本身就是 Git 仓库根（或合法工作树根）时才采集 Git 信息，
-    // 防止普通非 Git 子目录向上遍历泄露父目录其他项目的分支、提交与脏文件。
-    let is_own_git_root = path
-        .canonicalize()
-        .ok()
-        .zip(
-            run_git(path, &["rev-parse", "--show-toplevel"])
-                .and_then(|top| Path::new(&top).canonicalize().ok()),
-        )
-        .map(|(canon_self, canon_top)| canon_self == canon_top)
-        .unwrap_or(false);
-
-    if is_own_git_root {
+    if is_own_git_root(path) {
         if let Some(branch) = run_git(path, &["rev-parse", "--abbrev-ref", "HEAD"]) {
             sections.push(format!("Git 分支：{branch}"));
 

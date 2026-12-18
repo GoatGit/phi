@@ -1592,6 +1592,7 @@ pub fn run() {
             bots::commands::bot_promote_to_task,
             bots::commands::bot_memory_append,
             bots::commands::bot_relay_dismiss,
+            bots::commands::bot_workspace_status,
             commands::get_gateway_catalog,
             commands::gateway_subscription_action,
             commands::connect_gateway_subscription,

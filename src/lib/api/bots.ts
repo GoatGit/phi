@@ -99,6 +99,13 @@ export interface SendMessageResult {
   awaitingUser: boolean;
 }
 
+export interface WorkspaceLiveStatus {
+  isGitRepo: boolean;
+  branch: string | null;
+  dirtyCount: number;
+  openTasks: number;
+}
+
 export interface BotDualMemory {
   botId: string;
   globalPersona: string;
@@ -235,6 +242,9 @@ export const botsApi = {
   },
   dismissRelayAwaiting(threadId: string): Promise<number> {
     return invoke("bot_relay_dismiss", { threadId });
+  },
+  workspaceStatus(workspaceRoot: string): Promise<WorkspaceLiveStatus> {
+    return invoke("bot_workspace_status", { workspaceRoot });
   },
 };
 

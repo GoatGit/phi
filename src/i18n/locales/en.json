@@ -6870,7 +6870,13 @@
       "writeChecklist": "Generate a step-by-step verifiable delivery checklist"
     },
     "composerModeLabel": "Collaboration mode for this message",
-    "composerMaxHopsLabel": "Max hops"
+    "composerMaxHopsLabel": "Max hops",
+    "thinkingArena": "Running Arena in parallel across {{count}} bots…",
+    "thinkingRelay": "Running auto-relay chain (up to {{hops}} hops)…",
+    "liveStatus": {
+      "dirty": "{{count}} dirty",
+      "openTasks": "{{count}} open tasks"
+    }
   },
   "commandPalette": {
     "title": "Command Palette",

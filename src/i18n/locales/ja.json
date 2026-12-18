@@ -6870,7 +6870,13 @@
       "writeChecklist": "1 項目ずつ検証できる納品チェックリストを作成して"
     },
     "composerModeLabel": "この送信の協働モード",
-    "composerMaxHopsLabel": "最大ホップ"
+    "composerMaxHopsLabel": "最大ホップ",
+    "thinkingArena": "{{count}} 体の Bot で並列 Arena 実行中…",
+    "thinkingRelay": "自動リレー実行中（最大 {{hops}} ホップ）…",
+    "liveStatus": {
+      "dirty": "{{count}} 件の変更",
+      "openTasks": "未完了 {{count}} 件"
+    }
   },
   "commandPalette": {
     "title": "コマンドパレット",

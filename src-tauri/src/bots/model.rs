@@ -280,6 +280,16 @@ pub struct SendMessageResult {
     pub awaiting_user: bool,
 }
 
+/// 挂载工作区的轻量实时工程状态（用于对话工作台顶栏状态胶囊）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLiveStatus {
+    pub is_git_repo: bool,
+    pub branch: Option<String>,
+    pub dirty_count: usize,
+    pub open_tasks: usize,
+}
+
 /// Bot 双层记忆载荷（全局层 + 可选工作区叠加层）。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

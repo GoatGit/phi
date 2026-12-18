@@ -6870,7 +6870,13 @@
       "writeChecklist": "產生一份可直接逐條驗收的交付清單"
     },
     "composerModeLabel": "本次任務協作模式",
-    "composerMaxHopsLabel": "最多接力"
+    "composerMaxHopsLabel": "最多接力",
+    "thinkingArena": "正在與 {{count}} 位 Bot 並行競跑對比方案…",
+    "thinkingRelay": "正在按自動接力鏈路協作（最多 {{hops}} 跳）…",
+    "liveStatus": {
+      "dirty": "{{count}} 處變更",
+      "openTasks": "{{count}} 待辦"
+    }
   },
   "commandPalette": {
     "title": "快捷命令面板",
