@@ -6690,6 +6690,11 @@
       "deliverDraftSquash": "Squash with draft",
       "deliverDraftMerge": "Merge with draft",
       "deliverDraftPr": "Create PR with draft",
+      "arenaTitle": "Multi-model arena comparison",
+      "arenaCandidatesCount": "{{count}} candidates",
+      "arenaPick": "Pick this candidate",
+      "arenaWinner": "Picked",
+      "arenaPickDone": "Picked {{candidate}} and cleaned up losing branches",
       "deliverUnavailable": "No deliverable worktree branch"
     },
     "audit": {

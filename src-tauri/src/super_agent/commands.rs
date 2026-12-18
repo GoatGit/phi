@@ -631,6 +631,62 @@ pub fn router_review_draft_delivery(
     draft_review_delivery(&state.db, &root, &task_id)
 }
 
+#[tauri::command]
+pub fn router_arena_start(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    candidates: Vec<crate::super_agent::arena::ArenaCandidateSpec>,
+) -> Result<crate::super_agent::arena::ArenaSession, String> {
+    let workspace = crate::tasks::commands::open_in(&state.db, &root)?;
+    let detail = crate::tasks::repository::read(&workspace, &task_id).map_err(|e| e.to_string())?;
+    crate::super_agent::arena::start_arena(&root, &task_id, &detail.task.file, &candidates)
+}
+
+#[tauri::command]
+pub fn router_arena_compare(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+) -> Result<Option<crate::super_agent::arena::ArenaComparison>, String> {
+    let _workspace = crate::tasks::commands::open_in(&state.db, &root)?;
+    crate::super_agent::arena::compare_arena(&root, &task_id)
+}
+
+#[tauri::command]
+pub fn router_arena_pick(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    winner_id: String,
+) -> Result<crate::super_agent::arena::ArenaPickResult, String> {
+    let workspace = crate::tasks::commands::open_in(&state.db, &root)?;
+    let result = crate::super_agent::arena::pick_winner(&root, &task_id, &winner_id)?;
+    if let Ok(detail) = crate::tasks::repository::read(&workspace, &task_id) {
+        let base = crate::super_agent::arena::compare_arena(&root, &task_id)
+            .ok()
+            .flatten()
+            .and_then(|cmp| {
+                cmp.session
+                    .candidates
+                    .into_iter()
+                    .find(|c| c.candidate_id == result.winner_id)
+                    .map(|c| c.base)
+            })
+            .unwrap_or_default();
+        let _ = crate::tasks::repository::set_worktree(
+            &workspace,
+            &task_id,
+            &result.winner_branch,
+            &result.winner_worktree,
+            store::now_ms(),
+            &base,
+            &detail.task.fingerprint,
+        );
+    }
+    Ok(result)
+}
+
 pub(crate) fn draft_review_delivery(
     db: &crate::Database,
     root: &str,

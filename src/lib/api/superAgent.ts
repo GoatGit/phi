@@ -298,6 +298,52 @@ export interface DeliveryDraft {
   deleted: number;
 }
 
+export interface ArenaCandidateSpec {
+  candidateId: string;
+  agentId: string;
+  model: string;
+}
+
+export interface ArenaCandidateRecord {
+  candidateId: string;
+  agentId: string;
+  model: string;
+  worktree: string;
+  branch: string;
+  base: string;
+  status: string;
+  estimatedCostUsd: number | null;
+  durationMs: number | null;
+  exitCode: number | null;
+  summary: string | null;
+}
+
+export interface ArenaSession {
+  taskId: string;
+  root: string;
+  cardFile: string;
+  createdAt: number;
+  winnerId: string | null;
+  candidates: ArenaCandidateRecord[];
+}
+
+export interface ArenaCandidateView {
+  candidate: ArenaCandidateRecord;
+  diff: RunDiff;
+}
+
+export interface ArenaComparison {
+  session: ArenaSession;
+  candidates: ArenaCandidateView[];
+}
+
+export interface ArenaPickResult {
+  winnerId: string;
+  winnerBranch: string;
+  winnerWorktree: string;
+  cleanedLosers: string[];
+}
+
 /** 一个智能体在这个仓库里的记忆（R-MEM）。 */
 export interface AgentMemory {
   persona: string;
@@ -613,6 +659,18 @@ export const superAgentApi = {
   /** 基于 RunDiff、卡片目标与验收标准自动起草提交说明与 PR 描述。 */
   draftDelivery: (root: string, taskId: string) =>
     invoke<DeliveryDraft>("router_review_draft_delivery", { root, taskId }),
+  /** 启动同卡多模型竞技场，并行创建隔离候选工作树。 */
+  arenaStart: (
+    root: string,
+    taskId: string,
+    candidates: ArenaCandidateSpec[],
+  ) => invoke<ArenaSession>("router_arena_start", { root, taskId, candidates }),
+  /** 读取同卡竞技场的并排 Diff / 成本对比视图。 */
+  arenaCompare: (root: string, taskId: string) =>
+    invoke<ArenaComparison | null>("router_arena_compare", { root, taskId }),
+  /** 采纳竞技场胜出方案并清理落选工作树与分支。 */
+  arenaPick: (root: string, taskId: string, winnerId: string) =>
+    invoke<ArenaPickResult>("router_arena_pick", { root, taskId, winnerId }),
   /** 在审阅队列里直接交付分支：本地合入 / 压缩合入 / 推送并建 PR（G3）。 */
   deliverReview: (
     root: string,

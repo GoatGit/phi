@@ -6690,6 +6690,11 @@
       "deliverDraftSquash": "按草稿压缩合入",
       "deliverDraftMerge": "按草稿合并分支",
       "deliverDraftPr": "按草稿提 PR",
+      "arenaTitle": "多模型竞技场对比",
+      "arenaCandidatesCount": "{{count}} 个候选",
+      "arenaPick": "采纳此方案",
+      "arenaWinner": "已采纳",
+      "arenaPickDone": "已采纳候选 {{candidate}} 并清理落选分支",
       "deliverUnavailable": "没有可交付的工作树分支"
     },
     "audit": {

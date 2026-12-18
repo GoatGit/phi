@@ -70,13 +70,30 @@ pub(crate) struct WorktreeConfig {
 
 /// 一棵已经就绪的工作树。
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Worktree {
+pub struct Worktree {
     /// 绝对路径。
     pub path: String,
     pub branch: String,
     /// 开树那一刻仓库 HEAD。审阅 diff 以它为基线（R-RV-6）：
     /// 拿工作区当前状态当基线，人一边看一边就会被别的改动污染。
     pub base: String,
+}
+
+/// 竞技场候选标识最大长度。
+const MAX_CANDIDATE_ID_LEN: usize = 40;
+
+/// 校验并归一化竞技场候选标识：仅允许 `[a-zA-Z0-9_-]`，杜绝路径穿越与非法分支名。
+pub fn normalize_candidate_id(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_CANDIDATE_ID_LEN
+        || !trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err(format!("invalid-candidate-id:{raw}"));
+    }
+    Ok(trimmed.to_ascii_lowercase())
 }
 
 /// 任务 id → 目录名/分支后缀。只保留 `[a-z0-9]`，其余折成单个 `-`：
@@ -207,13 +224,6 @@ fn registered(repo: &Path, dir: &Path) -> bool {
         .any(|line| Path::new(line.trim()) == dir)
 }
 
-/// 记这棵树的目录名属于哪张卡。放在 `<仓库>/.worktrees/` 下而不是树里：
-/// 树里多一个未跟踪文件，`git status` 就不干净了。
-fn owner_path(repo: &Path, task_id: &str) -> PathBuf {
-    repo.join(WORKTREES_DIR)
-        .join(format!("{}.owner", slug(task_id)))
-}
-
 /// 为这次运行准备一棵工作树。已经有一棵就用它（返工不重开一棵）。
 ///
 /// * `Ok(None)`：不是 git 仓库，调用方按原地执行处理；
@@ -225,31 +235,61 @@ fn owner_path(repo: &Path, task_id: &str) -> PathBuf {
 /// `task-1`。所以复用前要比对记下的主人是谁，不能只看目录在不在——否则第二张
 /// 卡会直接在别人的树、别人的分支上开工，一张卡收尾删树时又把另一张的活干掉。
 pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, String> {
+    let tree_name = slug(task_id);
+    let branch = branch_for(task_id);
+    ensure_named(root, &tree_name, &branch, task_id.trim())
+}
+
+/// 为同卡多模型竞技场创建/复用候选工作树：路径 `.worktrees/<slug>--<cand>`，分支 `phi/<slug>--<cand>`。
+pub fn ensure_candidate(
+    root: &str,
+    task_id: &str,
+    candidate_id: &str,
+) -> Result<Option<Worktree>, String> {
+    let cand = normalize_candidate_id(candidate_id)?;
+    let tree_name = format!("{}--{cand}", slug(task_id));
+    let branch = format!("{BRANCH_PREFIX}{tree_name}");
+    let owner_label = format!("{}::{cand}", task_id.trim());
+    ensure_named(root, &tree_name, &branch, &owner_label)
+}
+
+/// 清理一棵候选工作树及对应 `phi/*` 分支（沿用全部路径越界防线）。
+pub fn remove_candidate(root: &str, path: &str, branch: Option<&str>) -> Result<(), String> {
+    remove(root, path, branch)
+}
+
+fn ensure_named(
+    root: &str,
+    tree_name: &str,
+    branch: &str,
+    owner_label: &str,
+) -> Result<Option<Worktree>, String> {
     let Some(repo) = repository_root(root)? else {
         return Ok(None);
     };
-    let branch = branch_for(task_id);
     let base = head_commit(&repo);
-    let dir = repo.join(WORKTREES_DIR).join(slug(task_id));
+    let dir = repo.join(WORKTREES_DIR).join(tree_name);
     let path = dir.to_string_lossy().into_owned();
-    let owner = owner_path(&repo, task_id);
+    let owner = repo.join(WORKTREES_DIR).join(format!("{tree_name}.owner"));
     ignore_worktrees_dir(&repo);
 
     if dir.is_dir() {
         if !registered(&repo, &dir) {
-            // 目录在、登记没了：多数是手工删过或仓库被移动过。剪掉失效登记再判。
             let _ = git(&repo, &["worktree", "prune"]);
         }
         if registered(&repo, &dir) {
             if let Ok(previous) = std::fs::read_to_string(&owner) {
                 let previous = previous.trim();
-                if !previous.is_empty() && previous != task_id.trim() {
+                if !previous.is_empty() && previous != owner_label {
                     return Err(format!("worktree-owned-by-other-task:{previous}"));
                 }
             }
-            // 老版本的树没有主人标记：写上一份，下次就能比对。
-            let _ = std::fs::write(&owner, task_id.trim());
-            return Ok(Some(Worktree { path, branch, base }));
+            let _ = std::fs::write(&owner, owner_label);
+            return Ok(Some(Worktree {
+                path,
+                branch: branch.to_string(),
+                base,
+            }));
         }
         return Err(format!("worktree-path-occupied:{path}"));
     }
@@ -271,12 +311,11 @@ pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, Stri
     let mut args: Vec<String> = vec!["worktree".into(), "add".into()];
     if !branch_exists {
         args.push("-b".into());
-        args.push(branch.clone());
+        args.push(branch.to_string());
     }
     args.push(path.clone());
     if branch_exists {
-        // 上次的运行留了这个分支（配置要求保留），返工就接着它干。
-        args.push(branch.clone());
+        args.push(branch.to_string());
     } else {
         args.push("HEAD".into());
     }
@@ -285,17 +324,21 @@ pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, Stri
     if !output.status.success() {
         return Err(format!("worktree-create-failed:{}", stderr(&output)));
     }
-    let _ = std::fs::write(&owner, task_id.trim());
-    if let Err(error) = setup_env(&repo, &dir, &branch, task_id) {
+    let _ = std::fs::write(&owner, owner_label);
+    if let Err(error) = setup_env(&repo, &dir, branch, owner_label) {
         log::warn!(
-            "router worktree setup_env failed task={} path={}: {error}",
-            task_id,
+            "router worktree setup_env failed owner={} path={}: {error}",
+            owner_label,
             dir.display()
         );
-        rollback_created_worktree(&repo, &dir, &branch, !branch_exists);
+        rollback_created_worktree(&repo, &dir, branch, !branch_exists);
         return Err(format!("worktree-hook-failed:{error}"));
     }
-    Ok(Some(Worktree { path, branch, base }))
+    Ok(Some(Worktree {
+        path,
+        branch: branch.to_string(),
+        base,
+    }))
 }
 
 /// 把主工作区的卡片与 backlog 配置带进工作树。

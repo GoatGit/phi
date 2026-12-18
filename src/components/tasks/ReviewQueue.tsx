@@ -11,10 +11,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ArenaComparePanel } from "@/components/tasks/ArenaComparePanel";
 import { RunDiffSection } from "@/components/tasks/RunDiffSection";
 import { Button } from "@/components/ui/button";
 import {
   superAgentApi,
+  type ArenaComparison,
   type DeliverMode,
   type ReviewItem,
   type ReviewNote,
@@ -54,6 +56,7 @@ export function ReviewQueue({
   const [draftCommit, setDraftCommit] = useState("");
   const [draftPrTitle, setDraftPrTitle] = useState("");
   const [draftPrBody, setDraftPrBody] = useState("");
+  const [arena, setArena] = useState<ArenaComparison | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -89,6 +92,7 @@ export function ReviewQueue({
     setDraftCommit("");
     setDraftPrTitle("");
     setDraftPrBody("");
+    setArena(null);
     if (!current) {
       setNotes([]);
       return;
@@ -101,6 +105,14 @@ export function ReviewQueue({
       })
       .catch(() => {
         if (alive) setNotes([]);
+      });
+    superAgentApi.arenaCompare
+      ?.(current.root, current.taskId)
+      .then((value) => {
+        if (alive) setArena(value);
+      })
+      .catch(() => {
+        if (alive) setArena(null);
       });
     return () => {
       alive = false;
@@ -142,6 +154,19 @@ export function ReviewQueue({
         await load();
       }
     }, t("tasks.review.sendDone"));
+  };
+
+  /** 采纳同卡多模型竞技场胜出方案，并自动清理落选工作树与分支。 */
+  const pickArenaWinner = async (candidateId: string) => {
+    if (!current) return;
+    await run(async () => {
+      await superAgentApi.arenaPick(current.root, current.taskId, candidateId);
+      const refreshed = await superAgentApi.arenaCompare(
+        current.root,
+        current.taskId,
+      );
+      setArena(refreshed);
+    }, t("tasks.review.arenaPickDone", { candidate: candidateId }));
   };
 
   /** 自动起草提交说明与 PR 文案供人工微调后再交付。 */
@@ -567,6 +592,14 @@ export function ReviewQueue({
                 </Button>
               </div>
             </section>
+          ) : null}
+
+          {arena ? (
+            <ArenaComparePanel
+              comparison={arena}
+              busy={working || busy}
+              onPickWinner={pickArenaWinner}
+            />
           ) : null}
 
           {current.detail ? (

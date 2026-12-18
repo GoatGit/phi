@@ -6690,6 +6690,11 @@
       "deliverDraftSquash": "下書きでスカッシュ統合",
       "deliverDraftMerge": "下書きでブランチ統合",
       "deliverDraftPr": "下書きで PR 作成",
+      "arenaTitle": "マルチモデルアリーナ比較",
+      "arenaCandidatesCount": "{{count}} 候補",
+      "arenaPick": "この案を採用",
+      "arenaWinner": "採用済み",
+      "arenaPickDone": "候補 {{candidate}} を採用し、他のブランチを整理しました",
       "deliverUnavailable": "配信可能なワークツリーブランチがありません"
     },
     "audit": {
