@@ -6776,7 +6776,10 @@
       "openWorkspaceBoard": "前往工作區看板"
     },
     "relay": {
-      "continue": "繼續下一跳"
+      "continue": "繼續下一跳",
+      "dismiss": "結束接力",
+      "dismissed": "已結束本輪接力",
+      "steerPlaceholder": "補充糾偏說明（可選），點擊繼續下一跳將一併交給下棒 Bot…"
     },
     "memory": {
       "button": "雙層記憶",
@@ -6831,6 +6834,24 @@
       "maxHops": "單輪最大接力跳數",
       "created": "群組已建立",
       "updated": "群組已更新"
+    },
+    "actions": {
+      "copy": "複製",
+      "copyCode": "複製程式碼",
+      "copied": "已複製",
+      "saveGlobalMemory": "寫入全域記憶",
+      "saveWorkspaceMemory": "寫入工作區記憶",
+      "savedGlobalMemory": "已追加到該 Bot 的全域記憶",
+      "savedWorkspaceMemory": "已追加到目前工作區疊加記憶",
+      "promoteToTask": "轉為任務卡",
+      "promotedToTask": "已建立工作區任務卡 {{id}}"
+    },
+    "starters": {
+      "auditWorkspace": "基於目前工作區狀態，梳理最值得先解決的 3 個工程問題",
+      "planFeature": "幫我把一個新需求拆解成目標、範圍邊界與可執行清單",
+      "compareOptions": "請分別給出 2 套不同技術路線，對比成本、風險與取捨",
+      "reviewRisks": "從邊界條件、並發安全與回滾成本三個角度審視這個方案",
+      "writeChecklist": "產生一份可直接逐條驗收的交付清單"
     }
   }
 }

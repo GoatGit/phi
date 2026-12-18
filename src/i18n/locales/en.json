@@ -6776,7 +6776,10 @@
       "openWorkspaceBoard": "Open Board"
     },
     "relay": {
-      "continue": "Continue next hop"
+      "continue": "Continue next hop",
+      "dismiss": "End relay",
+      "dismissed": "Relay ended",
+      "steerPlaceholder": "Optional steering note for the next hop bot…"
     },
     "memory": {
       "button": "Memory",
@@ -6831,6 +6834,24 @@
       "maxHops": "Max auto-relay hops",
       "created": "Group created",
       "updated": "Group updated"
+    },
+    "actions": {
+      "copy": "Copy",
+      "copyCode": "Copy code",
+      "copied": "Copied",
+      "saveGlobalMemory": "Save to global memory",
+      "saveWorkspaceMemory": "Save to workspace memory",
+      "savedGlobalMemory": "Appended to this bot's global memory",
+      "savedWorkspaceMemory": "Appended to this workspace's overlay memory",
+      "promoteToTask": "Promote to task card",
+      "promotedToTask": "Created workspace task {{id}}"
+    },
+    "starters": {
+      "auditWorkspace": "Inspect this workspace snapshot and highlight the top 3 engineering priorities",
+      "planFeature": "Break down a new requirement into goal, non-goals, and concrete tasks",
+      "compareOptions": "Propose two distinct technical approaches and compare tradeoffs and risks",
+      "reviewRisks": "Review this plan for edge cases, concurrency hazards, and rollback safety",
+      "writeChecklist": "Generate a step-by-step verifiable delivery checklist"
     }
   }
 }

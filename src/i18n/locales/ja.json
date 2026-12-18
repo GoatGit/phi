@@ -6776,7 +6776,10 @@
       "openWorkspaceBoard": "ボードを開く"
     },
     "relay": {
-      "continue": "次のホップへ続行"
+      "continue": "次のホップへ続行",
+      "dismiss": "リレー終了",
+      "dismissed": "リレーを終了しました",
+      "steerPlaceholder": "次のホップへの軌道修正メモ（任意）…"
     },
     "memory": {
       "button": "2層メモリ",
@@ -6831,6 +6834,24 @@
       "maxHops": "最大自動リレーホップ数",
       "created": "グループを作成しました",
       "updated": "グループを更新しました"
+    },
+    "actions": {
+      "copy": "コピー",
+      "copyCode": "コードをコピー",
+      "copied": "コピー済み",
+      "saveGlobalMemory": "グローバルメモリへ保存",
+      "saveWorkspaceMemory": "ワークスペースメモリへ保存",
+      "savedGlobalMemory": "この Bot のグローバルメモリに追記しました",
+      "savedWorkspaceMemory": "現在のワークスペースメモリに追記しました",
+      "promoteToTask": "タスクカード化",
+      "promotedToTask": "ワークスペースタスク {{id}} を作成しました"
+    },
+    "starters": {
+      "auditWorkspace": "現在のワークスペース状況から最優先で解決すべき技術課題を 3 件整理して",
+      "planFeature": "新機能の要件をゴール・スコープ境界・実行タスクリストに分解して",
+      "compareOptions": "異なる 2 つの設計案を提示し、コスト・リスク・トレードオフを比較して",
+      "reviewRisks": "境界条件・並行安全性・ロールバック容易性の観点で設計をレビューして",
+      "writeChecklist": "1 項目ずつ検証できる納品チェックリストを作成して"
     }
   }
 }

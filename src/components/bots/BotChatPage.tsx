@@ -13,25 +13,30 @@ import {
   AtSign,
   BookOpen,
   Check,
+  Copy,
   Crown,
   Folder,
   Globe,
+  ListPlus,
   Loader2,
   MessageSquarePlus,
   Pencil,
   Play,
   RotateCcw,
   Send,
+  Sparkles,
   Swords,
   Terminal as TerminalIcon,
   Trash2,
   Users,
   Workflow,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,6 +44,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { BotMarkdown } from "./BotMarkdown";
 import { BotMemoryDialog } from "./BotMemoryDialog";
 import {
   botsApi,
@@ -85,6 +91,12 @@ export function BotChatPage({
 }: BotChatPageProps) {
   const { t } = useTranslation();
   const targetId = targetKind === "bot" ? (bot?.id ?? "") : (group?.id ?? "");
+  const pageTitle =
+    targetKind === "bot" ? (bot?.name ?? "") : (group?.name ?? "");
+  const pageDesc =
+    targetKind === "bot"
+      ? (bot?.description ?? "")
+      : (group?.description ?? "");
   const defaultWorkspace =
     targetKind === "bot"
       ? (bot?.defaultWorkspace ?? null)
@@ -270,17 +282,33 @@ export function BotChatPage({
       try {
         const res = await botsApi.sendMessage(
           activeThread.id,
-          continueRelay ? null : text,
+          text || null,
           continueRelay,
         );
         setThreads((prev) =>
           prev.map((th) => (th.id === res.thread.id ? res.thread : th)),
         );
         setMessages((prev) => {
+          const clearedPrev =
+            continueRelay && res.replies.length > 0
+              ? prev.map((m) =>
+                  m.status === "awaiting-user"
+                    ? {
+                        ...m,
+                        status: "done" as const,
+                        attachments: m.attachments.map((att) =>
+                          att.kind === "relay-handoff"
+                            ? { ...att, awaitingUser: false }
+                            : att,
+                        ),
+                      }
+                    : m,
+                )
+              : prev;
           const additions: BotMessage[] = [];
           if (res.userMessage) additions.push(res.userMessage);
           additions.push(...res.replies);
-          return [...prev, ...additions];
+          return [...clearedPrev, ...additions];
         });
       } catch (err) {
         toast.error(String(err));
@@ -308,6 +336,78 @@ export function BotChatPage({
       }
     },
     [t],
+  );
+
+  const handleDismissRelay = useCallback(async () => {
+    if (!activeThread) return;
+    try {
+      await botsApi.dismissRelayAwaiting(activeThread.id);
+      setMessages((prev) =>
+        prev.map((m) => ({
+          ...m,
+          status: m.status === "awaiting-user" ? "done" : m.status,
+          attachments: m.attachments.map((att) =>
+            att.kind === "relay-handoff"
+              ? { ...att, awaitingUser: false }
+              : att,
+          ),
+        })),
+      );
+      toast.success(t("bots.relay.dismissed"));
+    } catch (err) {
+      toast.error(String(err));
+    }
+  }, [activeThread, t]);
+
+  const handlePromoteToTask = useCallback(
+    async (content: string, assigneeBotId: string | null) => {
+      const wsRoot = activeThread?.workspaceRoot;
+      if (!wsRoot) return;
+      const firstLine =
+        content
+          .split("\n")
+          .map((l) => l.trim().replace(/^#+\s*/, ""))
+          .find((l) => l.length > 0) ?? pageTitle;
+      try {
+        const created = await botsApi.promoteToTask(
+          wsRoot,
+          firstLine.slice(0, 80),
+          content,
+          assigneeBotId,
+        );
+        toast.success(
+          t("bots.actions.promotedToTask", { id: created.task.id }),
+        );
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [activeThread?.workspaceRoot, pageTitle, t],
+  );
+
+  const handleAppendMemory = useCallback(
+    async (
+      botId: string,
+      scope: "global" | "workspace",
+      content: string,
+    ) => {
+      try {
+        await botsApi.appendMemory(
+          botId,
+          scope,
+          activeThread?.workspaceRoot ?? null,
+          content,
+        );
+        toast.success(
+          scope === "workspace"
+            ? t("bots.actions.savedWorkspaceMemory")
+            : t("bots.actions.savedGlobalMemory"),
+        );
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [activeThread?.workspaceRoot, t],
   );
 
   // @mention 候选列表
@@ -416,9 +516,6 @@ export function BotChatPage({
       </div>
     );
   }
-
-  const pageTitle = targetKind === "bot" ? bot!.name : group!.name;
-  const pageDesc = targetKind === "bot" ? bot!.description : group!.description;
 
   const modeBadge =
     targetKind === "group" && group ? (
@@ -731,6 +828,30 @@ export function BotChatPage({
                       : t("bots.emptyHintMention")}
                 </p>
               )}
+              <div className="mt-1 flex flex-wrap justify-center gap-1.5">
+                {[
+                  activeThread?.workspaceRoot
+                    ? t("bots.starters.auditWorkspace")
+                    : t("bots.starters.planFeature"),
+                  targetKind === "group" && group?.mode === "arena"
+                    ? t("bots.starters.compareOptions")
+                    : t("bots.starters.reviewRisks"),
+                  t("bots.starters.writeChecklist"),
+                ].map((starter) => (
+                  <button
+                    key={starter}
+                    type="button"
+                    onClick={() => {
+                      setDraft(starter);
+                      textareaRef.current?.focus();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle/60 px-3 py-1 text-[12px] text-fg-2 transition-colors hover:border-action/40 hover:text-fg-1"
+                  >
+                    <Sparkles className="h-3 w-3 text-fg-3" />
+                    <span>{starter}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             messages.map((msg) => (
@@ -741,7 +862,16 @@ export function BotChatPage({
                 mountedWorkspaceRoot={activeThread?.workspaceRoot ?? null}
                 sending={sending}
                 onSelectArenaWinner={handlePickArenaWinner}
-                onContinueRelay={() => void handleSend(undefined, true)}
+                onContinueRelay={(steering) =>
+                  void handleSend(steering || undefined, true)
+                }
+                onDismissRelay={() => void handleDismissRelay()}
+                onPromoteToTask={(content, botId) =>
+                  void handlePromoteToTask(content, botId)
+                }
+                onAppendMemory={(botId, scope, content) =>
+                  void handleAppendMemory(botId, scope, content)
+                }
                 onRetry={() => {
                   const lastUser = [...messages]
                     .reverse()
@@ -863,6 +993,9 @@ function MessageBubble({
   sending,
   onSelectArenaWinner,
   onContinueRelay,
+  onDismissRelay,
+  onPromoteToTask,
+  onAppendMemory,
   onRetry,
   onOpenWorkspaceBoard,
 }: {
@@ -871,11 +1004,20 @@ function MessageBubble({
   mountedWorkspaceRoot: string | null;
   sending: boolean;
   onSelectArenaWinner: (messageId: string, winnerBotId: string) => void;
-  onContinueRelay: () => void;
+  onContinueRelay: (steering?: string) => void;
+  onDismissRelay: () => void;
+  onPromoteToTask: (content: string, assigneeBotId: string | null) => void;
+  onAppendMemory: (
+    botId: string,
+    scope: "global" | "workspace",
+    content: string,
+  ) => void;
   onRetry: () => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
 }) {
   const { t } = useTranslation();
+  const [steerText, setSteerText] = useState("");
+  const [copied, setCopied] = useState(false);
 
   if (message.senderKind === "user") {
     return (
@@ -903,6 +1045,25 @@ function MessageBubble({
     (a): a is Extract<BotAttachment, { kind: "routing-note" }> =>
       a.kind === "routing-note",
   );
+
+  const actionableContent =
+    arenaAttachment && arenaAttachment.winnerBotId
+      ? (arenaAttachment.candidates.find(
+          (c) => c.botId === arenaAttachment.winnerBotId,
+        )?.content ?? message.content)
+      : message.content;
+  const actionableBotId =
+    arenaAttachment?.winnerBotId ?? message.senderBotId ?? null;
+  const showActionBar =
+    message.status !== "error" &&
+    actionableContent.trim().length > 0 &&
+    (!arenaAttachment || Boolean(arenaAttachment.winnerBotId));
+
+  const handleCopyMessage = () => {
+    void navigator.clipboard?.writeText(actionableContent).catch(() => undefined);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
 
   return (
     <div className="flex items-start gap-2.5">
@@ -970,46 +1131,137 @@ function MessageBubble({
             onOpenWorkspaceBoard={onOpenWorkspaceBoard}
           />
         ) : (
-          <div className="phi-glass-card whitespace-pre-wrap rounded-card px-3.5 py-2.5 text-body leading-relaxed text-fg-1">
-            {message.content}
+          <div className="phi-glass-card rounded-card px-3.5 py-2.5">
+            <BotMarkdown content={message.content} />
+          </div>
+        )}
+
+        {showActionBar && (
+          <div className="flex flex-wrap items-center gap-1 text-[11px] text-fg-3">
+            <button
+              type="button"
+              onClick={handleCopyMessage}
+              className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              {copied ? (
+                <Check className="h-3 w-3 text-success-text" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              <span>
+                {copied ? t("bots.actions.copied") : t("bots.actions.copy")}
+              </span>
+            </button>
+
+            {actionableBotId && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAppendMemory(actionableBotId, "global", actionableContent)
+                }
+                className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <Globe className="h-3 w-3" />
+                <span>{t("bots.actions.saveGlobalMemory")}</span>
+              </button>
+            )}
+
+            {actionableBotId && mountedWorkspaceRoot && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAppendMemory(
+                    actionableBotId,
+                    "workspace",
+                    actionableContent,
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <Folder className="h-3 w-3" />
+                <span>{t("bots.actions.saveWorkspaceMemory")}</span>
+              </button>
+            )}
+
+            {mountedWorkspaceRoot && (
+              <button
+                type="button"
+                onClick={() =>
+                  onPromoteToTask(actionableContent, actionableBotId)
+                }
+                className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 font-medium text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <ListPlus className="h-3 w-3 text-action" />
+                <span>{t("bots.actions.promoteToTask")}</span>
+              </button>
+            )}
           </div>
         )}
 
         {relayAttachment && (
           <div
             className={cn(
-              "flex flex-wrap items-center justify-between gap-2 rounded-control border px-3 py-2 text-caption",
+              "space-y-2 rounded-control border px-3 py-2 text-caption",
               relayAttachment.awaitingUser
                 ? "border-warning/40 bg-warning/5 text-fg-1"
                 : "border-border bg-subtle/60 text-fg-2",
             )}
           >
-            <div className="flex items-center gap-1.5">
-              <Workflow className="h-3.5 w-3.5 shrink-0 text-fg-2" />
-              <span>
-                Hop {relayAttachment.hop}/{relayAttachment.maxHops}
-              </span>
-              {relayAttachment.toBotId && (
-                <>
-                  <ArrowRight className="h-3 w-3 text-fg-3" />
-                  <span className="font-medium">
-                    @{relayAttachment.toBotId}
-                  </span>
-                </>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Workflow className="h-3.5 w-3.5 shrink-0 text-fg-2" />
+                <span>
+                  Hop {relayAttachment.hop}/{relayAttachment.maxHops}
+                </span>
+                {relayAttachment.toBotId && (
+                  <>
+                    <ArrowRight className="h-3 w-3 text-fg-3" />
+                    <span className="font-medium">
+                      @{relayAttachment.toBotId}
+                    </span>
+                  </>
+                )}
+                <span className="text-fg-3">· {relayAttachment.note}</span>
+              </div>
+              {relayAttachment.awaitingUser && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={sending}
+                    onClick={onDismissRelay}
+                    className="h-7 gap-1 px-2 text-caption text-fg-2"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>{t("bots.relay.dismiss")}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={sending}
+                    onClick={() => {
+                      const guidance = steerText.trim();
+                      setSteerText("");
+                      onContinueRelay(guidance || undefined);
+                    }}
+                    className="h-7 gap-1 px-2.5 text-caption"
+                  >
+                    <Play className="h-3 w-3" />
+                    <span>{t("bots.relay.continue")}</span>
+                  </Button>
+                </div>
               )}
-              <span className="text-fg-3">· {relayAttachment.note}</span>
             </div>
+
             {relayAttachment.awaitingUser && (
-              <Button
-                type="button"
-                size="sm"
+              <Input
+                value={steerText}
                 disabled={sending}
-                onClick={onContinueRelay}
-                className="h-7 gap-1 px-2.5 text-caption"
-              >
-                <Play className="h-3 w-3" />
-                <span>{t("bots.relay.continue")}</span>
-              </Button>
+                placeholder={t("bots.relay.steerPlaceholder")}
+                onChange={(e) => setSteerText(e.target.value)}
+                className="h-8 text-caption"
+              />
             )}
           </div>
         )}
@@ -1091,8 +1343,8 @@ function ArenaCompareCard({
                   {cand.error}
                 </div>
               ) : (
-                <div className="max-h-72 overflow-y-auto whitespace-pre-wrap text-caption leading-relaxed text-fg-1">
-                  {cand.content}
+                <div className="max-h-72 overflow-y-auto">
+                  <BotMarkdown content={cand.content} className="text-caption" />
                 </div>
               )}
             </div>
