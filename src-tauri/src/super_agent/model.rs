@@ -910,7 +910,7 @@ pub fn human_question(body: &str) -> Option<String> {
 
 /// 派发结果：成功时带会话 id，失败时带原因。
 #[derive(Clone, Debug, PartialEq)]
-pub struct DispatchOutcome {
+pub(crate) struct DispatchOutcome {
     pub session_id: String,
     /// 实际落在哪个后端上（R-LF-1）。它可能与配置想要的不一致：想要的不可用时
     /// 会降级，那就得写进 `degraded`。
@@ -920,7 +920,7 @@ pub struct DispatchOutcome {
 }
 
 impl DispatchOutcome {
-    pub fn new(
+    pub(crate) fn new(
         session_id: impl Into<String>,
         backend: crate::super_agent::store::WorkerBackend,
     ) -> Self {

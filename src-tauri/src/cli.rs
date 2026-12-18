@@ -11,15 +11,59 @@
 
 use serde_json::{json, Value};
 
+use crate::daemon::{
+    default_state_dir, inspect_status, run_foreground, start_detached, stop_daemon,
+    DEFAULT_DAEMON_PORT,
+};
 use crate::super_agent::control::{endpoint, tools};
+
+/// `phi daemon` 子命令解析结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaemonCommand {
+    Start { port: u16, foreground: bool },
+    Stop,
+    Status,
+}
+
+/// 纯函数解析 `phi daemon <start|stop|status> [--port <p>] [--foreground]`。
+pub fn parse_daemon_command(args: &[String]) -> Result<DaemonCommand, String> {
+    match args.first().map(String::as_str).unwrap_or("status") {
+        "status" => Ok(DaemonCommand::Status),
+        "stop" => Ok(DaemonCommand::Stop),
+        "start" => {
+            let (mut port, mut foreground, mut i) = (DEFAULT_DAEMON_PORT, false, 1);
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--foreground" => {
+                        foreground = true;
+                        i += 1;
+                    }
+                    "--port" => {
+                        let raw = args.get(i + 1).ok_or_else(|| "missing-port-value".to_string())?;
+                        let parsed: u16 = raw.parse().map_err(|_| format!("invalid-daemon-port:{raw}"))?;
+                        if parsed == 0 {
+                            return Err("invalid-daemon-port:0".into());
+                        }
+                        port = parsed;
+                        i += 2;
+                    }
+                    other => return Err(format!("unknown-daemon-flag:{other}")),
+                }
+            }
+            Ok(DaemonCommand::Start { port, foreground })
+        }
+        other => Err(format!("unknown-daemon-subcommand:{other}")),
+    }
+}
 
 /// 处理一次命令行调用。返回 `None` 表示「这不是命令行参数，照常开窗口」。
 pub fn dispatch(args: &[String]) -> Option<i32> {
     let command = args.first()?.as_str();
-    if !matches!(command, "task" | "run" | "control" | "mcp" | "tools") {
+    if !matches!(command, "task" | "run" | "control" | "mcp" | "tools" | "daemon") {
         return None;
     }
     let code = match command {
+        "daemon" => run_daemon_cli(&args[1..]),
         "mcp" => serve_stdio(),
         "tools" => {
             for spec in tools() {
@@ -86,8 +130,37 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
     Some(code)
 }
 
+fn run_daemon_cli(args: &[String]) -> i32 {
+    let cmd = match parse_daemon_command(args) {
+        Ok(cmd) => cmd,
+        Err(error) => {
+            eprintln!("{error}\n{}", usage());
+            return 2;
+        }
+    };
+    let dir = default_state_dir();
+    let to_json = |res: Result<crate::daemon::DaemonStatus, String>| {
+        report(res.and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())))
+    };
+    match cmd {
+        DaemonCommand::Status => to_json(inspect_status(&dir)),
+        DaemonCommand::Stop => to_json(stop_daemon(&dir)),
+        DaemonCommand::Start { port, foreground: true } => match run_foreground(&dir, port) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("{error}");
+                1
+            }
+        },
+        DaemonCommand::Start { port, foreground: false } => to_json(start_detached(&dir, port)),
+    }
+}
+
 fn usage() -> &'static str {
     "用法：
+  phi daemon start [--port <端口>] [--foreground]  启动独立无头守护进程
+  phi daemon status                                查看守护进程运行状态
+  phi daemon stop                                  停止守护进程
   phi task list [--root <仓库>]            看板
   phi task show --root <仓库> --task <id>   一张卡：正文、验收、运行态、调用历史
   phi task create --root <仓库> --title <标题> [--status <列>] [--description <说明>]
@@ -199,7 +272,10 @@ fn client() -> Result<(String, String, reqwest::Client, tokio::runtime::Runtime)
         .enable_all()
         .build()
         .map_err(|error| format!("runtime:{error}"))?;
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .map_err(|error| format!("http-client:{error}"))?;
     Ok((format!("http://127.0.0.1:{port}"), token, client, runtime))
 }
 
