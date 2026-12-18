@@ -306,7 +306,7 @@ impl WorkerRuntime for ProcessWorker {
         let session_id = uuid::Uuid::new_v4().to_string();
         let log_dir = crate::config::get_app_config_dir().join("worker-logs");
         let journal = crate::exit_hook::journal_path();
-        let extra_env = crate::terminal::antigravity_launch_env(&self.app, &spec.app_id);
+        let extra_env: Vec<(String, String)> = Vec::new();
         let pid = spawn_process(
             &session_id,
             &spec.app_id,
