@@ -447,7 +447,7 @@ export function WorkspacePage({
               </p>
               {canSpawn && (
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
-                  {terminals.supportedApps.slice(0, 6).map((appId) => (
+                  {supportedApps.slice(0, 6).map((appId) => (
                     <Button
                       key={appId}
                       variant="outline"

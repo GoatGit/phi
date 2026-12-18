@@ -94,6 +94,7 @@ export function ReviewQueue({
       : null;
   const currentKeyRef = useRef<string | null>(currentKey);
   currentKeyRef.current = currentKey;
+  const draftSeqRef = useRef(0);
 
   // 选中项的批注与竞技场：仅在切换卡片 (root, taskId) 时重置草稿与重拉，后台刷新不破坏未保存草稿。
   useEffect(() => {
@@ -121,7 +122,8 @@ export function ReviewQueue({
       .then((value) => {
         if (alive) setArena(value);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        console.warn("[ReviewQueue] arenaCompare failed:", error);
         if (alive) setArena(null);
       });
     return () => {
@@ -179,27 +181,30 @@ export function ReviewQueue({
     }, t("tasks.review.arenaPickDone", { candidate: candidateId }));
   };
 
-  /** 自动起草提交说明与 PR 文案供人工微调后再交付（带跨卡切换竞态防线）。 */
+  /** 自动起草提交说明与 PR 文案供人工微调后再交付（带跨卡切换与重入序号竞态防线）。 */
   const openDraft = async () => {
     if (!current) return;
     const requestKey = `${current.root}\u0000${current.taskId}`;
+    const seq = ++draftSeqRef.current;
     setDraftLoading(true);
     try {
       const draft = await superAgentApi.draftDelivery(
         current.root,
         current.taskId,
       );
-      if (currentKeyRef.current !== requestKey) return;
+      if (currentKeyRef.current !== requestKey || draftSeqRef.current !== seq) {
+        return;
+      }
       setDraftCommit(draft.commitMessage);
       setDraftPrTitle(draft.prTitle);
       setDraftPrBody(draft.prBody);
       setDraftOpen(true);
     } catch (reason: unknown) {
-      if (currentKeyRef.current === requestKey) {
+      if (currentKeyRef.current === requestKey && draftSeqRef.current === seq) {
         toast.error(String(reason));
       }
     } finally {
-      if (currentKeyRef.current === requestKey) {
+      if (currentKeyRef.current === requestKey && draftSeqRef.current === seq) {
         setDraftLoading(false);
       }
     }

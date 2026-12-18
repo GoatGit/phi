@@ -3503,7 +3503,7 @@
     "terminalUnsupportedHint": "バックグラウンドエージェントはクロスプラットフォームのヘッドレスプロセスで自動実行され、ログは worker-logs に保存されます。",
     "missingTitle": "ワークスペースディレクトリが見つかりません",
     "missingHint": "フォルダが移動または削除された可能性があります。サイドバーから外してもディスク上のファイルには影響しません。",
-    "splitRight": "ターミナルを分割"
+    "splitRight": "右に分割"
   },
   "openclaw": {
     "backupCreated": "バックアップを作成しました: {{path}}",

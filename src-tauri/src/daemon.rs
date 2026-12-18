@@ -289,12 +289,12 @@ pub fn inspect_status(state_dir: &Path) -> Result<DaemonStatus, String> {
 
 /// 停止正在运行的守护进程：先校验启动时间防 PID 复用，优先通过删锁优雅退出，超时再兜底强杀。
 pub fn stop_daemon(state_dir: &Path) -> Result<DaemonStatus, String> {
-    let expected_start = parse_lock_meta(&state_dir.join(DAEMON_LOCK_FILENAME))
-        .and_then(|(_, start)| start);
+    let lock_meta = parse_lock_meta(&state_dir.join(DAEMON_LOCK_FILENAME));
     let status = inspect_status(state_dir)?;
     let Some(pid) = status.pid else {
         return Ok(status);
     };
+    let expected_start = lock_meta.and_then(|(lp, start)| (lp == pid).then_some(start).flatten());
     if pid == std::process::id() {
         return Err("daemon-refuse-self-kill".into());
     }

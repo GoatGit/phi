@@ -3503,7 +3503,7 @@
     "terminalUnsupportedHint": "Background agent tasks automatically run with the cross-platform headless process worker, with logs saved in worker-logs.",
     "missingTitle": "Workspace directory not found",
     "missingHint": "This folder may have been moved or deleted. Removing it from the sidebar will not affect your files.",
-    "splitRight": "Split terminal pane"
+    "splitRight": "Split right"
   },
   "openclaw": {
     "backupCreated": "Backup created: {{path}}",

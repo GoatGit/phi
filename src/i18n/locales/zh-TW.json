@@ -3503,7 +3503,7 @@
     "terminalUnsupportedHint": "背景智能體任務會自動使用跨平台無頭子程序執行，日誌儲存在本機 worker-logs 目錄。",
     "missingTitle": "找不到這個工作區目錄",
     "missingHint": "目錄可能已被移動或刪除。從側欄移除不會影響其他設定，重新新增路徑即可恢復。",
-    "splitRight": "分屏開啟終端"
+    "splitRight": "向右分屏"
   },
   "openclaw": {
     "backupCreated": "已建立備份：{{path}}",
