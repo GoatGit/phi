@@ -83,7 +83,7 @@ import { useBots } from "@/hooks/useBots";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
 import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
-import type { BotGroup } from "@/lib/api/bots";
+import { botsApi, type BotGroup, type ThreadTargetKind } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { sessionsApi } from "@/lib/api/sessions";
 import {
@@ -281,6 +281,32 @@ function App() {
   const [editingBot, setEditingBot] = useState<RouterAgent | null>(null);
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
+  const [preferredBotThreadId, setPreferredBotThreadId] = useState<
+    string | null
+  >(null);
+
+  const handleOpenMountedBotThread = useCallback(
+    (kind: ThreadTargetKind, targetId: string, threadId: string) => {
+      setPreferredBotThreadId(threadId);
+      setCurrentView(kind === "group" ? groupView(targetId) : botView(targetId));
+    },
+    [],
+  );
+
+  const handleSummonBotForWorkspace = useCallback(
+    (kind: ThreadTargetKind, targetId: string, workspaceRoot: string) => {
+      void botsApi
+        .createThread(kind, targetId, "", workspaceRoot)
+        .then((created) => {
+          setPreferredBotThreadId(created.id);
+          setCurrentView(
+            kind === "group" ? groupView(targetId) : botView(targetId),
+          );
+        })
+        .catch((err) => toast.error(String(err)));
+    },
+    [],
+  );
 
   useEffect(() => {
     storeView(currentView);
@@ -2066,6 +2092,7 @@ function App() {
           group={null}
           allBots={botsStore.bots}
           workspaces={workspaceStore.workspaces}
+          preferredThreadId={preferredBotThreadId}
           onEditBot={(b) => {
             setEditingBot(b);
             setBotEditorOpen(true);
@@ -2109,6 +2136,7 @@ function App() {
           group={targetGroup}
           allBots={botsStore.bots}
           workspaces={workspaceStore.workspaces}
+          preferredThreadId={preferredBotThreadId}
           onEditBot={(b) => {
             setEditingBot(b);
             setBotEditorOpen(true);
@@ -2207,6 +2235,10 @@ function App() {
             return shown;
           }}
           liveSessionIds={pluginPageProps.liveSessionIds}
+          bots={botsStore.bots}
+          botGroups={botsStore.groups}
+          onOpenMountedBotThread={handleOpenMountedBotThread}
+          onSummonBotForWorkspace={handleSummonBotForWorkspace}
         />
       );
     }
@@ -2262,8 +2294,14 @@ function App() {
           view={currentView}
           bots={botsStore.bots}
           botGroups={botsStore.groups}
-          onSelectBot={(id) => openPageFromNav(botView(id))}
-          onSelectGroup={(id) => openPageFromNav(groupView(id))}
+          onSelectBot={(id) => {
+            setPreferredBotThreadId(null);
+            openPageFromNav(botView(id));
+          }}
+          onSelectGroup={(id) => {
+            setPreferredBotThreadId(null);
+            openPageFromNav(groupView(id));
+          }}
           onCreateBot={() => {
             setEditingBot(null);
             setBotEditorOpen(true);

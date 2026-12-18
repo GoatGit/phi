@@ -3510,7 +3510,13 @@
       "searchFailed": "検索に失敗しました",
       "matchCount": "{{count}}件一致"
     },
-    "splitRight": "右に分割"
+    "splitRight": "右に分割",
+    "botsMenu": {
+      "button": "Bots",
+      "ariaLabel": "このワークスペースの Bots とグループ",
+      "mountedSection": "接続中のスレッド",
+      "summonSection": "グローバル Bot / グループを呼び出す"
+    }
   },
   "openclaw": {
     "backupCreated": "バックアップを作成しました: {{path}}",

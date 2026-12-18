@@ -3510,7 +3510,13 @@
       "searchFailed": "Search failed",
       "matchCount": "{{count}} match(es)"
     },
-    "splitRight": "Split right"
+    "splitRight": "Split right",
+    "botsMenu": {
+      "button": "Bots",
+      "ariaLabel": "Workspace Bots and Groups",
+      "mountedSection": "Threads mounted on this workspace",
+      "summonSection": "Summon global Bot / Group here"
+    }
   },
   "openclaw": {
     "backupCreated": "Backup created: {{path}}",

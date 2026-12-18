@@ -3510,7 +3510,13 @@
       "searchFailed": "搜索失败",
       "matchCount": "{{count}} 处匹配"
     },
-    "splitRight": "向右分屏"
+    "splitRight": "向右分屏",
+    "botsMenu": {
+      "button": "Bots",
+      "ariaLabel": "工作区关联的 Bots 与群组",
+      "mountedSection": "已挂载到本工作区的对话",
+      "summonSection": "召唤全局 Bot / 群组到此工作区"
+    }
   },
   "openclaw": {
     "backupCreated": "已创建备份：{{path}}",

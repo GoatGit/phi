@@ -11,8 +11,11 @@ import {
   X,
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
+import type { BotGroup, ThreadTargetKind } from "@/lib/api/bots";
+import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { WorkspaceTab } from "@/lib/navigation";
+import { WorkspaceBotsMenu } from "./WorkspaceBotsMenu";
 import {
   cwdBelongsToWorkspace,
   type WorkspaceBadgeCounts,
@@ -70,6 +73,19 @@ export interface WorkspacePageProps {
   onOpenSession: (appId: string, sessionId: string) => Promise<boolean>;
   onOpenWorker: (root: string, taskId: string) => Promise<boolean>;
   liveSessionIds: string[];
+  /** 全局 Bots & 群组：支持从工作区双向查看已挂载对话或反向召唤。 */
+  bots?: RouterAgent[];
+  botGroups?: BotGroup[];
+  onOpenMountedBotThread?: (
+    targetKind: ThreadTargetKind,
+    targetId: string,
+    threadId: string,
+  ) => void;
+  onSummonBotForWorkspace?: (
+    targetKind: ThreadTargetKind,
+    targetId: string,
+    workspaceRoot: string,
+  ) => void;
 }
 
 /**
@@ -94,6 +110,10 @@ export function WorkspacePage({
   onOpenSession,
   onOpenWorker,
   liveSessionIds,
+  bots = [],
+  botGroups = [],
+  onOpenMountedBotThread,
+  onSummonBotForWorkspace,
 }: WorkspacePageProps) {
   const { t } = useTranslation();
   const [launching, setLaunching] = useState(false);
@@ -501,6 +521,19 @@ export function WorkspacePage({
               { value: "sessions", label: t("workspace.tabSessions") },
             ]}
           />
+        }
+        actions={
+          !isMissing &&
+          onOpenMountedBotThread &&
+          onSummonBotForWorkspace ? (
+            <WorkspaceBotsMenu
+              workspaceRoot={workspace.root}
+              bots={bots}
+              groups={botGroups}
+              onOpenMountedThread={onOpenMountedBotThread}
+              onSummonForWorkspace={onSummonBotForWorkspace}
+            />
+          ) : undefined
         }
       />
 

@@ -65,6 +65,8 @@ interface BotChatPageProps {
   group: BotGroup | null;
   allBots: RouterAgent[];
   workspaces: TaskWorkspace[];
+  /** 从工作区双向直达或召唤时优先选中的线程 ID。 */
+  preferredThreadId?: string | null;
   onEditBot: (bot: RouterAgent) => void;
   onEditGroup: (group: BotGroup) => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
@@ -84,6 +86,7 @@ export function BotChatPage({
   group,
   allBots,
   workspaces,
+  preferredThreadId = null,
   onEditBot,
   onEditGroup,
   onOpenWorkspaceBoard,
@@ -152,7 +155,12 @@ export function BotChatPage({
         if (cancelled) return;
         if (list.length > 0) {
           setThreads(list);
-          setActiveThreadId(list[0].id);
+          const preferred =
+            preferredThreadId &&
+            list.some((item) => item.id === preferredThreadId)
+              ? preferredThreadId
+              : list[0].id;
+          setActiveThreadId(preferred);
         } else {
           const created = await botsApi.createThread(
             targetKind,
@@ -175,7 +183,16 @@ export function BotChatPage({
     return () => {
       cancelled = true;
     };
-  }, [targetKind, targetId, defaultWorkspace]);
+  }, [targetKind, targetId, defaultWorkspace, preferredThreadId]);
+
+  useEffect(() => {
+    if (
+      preferredThreadId &&
+      threads.some((item) => item.id === preferredThreadId)
+    ) {
+      setActiveThreadId(preferredThreadId);
+    }
+  }, [preferredThreadId, threads]);
 
   // 加载当前线程的消息
   useEffect(() => {

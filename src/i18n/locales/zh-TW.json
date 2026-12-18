@@ -3510,7 +3510,13 @@
       "searchFailed": "搜尋失敗",
       "matchCount": "{{count}} 處相符"
     },
-    "splitRight": "向右分屏"
+    "splitRight": "向右分屏",
+    "botsMenu": {
+      "button": "Bots",
+      "ariaLabel": "工作區關聯的 Bots 與群組",
+      "mountedSection": "已掛載到本工作區的對話",
+      "summonSection": "召喚全域 Bot / 群組到此工作區"
+    }
   },
   "openclaw": {
     "backupCreated": "已建立備份：{{path}}",
