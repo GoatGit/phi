@@ -25,6 +25,7 @@ import {
   MessageSquarePlus,
   Pencil,
   Play,
+  Quote,
   RotateCcw,
   Send,
   Sparkles,
@@ -1048,6 +1049,19 @@ export function BotChatPage({
                 onAppendMemory={(botId, scope, content) =>
                   void handleAppendMemory(botId, scope, content)
                 }
+                onQuoteReply={(content) => {
+                  const excerpt =
+                    content
+                      .split(/\r\n?|\n/)
+                      .map((l) => l.trim())
+                      .find((l) => l.length > 0)
+                      ?.slice(0, 140) ?? "";
+                  if (!excerpt) return;
+                  setDraft((prev) =>
+                    prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`,
+                  );
+                  requestAnimationFrame(() => textareaRef.current?.focus());
+                }}
                 onRetry={() => {
                   const lastUser = [...messages]
                     .reverse()
@@ -1296,6 +1310,7 @@ function MessageBubble({
   onDismissRelay,
   onPromoteToTask,
   onAppendMemory,
+  onQuoteReply,
   onRetry,
   onOpenWorkspaceBoard,
 }: {
@@ -1312,6 +1327,7 @@ function MessageBubble({
     scope: "global" | "workspace",
     content: string,
   ) => void;
+  onQuoteReply: (content: string) => void;
   onRetry: () => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
 }) {
@@ -1472,6 +1488,15 @@ function MessageBubble({
               <span>
                 {copied ? t("bots.actions.copied") : t("bots.actions.copy")}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onQuoteReply(actionableContent)}
+              className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              <Quote className="h-3 w-3" />
+              <span>{t("bots.actions.quote")}</span>
             </button>
 
             {actionableBotId && (

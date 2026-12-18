@@ -6860,7 +6860,8 @@
       "savedGlobalMemory": "已追加到該 Bot 的全域記憶",
       "savedWorkspaceMemory": "已追加到目前工作區疊加記憶",
       "promoteToTask": "轉為任務卡",
-      "promotedToTask": "已建立工作區任務卡 {{id}}"
+      "promotedToTask": "已建立工作區任務卡 {{id}}",
+      "quote": "引用追問"
     },
     "starters": {
       "auditWorkspace": "基於目前工作區狀態，梳理最值得先解決的 3 個工程問題",

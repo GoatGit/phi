@@ -6860,7 +6860,8 @@
       "savedGlobalMemory": "Appended to this bot's global memory",
       "savedWorkspaceMemory": "Appended to this workspace's overlay memory",
       "promoteToTask": "Promote to task card",
-      "promotedToTask": "Created workspace task {{id}}"
+      "promotedToTask": "Created workspace task {{id}}",
+      "quote": "Quote reply"
     },
     "starters": {
       "auditWorkspace": "Inspect this workspace snapshot and highlight the top 3 engineering priorities",

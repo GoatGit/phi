@@ -6,9 +6,43 @@ import { cn } from "@/lib/utils";
 type Block =
   | { kind: "code"; lang: string; code: string }
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
+  | { kind: "quote"; lines: string[] }
+  | { kind: "table"; headers: string[]; rows: string[][] }
   | { kind: "ul"; items: string[] }
   | { kind: "ol"; items: string[] }
   | { kind: "paragraph"; lines: string[] };
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
+  const cells = splitTableRow(trimmed);
+  return (
+    cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()))
+  );
+}
+
+function isBlockStarter(lines: string[], idx: number): boolean {
+  const trimmed = lines[idx]?.trim() ?? "";
+  if (!trimmed) return true;
+  if (trimmed.startsWith("```")) return true;
+  if (/^#{1,3}\s+/.test(trimmed)) return true;
+  if (/^>\s?/.test(trimmed)) return true;
+  if (/^[-*]\s+/.test(trimmed)) return true;
+  if (/^\d+\.\s+/.test(trimmed)) return true;
+  if (
+    trimmed.includes("|") &&
+    idx + 1 < lines.length &&
+    isTableSeparator(lines[idx + 1])
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function parseBlocks(source: string): Block[] {
   const blocks: Block[] = [];
@@ -17,8 +51,7 @@ function parseBlocks(source: string): Block[] {
   let i = 0;
 
   while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
+    const trimmed = lines[i].trim();
 
     if (!trimmed) {
       i += 1;
@@ -50,6 +83,38 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
+    // Markdown 表格（表头行 + 分隔行 + 数据行）
+    if (
+      trimmed.includes("|") &&
+      i + 1 < lines.length &&
+      isTableSeparator(lines[i + 1])
+    ) {
+      const headers = splitTableRow(lines[i]);
+      const rows: string[][] = [];
+      i += 2;
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        lines[i].includes("|")
+      ) {
+        rows.push(splitTableRow(lines[i]));
+        i += 1;
+      }
+      blocks.push({ kind: "table", headers, rows });
+      continue;
+    }
+
+    // 引用块
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+        i += 1;
+      }
+      blocks.push({ kind: "quote", lines: quoteLines });
+      continue;
+    }
+
     if (/^[-*]\s+/.test(trimmed)) {
       const items: string[] = [];
       while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
@@ -71,14 +136,7 @@ function parseBlocks(source: string): Block[] {
     }
 
     const paraLines: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !lines[i].trim().startsWith("```") &&
-      !/^#{1,3}\s+/.test(lines[i].trim()) &&
-      !/^[-*]\s+/.test(lines[i].trim()) &&
-      !/^\d+\.\s+/.test(lines[i].trim())
-    ) {
+    while (i < lines.length && !isBlockStarter(lines, i)) {
       paraLines.push(lines[i]);
       i += 1;
     }
@@ -94,46 +152,136 @@ function parseBlocks(source: string): Block[] {
   return blocks;
 }
 
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** 线性解析 `[label](url)`，支持一层及以上平衡括号（如 `alert(1)`、维基百科链接）。 */
+function parseMarkdownLink(
+  text: string,
+  start: number,
+): { label: string; href: string; end: number } | null {
+  if (text[start] !== "[") return null;
+  const closeBracket = text.indexOf("]", start + 1);
+  if (closeBracket === -1 || closeBracket === start + 1) return null;
+  if (text[closeBracket + 1] !== "(") return null;
+
+  let depth = 1;
+  let pos = closeBracket + 2;
+  while (pos < text.length && depth > 0) {
+    const ch = text[pos];
+    if (ch === "\n") return null;
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    if (depth === 0) break;
+    pos += 1;
+  }
+  if (depth !== 0) return null;
+
+  const label = text.slice(start + 1, closeBracket);
+  const href = text.slice(closeBracket + 2, pos);
+  if (!href.trim()) return null;
+  return { label, href, end: pos + 1 };
+}
+
+/** 行内格式化（纯 React 节点，线性扫描，杜绝 dangerouslySetInnerHTML / 恶意协议链接）。 */
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
   let key = 0;
+  let i = 0;
+  let plainStart = 0;
 
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+  const flushPlain = (end: number) => {
+    if (end > plainStart) {
+      nodes.push(text.slice(plainStart, end));
     }
-    const token = match[0];
-    if (token.startsWith("`") && token.endsWith("`")) {
-      nodes.push(
-        <code
-          key={key++}
-          className="rounded bg-subtle px-1 py-px font-mono text-[0.9em] text-fg-1"
-        >
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith("**") && token.endsWith("**")) {
-      nodes.push(
-        <strong key={key++} className="font-semibold text-fg-1">
-          {token.slice(2, -2)}
-        </strong>,
-      );
+  };
+
+  while (i < text.length) {
+    const ch = text[i];
+
+    // 行内代码 `code`
+    if (ch === "`") {
+      const close = text.indexOf("`", i + 1);
+      if (close > i + 1) {
+        flushPlain(i);
+        nodes.push(
+          <code
+            key={key++}
+            className="rounded bg-subtle px-1 py-px font-mono text-[0.9em] text-fg-1"
+          >
+            {text.slice(i + 1, close)}
+          </code>,
+        );
+        i = close + 1;
+        plainStart = i;
+        continue;
+      }
     }
-    lastIndex = match.index + token.length;
+
+    // 粗体 **bold**
+    if (ch === "*" && text[i + 1] === "*") {
+      const close = text.indexOf("**", i + 2);
+      if (close > i + 2) {
+        flushPlain(i);
+        nodes.push(
+          <strong key={key++} className="font-semibold text-fg-1">
+            {text.slice(i + 2, close)}
+          </strong>,
+        );
+        i = close + 2;
+        plainStart = i;
+        continue;
+      }
+    }
+
+    // 链接 [label](url)（支持平衡括号，严格白名单 http/https）
+    if (ch === "[") {
+      const link = parseMarkdownLink(text, i);
+      if (link) {
+        flushPlain(i);
+        if (isSafeHttpUrl(link.href)) {
+          nodes.push(
+            <a
+              key={key++}
+              href={link.href.trim()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-action underline decoration-action/40 underline-offset-2 hover:decoration-action"
+            >
+              {link.label}
+            </a>,
+          );
+        } else {
+          // 拦截 javascript:/data:/vbscript: 等不安全协议，降级为无交互纯文本节点
+          nodes.push(
+            <span key={key++} className="text-fg-2">
+              {link.label}
+            </span>,
+          );
+        }
+        i = link.end;
+        plainStart = i;
+        continue;
+      }
+    }
+
+    i += 1;
   }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
+  flushPlain(text.length);
   return nodes;
 }
 
 function CodeCard({ lang, code }: { lang: string; code: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  const isDiff = lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch";
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code).catch(() => undefined);
@@ -161,9 +309,30 @@ function CodeCard({ lang, code }: { lang: string; code: string }) {
           </span>
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-fg-1">
-        <code>{code}</code>
-      </pre>
+      {isDiff ? (
+        <pre className="overflow-x-auto py-2 font-mono text-[12px] leading-relaxed">
+          <code>
+            {code.split("\n").map((line, idx) => {
+              const cls = line.startsWith("@@")
+                ? "block px-3 text-action font-medium bg-subtle/60"
+                : line.startsWith("+") && !line.startsWith("+++")
+                  ? "block px-3 bg-success/10 text-success-text"
+                  : line.startsWith("-") && !line.startsWith("---")
+                    ? "block px-3 bg-danger/10 text-danger-text"
+                    : "block px-3 text-fg-2";
+              return (
+                <span key={idx} className={cls}>
+                  {line || " "}
+                </span>
+              );
+            })}
+          </code>
+        </pre>
+      ) : (
+        <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-fg-1">
+          <code>{code}</code>
+        </pre>
+      )}
     </div>
   );
 }
@@ -183,7 +352,9 @@ export function BotMarkdown({
   }
 
   return (
-    <div className={cn("space-y-2 text-body leading-relaxed text-fg-1", className)}>
+    <div
+      className={cn("space-y-2 text-body leading-relaxed text-fg-1", className)}
+    >
       {blocks.map((block, index) => {
         switch (block.kind) {
           case "code":
@@ -201,6 +372,51 @@ export function BotMarkdown({
               <h5 key={index} className="text-[13px] font-semibold text-fg-2">
                 {renderInline(block.text)}
               </h5>
+            );
+          case "quote":
+            return (
+              <blockquote
+                key={index}
+                className="whitespace-pre-wrap rounded-e-control border-s-2 border-action/50 bg-subtle/40 px-3 py-1.5 text-caption text-fg-2"
+              >
+                {renderInline(block.lines.join("\n"))}
+              </blockquote>
+            );
+          case "table":
+            return (
+              <div
+                key={index}
+                className="my-2 overflow-x-auto rounded-control border border-border"
+              >
+                <table className="w-full border-collapse text-left text-caption">
+                  <thead className="bg-subtle/70 text-fg-2">
+                    <tr>
+                      {block.headers.map((header, idx) => (
+                        <th
+                          key={idx}
+                          className="border-b border-border px-3 py-1.5 font-semibold"
+                        >
+                          {renderInline(header)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, rIdx) => (
+                      <tr
+                        key={rIdx}
+                        className="border-b border-border/50 last:border-b-0"
+                      >
+                        {block.headers.map((_, cIdx) => (
+                          <td key={cIdx} className="px-3 py-1.5 text-fg-1">
+                            {renderInline(row[cIdx] ?? "")}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             );
           case "ul":
             return (

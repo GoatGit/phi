@@ -6860,7 +6860,8 @@
       "savedGlobalMemory": "この Bot のグローバルメモリに追記しました",
       "savedWorkspaceMemory": "現在のワークスペースメモリに追記しました",
       "promoteToTask": "タスクカード化",
-      "promotedToTask": "ワークスペースタスク {{id}} を作成しました"
+      "promotedToTask": "ワークスペースタスク {{id}} を作成しました",
+      "quote": "引用して返信"
     },
     "starters": {
       "auditWorkspace": "現在のワークスペース状況から最優先で解決すべき技術課題を 3 件整理して",
