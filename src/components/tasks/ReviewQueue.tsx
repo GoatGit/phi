@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -86,20 +86,30 @@ export function ReviewQueue({
     [visible, selected],
   );
 
-  // 选中项的批注：换卡就重取，别让上一张的意见挂在这一张下面。
+  const currentRoot = current?.root ?? null;
+  const currentTaskId = current?.taskId ?? null;
+  const currentKey =
+    currentRoot !== null && currentTaskId !== null
+      ? `${currentRoot}\u0000${currentTaskId}`
+      : null;
+  const currentKeyRef = useRef<string | null>(currentKey);
+  currentKeyRef.current = currentKey;
+
+  // 选中项的批注与竞技场：仅在切换卡片 (root, taskId) 时重置草稿与重拉，后台刷新不破坏未保存草稿。
   useEffect(() => {
     setDraftOpen(false);
+    setDraftLoading(false);
     setDraftCommit("");
     setDraftPrTitle("");
     setDraftPrBody("");
     setArena(null);
-    if (!current) {
+    if (!currentRoot || !currentTaskId) {
       setNotes([]);
       return;
     }
     let alive = true;
     superAgentApi
-      .reviewNotes(current.root, current.taskId)
+      .reviewNotes(currentRoot, currentTaskId)
       .then((value) => {
         if (alive) setNotes(value);
       })
@@ -107,7 +117,7 @@ export function ReviewQueue({
         if (alive) setNotes([]);
       });
     superAgentApi.arenaCompare
-      ?.(current.root, current.taskId)
+      ?.(currentRoot, currentTaskId)
       .then((value) => {
         if (alive) setArena(value);
       })
@@ -117,7 +127,7 @@ export function ReviewQueue({
     return () => {
       alive = false;
     };
-  }, [current]);
+  }, [currentRoot, currentTaskId]);
 
   const reloadItem = async () => {
     await load();
@@ -169,23 +179,29 @@ export function ReviewQueue({
     }, t("tasks.review.arenaPickDone", { candidate: candidateId }));
   };
 
-  /** 自动起草提交说明与 PR 文案供人工微调后再交付。 */
+  /** 自动起草提交说明与 PR 文案供人工微调后再交付（带跨卡切换竞态防线）。 */
   const openDraft = async () => {
     if (!current) return;
+    const requestKey = `${current.root}\u0000${current.taskId}`;
     setDraftLoading(true);
     try {
       const draft = await superAgentApi.draftDelivery(
         current.root,
         current.taskId,
       );
+      if (currentKeyRef.current !== requestKey) return;
       setDraftCommit(draft.commitMessage);
       setDraftPrTitle(draft.prTitle);
       setDraftPrBody(draft.prBody);
       setDraftOpen(true);
     } catch (reason: unknown) {
-      toast.error(String(reason));
+      if (currentKeyRef.current === requestKey) {
+        toast.error(String(reason));
+      }
     } finally {
-      setDraftLoading(false);
+      if (currentKeyRef.current === requestKey) {
+        setDraftLoading(false);
+      }
     }
   };
 

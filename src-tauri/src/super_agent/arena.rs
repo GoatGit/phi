@@ -71,6 +71,7 @@ pub struct ArenaPickResult {
     pub winner_id: String,
     pub winner_branch: String,
     pub winner_worktree: String,
+    pub winner_base: String,
     pub cleaned_losers: Vec<String>,
 }
 
@@ -100,6 +101,46 @@ fn load_session(root: &str, task_id: &str) -> Result<Option<ArenaSession>, Strin
     Ok(Some(session))
 }
 
+fn ensure_arena_excluded(root: &str) {
+    let repo = Path::new(root);
+    let probe = format!("{ARENA_DIR}/.keep");
+    if let Ok(output) = crate::super_agent::worktree::git(repo, &["check-ignore", "-q", &probe]) {
+        if output.status.success() {
+            return;
+        }
+    }
+    let Ok(output) = crate::super_agent::worktree::git(repo, &["rev-parse", "--git-common-dir"]) else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let common = if Path::new(&raw).is_absolute() {
+        PathBuf::from(raw)
+    } else {
+        repo.join(raw)
+    };
+    let file = common.join("info").join("exclude");
+    let line = format!("{ARENA_DIR}/");
+    let current = std::fs::read_to_string(&file).unwrap_or_default();
+    if current.lines().any(|item| item.trim() == line) {
+        return;
+    }
+    let mut next = current;
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next.push_str(&line);
+    next.push('\n');
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(error) = std::fs::write(&file, next) {
+        log::warn!("arena exclude write failed: {error}");
+    }
+}
+
 /// 为同一张任务卡启动多候选竞技场：开辟隔离工作树并在中途失败时全量回滚。
 pub fn start_arena(
     root: &str,
@@ -115,6 +156,13 @@ pub fn start_arena(
             MAX_ARENA_CANDIDATES
         ));
     }
+    if let Some(existing) = load_session(root, task_id)? {
+        let has_active = existing.winner_id.is_none()
+            && existing.candidates.iter().any(|c| c.status != "discarded");
+        if has_active {
+            return Err(format!("arena-already-active:{task_id}"));
+        }
+    }
     let mut seen = HashSet::new();
     let mut normalized_specs = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -125,6 +173,7 @@ pub fn start_arena(
         normalized_specs.push((id, spec));
     }
 
+    ensure_arena_excluded(root);
     let mut created: Vec<ArenaCandidateRecord> = Vec::with_capacity(normalized_specs.len());
     for (id, spec) in normalized_specs {
         match ensure_candidate(root, task_id, &id) {
@@ -160,7 +209,10 @@ pub fn start_arena(
         winner_id: None,
         candidates: created,
     };
-    save_session(&session)?;
+    if let Err(error) = save_session(&session) {
+        rollback_candidates(root, &session.candidates);
+        return Err(error);
+    }
     Ok(session)
 }
 
@@ -226,22 +278,38 @@ pub fn pick_winner(root: &str, task_id: &str, winner_id: &str) -> Result<ArenaPi
         .ok_or_else(|| format!("arena-candidate-not-found:{normalized}"))?;
 
     let mut cleaned_losers = Vec::new();
+    let mut first_error: Option<String> = None;
     for item in &mut session.candidates {
         if item.candidate_id == normalized {
             item.status = "picked".into();
         } else if item.status != "discarded" {
-            remove_candidate(root, &item.worktree, Some(&item.branch))?;
-            item.status = "discarded".into();
-            cleaned_losers.push(item.candidate_id.clone());
+            match remove_candidate(root, &item.worktree, Some(&item.branch)) {
+                Ok(()) => {
+                    item.status = "discarded".into();
+                    cleaned_losers.push(item.candidate_id.clone());
+                }
+                Err(error) => {
+                    log::warn!("arena loser cleanup failed candidate={}: {error}", item.candidate_id);
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
         }
     }
-    session.winner_id = Some(normalized.clone());
+    if first_error.is_none() {
+        session.winner_id = Some(normalized.clone());
+    }
     save_session(&session)?;
+    if let Some(error) = first_error {
+        return Err(error);
+    }
 
     Ok(ArenaPickResult {
         winner_id: normalized,
         winner_branch: winner.branch,
         winner_worktree: winner.worktree,
+        winner_base: winner.base,
         cleaned_losers,
     })
 }

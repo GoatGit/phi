@@ -341,6 +341,7 @@ export interface ArenaPickResult {
   winnerId: string;
   winnerBranch: string;
   winnerWorktree: string;
+  winnerBase: string;
   cleanedLosers: string[];
 }
 

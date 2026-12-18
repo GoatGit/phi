@@ -28,8 +28,18 @@ pub enum DaemonCommand {
 /// 纯函数解析 `phi daemon <start|stop|status> [--port <p>] [--foreground]`。
 pub fn parse_daemon_command(args: &[String]) -> Result<DaemonCommand, String> {
     match args.first().map(String::as_str).unwrap_or("status") {
-        "status" => Ok(DaemonCommand::Status),
-        "stop" => Ok(DaemonCommand::Stop),
+        "status" => {
+            if let Some(extra) = args.get(1) {
+                return Err(format!("unknown-daemon-flag:{extra}"));
+            }
+            Ok(DaemonCommand::Status)
+        }
+        "stop" => {
+            if let Some(extra) = args.get(1) {
+                return Err(format!("unknown-daemon-flag:{extra}"));
+            }
+            Ok(DaemonCommand::Stop)
+        }
         "start" => {
             let (mut port, mut foreground, mut i) = (DEFAULT_DAEMON_PORT, false, 1);
             while i < args.len() {

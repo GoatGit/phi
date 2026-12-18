@@ -1,5 +1,6 @@
 import type { TerminalSession } from "@/lib/api/terminal";
 import {
+  contains,
   paneIds,
   removePane,
   setRatioAtPath,
@@ -32,6 +33,9 @@ export function splitWorkspacePane(
     kind: "pane",
     id: rootId,
   };
+  if (!contains(existing, targetPaneId) || contains(existing, newPaneId)) {
+    return state;
+  }
   const nextTree = splitAt(existing, targetPaneId, direction, newPaneId);
   return {
     trees: { ...state.trees, [rootId]: nextTree },
@@ -98,6 +102,43 @@ export function closeWorkspacePane(
   nextTrees[nextRoot] = remaining;
   nextActive[nextRoot] = focus;
   return { trees: nextTrees, activePaneByRoot: nextActive };
+}
+
+/** 查找包含给定会话 id（根或子窗格）的分屏树根 id；不属于任何分屏树返回 null。 */
+export function findWorkspaceSplitOwner(
+  trees: Record<string, SplitNode>,
+  sessionId: string | null,
+): string | null {
+  if (!sessionId) return null;
+  for (const [rootId, tree] of Object.entries(trees)) {
+    if (contains(tree, sessionId)) return rootId;
+  }
+  return null;
+}
+
+/** 根据当前存活会话集合裁剪已关闭窗格；若全部窗格仍存在则返回原对象引用以避免多余渲染。 */
+export function pruneWorkspaceSplitState(
+  state: WorkspaceSplitState,
+  existingIds: ReadonlySet<string>,
+): WorkspaceSplitState {
+  let next = state;
+  for (const [rootId, tree] of Object.entries(state.trees)) {
+    const missing = paneIds(tree).filter((id) => !existingIds.has(id));
+    if (missing.length === 0) continue;
+    let currentRoot: string | null = rootId;
+    for (const id of missing) {
+      if (!currentRoot || !next.trees[currentRoot]) break;
+      const beforeTree: SplitNode = next.trees[currentRoot];
+      next = closeWorkspacePane(next, currentRoot, id);
+      if (!next.trees[currentRoot]) {
+        const surviving: string | undefined = paneIds(beforeTree).find(
+          (candidate) => candidate !== id && existingIds.has(candidate),
+        );
+        currentRoot = surviving && next.trees[surviving] ? surviving : null;
+      }
+    }
+  }
+  return next;
 }
 
 /** 过滤工作区终端标签栏应展示的根会话（作为其他树子窗格的会话不再重复占标签）。 */

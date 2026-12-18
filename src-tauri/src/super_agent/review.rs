@@ -858,10 +858,12 @@ pub fn run_diff(worktree: Option<&str>, base: Option<&str>, card_file: &str) -> 
     }
 }
 
-/// 只排除两类路径：卡片目录（机器写的）与工作树目录自身（永远不会进 diff，
-/// 但显式排除一次更稳）。
+/// 排除卡片目录、工作树目录与竞技场本地清单目录，避免工具元数据污染审阅 diff 或阻断交付。
 fn exclude_pathspecs(card_file: &str) -> Vec<String> {
-    let mut excludes = vec![":(exclude).worktrees".to_string()];
+    let mut excludes = vec![
+        ":(exclude).worktrees".to_string(),
+        ":(exclude).phi/arenas".to_string(),
+    ];
     if let Some(board) = board_dir(card_file) {
         excludes.push(format!(":(exclude){board}"));
     }

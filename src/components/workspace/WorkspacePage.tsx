@@ -40,7 +40,8 @@ import { SplitTerminalArea } from "@/components/terminal/SplitTerminalArea";
 import { TerminalThemeMenu } from "@/components/terminal/TerminalThemeMenu";
 import type { SplitDirection } from "@/components/terminal/splitTree";
 import {
-  closeWorkspacePane,
+  findWorkspaceSplitOwner,
+  pruneWorkspaceSplitState,
   resizeWorkspaceDivider,
   splitWorkspacePane,
   workspaceRootSessions,
@@ -116,21 +117,55 @@ export function WorkspacePage({
     [terminals.sessions, workspace.root],
   );
 
+  // 当会话真正退出或确认关闭后，再同步裁剪对应分屏树（取消关闭确认时绝不拆毁分屏树）。
+  useEffect(() => {
+    const ids = new Set(workspaceSessions.map((s) => s.id));
+    setSplitState((prev) => pruneWorkspaceSplitState(prev, ids));
+  }, [workspaceSessions]);
+
   // 标签栏只列各分屏树的根会话，子窗格归属到对应根的分屏视图中。
   const rootSessions = useMemo(
     () => workspaceRootSessions(workspaceSessions, splitState.trees),
     [workspaceSessions, splitState.trees],
   );
 
+  // 若侧栏点中了某个分屏子窗格，解析其归属的分屏树根并自动聚焦该子窗格。
+  const selectedSplitOwner = useMemo(
+    () => findWorkspaceSplitOwner(splitState.trees, activeWorkspaceTerminalId),
+    [splitState.trees, activeWorkspaceTerminalId],
+  );
+
+  useEffect(() => {
+    if (
+      selectedSplitOwner &&
+      activeWorkspaceTerminalId &&
+      splitState.activePaneByRoot[selectedSplitOwner] !==
+        activeWorkspaceTerminalId
+    ) {
+      setSplitState((prev) => ({
+        ...prev,
+        activePaneByRoot: {
+          ...prev.activePaneByRoot,
+          [selectedSplitOwner]: activeWorkspaceTerminalId,
+        },
+      }));
+    }
+  }, [
+    selectedSplitOwner,
+    activeWorkspaceTerminalId,
+    splitState.activePaneByRoot,
+  ]);
+
   const activeTerminal = useMemo(() => {
     if (rootSessions.length === 0) return null;
+    const targetRootId = selectedSplitOwner ?? activeWorkspaceTerminalId;
     return (
-      rootSessions.find((s) => s.id === activeWorkspaceTerminalId) ??
+      rootSessions.find((s) => s.id === targetRootId) ??
       rootSessions.find((s) => terminalAlive(s)) ??
       rootSessions[0] ??
       null
     );
-  }, [rootSessions, activeWorkspaceTerminalId]);
+  }, [rootSessions, selectedSplitOwner, activeWorkspaceTerminalId]);
 
   const activeTree = activeTerminal
     ? splitState.trees[activeTerminal.id] ?? null
@@ -141,12 +176,14 @@ export function WorkspacePage({
 
   useEffect(() => {
     if (tab !== "terminal") return;
+    if (selectedSplitOwner && activeTerminal?.id === selectedSplitOwner) return;
     const nextId = activeTerminal?.id ?? null;
     if (nextId !== activeWorkspaceTerminalId) {
       onSelectWorkspaceTerminal(nextId);
     }
   }, [
     tab,
+    selectedSplitOwner,
     activeTerminal,
     activeWorkspaceTerminalId,
     onSelectWorkspaceTerminal,
@@ -182,12 +219,9 @@ export function WorkspacePage({
     }
   };
 
-  const handleCloseWorkspaceSession = (session: (typeof workspaceSessions)[number]) => {
-    if (activeTerminal && activeTree) {
-      setSplitState((prev) =>
-        closeWorkspacePane(prev, activeTerminal.id, session.id),
-      );
-    }
+  const handleCloseWorkspaceSession = (
+    session: (typeof workspaceSessions)[number],
+  ) => {
     terminals.requestClose(session);
   };
 

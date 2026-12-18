@@ -662,28 +662,23 @@ pub fn router_arena_pick(
 ) -> Result<crate::super_agent::arena::ArenaPickResult, String> {
     let workspace = crate::tasks::commands::open_in(&state.db, &root)?;
     let result = crate::super_agent::arena::pick_winner(&root, &task_id, &winner_id)?;
-    if let Ok(detail) = crate::tasks::repository::read(&workspace, &task_id) {
-        let base = crate::super_agent::arena::compare_arena(&root, &task_id)
-            .ok()
-            .flatten()
-            .and_then(|cmp| {
-                cmp.session
-                    .candidates
-                    .into_iter()
-                    .find(|c| c.candidate_id == result.winner_id)
-                    .map(|c| c.base)
-            })
-            .unwrap_or_default();
-        let _ = crate::tasks::repository::set_worktree(
-            &workspace,
-            &task_id,
-            &result.winner_branch,
-            &result.winner_worktree,
-            store::now_ms(),
-            &base,
-            &detail.task.fingerprint,
-        );
-    }
+    let detail = crate::tasks::repository::read(&workspace, &task_id).map_err(|error| {
+        log::warn!("arena pick card read failed task={task_id}: {error}");
+        error.to_string()
+    })?;
+    crate::tasks::repository::set_worktree(
+        &workspace,
+        &task_id,
+        &result.winner_branch,
+        &result.winner_worktree,
+        store::now_ms(),
+        &result.winner_base,
+        &detail.task.fingerprint,
+    )
+    .map_err(|error| {
+        log::warn!("arena pick card worktree update failed task={task_id}: {error}");
+        error
+    })?;
     Ok(result)
 }
 
@@ -768,19 +763,35 @@ pub(crate) fn deliver_review(
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| "no-branch".to_string())?;
 
-    let auto_draft = draft_review_delivery(db, root, task_id)?;
-    let effective_commit = commit_message
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .unwrap_or(&auto_draft.commit_message);
-    let effective_pr_title = pr_title
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .unwrap_or(&auto_draft.pr_title);
-    let effective_pr_body = pr_body
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .unwrap_or(&auto_draft.pr_body);
+    let custom_commit = commit_message.map(str::trim).filter(|v| !v.is_empty());
+    let custom_pr_title = pr_title.map(str::trim).filter(|v| !v.is_empty());
+    let custom_pr_body = pr_body.map(str::trim).filter(|v| !v.is_empty());
+    let auto_draft = if custom_commit.is_some()
+        && custom_pr_title.is_some()
+        && custom_pr_body.is_some()
+    {
+        None
+    } else {
+        Some(draft_review_delivery(db, root, task_id)?)
+    };
+    let effective_commit = custom_commit.unwrap_or_else(|| {
+        auto_draft
+            .as_ref()
+            .map(|d| d.commit_message.as_str())
+            .unwrap_or_default()
+    });
+    let effective_pr_title = custom_pr_title.unwrap_or_else(|| {
+        auto_draft
+            .as_ref()
+            .map(|d| d.pr_title.as_str())
+            .unwrap_or_default()
+    });
+    let effective_pr_body = custom_pr_body.unwrap_or_else(|| {
+        auto_draft
+            .as_ref()
+            .map(|d| d.pr_body.as_str())
+            .unwrap_or_default()
+    });
 
     let mut result = crate::super_agent::review::deliver_worktree(
         &crate::super_agent::review::DeliverInput {
