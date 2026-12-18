@@ -20,6 +20,17 @@ export interface WorkspaceBadgeCounts {
   terminals: number;
 }
 
+/** 侧栏工作区展开后展示的单条活跃子项（运行中任务、待审阅卡、活跃终端）。 */
+export interface WorkspaceActivityItem {
+  id: string;
+  kind: "run" | "review" | "terminal";
+  label: string;
+  sublabel?: string;
+  taskId?: string;
+  appId?: string;
+  sessionId?: string;
+}
+
 /** 路径归一（去尾斜杠、统一 `/`），用于判断终端 cwd 是否归属某个工作区。 */
 export function normalizeWorkspacePath(path: string): string {
   const unified = path.replace(/\\/g, "/");
@@ -107,29 +118,56 @@ export function useWorkspaces(terminalSessions: readonly TerminalSession[]) {
     retry: false,
   });
 
-  const badgesByRoot = useMemo<Record<string, WorkspaceBadgeCounts>>(() => {
+  const { badgesByRoot, activitiesByRoot } = useMemo(() => {
     const map: Record<string, WorkspaceBadgeCounts> = {};
+    const act: Record<string, WorkspaceActivityItem[]> = {};
     for (const ws of workspaces) {
       map[ws.root] = { running: 0, review: 0, terminals: 0 };
+      act[ws.root] = [];
     }
     for (const run of statusQuery.data?.runs ?? []) {
       if (run.state === "working" || run.state === "dispatched") {
         const bucket = map[run.root];
         if (bucket) bucket.running += 1;
+        act[run.root]?.push({
+          id: `run:${run.taskId}`,
+          kind: "run",
+          label: run.taskId,
+          sublabel: run.agentName ?? run.workerApp ?? undefined,
+          taskId: run.taskId,
+          appId: run.workerApp ?? undefined,
+          sessionId: run.sessionId ?? undefined,
+        });
       }
     }
     for (const item of reviewQuery.data ?? []) {
       const bucket = map[item.root];
       if (bucket) bucket.review += 1;
+      act[item.root]?.push({
+        id: `review:${item.taskId}`,
+        kind: "review",
+        label: item.title || item.taskId,
+        sublabel:
+          item.files > 0 ? `+${item.added} −${item.deleted}` : undefined,
+        taskId: item.taskId,
+      });
     }
     for (const session of terminalSessions) {
       if (!terminalAlive(session)) continue;
       const matched = matchWorkspaceRootForCwd(session.launchCwd, workspaces);
       if (matched && map[matched]) {
         map[matched].terminals += 1;
+        act[matched]?.push({
+          id: `terminal:${session.id}`,
+          kind: "terminal",
+          label: session.title || session.appId,
+          sublabel: session.appId,
+          appId: session.appId,
+          sessionId: session.id,
+        });
       }
     }
-    return map;
+    return { badgesByRoot: map, activitiesByRoot: act };
   }, [workspaces, statusQuery.data, reviewQuery.data, terminalSessions]);
 
   const addWorkspaceByPicker = useCallback(async () => {
@@ -172,6 +210,7 @@ export function useWorkspaces(terminalSessions: readonly TerminalSession[]) {
     activeRoot,
     activeWorkspace,
     badgesByRoot,
+    activitiesByRoot,
     setActiveRoot,
     refresh,
     addWorkspaceByPicker,

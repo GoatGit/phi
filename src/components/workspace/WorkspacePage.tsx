@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Columns2,
   Folder,
   FolderGit2,
   FolderOpen,
   FolderX,
   Plus,
+  Rows2,
   Terminal as TerminalIcon,
   X,
 } from "lucide-react";
@@ -34,7 +36,16 @@ import {
   type TerminalWorkspace,
 } from "@/components/terminal/useTerminalWorkspace";
 import { TerminalPane } from "@/components/terminal/TerminalPane";
+import { SplitTerminalArea } from "@/components/terminal/SplitTerminalArea";
 import { TerminalThemeMenu } from "@/components/terminal/TerminalThemeMenu";
+import type { SplitDirection } from "@/components/terminal/splitTree";
+import {
+  closeWorkspacePane,
+  resizeWorkspaceDivider,
+  splitWorkspacePane,
+  workspaceRootSessions,
+  type WorkspaceSplitState,
+} from "./workspaceSplitState";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -86,6 +97,10 @@ export function WorkspacePage({
 }: WorkspacePageProps) {
   const { t } = useTranslation();
   const [launching, setLaunching] = useState(false);
+  const [splitState, setSplitState] = useState<WorkspaceSplitState>({
+    trees: {},
+    activePaneByRoot: {},
+  });
 
   const displayName =
     workspace.projectName?.trim() || workspace.name || workspace.root;
@@ -101,15 +116,28 @@ export function WorkspacePage({
     [terminals.sessions, workspace.root],
   );
 
+  // 标签栏只列各分屏树的根会话，子窗格归属到对应根的分屏视图中。
+  const rootSessions = useMemo(
+    () => workspaceRootSessions(workspaceSessions, splitState.trees),
+    [workspaceSessions, splitState.trees],
+  );
+
   const activeTerminal = useMemo(() => {
-    if (workspaceSessions.length === 0) return null;
+    if (rootSessions.length === 0) return null;
     return (
-      workspaceSessions.find((s) => s.id === activeWorkspaceTerminalId) ??
-      workspaceSessions.find((s) => terminalAlive(s)) ??
-      workspaceSessions[0] ??
+      rootSessions.find((s) => s.id === activeWorkspaceTerminalId) ??
+      rootSessions.find((s) => terminalAlive(s)) ??
+      rootSessions[0] ??
       null
     );
-  }, [workspaceSessions, activeWorkspaceTerminalId]);
+  }, [rootSessions, activeWorkspaceTerminalId]);
+
+  const activeTree = activeTerminal
+    ? splitState.trees[activeTerminal.id] ?? null
+    : null;
+  const focusedPaneId = activeTerminal
+    ? splitState.activePaneByRoot[activeTerminal.id] ?? activeTerminal.id
+    : null;
 
   useEffect(() => {
     if (tab !== "terminal") return;
@@ -135,6 +163,32 @@ export function WorkspacePage({
     } finally {
       setLaunching(false);
     }
+  };
+
+  /** 在当前工作区活动窗格旁以任意 CLI 开新窗格，组成跨 CLI 多窗格分屏树。 */
+  const handleSplitCli = async (appId: AppId, direction: SplitDirection) => {
+    if (!activeTerminal || launching) return;
+    setLaunching(true);
+    try {
+      const created = await terminals.launchSession(appId, workspace.root);
+      const target = focusedPaneId ?? activeTerminal.id;
+      setSplitState((prev) =>
+        splitWorkspacePane(prev, activeTerminal.id, target, direction, created.id),
+      );
+    } catch (error) {
+      toast.error(String(error));
+    } finally {
+      setLaunching(false);
+    }
+  };
+
+  const handleCloseWorkspaceSession = (session: (typeof workspaceSessions)[number]) => {
+    if (activeTerminal && activeTree) {
+      setSplitState((prev) =>
+        closeWorkspacePane(prev, activeTerminal.id, session.id),
+      );
+    }
+    terminals.requestClose(session);
   };
 
   const reviewCount = badges?.review ?? 0;
@@ -209,7 +263,7 @@ export function WorkspacePage({
             aria-label={t("terminal.tabs")}
             className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           >
-            {workspaceSessions.map((session) => {
+            {rootSessions.map((session) => {
               const selected = activeTerminal?.id === session.id;
               const alive = terminalAlive(session);
               return (
@@ -244,7 +298,7 @@ export function WorkspacePage({
                   <button
                     type="button"
                     aria-label={t("common.close")}
-                    onClick={() => terminals.requestClose(session)}
+                    onClick={() => handleCloseWorkspaceSession(session)}
                     className="me-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-fg-3 hover:bg-subtle hover:text-fg-1"
                   >
                     <X aria-hidden className="h-3 w-3" />
@@ -253,6 +307,46 @@ export function WorkspacePage({
               );
             })}
           </div>
+
+          {canSpawn && activeTerminal && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  disabled={launching}
+                  className="shrink-0"
+                  aria-label={t("workspace.splitRight")}
+                >
+                  <Columns2 data-icon className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-[180px]">
+                {terminals.supportedApps.map((appId) => (
+                  <DropdownMenuItem
+                    key={`right-${appId}`}
+                    onSelect={() => void handleSplitCli(appId, "right")}
+                    className="gap-2"
+                  >
+                    <Columns2 aria-hidden className="h-3.5 w-3.5 text-fg-3" />
+                    <AppGlyph app={appId} size={14} />
+                    <span>{getAppDisplayName(appId)}</span>
+                  </DropdownMenuItem>
+                ))}
+                {terminals.supportedApps.map((appId) => (
+                  <DropdownMenuItem
+                    key={`down-${appId}`}
+                    onSelect={() => void handleSplitCli(appId, "down")}
+                    className="gap-2"
+                  >
+                    <Rows2 aria-hidden className="h-3.5 w-3.5 text-fg-3" />
+                    <AppGlyph app={appId} size={14} />
+                    <span>{getAppDisplayName(appId)}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
 
           {canSpawn && (
             <DropdownMenu>
@@ -285,13 +379,39 @@ export function WorkspacePage({
         </div>
 
         {activeTerminal ? (
-          <TerminalPane
-            key={activeTerminal.id}
-            session={activeTerminal}
-            onDirectory={() => void handleLaunchCli(activeTerminal.appId)}
-            onRestart={() => terminals.restart(activeTerminal)}
-            onInstall={onOpenSettingsApps}
-          />
+          activeTree ? (
+            <SplitTerminalArea
+              key={activeTerminal.id}
+              tree={activeTree}
+              sessions={workspaceSessions}
+              activePaneId={focusedPaneId}
+              onFocusPane={(paneId) =>
+                setSplitState((prev) => ({
+                  ...prev,
+                  activePaneByRoot: {
+                    ...prev.activePaneByRoot,
+                    [activeTerminal.id]: paneId,
+                  },
+                }))
+              }
+              onRatioChange={(path, ratio) =>
+                setSplitState((prev) =>
+                  resizeWorkspaceDivider(prev, activeTerminal.id, path, ratio),
+                )
+              }
+              onRestart={(session) => terminals.restart(session)}
+              onDirectory={() => void handleLaunchCli(activeTerminal.appId)}
+              onInstall={onOpenSettingsApps}
+            />
+          ) : (
+            <TerminalPane
+              key={activeTerminal.id}
+              session={activeTerminal}
+              onDirectory={() => void handleLaunchCli(activeTerminal.appId)}
+              onRestart={() => terminals.restart(activeTerminal)}
+              onInstall={onOpenSettingsApps}
+            />
+          )
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center p-8">
             <div className="max-w-md space-y-3 text-center">

@@ -11,14 +11,18 @@ import { useTranslation } from "react-i18next";
 import {
   Blocks,
   ChartColumn,
+  ChevronRight,
   Folder,
   FolderGit2,
   FolderOpen,
   FolderPlus,
   FolderX,
+  GitPullRequest,
   MoreHorizontal,
+  Play,
   Route,
   Settings,
+  Terminal as TerminalIcon,
   ToolCase,
   X,
 } from "lucide-react";
@@ -32,7 +36,10 @@ import {
   workspaceTabFromView,
 } from "@/lib/navigation";
 import type { TaskWorkspace } from "@/lib/api/tasks";
-import type { WorkspaceBadgeCounts } from "@/hooks/useWorkspaces";
+import type {
+  WorkspaceActivityItem,
+  WorkspaceBadgeCounts,
+} from "@/hooks/useWorkspaces";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,8 +73,15 @@ interface SidebarProps {
   activeWorkspaceRoot: string | null;
   /** 每个工作区的实时计数（运行中 Agent、待审阅、活跃终端）。 */
   workspaceBadges?: Record<string, WorkspaceBadgeCounts>;
+  /** 每个工作区下可展开查看的活跃运行、待审阅与活跃终端子项。 */
+  workspaceActivities?: Record<string, WorkspaceActivityItem[]>;
   /** 点击左侧栏某个工作区：进入该工作区的工作台（默认「智能体 / 看板」）。 */
   onSelectWorkspace: (root: string) => void;
+  /** 点击工作区展开后的具体子项：直达对应页签与终端会话。 */
+  onSelectWorkspaceActivity?: (
+    root: string,
+    item: WorkspaceActivityItem,
+  ) => void;
   /** 点击「添加工作区」：打开系统目录选择器并登记工作区。 */
   onAddWorkspace: () => void;
   /** 从侧栏移除工作区登记（不删磁盘文件）。 */
@@ -86,6 +100,7 @@ type DirectoryProps = SidebarProps & {
 };
 
 const EMPTY_BADGES: Record<string, WorkspaceBadgeCounts> = {};
+const EMPTY_ACTIVITIES: Record<string, WorkspaceActivityItem[]> = {};
 
 /**
  * 主导航（v9）：顶条 44 → 品牌行（PHI + 今日花费）→ 路由/插件中心/工具箱/设置 → 滚动区（工作区目录列表）。
@@ -335,7 +350,9 @@ function MainDirectory({
   workspaces,
   activeWorkspaceRoot,
   workspaceBadges = EMPTY_BADGES,
+  workspaceActivities = EMPTY_ACTIVITIES,
   onSelectWorkspace,
+  onSelectWorkspaceActivity,
   onAddWorkspace,
   onRemoveWorkspace,
   onRevealWorkspace,
@@ -354,6 +371,11 @@ function MainDirectory({
     [pinnedPlugins, pluginEntries],
   );
   const workspaceListId = useId();
+  const [expandedRoots, setExpandedRoots] = useState<Record<string, boolean>>(
+    {},
+  );
+  const toggleWorkspaceExpand = (root: string) =>
+    setExpandedRoots((prev) => ({ ...prev, [root]: !prev[root] }));
   const toolboxTab = toolboxTabFromView(view);
   const onWorkspacePage = workspaceTabFromView(view) !== null;
   // 单个应用详情页从「路由 → 应用」下钻进入，因此路由项保持高亮。
@@ -451,7 +473,13 @@ function MainDirectory({
               collapsed={collapsed}
               selected={onWorkspacePage && activeWorkspaceRoot === ws.root}
               badges={workspaceBadges[ws.root]}
+              activities={workspaceActivities[ws.root]}
+              expanded={Boolean(expandedRoots[ws.root])}
+              onToggleExpand={() => toggleWorkspaceExpand(ws.root)}
               onSelect={() => onSelectWorkspace(ws.root)}
+              onSelectActivity={(item) =>
+                onSelectWorkspaceActivity?.(ws.root, item)
+              }
               onRemove={() => onRemoveWorkspace(ws.root)}
               onReveal={
                 onRevealWorkspace ? () => onRevealWorkspace(ws.root) : undefined
@@ -508,7 +536,11 @@ function WorkspaceNavItem({
   collapsed,
   selected,
   badges,
+  activities = [],
+  expanded,
+  onToggleExpand,
   onSelect,
+  onSelectActivity,
   onRemove,
   onReveal,
 }: {
@@ -516,7 +548,11 @@ function WorkspaceNavItem({
   collapsed: boolean;
   selected: boolean;
   badges?: WorkspaceBadgeCounts;
+  activities?: WorkspaceActivityItem[];
+  expanded: boolean;
+  onToggleExpand: () => void;
   onSelect: () => void;
+  onSelectActivity: (item: WorkspaceActivityItem) => void;
   onRemove: () => void;
   onReveal?: () => void;
 }) {
@@ -527,6 +563,7 @@ function WorkspaceNavItem({
   const review = badges?.review ?? 0;
   const terminals = badges?.terminals ?? 0;
   const isMissing = Boolean(workspace.missing);
+  const canExpand = !isMissing && activities.length > 0;
 
   const statusParts: string[] = [displayName];
   if (isMissing) statusParts.push(t("nav.workspaceMissing"));
@@ -576,19 +613,46 @@ function WorkspaceNavItem({
   }
 
   return (
-    <div
-      className={cn(
-        "group mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-colors hover:bg-subtle",
-        selected && "bg-selected font-medium hover:bg-selected",
-      )}
-    >
-      <button
-        type="button"
-        onClick={onSelect}
-        title={workspace.root}
-        aria-current={selected ? "page" : undefined}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-start"
+    <div className="flex flex-col">
+      <div
+        className={cn(
+          "group mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-colors hover:bg-subtle",
+          selected && "bg-selected font-medium hover:bg-selected",
+        )}
       >
+        {canExpand && (
+          <button
+            type="button"
+            aria-label={t(
+              expanded ? "nav.collapseWorkspace" : "nav.expandWorkspace",
+              { name: displayName },
+            )}
+            aria-expanded={expanded}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleExpand();
+            }}
+            className="ms-1 flex h-5 w-4 shrink-0 items-center justify-center rounded text-fg-3 hover:text-fg-1"
+          >
+            <ChevronRight
+              aria-hidden
+              className={cn(
+                "h-3 w-3 transition-transform",
+                expanded && "rotate-90",
+              )}
+            />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onSelect}
+          title={workspace.root}
+          aria-current={selected ? "page" : undefined}
+          className={cn(
+            "flex h-full min-w-0 flex-1 items-center gap-2 rounded-control pe-2 text-start",
+            canExpand ? "ps-1" : "ps-2",
+          )}
+        >
         <Icon
           aria-hidden="true"
           className={cn(
@@ -662,6 +726,48 @@ function WorkspaceNavItem({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      </div>
+      {canExpand && expanded && (
+        <div className="ms-5 me-2 mt-0.5 flex flex-col gap-0.5 border-s border-border ps-2">
+          {activities.map((item) => {
+            const SubIcon =
+              item.kind === "terminal"
+                ? TerminalIcon
+                : item.kind === "review"
+                  ? GitPullRequest
+                  : Play;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectActivity(item)}
+                title={
+                  item.sublabel ? `${item.label} · ${item.sublabel}` : item.label
+                }
+                className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <SubIcon
+                  aria-hidden
+                  className={cn(
+                    "h-3 w-3 shrink-0",
+                    item.kind === "run"
+                      ? "text-success-text"
+                      : item.kind === "review"
+                        ? "text-warning-text"
+                        : "text-fg-3",
+                  )}
+                />
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.sublabel && (
+                  <span className="shrink-0 text-[10px] text-fg-3">
+                    {item.sublabel}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

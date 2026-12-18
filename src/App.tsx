@@ -74,7 +74,10 @@ import {
 } from "@/utils/errorUtils";
 import { deepClone } from "@/utils/deepClone";
 import { isLinux, isMac, isWindows } from "@/lib/platform";
-import { useWorkspaces } from "@/hooks/useWorkspaces";
+import {
+  useWorkspaces,
+  type WorkspaceActivityItem,
+} from "@/hooks/useWorkspaces";
 import { WorkspacePage } from "@/components/workspace/WorkspacePage";
 import { sessionsApi } from "@/lib/api/sessions";
 import {
@@ -740,6 +743,27 @@ function App() {
     setRouteAppRequest(null);
     workspaceStore.setActiveRoot(root);
     setCurrentView(workspaceView(DEFAULT_WORKSPACE_TAB));
+  };
+
+  const selectWorkspaceActivity = (
+    root: string,
+    item: WorkspaceActivityItem,
+  ) => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(() => selectWorkspaceActivity(root, item))) return;
+    closeProviderPanels();
+    setActiveRoutingApp(null);
+    setActiveLocalApp(null);
+    setRouteAppRequest(null);
+    workspaceStore.setActiveRoot(root);
+    if (item.kind === "terminal" && item.sessionId) {
+      setActiveWorkspaceTerminalId(item.sessionId);
+      setCurrentView(workspaceView("terminal"));
+    } else if (item.kind === "review") {
+      setCurrentView(workspaceView("review"));
+    } else {
+      setCurrentView(workspaceView("board"));
+    }
   };
 
   const handleAddWorkspaceFromSidebar = async () => {
@@ -2115,7 +2139,9 @@ function App() {
           workspaces={workspaceStore.workspaces}
           activeWorkspaceRoot={workspaceStore.activeRoot}
           workspaceBadges={workspaceStore.badgesByRoot}
+          workspaceActivities={workspaceStore.activitiesByRoot}
           onSelectWorkspace={selectWorkspace}
+          onSelectWorkspaceActivity={selectWorkspaceActivity}
           onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
           onRemoveWorkspace={(root) =>
             void handleRemoveWorkspaceFromSidebar(root)

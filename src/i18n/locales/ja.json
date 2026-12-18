@@ -3502,7 +3502,8 @@
     "terminalUnsupportedTitle": "このプラットフォームでは内蔵ターミナル未対応です",
     "terminalUnsupportedHint": "バックグラウンドエージェントはクロスプラットフォームのヘッドレスプロセスで自動実行され、ログは worker-logs に保存されます。",
     "missingTitle": "ワークスペースディレクトリが見つかりません",
-    "missingHint": "フォルダが移動または削除された可能性があります。サイドバーから外してもディスク上のファイルには影響しません。"
+    "missingHint": "フォルダが移動または削除された可能性があります。サイドバーから外してもディスク上のファイルには影響しません。",
+    "splitRight": "ターミナルを分割"
   },
   "openclaw": {
     "backupCreated": "バックアップを作成しました: {{path}}",
@@ -4612,7 +4613,9 @@
     "workspaceReview": "{{count}} 件レビュー待ち",
     "workspaceActions": "{{name}} の操作",
     "removeWorkspace": "サイドバーから外す",
-    "removeWorkspaceHint": "一覧から外すだけで、ディスク上のフォルダは削除されません"
+    "removeWorkspaceHint": "一覧から外すだけで、ディスク上のフォルダは削除されません",
+    "expandWorkspace": "{{name}} を展開",
+    "collapseWorkspace": "{{name}} を折りたたむ"
   },
   "appsPage": {
     "showInSidebar": "{{name}} をサイドバーに表示",

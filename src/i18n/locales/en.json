@@ -3502,7 +3502,8 @@
     "terminalUnsupportedTitle": "Embedded terminal is not supported on this platform",
     "terminalUnsupportedHint": "Background agent tasks automatically run with the cross-platform headless process worker, with logs saved in worker-logs.",
     "missingTitle": "Workspace directory not found",
-    "missingHint": "This folder may have been moved or deleted. Removing it from the sidebar will not affect your files."
+    "missingHint": "This folder may have been moved or deleted. Removing it from the sidebar will not affect your files.",
+    "splitRight": "Split terminal pane"
   },
   "openclaw": {
     "backupCreated": "Backup created: {{path}}",
@@ -4612,7 +4613,9 @@
     "workspaceReview": "{{count}} to review",
     "workspaceActions": "Actions for {{name}}",
     "removeWorkspace": "Remove from sidebar",
-    "removeWorkspaceHint": "Removes from this list only; files on disk stay untouched"
+    "removeWorkspaceHint": "Removes from this list only; files on disk stay untouched",
+    "expandWorkspace": "Expand {{name}}",
+    "collapseWorkspace": "Collapse {{name}}"
   },
   "appsPage": {
     "showInSidebar": "Show {{name}} in the sidebar",

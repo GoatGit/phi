@@ -3502,7 +3502,8 @@
     "terminalUnsupportedTitle": "当前平台不支持内嵌终端",
     "terminalUnsupportedHint": "后台智能体任务会自动使用跨平台无头子进程执行，日志保存在本机 worker-logs 目录。",
     "missingTitle": "找不到这个工作区目录",
-    "missingHint": "目录可能已被移动或删除。从侧栏移除不会影响其他配置，重新添加新路径即可恢复。"
+    "missingHint": "目录可能已被移动或删除。从侧栏移除不会影响其他配置，重新添加新路径即可恢复。",
+    "splitRight": "分屏打开终端"
   },
   "openclaw": {
     "backupCreated": "已创建备份：{{path}}",
@@ -4612,7 +4613,9 @@
     "workspaceReview": "{{count}} 条待审阅",
     "workspaceActions": "{{name}} 的工作区操作",
     "removeWorkspace": "从侧栏移除",
-    "removeWorkspaceHint": "仅从列表移除，不会删除磁盘上的目录"
+    "removeWorkspaceHint": "仅从列表移除，不会删除磁盘上的目录",
+    "expandWorkspace": "展开 {{name}}",
+    "collapseWorkspace": "收起 {{name}}"
   },
   "appsPage": {
     "showInSidebar": "在侧栏显示 {{name}}",

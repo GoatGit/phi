@@ -3502,7 +3502,8 @@
     "terminalUnsupportedTitle": "目前平台不支援內嵌終端",
     "terminalUnsupportedHint": "背景智能體任務會自動使用跨平台無頭子程序執行，日誌儲存在本機 worker-logs 目錄。",
     "missingTitle": "找不到這個工作區目錄",
-    "missingHint": "目錄可能已被移動或刪除。從側欄移除不會影響其他設定，重新新增路徑即可恢復。"
+    "missingHint": "目錄可能已被移動或刪除。從側欄移除不會影響其他設定，重新新增路徑即可恢復。",
+    "splitRight": "分屏開啟終端"
   },
   "openclaw": {
     "backupCreated": "已建立備份：{{path}}",
@@ -4612,7 +4613,9 @@
     "workspaceReview": "{{count}} 條待審閱",
     "workspaceActions": "{{name}} 的工作區操作",
     "removeWorkspace": "從側欄移除",
-    "removeWorkspaceHint": "僅從清單移除，不會刪除磁碟上的目錄"
+    "removeWorkspaceHint": "僅從清單移除，不會刪除磁碟上的目錄",
+    "expandWorkspace": "展開 {{name}}",
+    "collapseWorkspace": "收起 {{name}}"
   },
   "appsPage": {
     "showInSidebar": "在側欄顯示 {{name}}",
