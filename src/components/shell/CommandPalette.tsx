@@ -204,6 +204,23 @@ export function CommandPalette({
     setActiveIndex(0);
   }, [query]);
 
+  // 列表收缩时同步钳位 activeIndex，避免越界失焦
+  useEffect(() => {
+    setActiveIndex((idx) =>
+      filtered.length === 0 ? 0 : Math.min(idx, filtered.length - 1),
+    );
+  }, [filtered.length]);
+
+  const safeIndex =
+    filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : 0;
+
+  useEffect(() => {
+    if (!open || filtered.length === 0) return;
+    document
+      .getElementById(`phi-cp-opt-${safeIndex}`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [open, safeIndex, filtered.length]);
+
   const executeEntry = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
     onOpenChange(false);
@@ -211,19 +228,25 @@ export function CommandPalette({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // 放行中文/日文 IME 组词阶段按键，避免按 Enter 上屏或 Esc 取消组词时误触发命令
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (filtered.length > 0) {
-        setActiveIndex((idx) => (idx + 1) % filtered.length);
+        setActiveIndex((idx) => (Math.min(idx, filtered.length - 1) + 1) % filtered.length);
       }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       if (filtered.length > 0) {
-        setActiveIndex((idx) => (idx - 1 + filtered.length) % filtered.length);
+        setActiveIndex(
+          (idx) =>
+            (Math.min(idx, filtered.length - 1) - 1 + filtered.length) %
+            filtered.length,
+        );
       }
     } else if (e.key === "Enter") {
       e.preventDefault();
-      executeEntry(filtered[activeIndex] ?? filtered[0]);
+      executeEntry(filtered[safeIndex] ?? filtered[0]);
     } else if (e.key === "Escape") {
       e.preventDefault();
       onOpenChange(false);
@@ -288,6 +311,7 @@ export function CommandPalette({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         aria-describedby={undefined}
+        onInteractOutside={() => onOpenChange(false)}
         className="phi-glass-popover max-w-lg overflow-hidden p-0 gap-0"
       >
         <DialogTitle className="sr-only">
@@ -301,6 +325,9 @@ export function CommandPalette({
             role="combobox"
             aria-expanded="true"
             aria-controls="phi-command-palette-list"
+            aria-activedescendant={
+              filtered.length > 0 ? `phi-cp-opt-${safeIndex}` : undefined
+            }
             aria-label={t("commandPalette.placeholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -308,9 +335,13 @@ export function CommandPalette({
             placeholder={t("commandPalette.placeholder")}
             className="flex-1 bg-transparent text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
           />
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-fg-3 transition-colors hover:text-fg-1"
+          >
             ESC
-          </kbd>
+          </button>
         </div>
 
         <div
@@ -326,7 +357,7 @@ export function CommandPalette({
             filtered.map((entry, idx) => {
               const showHeader = entry.section !== lastSection;
               lastSection = entry.section;
-              const selected = idx === activeIndex;
+              const selected = idx === safeIndex;
               return (
                 <div key={entry.id}>
                   {showHeader && (
@@ -335,6 +366,7 @@ export function CommandPalette({
                     </div>
                   )}
                   <button
+                    id={`phi-cp-opt-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={selected}

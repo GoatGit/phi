@@ -283,14 +283,23 @@ function App() {
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const commandPaletteOpenRef = useRef(false);
+  commandPaletteOpenRef.current = commandPaletteOpen;
   const [preferredBotThreadId, setPreferredBotThreadId] = useState<
     string | null
   >(null);
 
-  // 全局 Cmd+K / Ctrl+K 快捷命令面板
+  // 全局 Cmd+K / Ctrl+K 快捷命令面板（防长按抖动、修饰键误触与叠加其他弹窗）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.isComposing || e.altKey || e.shiftKey) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (
+          !commandPaletteOpenRef.current &&
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        ) {
+          return;
+        }
         e.preventDefault();
         setCommandPaletteOpen((open) => !open);
       }

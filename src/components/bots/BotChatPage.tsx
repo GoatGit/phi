@@ -142,6 +142,7 @@ export function BotChatPage({
   const [messages, setMessages] = useState<BotMessage[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
   const [sending, setSending] = useState(false);
+  const [sendingMode, setSendingMode] = useState<GroupMode | null>(null);
   const [draft, setDraft] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
@@ -175,6 +176,17 @@ export function BotChatPage({
       .map((id) => allBots.find((b) => b.id === id))
       .filter((b): b is RouterAgent => Boolean(b));
   }, [targetKind, group, allBots]);
+
+  // 当群组成员不足 2 人时，自动将 Arena 模式回退到 @点名，避免进入空竞跑态
+  useEffect(() => {
+    if (
+      targetKind === "group" &&
+      groupMembers.length < 2 &&
+      composerMode === "arena"
+    ) {
+      setComposerMode("mention");
+    }
+  }, [targetKind, groupMembers.length, composerMode]);
 
   const activeThread = useMemo(
     () => threads.find((th) => th.id === activeThreadId) ?? threads[0] ?? null,
@@ -260,30 +272,39 @@ export function BotChatPage({
     }
   }, [preferredThreadId, threads]);
 
+  const refreshLiveStatus = useCallback(
+    (wsRoot: string | null, clearFirst: boolean) => {
+      const seq = ++statusSeqRef.current;
+      if (!wsRoot) {
+        setLiveStatus(null);
+        return;
+      }
+      if (clearFirst) {
+        setLiveStatus(null);
+      }
+      void botsApi
+        .workspaceStatus(wsRoot)
+        .then((st) => {
+          if (statusSeqRef.current === seq) {
+            setLiveStatus(st);
+          }
+        })
+        .catch(() => {
+          if (statusSeqRef.current === seq) {
+            setLiveStatus(null);
+          }
+        });
+    },
+    [],
+  );
+
   // 加载当前挂载工作区的实时工程状态（Git 分支 / 变更数 / 待办任务数）
   useEffect(() => {
-    const wsRoot = activeThread?.workspaceRoot ?? null;
-    const seq = ++statusSeqRef.current;
-    if (!wsRoot) {
-      setLiveStatus(null);
-      return;
-    }
-    void botsApi
-      .workspaceStatus(wsRoot)
-      .then((st) => {
-        if (statusSeqRef.current === seq) {
-          setLiveStatus(st);
-        }
-      })
-      .catch(() => {
-        if (statusSeqRef.current === seq) {
-          setLiveStatus(null);
-        }
-      });
+    refreshLiveStatus(activeThread?.workspaceRoot ?? null, true);
     return () => {
       statusSeqRef.current += 1;
     };
-  }, [activeThread?.workspaceRoot]);
+  }, [activeThread?.workspaceRoot, refreshLiveStatus]);
 
   // 加载当前线程的消息
   useEffect(() => {
@@ -388,7 +409,13 @@ export function BotChatPage({
       if (!continueRelay && !text) return;
 
       const sentThreadId = activeThread.id;
+      const effectiveMode: GroupMode = continueRelay
+        ? "relay"
+        : composerMode === "arena" && groupMembers.length < 2
+          ? "mention"
+          : composerMode;
       setSending(true);
+      setSendingMode(targetKind === "group" ? effectiveMode : null);
       if (!overrideText && !continueRelay) {
         setDraft("");
       }
@@ -398,9 +425,9 @@ export function BotChatPage({
         const res =
           targetKind === "group" && !continueRelay
             ? await botsApi.sendMessage(sentThreadId, text || null, false, {
-                mode: composerMode,
+                mode: effectiveMode,
                 maxHops:
-                  composerMode === "relay" ? composerMaxHops : undefined,
+                  effectiveMode === "relay" ? composerMaxHops : undefined,
               })
             : await botsApi.sendMessage(
                 sentThreadId,
@@ -416,7 +443,7 @@ export function BotChatPage({
           const shouldClearAwaiting =
             res.replies.length > 0 &&
             (continueRelay ||
-              (targetKind === "group" && composerMode === "relay"));
+              (targetKind === "group" && effectiveMode === "relay"));
           const clearedPrev = shouldClearAwaiting
             ? prev.map((m) =>
                 m.status === "awaiting-user"
@@ -437,6 +464,9 @@ export function BotChatPage({
           additions.push(...res.replies);
           return [...clearedPrev, ...additions];
         });
+        if (res.thread.workspaceRoot) {
+          refreshLiveStatus(res.thread.workspaceRoot, false);
+        }
       } catch (err) {
         toast.error(String(err));
         if (
@@ -448,6 +478,7 @@ export function BotChatPage({
         }
       } finally {
         setSending(false);
+        setSendingMode(null);
       }
     },
     [
@@ -457,6 +488,8 @@ export function BotChatPage({
       targetKind,
       composerMode,
       composerMaxHops,
+      groupMembers.length,
+      refreshLiveStatus,
     ],
   );
 
@@ -517,11 +550,12 @@ export function BotChatPage({
         toast.success(
           t("bots.actions.promotedToTask", { id: created.task.id }),
         );
+        refreshLiveStatus(wsRoot, false);
       } catch (err) {
         toast.error(String(err));
       }
     },
-    [activeThread?.workspaceRoot, pageTitle, t],
+    [activeThread?.workspaceRoot, pageTitle, refreshLiveStatus, t],
   );
 
   const handleAppendMemory = useCallback(
@@ -1075,7 +1109,9 @@ export function BotChatPage({
 
           {sending && (
             <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
-              {targetKind === "group" && composerMode === "arena" ? (
+              {targetKind === "group" &&
+              sendingMode === "arena" &&
+              groupMembers.length >= 2 ? (
                 <>
                   <span className="flex shrink-0 items-center -space-x-1.5">
                     {groupMembers.slice(0, 4).map((m) => (
@@ -1095,7 +1131,7 @@ export function BotChatPage({
                     })}
                   </span>
                 </>
-              ) : targetKind === "group" && composerMode === "relay" ? (
+              ) : targetKind === "group" && sendingMode === "relay" ? (
                 <>
                   <Workflow className="h-4 w-4 shrink-0 text-action" />
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />

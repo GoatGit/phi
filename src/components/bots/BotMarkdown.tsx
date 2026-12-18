@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -17,13 +17,22 @@ function splitTableRow(line: string): string[] {
   return trimmed.split("|").map((cell) => cell.trim());
 }
 
-function isTableSeparator(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
-  const cells = splitTableRow(trimmed);
-  return (
-    cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()))
-  );
+function isTableSeparator(headerLine: string, sepLine: string): boolean {
+  const sepTrimmed = sepLine.trim();
+  // 必须显式包含 `|`，避免普通水平分割线 `---` 吞掉含 `|` 的代码说明行
+  if (!sepTrimmed.includes("|")) return false;
+  const headerCells = splitTableRow(headerLine);
+  const sepCells = splitTableRow(sepTrimmed);
+  if (sepCells.length === 0 || sepCells.length !== headerCells.length) {
+    return false;
+  }
+  if (
+    sepCells.length === 1 &&
+    !(sepTrimmed.startsWith("|") && sepTrimmed.endsWith("|"))
+  ) {
+    return false;
+  }
+  return sepCells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()));
 }
 
 function isBlockStarter(lines: string[], idx: number): boolean {
@@ -37,7 +46,7 @@ function isBlockStarter(lines: string[], idx: number): boolean {
   if (
     trimmed.includes("|") &&
     idx + 1 < lines.length &&
-    isTableSeparator(lines[idx + 1])
+    isTableSeparator(lines[idx], lines[idx + 1])
   ) {
     return true;
   }
@@ -87,7 +96,7 @@ function parseBlocks(source: string): Block[] {
     if (
       trimmed.includes("|") &&
       i + 1 < lines.length &&
-      isTableSeparator(lines[i + 1])
+      isTableSeparator(lines[i], lines[i + 1])
     ) {
       const headers = splitTableRow(lines[i]);
       const rows: string[][] = [];
@@ -152,49 +161,66 @@ function parseBlocks(source: string): Block[] {
   return blocks;
 }
 
-function isSafeHttpUrl(raw: string): boolean {
+function parseSafeHttpUrl(raw: string): string | null {
   try {
     const parsed = new URL(raw.trim());
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.href
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** 线性解析 `[label](url)`，支持一层及以上平衡括号（如 `alert(1)`、维基百科链接）。 */
+/** 单遍 O(N) 栈预计算每行 `(` 到对应闭合 `)` 的索引映射，杜绝未闭合括号导致 O(N²) 退化。 */
+function buildParenMatchMap(text: string): Map<number, number> | null {
+  if (!text.includes("[") || !text.includes("(")) return null;
+  const map = new Map<number, number>();
+  const stack: number[] = [];
+  for (let idx = 0; idx < text.length; idx += 1) {
+    const ch = text[idx];
+    if (ch === "\n") {
+      stack.length = 0;
+    } else if (ch === "(") {
+      stack.push(idx);
+    } else if (ch === ")" && stack.length > 0) {
+      map.set(stack.pop()!, idx);
+    }
+  }
+  return map;
+}
+
+/** 严格 O(1) 括号查询的 `[label](url)` 解析器，支持嵌套平衡括号（如 `alert(1)`、维基百科链接）。 */
 function parseMarkdownLink(
   text: string,
   start: number,
+  closeBracket: number,
+  parenMap: Map<number, number>,
 ): { label: string; href: string; end: number } | null {
-  if (text[start] !== "[") return null;
-  const closeBracket = text.indexOf("]", start + 1);
-  if (closeBracket === -1 || closeBracket === start + 1) return null;
-  if (text[closeBracket + 1] !== "(") return null;
-
-  let depth = 1;
-  let pos = closeBracket + 2;
-  while (pos < text.length && depth > 0) {
-    const ch = text[pos];
-    if (ch === "\n") return null;
-    if (ch === "(") depth += 1;
-    else if (ch === ")") depth -= 1;
-    if (depth === 0) break;
-    pos += 1;
-  }
-  if (depth !== 0) return null;
+  if (text[start] !== "[" || closeBracket <= start + 1) return null;
+  const openParen = closeBracket + 1;
+  if (text[openParen] !== "(") return null;
+  const closeParen = parenMap.get(openParen);
+  if (closeParen === undefined) return null;
 
   const label = text.slice(start + 1, closeBracket);
-  const href = text.slice(closeBracket + 2, pos);
+  if (label.includes("\n")) return null;
+  const href = text.slice(openParen + 1, closeParen);
   if (!href.trim()) return null;
-  return { label, href, end: pos + 1 };
+  return { label, href, end: closeParen + 1 };
 }
 
-/** 行内格式化（纯 React 节点，线性扫描，杜绝 dangerouslySetInnerHTML / 恶意协议链接）。 */
+/** 行内格式化（纯 React 节点，严格 O(N) 扫描，杜绝 dangerouslySetInnerHTML / 恶意协议链接）。 */
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
+  const parenMap = buildParenMatchMap(text);
   let key = 0;
   let i = 0;
   let plainStart = 0;
+  let noMoreBacktick = false;
+  let noMoreBold = false;
+  let noMoreCloseBracket = !parenMap || parenMap.size === 0;
+  let nextCloseBracket = -1;
 
   const flushPlain = (end: number) => {
     if (end > plainStart) {
@@ -206,9 +232,11 @@ function renderInline(text: string): ReactNode[] {
     const ch = text[i];
 
     // 行内代码 `code`
-    if (ch === "`") {
+    if (ch === "`" && !noMoreBacktick) {
       const close = text.indexOf("`", i + 1);
-      if (close > i + 1) {
+      if (close === -1) {
+        noMoreBacktick = true;
+      } else if (close > i + 1) {
         flushPlain(i);
         nodes.push(
           <code
@@ -225,9 +253,11 @@ function renderInline(text: string): ReactNode[] {
     }
 
     // 粗体 **bold**
-    if (ch === "*" && text[i + 1] === "*") {
+    if (ch === "*" && text[i + 1] === "*" && !noMoreBold) {
       const close = text.indexOf("**", i + 2);
-      if (close > i + 2) {
+      if (close === -1) {
+        noMoreBold = true;
+      } else if (close > i + 2) {
         flushPlain(i);
         nodes.push(
           <strong key={key++} className="font-semibold text-fg-1">
@@ -240,34 +270,43 @@ function renderInline(text: string): ReactNode[] {
       }
     }
 
-    // 链接 [label](url)（支持平衡括号，严格白名单 http/https）
-    if (ch === "[") {
-      const link = parseMarkdownLink(text, i);
-      if (link) {
-        flushPlain(i);
-        if (isSafeHttpUrl(link.href)) {
-          nodes.push(
-            <a
-              key={key++}
-              href={link.href.trim()}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-action underline decoration-action/40 underline-offset-2 hover:decoration-action"
-            >
-              {link.label}
-            </a>,
-          );
-        } else {
-          // 拦截 javascript:/data:/vbscript: 等不安全协议，降级为无交互纯文本节点
-          nodes.push(
-            <span key={key++} className="text-fg-2">
-              {link.label}
-            </span>,
-          );
+    // 链接 [label](url)（单调推进 `nextCloseBracket` + O(1) 括号查表，严格白名单 http/https）
+    if (ch === "[" && !noMoreCloseBracket && parenMap) {
+      if (nextCloseBracket <= i) {
+        nextCloseBracket = text.indexOf("]", i + 1);
+        if (nextCloseBracket === -1) {
+          noMoreCloseBracket = true;
         }
-        i = link.end;
-        plainStart = i;
-        continue;
+      }
+      if (!noMoreCloseBracket) {
+        const link = parseMarkdownLink(text, i, nextCloseBracket, parenMap);
+        if (link) {
+          flushPlain(i);
+          const safeHref = parseSafeHttpUrl(link.href);
+          if (safeHref) {
+            nodes.push(
+              <a
+                key={key++}
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-action underline decoration-action/40 underline-offset-2 hover:decoration-action"
+              >
+                {link.label}
+              </a>,
+            );
+          } else {
+            // 拦截 javascript:/data:/vbscript: 等不安全协议，降级为无交互纯文本节点
+            nodes.push(
+              <span key={key++} className="text-fg-2">
+                {link.label}
+              </span>,
+            );
+          }
+          i = link.end;
+          plainStart = i;
+          continue;
+        }
       }
     }
 
@@ -344,7 +383,7 @@ export function BotMarkdown({
   content: string;
   className?: string;
 }) {
-  const blocks = parseBlocks(content);
+  const blocks = useMemo(() => parseBlocks(content), [content]);
   if (blocks.length === 0) {
     return (
       <div className={cn("whitespace-pre-wrap", className)}>{content}</div>

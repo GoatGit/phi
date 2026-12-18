@@ -18,6 +18,8 @@ const MAX_OPEN_TASKS: usize = 8;
 
 fn run_git(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
         .current_dir(root)
         .args(args)
         .output()

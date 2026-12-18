@@ -920,9 +920,9 @@ function BotGroupNavItem({
   const { t } = useTranslation();
   const memberCount = group.memberBotIds.length;
   const memberAvatars = group.memberBotIds
-    .slice(0, 3)
     .map((id) => bots.find((b) => b.id === id))
-    .filter((b): b is RouterAgent => Boolean(b));
+    .filter((b): b is RouterAgent => Boolean(b))
+    .slice(0, 3);
   const tip = group.description
     ? `${group.name} (${memberCount}) · ${group.description}`
     : `${group.name} (${memberCount})`;
