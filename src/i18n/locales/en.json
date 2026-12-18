@@ -4640,7 +4640,8 @@
     "collapseWorkspace": "Collapse {{name}}",
     "botsGroup": "Bots & Groups",
     "addBotOrGroup": "New Bot or Group",
-    "botsEmptyHint": "Create global Bots or Groups to chat and collaborate with or without a workspace."
+    "botsEmptyHint": "Create global Bots or Groups to chat and collaborate with or without a workspace.",
+    "commandPaletteTrigger": "Search or jump…"
   },
   "appsPage": {
     "showInSidebar": "Show {{name}} in the sidebar",
@@ -6870,5 +6871,11 @@
     },
     "composerModeLabel": "Collaboration mode for this message",
     "composerMaxHopsLabel": "Max hops"
+  },
+  "commandPalette": {
+    "title": "Command Palette",
+    "placeholder": "Search bots, groups, workspaces, or actions…",
+    "empty": "No matching items found",
+    "actionsSection": "Quick Actions"
   }
 }

@@ -25,6 +25,7 @@ import {
   Play,
   Plus,
   Route,
+  Search,
   Settings,
   Terminal as TerminalIcon,
   ToolCase,
@@ -106,7 +107,9 @@ interface SidebarProps {
   workspaceBadges?: Record<string, WorkspaceBadgeCounts>;
   /** 每个工作区下可展开查看的活跃运行、待审阅与活跃终端子项。 */
   workspaceActivities?: Record<string, WorkspaceActivityItem[]>;
-  /** 点击左侧栏某个工作区：进入该工作区的工作台（默认「智能体 / 看板」）。 */
+  /** 点击唤起全局 Cmd+K 快捷命令面板。 */
+  onOpenCommandPalette?: () => void;
+  /** 点击左侧栏某个工作区：进入该工作区的工作台（默认「对话」）。 */
   onSelectWorkspace: (root: string) => void;
   /** 点击工作区展开后的具体子项：直达对应页签与终端会话。 */
   onSelectWorkspaceActivity?: (
@@ -393,6 +396,7 @@ function MainDirectory({
   onCreateGroup,
   onEditGroup,
   onDeleteGroup,
+  onOpenCommandPalette,
   workspaces,
   activeWorkspaceRoot,
   workspaceBadges = EMPTY_BADGES,
@@ -459,6 +463,43 @@ function MainDirectory({
 
   return (
     <>
+      {/* 快捷命令面板触发条（⌘K） */}
+      {onOpenCommandPalette && (
+        <div className="mb-1.5 shrink-0">
+          {collapsed ? (
+            <HoverTip
+              content={`${t("nav.commandPaletteTrigger")} (${isMac() ? "⌘K" : "Ctrl+K"})`}
+              side="right"
+              disableHoverableContent
+            >
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-label={t("nav.commandPaletteTrigger")}
+                className="phi-glass-nav-item mx-auto flex h-8 w-10 items-center justify-center rounded-control text-fg-3 transition-colors hover:text-fg-1"
+              >
+                <Search aria-hidden className="h-4 w-4" />
+              </button>
+            </HoverTip>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              aria-label={t("nav.commandPaletteTrigger")}
+              className="phi-glass-nav-item mx-2 flex h-7 w-[184px] items-center gap-2 rounded-control border border-border/70 px-2 text-start text-caption text-fg-3 transition-colors hover:text-fg-1"
+            >
+              <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {t("nav.commandPaletteTrigger")}
+              </span>
+              <kbd className="shrink-0 rounded bg-subtle px-1 py-px font-mono text-[10px] text-fg-3">
+                {isMac() ? "⌘K" : "Ctrl+K"}
+              </kbd>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 侧栏主体滚动区：上段 Bots & 群组 + 下段工作区目录 */}
       <div
         className={cn(
@@ -520,6 +561,7 @@ function MainDirectory({
               <BotGroupNavItem
                 key={`grp:${item.group.id}`}
                 group={item.group}
+                bots={bots}
                 collapsed={collapsed}
                 selected={activeGroupId === item.group.id}
                 onSelect={() => onSelectGroup?.(item.group.id)}
@@ -860,6 +902,7 @@ function BotNavItem({
 
 function BotGroupNavItem({
   group,
+  bots,
   collapsed,
   selected,
   onSelect,
@@ -867,6 +910,7 @@ function BotGroupNavItem({
   onDelete,
 }: {
   group: BotGroup;
+  bots: RouterAgent[];
   collapsed: boolean;
   selected: boolean;
   onSelect: () => void;
@@ -875,6 +919,10 @@ function BotGroupNavItem({
 }) {
   const { t } = useTranslation();
   const memberCount = group.memberBotIds.length;
+  const memberAvatars = group.memberBotIds
+    .slice(0, 3)
+    .map((id) => bots.find((b) => b.id === id))
+    .filter((b): b is RouterAgent => Boolean(b));
   const tip = group.description
     ? `${group.name} (${memberCount}) · ${group.description}`
     : `${group.name} (${memberCount})`;
@@ -912,9 +960,23 @@ function BotGroupNavItem({
         aria-current={selected ? "page" : undefined}
         className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start"
       >
-        <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
-          <Users aria-hidden className="h-3 w-3" />
-        </span>
+        {memberAvatars.length > 0 ? (
+          <span className="flex shrink-0 items-center -space-x-1.5">
+            {memberAvatars.map((member) => (
+              <AgentAvatar
+                key={member.id}
+                agentId={member.id}
+                avatar={member.avatar}
+                size={16}
+                className="rounded-full ring-1 ring-sidebar"
+              />
+            ))}
+          </span>
+        ) : (
+          <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
+            <Users aria-hidden className="h-3 w-3" />
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate text-fg-1">{group.name}</span>
         <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] font-medium tabular-nums text-fg-3">
           {memberCount}

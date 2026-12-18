@@ -111,6 +111,7 @@ import {
   type View,
 } from "@/lib/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { CommandPalette } from "@/components/shell/CommandPalette";
 import { isSidebarAppId } from "@/components/shell/sidebarApps";
 import { useUpdate } from "@/contexts/UpdateContext";
 import {
@@ -281,9 +282,22 @@ function App() {
   const [editingBot, setEditingBot] = useState<RouterAgent | null>(null);
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [preferredBotThreadId, setPreferredBotThreadId] = useState<
     string | null
   >(null);
+
+  // 全局 Cmd+K / Ctrl+K 快捷命令面板
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const handleOpenMountedBotThread = useCallback(
     (kind: ThreadTargetKind, targetId: string, threadId: string) => {
@@ -2359,6 +2373,7 @@ function App() {
               })
               .catch((err) => toast.error(String(err)));
           }}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           workspaces={workspaceStore.workspaces}
           activeWorkspaceRoot={workspaceStore.activeRoot}
           workspaceBadges={workspaceStore.badgesByRoot}
@@ -2589,6 +2604,33 @@ function App() {
           openPageFromNav(groupView(saved.id));
           return saved;
         }}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        bots={botsStore.bots}
+        groups={botsStore.groups}
+        workspaces={workspaceStore.workspaces}
+        onSelectBot={(id) => {
+          setPreferredBotThreadId(null);
+          openPageFromNav(botView(id));
+        }}
+        onSelectGroup={(id) => {
+          setPreferredBotThreadId(null);
+          openPageFromNav(groupView(id));
+        }}
+        onSelectWorkspace={selectWorkspace}
+        onCreateBot={() => {
+          setEditingBot(null);
+          setBotEditorOpen(true);
+        }}
+        onCreateGroup={() => {
+          setEditingGroup(null);
+          setGroupEditorOpen(true);
+        }}
+        onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
+        onSelectPage={openPageFromNav}
       />
 
       <DeepLinkImportDialog />

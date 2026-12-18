@@ -4640,7 +4640,8 @@
     "collapseWorkspace": "{{name}} を折りたたむ",
     "botsGroup": "Bots & グループ",
     "addBotOrGroup": "新規 Bot / グループ",
-    "botsEmptyHint": "グローバル Bot やグループを作成し、ワークスペースに縛られずいつでも対話・協働できます。"
+    "botsEmptyHint": "グローバル Bot やグループを作成し、ワークスペースに縛られずいつでも対話・協働できます。",
+    "commandPaletteTrigger": "検索・ジャンプ…"
   },
   "appsPage": {
     "showInSidebar": "{{name}} をサイドバーに表示",
@@ -6870,5 +6871,11 @@
     },
     "composerModeLabel": "この送信の協働モード",
     "composerMaxHopsLabel": "最大ホップ"
+  },
+  "commandPalette": {
+    "title": "コマンドパレット",
+    "placeholder": "Bot・グループ・ワークスペース・操作を検索…",
+    "empty": "一致する項目が見つかりません",
+    "actionsSection": "クイック操作"
   }
 }
