@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, MessageSquare, Swords, Users, Workflow } from "lucide-react";
+import { Bot, MessageSquare, Users } from "lucide-react";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import {
   DropdownMenu,
@@ -146,32 +146,20 @@ export function WorkspaceBotsMenu({
           </div>
         ) : (
           <>
-            {groups.map((grp) => {
-              const Icon =
-                grp.mode === "arena"
-                  ? Swords
-                  : grp.mode === "relay"
-                    ? Workflow
-                    : Users;
-              return (
-                <DropdownMenuItem
-                  key={`grp:${grp.id}`}
-                  onSelect={() =>
-                    onSummonForWorkspace("group", grp.id, workspaceRoot)
-                  }
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0 text-fg-2" />
-                  <span className="min-w-0 flex-1 truncate">{grp.name}</span>
-                  <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] text-fg-3">
-                    {grp.mode === "arena"
-                      ? "Arena"
-                      : grp.mode === "relay"
-                        ? "Relay"
-                        : "@"}
-                  </span>
-                </DropdownMenuItem>
-              );
-            })}
+            {groups.map((grp) => (
+              <DropdownMenuItem
+                key={`grp:${grp.id}`}
+                onSelect={() =>
+                  onSummonForWorkspace("group", grp.id, workspaceRoot)
+                }
+              >
+                <Users className="h-3.5 w-3.5 shrink-0 text-fg-2" />
+                <span className="min-w-0 flex-1 truncate">{grp.name}</span>
+                <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] tabular-nums text-fg-3">
+                  {grp.memberBotIds.length}
+                </span>
+              </DropdownMenuItem>
+            ))}
             {bots.map((bot) => (
               <DropdownMenuItem
                 key={`bot:${bot.id}`}

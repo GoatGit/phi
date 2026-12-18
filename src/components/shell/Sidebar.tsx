@@ -26,12 +26,10 @@ import {
   Plus,
   Route,
   Settings,
-  Swords,
   Terminal as TerminalIcon,
   ToolCase,
   Trash2,
   Users,
-  Workflow,
   X,
 } from "lucide-react";
 import type { GlobalPage, View } from "@/lib/navigation";
@@ -876,20 +874,10 @@ function BotGroupNavItem({
   onDelete?: () => void;
 }) {
   const { t } = useTranslation();
-  const modeIcon =
-    group.mode === "arena"
-      ? Swords
-      : group.mode === "relay"
-        ? Workflow
-        : Users;
-  const ModeIcon = modeIcon;
-  const modeShort =
-    group.mode === "arena"
-      ? "Arena"
-      : group.mode === "relay"
-        ? "Relay"
-        : "@";
-  const tip = `${group.name} (${modeShort} · ${group.memberBotIds.length})`;
+  const memberCount = group.memberBotIds.length;
+  const tip = group.description
+    ? `${group.name} (${memberCount}) · ${group.description}`
+    : `${group.name} (${memberCount})`;
 
   if (collapsed) {
     return (
@@ -904,7 +892,7 @@ function BotGroupNavItem({
             selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
           )}
         >
-          <ModeIcon aria-hidden className="h-[18px] w-[18px]" />
+          <Users aria-hidden className="h-[18px] w-[18px]" />
         </button>
       </HoverTip>
     );
@@ -925,11 +913,11 @@ function BotGroupNavItem({
         className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start"
       >
         <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
-          <ModeIcon aria-hidden className="h-3 w-3" />
+          <Users aria-hidden className="h-3 w-3" />
         </span>
         <span className="min-w-0 flex-1 truncate text-fg-1">{group.name}</span>
-        <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] font-medium text-fg-3">
-          {modeShort}
+        <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] font-medium tabular-nums text-fg-3">
+          {memberCount}
         </span>
       </button>
       {(onEdit || onDelete) && (

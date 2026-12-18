@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import zh from "@/i18n/locales/zh.json";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { BotChatPage } from "@/components/bots/BotChatPage";
+import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
 import { UpdateProvider } from "@/contexts/UpdateContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -339,5 +340,80 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     const engOption = screen.getByRole("option", { name: /工程师/ });
     await userEvent.click(engOption);
     expect((composer as HTMLTextAreaElement).value).toContain("@eng ");
+  });
+
+  it("新建群组弹窗不再要求预设协作模式，改由群聊输入框按次动态切换模式与接力跳数", async () => {
+    // 1. 新建群组弹窗不应出现「协作模式」选择区
+    const { unmount } = renderWithProviders(
+      <GroupEditorDialog
+        open
+        initialGroup={null}
+        bots={sampleBots}
+        workspaces={sampleWorkspaces}
+        onOpenChange={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(zh.bots.groupEditor.mode)).toBeNull();
+    unmount();
+
+    // 2. 群聊输入框可按次动态切换为同题竞跑或自动接力 3x
+    const thread: BotThread = {
+      id: "thr-dynamic",
+      targetKind: "group",
+      targetId: "grp-review",
+      title: "动态模式",
+      workspaceRoot: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
+    vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    const sendSpy = vi.spyOn(botsApi, "sendMessage").mockResolvedValue({
+      thread,
+      userMessage: null,
+      replies: [],
+      awaitingUser: false,
+    });
+
+    renderWithProviders(
+      <BotChatPage
+        targetKind="group"
+        bot={null}
+        group={sampleGroup}
+        allBots={sampleBots}
+        workspaces={sampleWorkspaces}
+        onEditBot={vi.fn()}
+        onEditGroup={vi.fn()}
+      />,
+    );
+
+    const arenaRadio = await screen.findByRole("radio", {
+      name: zh.bots.modes.arena,
+    });
+    await userEvent.click(arenaRadio);
+    const composer = screen.getByPlaceholderText(
+      zh.bots.composerPlaceholderArena,
+    );
+    await userEvent.type(composer, "对比两种缓存策略");
+    await userEvent.click(screen.getByRole("button", { name: zh.bots.send }));
+    expect(sendSpy).toHaveBeenCalledWith("thr-dynamic", "对比两种缓存策略", false, {
+      mode: "arena",
+      maxHops: undefined,
+    });
+
+    // 再切到自动接力并把跳数调成 3x
+    const relayRadio = screen.getByRole("radio", {
+      name: zh.bots.modes.relay,
+    });
+    await userEvent.click(relayRadio);
+    const hopSelect = screen.getByLabelText(zh.bots.composerMaxHopsLabel);
+    await userEvent.selectOptions(hopSelect, "3");
+    await userEvent.type(composer, "按方案落地");
+    await userEvent.click(screen.getByRole("button", { name: zh.bots.send }));
+    expect(sendSpy).toHaveBeenLastCalledWith("thr-dynamic", "按方案落地", false, {
+      mode: "relay",
+      maxHops: 3,
+    });
   });
 });

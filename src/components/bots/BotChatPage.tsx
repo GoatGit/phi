@@ -53,6 +53,7 @@ import {
   type BotGroup,
   type BotMessage,
   type BotThread,
+  type GroupMode,
   type ThreadTargetKind,
 } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
@@ -114,6 +115,18 @@ export function BotChatPage({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
+  // 群聊每次发送任务的协作模式与接力跳数（在输入框中按次切换，不再焊死在群组定义上）
+  const [composerMode, setComposerMode] = useState<GroupMode>(
+    () => group?.mode ?? "mention",
+  );
+  const [composerMaxHops, setComposerMaxHops] = useState<number>(
+    () => group?.maxHops ?? 2,
+  );
+
+  useEffect(() => {
+    setComposerMode(group?.mode ?? "mention");
+    setComposerMaxHops(group?.maxHops ?? 2);
+  }, [group?.id]);
 
   // @mention 补全状态
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -313,11 +326,18 @@ export function BotChatPage({
       setMentionQuery(null);
 
       try {
-        const res = await botsApi.sendMessage(
-          sentThreadId,
-          text || null,
-          continueRelay,
-        );
+        const res =
+          targetKind === "group" && !continueRelay
+            ? await botsApi.sendMessage(sentThreadId, text || null, false, {
+                mode: composerMode,
+                maxHops:
+                  composerMode === "relay" ? composerMaxHops : undefined,
+              })
+            : await botsApi.sendMessage(
+                sentThreadId,
+                text || null,
+                continueRelay,
+              );
         setThreads((prev) =>
           prev.map((th) => (th.id === res.thread.id ? res.thread : th)),
         );
@@ -327,7 +347,7 @@ export function BotChatPage({
           const shouldClearAwaiting =
             res.replies.length > 0 &&
             (continueRelay ||
-              (targetKind === "group" && group?.mode === "relay"));
+              (targetKind === "group" && composerMode === "relay"));
           const clearedPrev = shouldClearAwaiting
             ? prev.map((m) =>
                 m.status === "awaiting-user"
@@ -361,7 +381,14 @@ export function BotChatPage({
         setSending(false);
       }
     },
-    [activeThread, sending, draft, targetKind, group?.mode],
+    [
+      activeThread,
+      sending,
+      draft,
+      targetKind,
+      composerMode,
+      composerMaxHops,
+    ],
   );
 
   const handlePickArenaWinner = useCallback(
@@ -563,20 +590,8 @@ export function BotChatPage({
   const modeBadge =
     targetKind === "group" && group ? (
       <span className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-2">
-        {group.mode === "arena" ? (
-          <Swords className="h-3 w-3" />
-        ) : group.mode === "relay" ? (
-          <Workflow className="h-3 w-3" />
-        ) : (
-          <AtSign className="h-3 w-3" />
-        )}
-        <span>
-          {group.mode === "arena"
-            ? t("bots.modes.arena")
-            : group.mode === "relay"
-              ? `${t("bots.modes.relay")} · ${group.maxHops}x`
-              : t("bots.modes.mention")}
-        </span>
+        <Users className="h-3 w-3" />
+        <span>{groupMembers.length}</span>
       </span>
     ) : null;
 
@@ -864,10 +879,10 @@ export function BotChatPage({
               </p>
               {targetKind === "group" && group && (
                 <p className="max-w-md rounded-control bg-subtle px-3 py-1.5 text-[12px] text-fg-2">
-                  {group.mode === "arena"
+                  {composerMode === "arena"
                     ? t("bots.emptyHintArena")
-                    : group.mode === "relay"
-                      ? t("bots.emptyHintRelay", { hops: group.maxHops })
+                    : composerMode === "relay"
+                      ? t("bots.emptyHintRelay", { hops: composerMaxHops })
                       : t("bots.emptyHintMention")}
                 </p>
               )}
@@ -876,7 +891,7 @@ export function BotChatPage({
                   activeThread?.workspaceRoot
                     ? t("bots.starters.auditWorkspace")
                     : t("bots.starters.planFeature"),
-                  targetKind === "group" && group?.mode === "arena"
+                  targetKind === "group" && composerMode === "arena"
                     ? t("bots.starters.compareOptions")
                     : t("bots.starters.reviewRisks"),
                   t("bots.starters.writeChecklist"),
@@ -983,35 +998,119 @@ export function BotChatPage({
             </div>
           )}
 
-          <div className="phi-glass-card flex items-end gap-2 rounded-card p-2">
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={draft}
-              disabled={sending || !activeThread}
-              onChange={(e) => handleDraftChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                targetKind === "group" && group?.mode === "mention"
-                  ? t("bots.composerPlaceholderMention")
-                  : targetKind === "group" && group?.mode === "arena"
-                    ? t("bots.composerPlaceholderArena")
-                    : targetKind === "group" && group?.mode === "relay"
-                      ? t("bots.composerPlaceholderRelay")
-                      : t("bots.composerPlaceholderBot", { name: pageTitle })
-              }
-              className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
-            />
-            <Button
-              type="button"
-              size="sm"
-              disabled={sending || !draft.trim() || !activeThread}
-              onClick={() => void handleSend()}
-              className="h-8 gap-1.5 px-3"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>{t("bots.send")}</span>
-            </Button>
+          <div className="phi-glass-card flex flex-col gap-1.5 rounded-card p-2">
+            {/* 群聊模式切换条：发送时按需指定 @点名 / 同题竞跑 / 自动接力 */}
+            {targetKind === "group" && group && (
+              <div
+                role="radiogroup"
+                aria-label={t("bots.composerModeLabel")}
+                className="flex flex-wrap items-center gap-1 border-b border-border/60 px-1 pb-1.5"
+              >
+                {(
+                  [
+                    {
+                      mode: "mention" as const,
+                      icon: AtSign,
+                      label: t("bots.modes.mention"),
+                      title: t("bots.modes.mentionDesc"),
+                      disabled: false,
+                    },
+                    {
+                      mode: "arena" as const,
+                      icon: Swords,
+                      label: t("bots.modes.arena"),
+                      title:
+                        groupMembers.length < 2
+                          ? t("bots.groupEditor.arenaNeedsTwo")
+                          : t("bots.modes.arenaDesc"),
+                      disabled: groupMembers.length < 2,
+                    },
+                    {
+                      mode: "relay" as const,
+                      icon: Workflow,
+                      label: t("bots.modes.relay"),
+                      title: t("bots.modes.relayDesc"),
+                      disabled: false,
+                    },
+                  ] as const
+                ).map(({ mode, icon: ModeIcon, label, title, disabled }) => {
+                  const active = composerMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={disabled || sending}
+                      title={title}
+                      onClick={() => setComposerMode(mode)}
+                      className={cn(
+                        "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors",
+                        active
+                          ? "bg-action text-action-fg shadow-v7-xs"
+                          : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                        disabled && "cursor-not-allowed opacity-45",
+                      )}
+                    >
+                      <ModeIcon className="h-3 w-3" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+
+                {composerMode === "relay" && (
+                  <label className="ms-auto inline-flex items-center gap-1 text-[11px] text-fg-3">
+                    <span>{t("bots.composerMaxHopsLabel")}</span>
+                    <select
+                      aria-label={t("bots.composerMaxHopsLabel")}
+                      value={composerMaxHops}
+                      disabled={sending}
+                      onChange={(e) =>
+                        setComposerMaxHops(Number(e.target.value))
+                      }
+                      className="h-6 rounded border border-border bg-surface px-1.5 text-[11px] text-fg-1 focus:border-action focus:outline-none"
+                    >
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n} value={n}>
+                          {n}x
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={textareaRef}
+                rows={2}
+                value={draft}
+                disabled={sending || !activeThread}
+                onChange={(e) => handleDraftChange(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  targetKind === "group" && composerMode === "mention"
+                    ? t("bots.composerPlaceholderMention")
+                    : targetKind === "group" && composerMode === "arena"
+                      ? t("bots.composerPlaceholderArena")
+                      : targetKind === "group" && composerMode === "relay"
+                        ? t("bots.composerPlaceholderRelay")
+                        : t("bots.composerPlaceholderBot", { name: pageTitle })
+                }
+                className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={sending || !draft.trim() || !activeThread}
+                onClick={() => void handleSend()}
+                className="h-8 gap-1.5 px-3"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{t("bots.send")}</span>
+              </Button>
+            </div>
           </div>
         </div>
       </div>

@@ -6825,7 +6825,7 @@
     "groupEditor": {
       "newTitle": "新規 Bot グループ",
       "editTitle": "Bot グループを編集",
-      "subtitle": "複数のグローバル Bot を束ねて、@メンション・Arena・自動リレーで協働させます。",
+      "subtitle": "複数のグローバル Bot をグループ化。@メンション・Arena・自動リレーは送信時に入力欄でいつでも切り替えられます。",
       "name": "グループ名",
       "namePlaceholder": "例：設計レビュー団、仕様〜実装リレー組",
       "nameRequired": "グループ名を入力してください",
@@ -6858,6 +6858,8 @@
       "compareOptions": "異なる 2 つの設計案を提示し、コスト・リスク・トレードオフを比較して",
       "reviewRisks": "境界条件・並行安全性・ロールバック容易性の観点で設計をレビューして",
       "writeChecklist": "1 項目ずつ検証できる納品チェックリストを作成して"
-    }
+    },
+    "composerModeLabel": "この送信の協働モード",
+    "composerMaxHopsLabel": "最大ホップ"
   }
 }

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AtSign, Swords, Workflow } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -13,11 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
-import {
-  createEmptyGroup,
-  type BotGroup,
-  type GroupMode,
-} from "@/lib/api/bots";
+import { createEmptyGroup, type BotGroup } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import { cn } from "@/lib/utils";
@@ -30,32 +25,6 @@ interface GroupEditorDialogProps {
   onOpenChange: (open: boolean) => void;
   onSave: (group: BotGroup) => Promise<BotGroup>;
 }
-
-const MODE_META: Array<{
-  mode: GroupMode;
-  icon: typeof AtSign;
-  titleKey: string;
-  descKey: string;
-}> = [
-  {
-    mode: "mention",
-    icon: AtSign,
-    titleKey: "bots.modes.mention",
-    descKey: "bots.modes.mentionDesc",
-  },
-  {
-    mode: "arena",
-    icon: Swords,
-    titleKey: "bots.modes.arena",
-    descKey: "bots.modes.arenaDesc",
-  },
-  {
-    mode: "relay",
-    icon: Workflow,
-    titleKey: "bots.modes.relay",
-    descKey: "bots.modes.relayDesc",
-  },
-];
 
 export function GroupEditorDialog({
   open,
@@ -110,14 +79,14 @@ export function GroupEditorDialog({
       toast.error(t("bots.groupEditor.membersRequired"));
       return;
     }
-    if (draft.mode === "arena" && draft.memberBotIds.length < 2) {
-      toast.error(t("bots.groupEditor.arenaNeedsTwo"));
-      return;
-    }
 
     setSaving(true);
     try {
-      await onSave(draft);
+      // 协作模式改由群聊输入框按次动态选择，新建/编辑群组统一存默认 mention 避免单成员保存受限
+      await onSave({
+        ...draft,
+        mode: draft.memberBotIds.length < 2 ? "mention" : draft.mode,
+      });
       toast.success(
         isEditing
           ? t("bots.groupEditor.updated")
@@ -182,39 +151,6 @@ export function GroupEditorDialog({
             />
           </div>
 
-          {/* 协作模式选择 */}
-          <div className="space-y-1.5">
-            <span className="text-caption font-medium text-fg-2">
-              {t("bots.groupEditor.mode")}
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {MODE_META.map(({ mode, icon: Icon, titleKey, descKey }) => {
-                const active = draft.mode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setDraft((prev) => ({ ...prev, mode }))}
-                    className={cn(
-                      "flex flex-col items-start gap-1 rounded-card border p-2.5 text-start transition-all",
-                      active
-                        ? "border-action bg-subtle shadow-v7-xs"
-                        : "border-border hover:bg-subtle/60",
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5 text-caption font-semibold text-fg-1">
-                      <Icon className="h-3.5 w-3.5 text-fg-2" />
-                      <span>{t(titleKey)}</span>
-                    </div>
-                    <p className="text-[11px] leading-snug text-fg-3">
-                      {t(descKey)}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* 群成员多选 */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
@@ -261,66 +197,37 @@ export function GroupEditorDialog({
             )}
           </div>
 
-          {/* Relay / Mention 主持人与跳数上限 */}
-          {(draft.mode === "relay" || draft.mode === "mention") &&
-            draft.memberBotIds.length > 0 && (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label
-                    htmlFor="group-lead-select"
-                    className="text-caption font-medium text-fg-2"
-                  >
-                    {t("bots.groupEditor.leadBot")}
-                  </label>
-                  <select
-                    id="group-lead-select"
-                    value={draft.leadBotId ?? ""}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        leadBotId: e.target.value || null,
-                      }))
-                    }
-                    className="h-9 w-full rounded-control border border-border bg-surface px-2.5 text-body text-fg-1 focus:border-action focus:outline-none"
-                  >
-                    {draft.memberBotIds.map((id) => {
-                      const b = bots.find((item) => item.id === id);
-                      return (
-                        <option key={id} value={id}>
-                          {b?.name ?? id}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-
-                {draft.mode === "relay" && (
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="group-max-hops"
-                      className="text-caption font-medium text-fg-2"
-                    >
-                      {t("bots.groupEditor.maxHops")} ({draft.maxHops})
-                    </label>
-                    <input
-                      id="group-max-hops"
-                      type="range"
-                      min={1}
-                      max={5}
-                      step={1}
-                      value={draft.maxHops}
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          maxHops: Number(e.target.value),
-                        }))
-                      }
-                      className="mt-2 w-full"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
+          {/* 默认主持人 / 首棒 */}
+          {draft.memberBotIds.length > 0 && (
+            <div className="space-y-1">
+              <label
+                htmlFor="group-lead-select"
+                className="text-caption font-medium text-fg-2"
+              >
+                {t("bots.groupEditor.leadBot")}
+              </label>
+              <select
+                id="group-lead-select"
+                value={draft.leadBotId ?? ""}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    leadBotId: e.target.value || null,
+                  }))
+                }
+                className="h-9 w-full rounded-control border border-border bg-surface px-2.5 text-body text-fg-1 focus:border-action focus:outline-none"
+              >
+                {draft.memberBotIds.map((id) => {
+                  const b = bots.find((item) => item.id === id);
+                  return (
+                    <option key={id} value={id}>
+                      {b?.name ?? id}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
 
           <div className="space-y-1">
             <label

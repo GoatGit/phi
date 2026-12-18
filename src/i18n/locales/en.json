@@ -6825,7 +6825,7 @@
     "groupEditor": {
       "newTitle": "New Bot Group",
       "editTitle": "Edit Bot Group",
-      "subtitle": "Combine multiple global bots into a collaboration group using @Mention, Arena, or Relay mode.",
+      "subtitle": "Group multiple global bots together — choose @Mention, Arena, or Relay dynamically in the chat composer whenever you send.",
       "name": "Group name",
       "namePlaceholder": "e.g. Design Review Panel, Spec-to-Code Relay",
       "nameRequired": "Group name is required",
@@ -6858,6 +6858,8 @@
       "compareOptions": "Propose two distinct technical approaches and compare tradeoffs and risks",
       "reviewRisks": "Review this plan for edge cases, concurrency hazards, and rollback safety",
       "writeChecklist": "Generate a step-by-step verifiable delivery checklist"
-    }
+    },
+    "composerModeLabel": "Collaboration mode for this message",
+    "composerMaxHopsLabel": "Max hops"
   }
 }

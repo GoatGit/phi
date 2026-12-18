@@ -606,12 +606,18 @@ async fn invoke_bot_chat(
 }
 
 /// 统一发送入口：驱动单 Bot 对话与群组 `@mention` / `arena` / `relay` 三种协作模式。
+///
+/// 协作模式与接力跳数支持按单次发送动态指定（`mode_override` / `max_hops_override`），
+/// 同一个群组可在同一对话流中随时切换 `@点名`、同题竞跑或自动接力；
+/// `continue_relay == true` 时固定按 `GroupMode::Relay` 续跑。
 pub async fn send_message(
     app: &tauri::AppHandle,
     db: &Database,
     thread_id: &str,
     content: Option<String>,
     continue_relay: bool,
+    mode_override: Option<GroupMode>,
+    max_hops_override: Option<u32>,
 ) -> Result<SendMessageResult, AppError> {
     let thread = db
         .get_bot_thread(thread_id)?
@@ -721,10 +727,26 @@ pub async fn send_message(
                 return Err(AppError::InvalidInput("group-has-no-valid-members".into()));
             }
 
-            match group.mode {
+            let effective_mode = if continue_relay {
+                GroupMode::Relay
+            } else {
+                mode_override.unwrap_or(group.mode)
+            };
+            let effective_max_hops = max_hops_override
+                .unwrap_or(group.max_hops)
+                .clamp(
+                    crate::bots::model::MIN_RELAY_HOPS,
+                    crate::bots::model::MAX_RELAY_HOPS,
+                );
+
+            let mut effective_group = group.clone();
+            effective_group.mode = effective_mode;
+            effective_group.max_hops = effective_max_hops;
+
+            match effective_mode {
                 GroupMode::Mention => {
                     let routing =
-                        parse_mentions(&user_text, &members, group.lead_bot_id.as_deref());
+                        parse_mentions(&user_text, &members, effective_group.lead_bot_id.as_deref());
                     let prompt = compose_user_prompt(&history_before, &user_text);
                     let targets: Vec<RouterAgent> = routing
                         .target_bot_ids
@@ -737,7 +759,7 @@ pub async fn send_message(
                         let app_clone = app.clone();
                         let ws_owned = workspace_root.map(str::to_string);
                         let snap_owned = workspace_snapshot.clone();
-                        let group_clone = group.clone();
+                        let group_clone = effective_group.clone();
                         let members_clone = members.clone();
                         let prompt_clone = prompt.clone();
                         set.spawn(async move {
@@ -804,6 +826,11 @@ pub async fn send_message(
                     (saved_replies, false)
                 }
                 GroupMode::Arena => {
+                    if members.len() < 2 {
+                        return Err(AppError::InvalidInput(
+                            "arena-group-requires-two-bots".into(),
+                        ));
+                    }
                     let prompt = compose_user_prompt(&history_before, &user_text);
                     let contenders: Vec<RouterAgent> =
                         members.iter().take(MAX_ARENA_MEMBERS).cloned().collect();
@@ -813,7 +840,7 @@ pub async fn send_message(
                         let app_clone = app.clone();
                         let ws_owned = workspace_root.map(str::to_string);
                         let snap_owned = workspace_snapshot.clone();
-                        let group_clone = group.clone();
+                        let group_clone = effective_group.clone();
                         let members_clone = members.clone();
                         let prompt_clone = prompt.clone();
                         set.spawn(async move {
@@ -886,7 +913,7 @@ pub async fn send_message(
                         thread_id: thread.id.clone(),
                         sender_kind: MessageSenderKind::Bot,
                         sender_bot_id: None,
-                        sender_name: format!("{} · Arena", group.name),
+                        sender_name: format!("{} · Arena", effective_group.name),
                         content: summary,
                         attachments: vec![BotAttachment::ArenaCompare {
                             candidates,
@@ -905,7 +932,7 @@ pub async fn send_message(
                     (vec![arena_msg], false)
                 }
                 GroupMode::Relay => {
-                    let valid_lead = group
+                    let valid_lead = effective_group
                         .lead_bot_id
                         .as_deref()
                         .filter(|id| members.iter().any(|m| m.id == *id));
@@ -931,12 +958,12 @@ pub async fn send_message(
                     let app_ref = app;
                     let ws_ref = workspace_root;
                     let snap_ref = workspace_snapshot.as_deref();
-                    let group_ref = &group;
+                    let group_ref = &effective_group;
                     let members_ref = &members;
                     let (outcomes, awaiting) = run_relay_loop(
                         members_ref,
                         &start_bot_id,
-                        group.clamped_max_hops(),
+                        effective_max_hops,
                         &initial_prompt,
                         |bot, _hop, hop_prompt| {
                             let bot_clone = bot.clone();

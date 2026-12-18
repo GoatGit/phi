@@ -7,7 +7,7 @@ use tauri::{AppHandle, State};
 use crate::bots::bridge::{promote_message_to_task, validate_registered_workspace};
 use crate::bots::engine;
 use crate::bots::model::{
-    BotDualMemory, BotGroup, BotMessage, BotThread, SendMessageResult, ThreadTargetKind,
+    BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, SendMessageResult, ThreadTargetKind,
 };
 use crate::bots::store::{append_dual_memory, read_dual_memory, save_dual_memory};
 use crate::store::AppState;
@@ -213,7 +213,7 @@ pub async fn bot_messages_list(
         .map_err(|e| e.to_string())
 }
 
-/// 发送消息或继续接力调度。
+/// 发送消息或继续接力调度（支持按单次发送动态指定群组协作模式与接力跳数上限）。
 #[tauri::command]
 pub async fn bot_send_message(
     app: AppHandle,
@@ -221,6 +221,8 @@ pub async fn bot_send_message(
     thread_id: String,
     content: Option<String>,
     continue_relay: Option<bool>,
+    mode: Option<GroupMode>,
+    max_hops: Option<u32>,
 ) -> Result<SendMessageResult, String> {
     engine::send_message(
         &app,
@@ -228,6 +230,8 @@ pub async fn bot_send_message(
         thread_id.trim(),
         content,
         continue_relay.unwrap_or(false),
+        mode,
+        max_hops,
     )
     .await
     .map_err(|e| e.to_string())

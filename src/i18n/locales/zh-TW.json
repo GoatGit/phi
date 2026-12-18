@@ -6825,7 +6825,7 @@
     "groupEditor": {
       "newTitle": "新增 Bot 群組",
       "editTitle": "編輯 Bot 群組",
-      "subtitle": "把多個全域 Bot 編成協作小組，按需選擇 @點名、同題競跑或自動接力模式。",
+      "subtitle": "把多個全域 Bot 編成協作小組；發任務時可在輸入框隨時切換 @點名、同題競跑或自動接力。",
       "name": "群組名稱",
       "namePlaceholder": "例如：方案評審團、需求到實作接力組",
       "nameRequired": "請填寫群組名稱",
@@ -6858,6 +6858,8 @@
       "compareOptions": "請分別給出 2 套不同技術路線，對比成本、風險與取捨",
       "reviewRisks": "從邊界條件、並發安全與回滾成本三個角度審視這個方案",
       "writeChecklist": "產生一份可直接逐條驗收的交付清單"
-    }
+    },
+    "composerModeLabel": "本次任務協作模式",
+    "composerMaxHopsLabel": "最多接力"
   }
 }

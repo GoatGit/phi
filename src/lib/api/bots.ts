@@ -164,11 +164,14 @@ export const botsApi = {
     threadId: string,
     content?: string | null,
     continueRelay = false,
+    options?: { mode?: GroupMode; maxHops?: number },
   ): Promise<SendMessageResult> {
     return invoke("bot_send_message", {
       threadId,
       content: content ?? null,
       continueRelay,
+      mode: options?.mode ?? null,
+      maxHops: options?.maxHops ?? null,
     });
   },
   selectArenaWinner(

@@ -6825,7 +6825,7 @@
     "groupEditor": {
       "newTitle": "新建 Bot 群组",
       "editTitle": "编辑 Bot 群组",
-      "subtitle": "把多个全局 Bot 编成协作小组，按需选择 @点名、同题竞跑或自动接力模式。",
+      "subtitle": "把多个全局 Bot 编成协作小组；发任务时可在输入框随时切换 @点名、同题竞跑或自动接力。",
       "name": "群组名称",
       "namePlaceholder": "例如：方案评审团、需求到实现接力组",
       "nameRequired": "请填写群组名称",
@@ -6858,6 +6858,8 @@
       "compareOptions": "请分别给出 2 套不同技术路线，对比成本、风险与取舍",
       "reviewRisks": "从边界条件、并发安全与回滚成本三个角度审视这个方案",
       "writeChecklist": "生成一份可直接逐条验收的交付清单"
-    }
+    },
+    "composerModeLabel": "本次任务协作模式",
+    "composerMaxHopsLabel": "最多接力"
   }
 }
