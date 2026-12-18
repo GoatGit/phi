@@ -51,38 +51,52 @@ pub fn collect_workspace_context(workspace_root: Option<&str>) -> Option<String>
     let mut sections: Vec<String> = Vec::new();
     sections.push(format!("根目录：{raw}"));
 
-    if let Some(branch) = run_git(path, &["rev-parse", "--abbrev-ref", "HEAD"]) {
-        sections.push(format!("Git 分支：{branch}"));
+    // 仅当该目录本身就是 Git 仓库根（或合法工作树根）时才采集 Git 信息，
+    // 防止普通非 Git 子目录向上遍历泄露父目录其他项目的分支、提交与脏文件。
+    let is_own_git_root = path
+        .canonicalize()
+        .ok()
+        .zip(
+            run_git(path, &["rev-parse", "--show-toplevel"])
+                .and_then(|top| Path::new(&top).canonicalize().ok()),
+        )
+        .map(|(canon_self, canon_top)| canon_self == canon_top)
+        .unwrap_or(false);
 
-        if let Some(status) = run_git(path, &["status", "--short"]) {
-            let lines: Vec<&str> = status.lines().filter(|l| !l.trim().is_empty()).collect();
-            if !lines.is_empty() {
-                let shown = lines
-                    .iter()
-                    .take(MAX_DIRTY_LINES)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let extra = if lines.len() > MAX_DIRTY_LINES {
-                    format!("\n…另余 {} 项变更", lines.len() - MAX_DIRTY_LINES)
+    if is_own_git_root {
+        if let Some(branch) = run_git(path, &["rev-parse", "--abbrev-ref", "HEAD"]) {
+            sections.push(format!("Git 分支：{branch}"));
+
+            if let Some(status) = run_git(path, &["status", "--short"]) {
+                let lines: Vec<&str> = status.lines().filter(|l| !l.trim().is_empty()).collect();
+                if !lines.is_empty() {
+                    let shown = lines
+                        .iter()
+                        .take(MAX_DIRTY_LINES)
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let extra = if lines.len() > MAX_DIRTY_LINES {
+                        format!("\n…另余 {} 项变更", lines.len() - MAX_DIRTY_LINES)
+                    } else {
+                        String::new()
+                    };
+                    sections.push(format!("未提交变更（{} 项）：\n{shown}{extra}", lines.len()));
                 } else {
-                    String::new()
-                };
-                sections.push(format!("未提交变更（{} 项）：\n{shown}{extra}", lines.len()));
-            } else {
-                sections.push("工作区状态：干净（无未提交变更）".into());
+                    sections.push("工作区状态：干净（无未提交变更）".into());
+                }
             }
-        }
 
-        if let Some(log_out) = run_git(
-            path,
-            &[
-                "log",
-                &format!("-n{MAX_RECENT_COMMITS}"),
-                "--pretty=format:%h %s",
-            ],
-        ) {
-            sections.push(format!("最近提交：\n{log_out}"));
+            if let Some(log_out) = run_git(
+                path,
+                &[
+                    "log",
+                    &format!("-n{MAX_RECENT_COMMITS}"),
+                    "--pretty=format:%h %s",
+                ],
+            ) {
+                sections.push(format!("最近提交：\n{log_out}"));
+            }
         }
     }
 

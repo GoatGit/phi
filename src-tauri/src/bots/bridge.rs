@@ -3,12 +3,40 @@
 //! 强安全边界：始终通过 `crate::tasks::commands::open_in` 校验目标目录已在本地工作区登记，
 //! 杜绝前端传入未授权路径写盘。
 
+use std::path::Path;
+
 use crate::error::AppError;
 use crate::tasks::model::{NewTask, TaskDetail};
 use crate::Database;
 
 const MAX_PROMOTED_TITLE_CHARS: usize = 100;
 const MAX_PROMOTED_BODY_CHARS: usize = 16_000;
+
+/// 校验路径是否为本机已登记的工作区目录（支持未初始化 `backlog/` 的普通目录），
+/// 返回规范化后的绝对路径，防止前端传入未授权目录越权读写或删文件。
+pub fn validate_registered_workspace(db: &Database, root: &str) -> Result<String, AppError> {
+    let trimmed = root.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(AppError::InvalidInput("invalid-directory".into()));
+    }
+    let canon = Path::new(trimmed)
+        .canonicalize()
+        .map_err(|_| AppError::InvalidInput("invalid-directory".into()))?;
+    if !canon.is_dir() {
+        return Err(AppError::InvalidInput("invalid-directory".into()));
+    }
+    let registered = db.task_workspaces()?;
+    let matched = registered.iter().any(|entry| {
+        Path::new(entry)
+            .canonicalize()
+            .map(|c| c == canon)
+            .unwrap_or_else(|_| Path::new(entry) == canon)
+    });
+    if !matched {
+        return Err(AppError::InvalidInput("workspace-not-registered".into()));
+    }
+    Ok(canon.to_string_lossy().into_owned())
+}
 
 fn derive_title(explicit_title: &str, content: &str) -> String {
     let trimmed = explicit_title.trim();

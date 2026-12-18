@@ -410,6 +410,11 @@ fn resolve_member<'a>(members: &'a [RouterAgent], token: &str) -> Option<&'a Rou
 }
 
 /// 解析 Relay 续跑的下一棒目标与带人工纠偏指令的提示词。
+///
+/// 仅从最近一条处于 `awaiting_user == true` 的 `RelayHandoff` 附件解析目标：
+/// - 若存在 `to_bot_id`，续跑直接交给该目标；
+/// - 若 `to_bot_id` 为 `None`（例如 `[[AWAIT_USER]]`），回到发起确认的 `from_bot_id`；
+/// - 不跨轮误抓更早已完成轮次的历史交接目标。
 pub fn resolve_relay_resume(
     history: &[BotMessage],
     lead_bot_id: Option<&str>,
@@ -419,9 +424,11 @@ pub fn resolve_relay_resume(
     let resume_target = history.iter().rev().find_map(|msg| {
         msg.attachments.iter().find_map(|att| match att {
             BotAttachment::RelayHandoff {
-                to_bot_id: Some(next_id),
+                from_bot_id,
+                to_bot_id,
+                awaiting_user: true,
                 ..
-            } => Some(next_id.clone()),
+            } => Some(to_bot_id.clone().unwrap_or_else(|| from_bot_id.clone())),
             _ => None,
         })
     });
@@ -440,11 +447,34 @@ pub fn resolve_relay_resume(
     (start_id, compose_user_prompt(history, &instruction))
 }
 
+/// 生成 Arena 同题竞跑汇总文案：全部失败时明确汇总各候选报错，绝不宣称成功。
+pub fn format_arena_summary(candidates: &[ArenaCandidateReply], all_failed: bool) -> String {
+    if !all_failed {
+        return format!(
+            "同题竞跑已完成（{} 位 Bot 参与），请对比并选择要采纳为主线的方案。",
+            candidates.len()
+        );
+    }
+    let reasons: Vec<String> = candidates
+        .iter()
+        .map(|c| {
+            let reason = c
+                .error
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("未知错误");
+            format!("{}：{}", c.bot_name, reason)
+        })
+        .collect();
+    format!("同题竞跑全部候选失败：{}", reasons.join("；"))
+}
+
 // ------------------------------------------------------------------ 提示词组装
 
 pub fn compose_bot_system_prompt(
     bot: &RouterAgent,
     workspace_root: Option<&str>,
+    workspace_snapshot: Option<&str>,
     memory_block: Option<&str>,
     group: Option<(&BotGroup, &[RouterAgent])>,
 ) -> String {
@@ -464,8 +494,8 @@ pub fn compose_bot_system_prompt(
             sys.push_str(&format!(
                 "\n\n[当前上下文作用域]\n你当前挂载在本地工作区：{root}。回答请紧密结合该项目的工程语境，避免臆造未验证的文件内容。"
             ));
-            if let Some(snapshot) = collect_workspace_context(Some(root)) {
-                sys.push_str(&snapshot);
+            if let Some(snapshot) = workspace_snapshot.filter(|s| !s.trim().is_empty()) {
+                sys.push_str(snapshot);
             }
         }
         None => {
@@ -590,14 +620,25 @@ pub async fn send_message(
     let history_before = db.list_bot_messages(thread_id)?;
 
     let user_text = content.unwrap_or_default().trim().to_string();
-    if !continue_relay {
-        if user_text.is_empty() {
-            return Err(AppError::InvalidInput("message-content-empty".into()));
-        }
-        if user_text.chars().count() > MAX_MESSAGE_CHARS {
-            return Err(AppError::InvalidInput("message-content-too-long".into()));
-        }
+    if user_text.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(AppError::InvalidInput("message-content-too-long".into()));
     }
+    if !continue_relay && user_text.is_empty() {
+        return Err(AppError::InvalidInput("message-content-empty".into()));
+    }
+    if continue_relay && thread.target_kind != ThreadTargetKind::Group && user_text.is_empty() {
+        return Err(AppError::InvalidInput("message-content-empty".into()));
+    }
+
+    // 仅在挂载工作区时在阻塞线程池中采样一次快照，供本轮所有并发 Bot 复用，避免阻塞 Tokio worker
+    let workspace_root_owned = thread.workspace_root.clone();
+    let workspace_snapshot: Option<String> = match workspace_root_owned.clone() {
+        Some(root) => tokio::task::spawn_blocking(move || collect_workspace_context(Some(&root)))
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
 
     let user_message = if !user_text.is_empty() {
         db.update_bot_thread_title_if_empty(thread_id, &user_text)?;
@@ -627,7 +668,13 @@ pub async fn send_message(
                 .agent(&thread.target_id)
                 .ok_or_else(|| AppError::InvalidInput("bot-not-found".into()))?;
             let mem = compose_dual_memory_prompt(&bot.id, workspace_root);
-            let sys = compose_bot_system_prompt(&bot, workspace_root, mem.as_deref(), None);
+            let sys = compose_bot_system_prompt(
+                &bot,
+                workspace_root,
+                workspace_snapshot.as_deref(),
+                mem.as_deref(),
+                None,
+            );
             let prompt = compose_user_prompt(&history_before, &user_text);
 
             let reply_msg = match invoke_bot_chat(app, &bot, &sys, &prompt).await {
@@ -689,6 +736,7 @@ pub async fn send_message(
                     for (idx, bot) in targets.into_iter().enumerate() {
                         let app_clone = app.clone();
                         let ws_owned = workspace_root.map(str::to_string);
+                        let snap_owned = workspace_snapshot.clone();
                         let group_clone = group.clone();
                         let members_clone = members.clone();
                         let prompt_clone = prompt.clone();
@@ -697,6 +745,7 @@ pub async fn send_message(
                             let sys = compose_bot_system_prompt(
                                 &bot,
                                 ws_owned.as_deref(),
+                                snap_owned.as_deref(),
                                 mem.as_deref(),
                                 Some((&group_clone, &members_clone)),
                             );
@@ -763,6 +812,7 @@ pub async fn send_message(
                     for (idx, bot) in contenders.into_iter().enumerate() {
                         let app_clone = app.clone();
                         let ws_owned = workspace_root.map(str::to_string);
+                        let snap_owned = workspace_snapshot.clone();
                         let group_clone = group.clone();
                         let members_clone = members.clone();
                         let prompt_clone = prompt.clone();
@@ -771,6 +821,7 @@ pub async fn send_message(
                             let sys = compose_bot_system_prompt(
                                 &bot,
                                 ws_owned.as_deref(),
+                                snap_owned.as_deref(),
                                 mem.as_deref(),
                                 Some((&group_clone, &members_clone)),
                             );
@@ -792,7 +843,7 @@ pub async fn send_message(
                     let mut all_failed = true;
                     for (_, bot, res) in ordered {
                         match res {
-                            Ok((text, duration_ms, model)) => {
+                            Ok((text, duration_ms, model)) if !text.trim().is_empty() => {
                                 all_failed = false;
                                 candidates.push(ArenaCandidateReply {
                                     bot_id: bot.id,
@@ -802,6 +853,17 @@ pub async fn send_message(
                                     content: text,
                                     duration_ms,
                                     error: None,
+                                });
+                            }
+                            Ok((_, duration_ms, model)) => {
+                                candidates.push(ArenaCandidateReply {
+                                    bot_id: bot.id,
+                                    bot_name: bot.name,
+                                    bot_avatar: bot.avatar,
+                                    model,
+                                    content: String::new(),
+                                    duration_ms,
+                                    error: Some("empty-bot-reply".into()),
                                 });
                             }
                             Err(err) => {
@@ -818,10 +880,7 @@ pub async fn send_message(
                         }
                     }
 
-                    let summary = format!(
-                        "同题竞跑已完成（{} 位 Bot 参与），请对比并选择要采纳为主线的方案。",
-                        candidates.len()
-                    );
+                    let summary = format_arena_summary(&candidates, all_failed);
                     let arena_msg = db.insert_bot_message(BotMessage {
                         id: String::new(),
                         thread_id: thread.id.clone(),
@@ -846,8 +905,6 @@ pub async fn send_message(
                     (vec![arena_msg], false)
                 }
                 GroupMode::Relay => {
-                    let _ = db.dismiss_relay_awaiting(&thread.id);
-
                     let valid_lead = group
                         .lead_bot_id
                         .as_deref()
@@ -873,6 +930,7 @@ pub async fn send_message(
 
                     let app_ref = app;
                     let ws_ref = workspace_root;
+                    let snap_ref = workspace_snapshot.as_deref();
                     let group_ref = &group;
                     let members_ref = &members;
                     let (outcomes, awaiting) = run_relay_loop(
@@ -884,6 +942,7 @@ pub async fn send_message(
                             let bot_clone = bot.clone();
                             let prompt_owned = hop_prompt.to_string();
                             let ws_owned = ws_ref.map(str::to_string);
+                            let snap_owned = snap_ref.map(str::to_string);
                             let group_clone = group_ref.clone();
                             let members_owned = members_ref.to_vec();
                             let app_clone = app_ref.clone();
@@ -895,6 +954,7 @@ pub async fn send_message(
                                 let sys = compose_bot_system_prompt(
                                     &bot_clone,
                                     ws_owned.as_deref(),
+                                    snap_owned.as_deref(),
                                     mem.as_deref(),
                                     Some((&group_clone, &members_owned)),
                                 );
@@ -910,6 +970,12 @@ pub async fn send_message(
                         },
                     )
                     .await;
+
+                    if outcomes.iter().any(|s| s.status != MessageStatus::Error) {
+                        if let Err(err) = db.dismiss_relay_awaiting(&thread.id) {
+                            log::warn!("dismiss relay awaiting failed: {err}");
+                        }
+                    }
 
                     let mut saved_replies = Vec::new();
                     for step in outcomes {

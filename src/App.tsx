@@ -2087,6 +2087,7 @@ function App() {
         botsStore.bots.find((b) => b.id === activeBotId) ?? null;
       return (
         <BotChatPage
+          key={`bot:${activeBotId}`}
           targetKind="bot"
           bot={targetBot}
           group={null}
@@ -2131,6 +2132,7 @@ function App() {
         botsStore.groups.find((g) => g.id === activeGroupId) ?? null;
       return (
         <BotChatPage
+          key={`group:${activeGroupId}`}
           targetKind="group"
           bot={null}
           group={targetGroup}

@@ -12,7 +12,8 @@ type Block =
 
 function parseBlocks(source: string): Block[] {
   const blocks: Block[] = [];
-  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  // 规范化 CRLF、孤立 CR 与 Unicode 行分隔符，避免正则 `.` 不匹配导致循环不前进
+  const lines = source.replace(/\r\n?|\u2028|\u2029/g, "\n").split("\n");
   let i = 0;
 
   while (i < lines.length) {
@@ -83,6 +84,10 @@ function parseBlocks(source: string): Block[] {
     }
     if (paraLines.length > 0) {
       blocks.push({ kind: "paragraph", lines: paraLines });
+    } else {
+      // 兜底强制推进，保证任意异常输入都不会陷入死循环
+      blocks.push({ kind: "paragraph", lines: [lines[i]] });
+      i += 1;
     }
   }
 

@@ -120,6 +120,8 @@ export function BotChatPage({
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const streamEndRef = useRef<HTMLDivElement>(null);
+  const activeThreadIdRef = useRef<string | null>(null);
+  const appliedPreferredRef = useRef<string | null>(null);
 
   const groupMembers = useMemo(() => {
     if (targetKind !== "group" || !group) return [];
@@ -132,6 +134,7 @@ export function BotChatPage({
     () => threads.find((th) => th.id === activeThreadId) ?? threads[0] ?? null,
     [threads, activeThreadId],
   );
+  activeThreadIdRef.current = activeThread?.id ?? null;
 
   const mountedWorkspace = useMemo(() => {
     if (!activeThread?.workspaceRoot) return null;
@@ -140,14 +143,17 @@ export function BotChatPage({
     );
   }, [activeThread?.workspaceRoot, workspaces]);
 
-  // 切换目标 Bot/Group 时加载或创建首个线程
+  // 切换目标 Bot/Group 时重置旧线程并加载/创建首个线程
   useEffect(() => {
     if (!targetId) return;
     let cancelled = false;
     setLoadingThread(true);
+    setThreads([]);
+    setActiveThreadId(null);
     setMessages([]);
     setDraft("");
     setMentionQuery(null);
+    appliedPreferredRef.current = null;
 
     void botsApi
       .listThreads(targetKind, targetId)
@@ -155,12 +161,15 @@ export function BotChatPage({
         if (cancelled) return;
         if (list.length > 0) {
           setThreads(list);
-          const preferred =
+          if (
             preferredThreadId &&
             list.some((item) => item.id === preferredThreadId)
-              ? preferredThreadId
-              : list[0].id;
-          setActiveThreadId(preferred);
+          ) {
+            appliedPreferredRef.current = preferredThreadId;
+            setActiveThreadId(preferredThreadId);
+          } else {
+            setActiveThreadId(list[0].id);
+          }
         } else {
           const created = await botsApi.createThread(
             targetKind,
@@ -183,13 +192,19 @@ export function BotChatPage({
     return () => {
       cancelled = true;
     };
-  }, [targetKind, targetId, defaultWorkspace, preferredThreadId]);
+  }, [targetKind, targetId, defaultWorkspace]);
 
+  // 仅在收到新的 preferredThreadId 时一次性选中，绝不劫持新建线程或手动切线程
   useEffect(() => {
+    if (!preferredThreadId) {
+      appliedPreferredRef.current = null;
+      return;
+    }
     if (
-      preferredThreadId &&
+      appliedPreferredRef.current !== preferredThreadId &&
       threads.some((item) => item.id === preferredThreadId)
     ) {
+      appliedPreferredRef.current = preferredThreadId;
       setActiveThreadId(preferredThreadId);
     }
   }, [preferredThreadId, threads]);
@@ -290,6 +305,7 @@ export function BotChatPage({
       const text = (overrideText ?? draft).trim();
       if (!continueRelay && !text) return;
 
+      const sentThreadId = activeThread.id;
       setSending(true);
       if (!overrideText && !continueRelay) {
         setDraft("");
@@ -298,30 +314,35 @@ export function BotChatPage({
 
       try {
         const res = await botsApi.sendMessage(
-          activeThread.id,
+          sentThreadId,
           text || null,
           continueRelay,
         );
         setThreads((prev) =>
           prev.map((th) => (th.id === res.thread.id ? res.thread : th)),
         );
+        // 防止发送期间切换线程/Bot 后把旧回复串写到当前视图
+        if (activeThreadIdRef.current !== sentThreadId) return;
         setMessages((prev) => {
-          const clearedPrev =
-            continueRelay && res.replies.length > 0
-              ? prev.map((m) =>
-                  m.status === "awaiting-user"
-                    ? {
-                        ...m,
-                        status: "done" as const,
-                        attachments: m.attachments.map((att) =>
-                          att.kind === "relay-handoff"
-                            ? { ...att, awaitingUser: false }
-                            : att,
-                        ),
-                      }
-                    : m,
-                )
-              : prev;
+          const shouldClearAwaiting =
+            res.replies.length > 0 &&
+            (continueRelay ||
+              (targetKind === "group" && group?.mode === "relay"));
+          const clearedPrev = shouldClearAwaiting
+            ? prev.map((m) =>
+                m.status === "awaiting-user"
+                  ? {
+                      ...m,
+                      status: "done" as const,
+                      attachments: m.attachments.map((att) =>
+                        att.kind === "relay-handoff"
+                          ? { ...att, awaitingUser: false }
+                          : att,
+                      ),
+                    }
+                  : m,
+              )
+            : prev;
           const additions: BotMessage[] = [];
           if (res.userMessage) additions.push(res.userMessage);
           additions.push(...res.replies);
@@ -329,15 +350,18 @@ export function BotChatPage({
         });
       } catch (err) {
         toast.error(String(err));
-        if (!overrideText && !continueRelay) {
-          // 保留用户输入防止丢失
+        if (
+          !overrideText &&
+          !continueRelay &&
+          activeThreadIdRef.current === sentThreadId
+        ) {
           setDraft(text);
         }
       } finally {
         setSending(false);
       }
     },
-    [activeThread, sending, draft],
+    [activeThread, sending, draft, targetKind, group?.mode],
   );
 
   const handlePickArenaWinner = useCallback(
@@ -357,8 +381,10 @@ export function BotChatPage({
 
   const handleDismissRelay = useCallback(async () => {
     if (!activeThread) return;
+    const targetThreadId = activeThread.id;
     try {
-      await botsApi.dismissRelayAwaiting(activeThread.id);
+      await botsApi.dismissRelayAwaiting(targetThreadId);
+      if (activeThreadIdRef.current !== targetThreadId) return;
       setMessages((prev) =>
         prev.map((m) => ({
           ...m,
@@ -1120,7 +1146,37 @@ function MessageBubble({
           </div>
         )}
 
-        {message.status === "error" ? (
+        {arenaAttachment ? (
+          <div className="space-y-2">
+            <ArenaCompareCard
+              messageId={message.id}
+              candidates={arenaAttachment.candidates}
+              winnerBotId={arenaAttachment.winnerBotId}
+              mountedWorkspaceRoot={mountedWorkspaceRoot}
+              onSelectWinner={onSelectArenaWinner}
+              onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+            />
+            {message.status === "error" && (
+              <div className="flex items-center justify-between gap-3 rounded-card border border-danger/40 bg-danger/5 px-3 py-2 text-caption text-danger-text">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{message.content}</span>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={sending}
+                  onClick={onRetry}
+                  className="h-7 shrink-0 gap-1 px-2 text-caption"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{t("bots.retry")}</span>
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : message.status === "error" ? (
           <div className="flex items-start justify-between gap-3 rounded-card border border-danger/40 bg-danger/5 p-3 text-caption text-danger-text">
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1138,15 +1194,6 @@ function MessageBubble({
               <span>{t("bots.retry")}</span>
             </Button>
           </div>
-        ) : arenaAttachment ? (
-          <ArenaCompareCard
-            messageId={message.id}
-            candidates={arenaAttachment.candidates}
-            winnerBotId={arenaAttachment.winnerBotId}
-            mountedWorkspaceRoot={mountedWorkspaceRoot}
-            onSelectWinner={onSelectArenaWinner}
-            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
-          />
         ) : (
           <div className="phi-glass-card rounded-card px-3.5 py-2.5">
             <BotMarkdown content={message.content} />

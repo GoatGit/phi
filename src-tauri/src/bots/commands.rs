@@ -4,7 +4,7 @@
 
 use tauri::{AppHandle, State};
 
-use crate::bots::bridge::promote_message_to_task;
+use crate::bots::bridge::{promote_message_to_task, validate_registered_workspace};
 use crate::bots::engine;
 use crate::bots::model::{
     BotDualMemory, BotGroup, BotMessage, BotThread, SendMessageResult, ThreadTargetKind,
@@ -145,7 +145,21 @@ pub async fn bot_threads_list(
         .map_err(|e| e.to_string())
 }
 
-/// 新建对话线程（可不挂载工作区，或带初始工作区路径）。
+fn validate_optional_workspace(
+    db: &crate::Database,
+    workspace_root: Option<String>,
+) -> Result<Option<String>, String> {
+    match workspace_root {
+        Some(raw) if !raw.trim().is_empty() => {
+            validate_registered_workspace(db, &raw)
+                .map(Some)
+                .map_err(|e| e.to_string())
+        }
+        _ => Ok(None),
+    }
+}
+
+/// 新建对话线程（可不挂载工作区，或带已登记的工作区路径）。
 #[tauri::command]
 pub async fn bot_threads_create(
     state: State<'_, AppState>,
@@ -154,9 +168,10 @@ pub async fn bot_threads_create(
     title: Option<String>,
     workspace_root: Option<String>,
 ) -> Result<BotThread, String> {
+    let validated_ws = validate_optional_workspace(state.db.as_ref(), workspace_root)?;
     state
         .db
-        .create_bot_thread(target_kind, target_id.trim(), title, workspace_root)
+        .create_bot_thread(target_kind, target_id.trim(), title, validated_ws)
         .map_err(|e| e.to_string())
 }
 
@@ -172,16 +187,17 @@ pub async fn bot_threads_delete(
         .map_err(|e| e.to_string())
 }
 
-/// 动态挂载或卸载线程的工作区上下文（`None` = 回到全局模式）。
+/// 动态挂载或卸载线程的工作区上下文（`None` = 回到全局模式，非空须为已登记工作区）。
 #[tauri::command]
 pub async fn bot_threads_mount_workspace(
     state: State<'_, AppState>,
     thread_id: String,
     workspace_root: Option<String>,
 ) -> Result<BotThread, String> {
+    let validated_ws = validate_optional_workspace(state.db.as_ref(), workspace_root)?;
     state
         .db
-        .mount_bot_thread_workspace(thread_id.trim(), workspace_root)
+        .mount_bot_thread_workspace(thread_id.trim(), validated_ws)
         .map_err(|e| e.to_string())
 }
 
@@ -230,28 +246,32 @@ pub async fn bot_arena_select_winner(
         .map_err(|e| e.to_string())
 }
 
-/// 读取 Bot 的双层记忆（全局层 + 当前挂载工作区叠加层）。
+/// 读取 Bot 的双层记忆（全局层 + 当前挂载已登记工作区的叠加层）。
 #[tauri::command]
 pub async fn bot_memory_get(
+    state: State<'_, AppState>,
     bot_id: String,
     workspace_root: Option<String>,
 ) -> Result<BotDualMemory, String> {
-    Ok(read_dual_memory(bot_id.trim(), workspace_root.as_deref()))
+    let validated_ws = validate_optional_workspace(state.db.as_ref(), workspace_root)?;
+    Ok(read_dual_memory(bot_id.trim(), validated_ws.as_deref()))
 }
 
-/// 保存 Bot 的指定层记忆（`scope = "global" | "workspace"`）。
+/// 保存 Bot 的指定层记忆（`scope = "global" | "workspace"`，写工作区层强制校验已登记目录）。
 #[tauri::command]
 pub async fn bot_memory_save(
+    state: State<'_, AppState>,
     bot_id: String,
     scope: String,
     workspace_root: Option<String>,
     persona: String,
     memory: String,
 ) -> Result<BotDualMemory, String> {
+    let validated_ws = validate_optional_workspace(state.db.as_ref(), workspace_root)?;
     save_dual_memory(
         bot_id.trim(),
         scope.trim(),
-        workspace_root.as_deref(),
+        validated_ws.as_deref(),
         &persona,
         &memory,
     )
@@ -289,16 +309,23 @@ pub async fn bot_promote_to_task(
     .map_err(|e| e.to_string())
 }
 
-/// 一键将单条消息结论沉淀追加到全局记忆或工作区叠加记忆。
+/// 一键将单条消息结论沉淀追加到全局记忆或工作区叠加记忆（工作区层强制校验已登记目录）。
 #[tauri::command]
 pub async fn bot_memory_append(
+    state: State<'_, AppState>,
     bot_id: String,
     scope: String,
     workspace_root: Option<String>,
     entry: String,
 ) -> Result<BotDualMemory, String> {
-    append_dual_memory(bot_id.trim(), scope.trim(), workspace_root.as_deref(), &entry)
-        .map_err(|e| e.to_string())
+    let validated_ws = validate_optional_workspace(state.db.as_ref(), workspace_root)?;
+    append_dual_memory(
+        bot_id.trim(),
+        scope.trim(),
+        validated_ws.as_deref(),
+        &entry,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// 手动结束当前线程处于 `awaiting-user` 的 Relay 接力状态。

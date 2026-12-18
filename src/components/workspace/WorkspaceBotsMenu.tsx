@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, MessageSquare, Swords, Users, Workflow } from "lucide-react";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -49,28 +49,32 @@ export function WorkspaceBotsMenu({
 }: WorkspaceBotsMenuProps) {
   const { t } = useTranslation();
   const [mountedThreads, setMountedThreads] = useState<BotThread[]>([]);
+  const requestSeqRef = useRef(0);
 
   const refreshThreads = useCallback(() => {
-    void botsApi
-      .listThreadsForWorkspace(workspaceRoot)
-      .then((list) => setMountedThreads(list))
-      .catch(() => setMountedThreads([]));
-  }, [workspaceRoot]);
-
-  useEffect(() => {
-    let active = true;
+    const seq = ++requestSeqRef.current;
     void botsApi
       .listThreadsForWorkspace(workspaceRoot)
       .then((list) => {
-        if (active) setMountedThreads(list);
+        if (requestSeqRef.current === seq) {
+          setMountedThreads(list);
+        }
       })
-      .catch(() => {
-        if (active) setMountedThreads([]);
+      .catch((error) => {
+        console.warn("[WorkspaceBotsMenu] listThreadsForWorkspace failed:", error);
+        if (requestSeqRef.current === seq) {
+          setMountedThreads([]);
+        }
       });
-    return () => {
-      active = false;
-    };
   }, [workspaceRoot]);
+
+  useEffect(() => {
+    setMountedThreads([]);
+    refreshThreads();
+    return () => {
+      requestSeqRef.current += 1;
+    };
+  }, [refreshThreads]);
 
   const resolveThreadLabel = (th: BotThread) => {
     if (th.targetKind === "group") {
