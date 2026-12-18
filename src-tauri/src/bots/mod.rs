@@ -6,10 +6,12 @@
 //! - 记忆采用双层隔离：全局层 `~/.phi/bots/<slug>/` 跨项目常驻，工作区叠加层
 //!   `<workspace>/.phi/agents/<slug>/` 仅在线程挂载该工作区时生效。
 
+pub mod bridge;
 pub mod commands;
 pub mod engine;
 pub mod model;
 pub mod store;
+pub mod workspace_ctx;
 
 use crate::error::AppError;
 

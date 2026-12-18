@@ -12,6 +12,7 @@ use crate::bots::model::{
     MAX_MESSAGE_CHARS,
 };
 use crate::bots::store::compose_dual_memory_prompt;
+use crate::bots::workspace_ctx::collect_workspace_context;
 use crate::error::AppError;
 use crate::super_agent::model::RouterAgent;
 use crate::super_agent::sidecar::SidecarEpisode;
@@ -408,6 +409,37 @@ fn resolve_member<'a>(members: &'a [RouterAgent], token: &str) -> Option<&'a Rou
         .find(|m| m.id.to_lowercase() == needle || m.name.to_lowercase() == needle)
 }
 
+/// 解析 Relay 续跑的下一棒目标与带人工纠偏指令的提示词。
+pub fn resolve_relay_resume(
+    history: &[BotMessage],
+    lead_bot_id: Option<&str>,
+    fallback_first_id: &str,
+    steering_text: &str,
+) -> (String, String) {
+    let resume_target = history.iter().rev().find_map(|msg| {
+        msg.attachments.iter().find_map(|att| match att {
+            BotAttachment::RelayHandoff {
+                to_bot_id: Some(next_id),
+                ..
+            } => Some(next_id.clone()),
+            _ => None,
+        })
+    });
+
+    let start_id = resume_target
+        .or_else(|| lead_bot_id.map(str::to_string))
+        .unwrap_or_else(|| fallback_first_id.to_string());
+
+    let steering = steering_text.trim();
+    let instruction = if steering.is_empty() {
+        "用户已授权继续下一跳接力，请承接上文继续完成你的职责。".to_string()
+    } else {
+        format!("用户已授权继续下一跳接力，并补充纠偏要求：\n{steering}\n\n请按此纠偏要求承接上文继续完成你的职责。")
+    };
+
+    (start_id, compose_user_prompt(history, &instruction))
+}
+
 // ------------------------------------------------------------------ 提示词组装
 
 pub fn compose_bot_system_prompt(
@@ -432,6 +464,9 @@ pub fn compose_bot_system_prompt(
             sys.push_str(&format!(
                 "\n\n[当前上下文作用域]\n你当前挂载在本地工作区：{root}。回答请紧密结合该项目的工程语境，避免臆造未验证的文件内容。"
             ));
+            if let Some(snapshot) = collect_workspace_context(Some(root)) {
+                sys.push_str(&snapshot);
+            }
         }
         None => {
             sys.push_str(
@@ -811,37 +846,29 @@ pub async fn send_message(
                     (vec![arena_msg], false)
                 }
                 GroupMode::Relay => {
-                    // 确定起始棒：若是人工点击「继续接力」，优先取最后一条 RelayHandoff 的目标成员
-                    let resume_target = if continue_relay {
-                        history_before.iter().rev().find_map(|msg| {
-                            msg.attachments.iter().find_map(|att| match att {
-                                BotAttachment::RelayHandoff {
-                                    to_bot_id: Some(next_id),
-                                    ..
-                                } => Some(next_id.clone()),
-                                _ => None,
-                            })
-                        })
-                    } else {
-                        None
-                    };
+                    let _ = db.dismiss_relay_awaiting(&thread.id);
 
-                    let start_bot_id = resume_target
-                        .or_else(|| {
-                            group
-                                .lead_bot_id
-                                .clone()
-                                .filter(|id| members.iter().any(|m| &m.id == id))
-                        })
-                        .unwrap_or_else(|| members[0].id.clone());
+                    let valid_lead = group
+                        .lead_bot_id
+                        .as_deref()
+                        .filter(|id| members.iter().any(|m| m.id == *id));
 
-                    let initial_prompt = if continue_relay && user_text.is_empty() {
-                        compose_user_prompt(
+                    let (start_bot_id, initial_prompt) = if continue_relay {
+                        let (candidate, prompt) = resolve_relay_resume(
                             &history_before,
-                            "用户已授权继续下一跳接力，请承接上文继续完成你的职责。",
-                        )
+                            valid_lead,
+                            &members[0].id,
+                            &user_text,
+                        );
+                        let valid_target = if members.iter().any(|m| m.id == candidate) {
+                            candidate
+                        } else {
+                            valid_lead.unwrap_or(&members[0].id).to_string()
+                        };
+                        (valid_target, prompt)
                     } else {
-                        compose_user_prompt(&history_before, &user_text)
+                        let start_id = valid_lead.unwrap_or(&members[0].id).to_string();
+                        (start_id, compose_user_prompt(&history_before, &user_text))
                     };
 
                     let app_ref = app;

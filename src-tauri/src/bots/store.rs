@@ -80,9 +80,17 @@ fn normalize_workspace(path: Option<String>) -> Option<String> {
     path.and_then(|raw| {
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.contains('\0') {
-            None
+            return None;
+        }
+        let cleaned = if trimmed.len() > 1 {
+            trimmed.trim_end_matches(['/', '\\'])
         } else {
+            trimmed
+        };
+        if cleaned.is_empty() {
             Some(trimmed.to_string())
+        } else {
+            Some(cleaned.to_string())
         }
     })
 }
@@ -314,6 +322,41 @@ impl Database {
             .map_err(db_err)?;
         let rows = stmt
             .query_map(params![target_kind.as_str(), target_id], |row| {
+                let kind_raw: String = row.get(1)?;
+                Ok(BotThread {
+                    id: row.get(0)?,
+                    target_kind: ThreadTargetKind::parse(&kind_raw)
+                        .unwrap_or(ThreadTargetKind::Bot),
+                    target_id: row.get(2)?,
+                    title: row.get(3)?,
+                    workspace_root: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+    }
+
+    /// 双向多对多查询：反查当前所有挂载了指定工作区的 Bot 与群组对话线程。
+    pub fn list_bot_threads_for_workspace(
+        &self,
+        workspace_root: &str,
+    ) -> Result<Vec<BotThread>, AppError> {
+        let Some(normalized) = normalize_workspace(Some(workspace_root.to_string())) else {
+            return Ok(Vec::new());
+        };
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, target_kind, target_id, title, workspace_root, created_at, updated_at
+                 FROM bot_threads
+                 WHERE rtrim(rtrim(workspace_root, '/'), '\\') = ?1
+                 ORDER BY updated_at DESC",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![normalized], |row| {
                 let kind_raw: String = row.get(1)?;
                 Ok(BotThread {
                     id: row.get(0)?,
@@ -633,6 +676,43 @@ impl Database {
 
         Ok(msg)
     }
+
+    /// 解除线程中所有处于 `awaiting-user` 状态的 Relay 挂起标记，供用户手动结束接力或继续前清理旧横幅。
+    pub fn dismiss_relay_awaiting(&self, thread_id: &str) -> Result<usize, AppError> {
+        let messages = self.list_bot_messages(thread_id)?;
+        let mut updated = 0usize;
+        let conn = lock_conn!(self.conn);
+        for mut msg in messages {
+            let mut changed = msg.status == MessageStatus::AwaitingUser;
+            if changed {
+                msg.status = MessageStatus::Done;
+            }
+            for att in &mut msg.attachments {
+                if let BotAttachment::RelayHandoff {
+                    awaiting_user: ref mut flag,
+                    ..
+                } = att
+                {
+                    if *flag {
+                        *flag = false;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                let attach_json = serde_json::to_string(&msg.attachments).map_err(db_err)?;
+                conn.execute(
+                    "UPDATE bot_messages
+                     SET status = ?1, attachments_json = ?2
+                     WHERE id = ?3",
+                    params![msg.status.as_str(), attach_json, msg.id],
+                )
+                .map_err(db_err)?;
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    }
 }
 
 // ------------------------------------------------------------------ 双层记忆
@@ -683,7 +763,7 @@ pub fn read_dual_memory(bot_id: &str, workspace_root: Option<&str>) -> BotDualMe
     read_dual_memory_in(&get_app_config_dir(), bot_id, workspace_root)
 }
 
-pub(crate) fn read_dual_memory_in(
+pub fn read_dual_memory_in(
     config_root: &Path,
     bot_id: &str,
     workspace_root: Option<&str>,
@@ -768,6 +848,73 @@ pub(crate) fn save_dual_memory_in(
         }
     }
     Ok(read_dual_memory_in(config_root, bot_id, workspace_root))
+}
+
+/// 一键向指定层 `memory.md` 追加一条沉淀经验（不覆盖既有内容）。
+pub fn append_dual_memory(
+    bot_id: &str,
+    scope: &str,
+    workspace_root: Option<&str>,
+    entry: &str,
+) -> Result<BotDualMemory, AppError> {
+    append_dual_memory_in(&get_app_config_dir(), bot_id, scope, workspace_root, entry)
+}
+
+pub fn append_dual_memory_in(
+    config_root: &Path,
+    bot_id: &str,
+    scope: &str,
+    workspace_root: Option<&str>,
+    entry: &str,
+) -> Result<BotDualMemory, AppError> {
+    let snippet = entry.trim();
+    if snippet.is_empty() {
+        return Err(AppError::InvalidInput("memory-entry-empty".into()));
+    }
+    let clipped: String = snippet.chars().take(2000).collect();
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let block = format!("## {date}\n- {}", clipped.replace('\n', "\n  "));
+
+    let dual = read_dual_memory_in(config_root, bot_id, workspace_root);
+    match scope.trim() {
+        "global" => {
+            let merged = if dual.global_memory.is_empty() {
+                block
+            } else {
+                format!("{}\n\n{block}", dual.global_memory)
+            };
+            save_dual_memory_in(
+                config_root,
+                bot_id,
+                "global",
+                workspace_root,
+                &dual.global_persona,
+                &merged,
+            )
+        }
+        "workspace" => {
+            let root = workspace_root
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.contains('\0'))
+                .ok_or_else(|| AppError::InvalidInput("workspace-not-mounted".into()))?;
+            let merged = if dual.workspace_memory.is_empty() {
+                block
+            } else {
+                format!("{}\n\n{block}", dual.workspace_memory)
+            };
+            save_dual_memory_in(
+                config_root,
+                bot_id,
+                "workspace",
+                Some(root),
+                &dual.workspace_persona,
+                &merged,
+            )
+        }
+        other => Err(AppError::InvalidInput(format!(
+            "invalid-memory-scope: {other}"
+        ))),
+    }
 }
 
 fn clip_tail(text: &str, limit: usize) -> String {

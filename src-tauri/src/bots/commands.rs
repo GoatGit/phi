@@ -4,13 +4,15 @@
 
 use tauri::{AppHandle, State};
 
+use crate::bots::bridge::promote_message_to_task;
 use crate::bots::engine;
 use crate::bots::model::{
     BotDualMemory, BotGroup, BotMessage, BotThread, SendMessageResult, ThreadTargetKind,
 };
-use crate::bots::store::{read_dual_memory, save_dual_memory};
+use crate::bots::store::{append_dual_memory, read_dual_memory, save_dual_memory};
 use crate::store::AppState;
 use crate::super_agent::model::RouterAgent;
+use crate::tasks::model::TaskDetail;
 
 /// 列出全部全局 Bots（与 RouterAgent 共享单一事实来源）。
 #[tauri::command]
@@ -277,4 +279,59 @@ pub async fn bot_memory_save(
         &memory,
     )
     .map_err(|e| e.to_string())
+}
+
+/// 双向多对多查询：列出当前挂载在指定工作区上的所有 Bot 与群组对话线程。
+#[tauri::command]
+pub async fn bot_threads_for_workspace(
+    state: State<'_, AppState>,
+    workspace_root: String,
+) -> Result<Vec<BotThread>, String> {
+    state
+        .db
+        .list_bot_threads_for_workspace(workspace_root.trim())
+        .map_err(|e| e.to_string())
+}
+
+/// 把 Bot / 群组对话结论一键升格为工作区中的真实 Backlog 任务卡。
+#[tauri::command]
+pub async fn bot_promote_to_task(
+    state: State<'_, AppState>,
+    workspace_root: String,
+    title: String,
+    content: String,
+    assignee_bot_id: Option<String>,
+) -> Result<TaskDetail, String> {
+    promote_message_to_task(
+        state.db.as_ref(),
+        workspace_root.trim(),
+        &title,
+        &content,
+        assignee_bot_id.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// 一键将单条消息结论沉淀追加到全局记忆或工作区叠加记忆。
+#[tauri::command]
+pub async fn bot_memory_append(
+    bot_id: String,
+    scope: String,
+    workspace_root: Option<String>,
+    entry: String,
+) -> Result<BotDualMemory, String> {
+    append_dual_memory(bot_id.trim(), scope.trim(), workspace_root.as_deref(), &entry)
+        .map_err(|e| e.to_string())
+}
+
+/// 手动结束当前线程处于 `awaiting-user` 的 Relay 接力状态。
+#[tauri::command]
+pub async fn bot_relay_dismiss(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<usize, String> {
+    state
+        .db
+        .dismiss_relay_awaiting(thread_id.trim())
+        .map_err(|e| e.to_string())
 }

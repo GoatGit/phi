@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { RouterAgent } from "./superAgent";
+import type { TaskDetail } from "./tasks";
 
 /**
  * 与 `src-tauri/src/bots/model.rs` 一一对应的全局 Bots & 群组协作 DTO。
@@ -199,6 +200,38 @@ export const botsApi = {
       persona,
       memory,
     });
+  },
+  listThreadsForWorkspace(workspaceRoot: string): Promise<BotThread[]> {
+    return invoke("bot_threads_for_workspace", { workspaceRoot });
+  },
+  promoteToTask(
+    workspaceRoot: string,
+    title: string,
+    content: string,
+    assigneeBotId?: string | null,
+  ): Promise<TaskDetail> {
+    return invoke("bot_promote_to_task", {
+      workspaceRoot,
+      title,
+      content,
+      assigneeBotId: assigneeBotId ?? null,
+    });
+  },
+  appendMemory(
+    botId: string,
+    scope: "global" | "workspace",
+    workspaceRoot: string | null,
+    entry: string,
+  ): Promise<BotDualMemory> {
+    return invoke("bot_memory_append", {
+      botId,
+      scope,
+      workspaceRoot,
+      entry,
+    });
+  },
+  dismissRelayAwaiting(threadId: string): Promise<number> {
+    return invoke("bot_relay_dismiss", { threadId });
   },
 };
 
