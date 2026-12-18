@@ -3491,7 +3491,18 @@
       "searching": "検索中...",
       "searchFailed": "検索に失敗しました",
       "matchCount": "{{count}}件一致"
-    }
+    },
+    "tabBoard": "エージェント / ボード",
+    "tabReview": "レビュー",
+    "tabTerminal": "ターミナル",
+    "tabSessions": "セッション",
+    "newTerminal": "新規ターミナル",
+    "terminalEmptyTitle": "このワークスペースでターミナルを起動",
+    "terminalEmptyHint": "CLI を選ぶと {{name}} ディレクトリで直接タブが開きます。同じワークスペース内で複数のツールを並行利用できます。",
+    "terminalUnsupportedTitle": "このプラットフォームでは内蔵ターミナル未対応です",
+    "terminalUnsupportedHint": "バックグラウンドエージェントはクロスプラットフォームのヘッドレスプロセスで自動実行され、ログは worker-logs に保存されます。",
+    "missingTitle": "ワークスペースディレクトリが見つかりません",
+    "missingHint": "フォルダが移動または削除された可能性があります。サイドバーから外してもディスク上のファイルには影響しません。"
   },
   "openclaw": {
     "backupCreated": "バックアップを作成しました: {{path}}",
@@ -4592,7 +4603,16 @@
       "mappingFull": "モデルマッピング"
     },
     "needsAttention": "対応が必要",
-    "back": "戻る"
+    "back": "戻る",
+    "workspacesGroup": "ワークスペース",
+    "addWorkspace": "ワークスペースを追加",
+    "workspacesEmptyHint": "ローカルのプロジェクトフォルダを追加し、エージェント・レビュー・ターミナル・セッションをまとめて管理します。",
+    "workspaceMissing": "ディレクトリなし",
+    "workspaceRunning": "{{count}} 件実行中",
+    "workspaceReview": "{{count}} 件レビュー待ち",
+    "workspaceActions": "{{name}} の操作",
+    "removeWorkspace": "サイドバーから外す",
+    "removeWorkspaceHint": "一覧から外すだけで、ディスク上のフォルダは削除されません"
   },
   "appsPage": {
     "showInSidebar": "{{name}} をサイドバーに表示",
@@ -4636,7 +4656,8 @@
       "kimi": "npm でインストール（Node.js 22.19 以降）",
       "atomcode": "npm でインストール",
       "omo": "npm でインストール"
-    }
+    },
+    "openConfig": "設定を開く"
   },
   "appPage": {
     "home": "ホーム",
@@ -6464,7 +6485,8 @@
         "mcpHint": "他の CLI に MCP を繋ぐ場合は phi mcp（stdio 転送）を使い、身元は PHI_CALLER で渡します。",
         "memory": "エージェントにこのリポジトリを記憶させる",
         "memoryHint": "各エージェントはリポジトリの .phi/agents/ にペルソナと記憶を持ち、成功した実行ごとに学びを 1 件追加します。",
-        "memoryLimit": "記憶の上限（文字）"
+        "memoryLimit": "記憶の上限（文字）",
+        "backend_process": "バックグラウンドプロセス"
       },
       "events": {
         "title": "イベントトリガー",
@@ -6570,7 +6592,13 @@
       "show": "パッチを開く",
       "hide": "パッチを閉じる",
       "truncated": "パッチが長いため切り詰めました",
-      "untracked": "新規"
+      "untracked": "新規",
+      "fileLoading": "ファイルを読み込み中…",
+      "fileFailed": "ファイルを読み込めません：{{error}}",
+      "fileBinary": "バイナリファイルはテキスト表示できません。",
+      "fileClose": "ファイルを閉じる",
+      "fileLoadMore": "さらに読み込む",
+      "fileLines": "{{start}}〜{{end}} 行 / 全 {{total}} 行"
     },
     "process": {
       "title": "実行ログ（{{count}} 件）"
@@ -6646,7 +6674,12 @@
       "routeResume": "同じセッションで続行（{{count}}）",
       "routeRework": "やり直しカードを作る（{{count}}）",
       "routeHint": "フィードバックの行き先：同じセッションは文脈を引き継ぎ、新しいセッションはまっさらから、手直しカードは意見を新しいカードに移します（元のカードはキューから外れます）。",
-      "resumeUnavailable": "この実行には再開できるセッションがないため、新しいセッションか手直しカードを使ってください"
+      "resumeUnavailable": "この実行には再開できるセッションがないため、新しいセッションか手直しカードを使ってください",
+      "deliverSquash": "スカッシュマージ",
+      "deliverMerge": "ブランチ統合",
+      "deliverPr": "Push して PR 作成",
+      "deliverDone": "配信完了：{{summary}}",
+      "deliverUnavailable": "配信可能なワークツリーブランチがありません"
     },
     "audit": {
       "title": "このカードを変更した相手"

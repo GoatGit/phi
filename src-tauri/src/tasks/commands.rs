@@ -125,6 +125,24 @@ pub fn task_workspaces(state: State<'_, AppState>) -> Result<Vec<WorkspaceInfo>,
         .collect())
 }
 
+/// 登记任意本地目录为工作区（不强制要求已有 `backlog/`）：
+/// 侧栏工作区列表用它添加普通项目目录；目录没有 `backlog/` 时 `valid=false`，
+/// 终端与会话可直接用，点「看板」时按需初始化。
+pub(crate) fn register_workspace_in(db: &Database, root: &str) -> Result<WorkspaceInfo, String> {
+    let path = canonical(root)?;
+    let key = path.to_string_lossy().into_owned();
+    db.add_task_workspace(&key).map_err(|e| e.to_string())?;
+    Ok(board::info(&path))
+}
+
+#[tauri::command]
+pub fn task_workspace_register(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<WorkspaceInfo, String> {
+    register_workspace_in(&state.db, &root)
+}
+
 /// 登记一个已存在的 backlog 工作区。缺 `backlog/config.yml` 时返回 `no-backlog`，
 /// 前端据此提供「初始化」而不是让用户自己去建目录。
 #[tauri::command]

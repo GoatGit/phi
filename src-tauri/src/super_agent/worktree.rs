@@ -15,8 +15,11 @@
 //! 不是 git 仓库的工作区没有工作树可言：`ensure` 返回 `None`，调用方按原地执行处理，
 //! 并把这件事写进运行详情——既不假装隔离成功，也不把原来的用法挡死。
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
 
 use crate::tasks::document::Workspace;
 
@@ -24,6 +27,46 @@ use crate::tasks::document::Workspace;
 const BRANCH_PREFIX: &str = "phi/";
 /// 工作树目录，放在仓库内但被忽略，方便「在文件管理器中打开」。
 const WORKTREES_DIR: &str = ".worktrees";
+/// 项目级工作树环境配置文件路径（优先 `.yml`，次选 `.yaml`）。
+const WORKTREE_CONFIG_CANDIDATES: &[&str] = &[".phi/worktree.yml", ".phi/worktree.yaml"];
+/// 单条生命周期钩子的默认超时（秒）。
+const DEFAULT_HOOK_TIMEOUT_SECONDS: u64 = 180;
+/// 单条生命周期钩子的上限超时（秒）：防止配置误填无限卡死调度循环。
+const MAX_HOOK_TIMEOUT_SECONDS: u64 = 900;
+/// 钩子进程轮询间隔（毫秒）。
+const HOOK_POLL_INTERVAL_MS: u64 = 25;
+/// 钩子错误输出截断上限（字节）。
+const HOOK_OUTPUT_LIMIT_BYTES: usize = 16 * 1024;
+
+fn default_hook_timeout_seconds() -> u64 {
+    DEFAULT_HOOK_TIMEOUT_SECONDS
+}
+
+/// 仓库级工作树环境配置（`.phi/worktree.yml`）。
+///
+/// 解决「新检出的工作树缺少 `.env`、共享缓存或未跑初始化脚本」导致的验证失败。
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WorktreeConfig {
+    /// 从主仓库复制到工作树的相对路径（文件或目录）。
+    #[serde(alias = "copyFiles")]
+    pub copy_files: Vec<String>,
+    /// 从主仓库软链进工作树的相对目录路径。
+    #[serde(alias = "symlinkDirs")]
+    pub symlink_dirs: Vec<String>,
+    /// 首次创建工作树后执行的初始化命令（返工复用树时不重复执行）。
+    #[serde(alias = "afterCreate")]
+    pub after_create: Vec<String>,
+    /// 拆除工作树前执行的清理命令（失败仅记日志，不阻断拆树）。
+    #[serde(alias = "beforeRemove")]
+    pub before_remove: Vec<String>,
+    /// 单条钩子命令超时时间（秒）。
+    #[serde(
+        default = "default_hook_timeout_seconds",
+        alias = "hookTimeoutSeconds"
+    )]
+    pub hook_timeout_seconds: u64,
+}
 
 /// 一棵已经就绪的工作树。
 #[derive(Clone, Debug, PartialEq)]
@@ -243,6 +286,15 @@ pub(crate) fn ensure(root: &str, task_id: &str) -> Result<Option<Worktree>, Stri
         return Err(format!("worktree-create-failed:{}", stderr(&output)));
     }
     let _ = std::fs::write(&owner, task_id.trim());
+    if let Err(error) = setup_env(&repo, &dir, &branch, task_id) {
+        log::warn!(
+            "router worktree setup_env failed task={} path={}: {error}",
+            task_id,
+            dir.display()
+        );
+        rollback_created_worktree(&repo, &dir, &branch, !branch_exists);
+        return Err(format!("worktree-hook-failed:{error}"));
+    }
     Ok(Some(Worktree { path, branch, base }))
 }
 
@@ -369,6 +421,10 @@ pub(crate) fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(),
             return Err("worktree-foreign-path".into());
         }
     }
+    // 拆树前触发 beforeRemove 钩子（失败仅记日志，不阻断清理收敛）。
+    if dir.is_dir() {
+        run_before_remove(&repo, &dir, branch);
+    }
     let target = dir.to_string_lossy().into_owned();
     match git(&repo, &["worktree", "remove", "--force", &target]) {
         Ok(output) if output.status.success() => {}
@@ -401,6 +457,328 @@ fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
     std::fs::copy(source, target)
         .map(|_| ())
         .map_err(|error| format!("worktree-copy-failed:{error}"))
+}
+
+/// 读取仓库根的 `.phi/worktree.yml` / `.yaml`。文件不存在返回 `Ok(None)`，
+/// 存在但格式非法返回 `Err`，让派发显式失败而不是静默忽略环境初始化。
+pub(crate) fn load_config(repo: &Path) -> Result<Option<WorktreeConfig>, String> {
+    for candidate in WORKTREE_CONFIG_CANDIDATES {
+        let path = repo.join(candidate);
+        if !path.is_file() {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|error| format!("config-read:{candidate}:{error}"))?;
+        let mut config: WorktreeConfig = serde_yaml::from_str(&raw)
+            .map_err(|error| format!("config-parse:{candidate}:{error}"))?;
+        if config.hook_timeout_seconds == 0 {
+            config.hook_timeout_seconds = DEFAULT_HOOK_TIMEOUT_SECONDS;
+        } else if config.hook_timeout_seconds > MAX_HOOK_TIMEOUT_SECONDS {
+            log::warn!(
+                "worktree hookTimeoutSeconds={} exceeds max {}, clamped",
+                config.hook_timeout_seconds,
+                MAX_HOOK_TIMEOUT_SECONDS
+            );
+            config.hook_timeout_seconds = MAX_HOOK_TIMEOUT_SECONDS;
+        }
+        return Ok(Some(config));
+    }
+    Ok(None)
+}
+
+/// 校验配置里声明的相对路径：禁止绝对路径、`..`、`.git`、`.worktrees`。
+fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("empty-path".into());
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() {
+        return Err(format!("absolute-path-forbidden:{trimmed}"));
+    }
+    let mut normalized = PathBuf::new();
+    let mut first = true;
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                if first && (part == ".git" || part == WORKTREES_DIR) {
+                    return Err(format!("reserved-path-forbidden:{trimmed}"));
+                }
+                first = false;
+                normalized.push(part);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("path-escape-forbidden:{trimmed}"));
+            }
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err(format!("invalid-path:{trimmed}"));
+    }
+    Ok(normalized)
+}
+
+/// 确认源路径真实落在主仓库之内（拦截指向仓外的软链接）。
+fn resolve_inside_repo(repo: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let candidate = repo.join(relative);
+    if std::fs::symlink_metadata(&candidate).is_err() {
+        return Err(format!("source-missing:{}", relative.display()));
+    }
+    let real_repo = repo
+        .canonicalize()
+        .map_err(|error| format!("repo-canonicalize:{error}"))?;
+    let real_source = candidate
+        .canonicalize()
+        .map_err(|error| format!("source-canonicalize:{}:{error}", relative.display()))?;
+    if !real_source.starts_with(&real_repo) {
+        log::warn!(
+            "worktree config rejected symlink escape source={} repo={}",
+            real_source.display(),
+            real_repo.display()
+        );
+        return Err(format!("source-outside-repo:{}", relative.display()));
+    }
+    Ok(real_source)
+}
+
+fn copy_dir_recursive(repo_real: &Path, source: &Path, target: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(target)
+        .map_err(|error| format!("copy-dir-create:{}:{error}", target.display()))?;
+    for entry in std::fs::read_dir(source)
+        .map_err(|error| format!("copy-dir-read:{}:{error}", source.display()))?
+    {
+        let entry = entry.map_err(|error| format!("copy-dir-entry:{error}"))?;
+        let entry_path = entry.path();
+        let real_entry = entry_path
+            .canonicalize()
+            .map_err(|error| format!("copy-entry-canonicalize:{error}"))?;
+        if !real_entry.starts_with(repo_real) {
+            return Err(format!("source-outside-repo:{}", entry_path.display()));
+        }
+        let dest = target.join(entry.file_name());
+        if real_entry.is_dir() {
+            copy_dir_recursive(repo_real, &real_entry, &dest)?;
+        } else {
+            copy_file(&real_entry, &dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn create_dir_symlink(source: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("symlink-parent:{}:{error}", parent.display()))?;
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(source, target)
+            .map_err(|error| format!("symlink-failed:{}:{error}", target.display()))
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(source, target)
+            .map_err(|error| format!("symlink-failed:{}:{error}", target.display()))
+    }
+}
+
+fn hook_environment(
+    repo: &Path,
+    tree: &Path,
+    branch: &str,
+    task_id: &str,
+) -> Vec<(&'static str, String)> {
+    vec![
+        ("PHI_REPO_ROOT", repo.to_string_lossy().into_owned()),
+        ("PHI_WORKTREE_PATH", tree.to_string_lossy().into_owned()),
+        ("PHI_WORKTREE_BRANCH", branch.to_string()),
+        ("PHI_WORKTREE_SLUG", slug(task_id)),
+        ("PHI_TASK_ID", task_id.to_string()),
+    ]
+}
+
+fn truncate_bytes(raw: &[u8]) -> String {
+    if raw.len() <= HOOK_OUTPUT_LIMIT_BYTES {
+        return String::from_utf8_lossy(raw).trim().to_string();
+    }
+    log::warn!(
+        "worktree hook output truncated original_bytes={} limit={}",
+        raw.len(),
+        HOOK_OUTPUT_LIMIT_BYTES
+    );
+    let mut text = String::from_utf8_lossy(&raw[..HOOK_OUTPUT_LIMIT_BYTES])
+        .trim()
+        .to_string();
+    text.push_str("...[truncated]");
+    text
+}
+
+fn run_hook_command(
+    cwd: &Path,
+    command_text: &str,
+    envs: &[(&'static str, String)],
+    timeout: Duration,
+) -> Result<(), String> {
+    let trimmed = command_text.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let output_file = tempfile::NamedTempFile::new()
+        .map_err(|error| format!("hook-log-file:{error}"))?;
+    let stdout_file = output_file
+        .reopen()
+        .map_err(|error| format!("hook-log-reopen:{error}"))?;
+    let stderr_file = output_file
+        .reopen()
+        .map_err(|error| format!("hook-log-reopen:{error}"))?;
+
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg(trimmed);
+        c
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg(trimmed);
+        c
+    };
+    cmd.current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::from(stderr_file))
+        .env("GIT_TERMINAL_PROMPT", "0");
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| format!("hook-spawn:{trimmed}:{error}"))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                let raw = std::fs::read(output_file.path()).unwrap_or_default();
+                let detail = truncate_bytes(&raw);
+                let code = status.code().unwrap_or(-1);
+                return if detail.is_empty() {
+                    Err(format!("hook-exit-{code}:{trimmed}"))
+                } else {
+                    Err(format!("hook-exit-{code}:{trimmed}:{detail}"))
+                };
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    log::warn!(
+                        "worktree hook timed out after {}s cmd={}",
+                        timeout.as_secs(),
+                        trimmed
+                    );
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("hook-timeout:{}s:{trimmed}", timeout.as_secs()));
+                }
+                std::thread::sleep(Duration::from_millis(HOOK_POLL_INTERVAL_MS));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("hook-wait:{trimmed}:{error}"));
+            }
+        }
+    }
+}
+
+/// 在新创建的工作树中执行 `.phi/worktree.yml` 声明的环境初始化。
+fn setup_env(repo: &Path, tree: &Path, branch: &str, task_id: &str) -> Result<(), String> {
+    let Some(config) = load_config(repo)? else {
+        return Ok(());
+    };
+    let repo_real = repo
+        .canonicalize()
+        .map_err(|error| format!("repo-canonicalize:{error}"))?;
+
+    for raw in &config.copy_files {
+        let rel = validate_relative_path(raw)?;
+        let real_source = resolve_inside_repo(repo, &rel)?;
+        let target = tree.join(&rel);
+        if real_source.is_dir() {
+            copy_dir_recursive(&repo_real, &real_source, &target)?;
+        } else {
+            copy_file(&real_source, &target)?;
+        }
+    }
+
+    for raw in &config.symlink_dirs {
+        let rel = validate_relative_path(raw)?;
+        let real_source = resolve_inside_repo(repo, &rel)?;
+        if !real_source.is_dir() {
+            return Err(format!("symlink-source-not-dir:{}", rel.display()));
+        }
+        let target = tree.join(&rel);
+        if std::fs::symlink_metadata(&target).is_ok() {
+            log::debug!(
+                "worktree symlink skipped (target exists) path={}",
+                target.display()
+            );
+            continue;
+        }
+        create_dir_symlink(&real_source, &target)?;
+    }
+
+    let envs = hook_environment(repo, tree, branch, task_id);
+    let timeout = Duration::from_secs(config.hook_timeout_seconds);
+    for command_text in &config.after_create {
+        run_hook_command(tree, command_text, &envs, timeout)?;
+    }
+    Ok(())
+}
+
+/// 刚创建的工作树环境初始化失败时回滚，避免留下半初始化脏树占坑。
+fn rollback_created_worktree(repo: &Path, dir: &Path, branch: &str, created_branch: bool) {
+    let target = dir.to_string_lossy().into_owned();
+    let _ = git(repo, &["worktree", "remove", "--force", &target]);
+    if dir.exists() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let _ = git(repo, &["worktree", "prune"]);
+    if let Some(name) = dir.file_name().and_then(|v| v.to_str()) {
+        let _ = std::fs::remove_file(repo.join(WORKTREES_DIR).join(format!("{name}.owner")));
+    }
+    if created_branch && branch.starts_with(BRANCH_PREFIX) {
+        let _ = git(repo, &["branch", "-D", branch]);
+    }
+}
+
+fn run_before_remove(repo: &Path, tree: &Path, branch: Option<&str>) {
+    let config = match load_config(repo) {
+        Ok(Some(cfg)) if !cfg.before_remove.is_empty() => cfg,
+        Ok(_) => return,
+        Err(error) => {
+            log::warn!("worktree beforeRemove skipped (config invalid): {error}");
+            return;
+        }
+    };
+    let task_hint = tree
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("worktree");
+    let envs = hook_environment(repo, tree, branch.unwrap_or_default(), task_hint);
+    let timeout = Duration::from_secs(config.hook_timeout_seconds);
+    for command_text in &config.before_remove {
+        if let Err(error) = run_hook_command(tree, command_text, &envs, timeout) {
+            log::warn!(
+                "worktree beforeRemove failed (continuing removal) path={}: {error}",
+                tree.display()
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -550,5 +928,128 @@ mod tests {
         let error = remove(&root, &escape, None).expect_err("must refuse");
         assert_eq!(error, "worktree-foreign-path");
         assert!(outside.is_dir());
+    }
+
+    #[test]
+    fn worktree_config_copies_files_symlinks_dirs_and_runs_hooks_once() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        std::fs::write(temp.path().join(".env.local"), "SECRET=demo\n").expect("env");
+        let cache = temp.path().join(".shared-cache");
+        std::fs::create_dir_all(&cache).expect("cache");
+        std::fs::write(cache.join("item.txt"), "cached\n").expect("item");
+
+        let marker = temp.path().join("hook-runs.log");
+        let remove_marker = temp.path().join("remove-ran.log");
+        std::fs::create_dir_all(temp.path().join(".phi")).expect("phi dir");
+        std::fs::write(
+            temp.path().join(".phi/worktree.yml"),
+            format!(
+                "copyFiles:\n  - .env.local\nsymlinkDirs:\n  - .shared-cache\nafterCreate:\n  - printf '%s:%s\\n' \"$PHI_TASK_ID\" \"$PHI_WORKTREE_SLUG\" >> \"{}\"\nbeforeRemove:\n  - printf 'removed\\n' >> \"{}\"\n",
+                marker.display(),
+                remove_marker.display()
+            ),
+        )
+        .expect("config");
+
+        let tree = ensure(&root, "TASK-21").expect("ensure").expect("tree");
+        let tree_path = Path::new(&tree.path);
+        assert_eq!(
+            std::fs::read_to_string(tree_path.join(".env.local")).expect("copied env"),
+            "SECRET=demo\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tree_path.join(".shared-cache/item.txt")).expect("symlinked"),
+            "cached\n"
+        );
+        assert!(
+            std::fs::symlink_metadata(tree_path.join(".shared-cache"))
+                .expect("meta")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&marker).expect("marker"),
+            "TASK-21:task-21\n"
+        );
+
+        // 返工复用同一棵树时，afterCreate 不应重复执行。
+        let reused = ensure(&root, "TASK-21").expect("reuse").expect("tree");
+        assert_eq!(reused, tree);
+        assert_eq!(
+            std::fs::read_to_string(&marker).expect("marker once"),
+            "TASK-21:task-21\n"
+        );
+
+        // 拆树时应触发 beforeRemove。
+        remove(&root, &tree.path, Some(&tree.branch)).expect("remove");
+        assert_eq!(
+            std::fs::read_to_string(&remove_marker).expect("remove marker"),
+            "removed\n"
+        );
+    }
+
+    #[test]
+    fn failed_after_create_hook_rolls_back_worktree_and_branch() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        std::fs::create_dir_all(temp.path().join(".phi")).expect("phi dir");
+        std::fs::write(
+            temp.path().join(".phi/worktree.yml"),
+            "afterCreate:\n  - echo 'setup boom' >&2 && exit 7\n",
+        )
+        .expect("config");
+
+        let error = ensure(&root, "TASK-22").expect_err("hook failure must abort");
+        assert!(
+            error.starts_with("worktree-hook-failed:hook-exit-7:"),
+            "{error}"
+        );
+        assert!(error.contains("setup boom"), "{error}");
+        assert!(
+            !temp.path().join(WORKTREES_DIR).join("task-22").exists(),
+            "失败的工作树必须回滚清除"
+        );
+        let branches = git(temp.path(), &["branch", "--list", "phi/task-22"]).expect("branch");
+        assert!(
+            String::from_utf8_lossy(&branches.stdout).trim().is_empty(),
+            "本次新建的分支也必须一并回滚"
+        );
+    }
+
+    #[test]
+    fn worktree_config_blocks_path_traversal_and_symlink_escape() {
+        let temp = repo();
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("secret.txt");
+        std::fs::write(&secret, "top-secret").expect("secret");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, temp.path().join("sneaky-link")).expect("symlink");
+
+        let root = temp.path().to_string_lossy().into_owned();
+        std::fs::create_dir_all(temp.path().join(".phi")).expect("phi dir");
+
+        // 1) `..` 路径穿越必须被拒并回滚。
+        std::fs::write(
+            temp.path().join(".phi/worktree.yml"),
+            "copyFiles:\n  - ../secret.txt\n",
+        )
+        .expect("config");
+        let err = ensure(&root, "TASK-23").expect_err("traversal must be rejected");
+        assert!(err.contains("path-escape-forbidden"), "{err}");
+        assert!(!temp.path().join(WORKTREES_DIR).join("task-23").exists());
+
+        // 2) 指向仓外的软链必须被 canonicalize 拦截。
+        #[cfg(unix)]
+        {
+            std::fs::write(
+                temp.path().join(".phi/worktree.yml"),
+                "copyFiles:\n  - sneaky-link\n",
+            )
+            .expect("config");
+            let err = ensure(&root, "TASK-24").expect_err("symlink escape must be rejected");
+            assert!(err.contains("source-outside-repo"), "{err}");
+            assert!(!temp.path().join(WORKTREES_DIR).join("task-24").exists());
+        }
     }
 }

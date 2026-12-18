@@ -50,6 +50,7 @@ import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { isMac } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
+import { cwdBelongsToWorkspace } from "@/hooks/useWorkspaces";
 import { cn } from "@/lib/utils";
 import { SessionItem, sessionMenuItemClass } from "./SessionItem";
 import { SessionReader } from "./reader/SessionReader";
@@ -146,6 +147,8 @@ interface SessionManagerPageProps {
    * 阅读页有会话名自己的页头，不接这行页签。
    */
   tabs?: ReactNode;
+  /** 嵌入工作区工作台时，按目录过滤会话并隐藏外层重复页头。 */
+  workspaceRoot?: string | null;
 }
 
 export function SessionManagerPage({
@@ -154,6 +157,7 @@ export function SessionManagerPage({
   onOpenTerminalSettings,
   onBack,
   tabs,
+  workspaceRoot,
 }: SessionManagerPageProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -223,10 +227,19 @@ export function SessionManagerPage({
 
   const scopedSessions = useMemo(
     () =>
-      sessions.filter((session) =>
-        (availableApps as string[]).includes(session.providerId),
-      ),
-    [sessions, availableApps],
+      sessions.filter((session) => {
+        if (!(availableApps as string[]).includes(session.providerId)) {
+          return false;
+        }
+        if (workspaceRoot) {
+          return Boolean(
+            session.projectDir &&
+              cwdBelongsToWorkspace(session.projectDir, workspaceRoot),
+          );
+        }
+        return true;
+      }),
+    [sessions, availableApps, workspaceRoot],
   );
 
   const counts = useMemo(() => {
@@ -952,8 +965,8 @@ export function SessionManagerPage({
       onKeyDown={handleRootKeyDown}
       onWheel={(event) => event.stopPropagation()}
     >
-      {/* 阅读页自己画页头（返回、会话名和会话的操作并在一条里），这里只在列表时画 */}
-      {!readerSession && (
+      {/* 阅读页自己画页头（返回、会话名和会话的操作并在一条里），嵌入工作区时外层已有页头 */}
+      {!readerSession && !workspaceRoot && (
         <AppPageHeader
           leading={onBack && <PageHeaderBackButton onClick={onBack} />}
           icon={

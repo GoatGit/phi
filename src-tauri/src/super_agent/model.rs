@@ -43,12 +43,14 @@ pub const MIN_MONITOR_SECONDS: i64 = 15;
 /// 「等你看」多久没人处理就自动继续（秒）。
 pub const DEFAULT_NEEDS_YOU_SECONDS: i64 = 3600;
 
-/// worker 后端（R-LF-1）。
+/// worker 后端（R-LF-1 / G5）。
 pub const WORKER_BACKEND_AUTO: &str = "auto";
-/// 只有 zellij：不可用时如实报错，不偷偷降级。
+/// 只有 zellij：不可用时如实报错或显式降级。
 pub const WORKER_BACKEND_ZELLIJ: &str = "zellij";
-/// 只有托管终端：关窗口就结束，这是老行为。
+/// 只有托管终端：关窗口就结束，仅 macOS。
 pub const WORKER_BACKEND_TERMINAL: &str = "terminal";
+/// 全平台无头子进程后端：零外部依赖，日志落盘、退出码直写 journal。
+pub const WORKER_BACKEND_PROCESS: &str = "process";
 
 /// 控制面默认端口（R-CT-1）。只监听 127.0.0.1。
 pub const DEFAULT_CONTROL_PORT: u16 = 47824;
@@ -985,6 +987,8 @@ pub struct ReviewItem {
     pub notes: usize,
     /// 有未发出的批注。
     pub unsent_notes: usize,
+    /// 任务分支名（存在工作树且有分支时才能直接交付合入或提 PR）。
+    pub branch: Option<String>,
 }
 
 /// 验收标准的一条。

@@ -3491,7 +3491,18 @@
       "searching": "搜索中...",
       "searchFailed": "搜索失败",
       "matchCount": "{{count}} 处匹配"
-    }
+    },
+    "tabBoard": "智能体 / 看板",
+    "tabReview": "审阅",
+    "tabTerminal": "终端",
+    "tabSessions": "会话",
+    "newTerminal": "新建终端",
+    "terminalEmptyTitle": "在这个工作区里启动终端",
+    "terminalEmptyHint": "选择一个 CLI，将直接在 {{name}} 目录下打开终端标签页；可以在同一工作区并行运行多个工具。",
+    "terminalUnsupportedTitle": "当前平台不支持内嵌终端",
+    "terminalUnsupportedHint": "后台智能体任务会自动使用跨平台无头子进程执行，日志保存在本机 worker-logs 目录。",
+    "missingTitle": "找不到这个工作区目录",
+    "missingHint": "目录可能已被移动或删除。从侧栏移除不会影响其他配置，重新添加新路径即可恢复。"
   },
   "openclaw": {
     "backupCreated": "已创建备份：{{path}}",
@@ -4592,7 +4603,16 @@
       "mappingFull": "模型映射"
     },
     "needsAttention": "需要处理",
-    "back": "返回"
+    "back": "返回",
+    "workspacesGroup": "工作区",
+    "addWorkspace": "添加工作区",
+    "workspacesEmptyHint": "添加本地项目目录，在这里集中管理智能体、审阅、终端与会话。",
+    "workspaceMissing": "目录不存在",
+    "workspaceRunning": "{{count}} 个运行中",
+    "workspaceReview": "{{count}} 条待审阅",
+    "workspaceActions": "{{name}} 的工作区操作",
+    "removeWorkspace": "从侧栏移除",
+    "removeWorkspaceHint": "仅从列表移除，不会删除磁盘上的目录"
   },
   "appsPage": {
     "showInSidebar": "在侧栏显示 {{name}}",
@@ -4636,7 +4656,8 @@
       "kimi": "通过 npm 安装（需要 Node.js 22.19+）",
       "atomcode": "通过 npm 安装",
       "omo": "通过 npm 安装"
-    }
+    },
+    "openConfig": "打开配置"
   },
   "appPage": {
     "home": "首页",
@@ -6464,7 +6485,8 @@
         "mcpHint": "要给别的 CLI 挂 MCP 就用 phi mcp（stdio 转发），身份写在 PHI_CALLER 里。",
         "memory": "让智能体记住这个仓库",
         "memoryHint": "每个智能体在仓库的 .phi/agents/ 下有自己的 persona 与记忆；成功跑完一轮会追加一条经验。",
-        "memoryLimit": "记忆上限（字符）"
+        "memoryLimit": "记忆上限（字符）",
+        "backend_process": "后台子进程"
       },
       "events": {
         "title": "事件触发",
@@ -6570,7 +6592,13 @@
       "show": "展开补丁",
       "hide": "收起补丁",
       "truncated": "补丁过长，已截断",
-      "untracked": "新文件"
+      "untracked": "新文件",
+      "fileLoading": "正在读取文件内容…",
+      "fileFailed": "读不到文件：{{error}}",
+      "fileBinary": "二进制文件，不支持文本预览。",
+      "fileClose": "关闭文件",
+      "fileLoadMore": "加载更多行",
+      "fileLines": "第 {{start}}–{{end}} 行 / 共 {{total}} 行"
     },
     "process": {
       "title": "执行记录（{{count}} 段）"
@@ -6646,7 +6674,12 @@
       "routeResume": "原会话续做（{{count}}）",
       "routeRework": "开返工卡（{{count}}）",
       "routeHint": "反馈给谁、怎么继续：原会话能接上同一段上下文；新会话更干净；开返工卡会把意见搬进一张新卡，原卡留在队列外。",
-      "resumeUnavailable": "这条运行没有留下可续接的会话，只能用新会话或返工卡"
+      "resumeUnavailable": "这条运行没有留下可续接的会话，只能用新会话或返工卡",
+      "deliverSquash": "压缩合入",
+      "deliverMerge": "合并分支",
+      "deliverPr": "推送提 PR",
+      "deliverDone": "已交付：{{summary}}",
+      "deliverUnavailable": "没有可交付的工作树分支"
     },
     "audit": {
       "title": "谁改过这张卡"

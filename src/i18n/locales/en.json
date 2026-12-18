@@ -3491,7 +3491,18 @@
       "searching": "Searching...",
       "searchFailed": "Search failed",
       "matchCount": "{{count}} match(es)"
-    }
+    },
+    "tabBoard": "Agents / Board",
+    "tabReview": "Review",
+    "tabTerminal": "Terminal",
+    "tabSessions": "Sessions",
+    "newTerminal": "New terminal",
+    "terminalEmptyTitle": "Start a terminal in this workspace",
+    "terminalEmptyHint": "Pick a CLI to launch directly in {{name}}. You can run multiple tools side by side inside the same workspace.",
+    "terminalUnsupportedTitle": "Embedded terminal is not supported on this platform",
+    "terminalUnsupportedHint": "Background agent tasks automatically run with the cross-platform headless process worker, with logs saved in worker-logs.",
+    "missingTitle": "Workspace directory not found",
+    "missingHint": "This folder may have been moved or deleted. Removing it from the sidebar will not affect your files."
   },
   "openclaw": {
     "backupCreated": "Backup created: {{path}}",
@@ -4592,7 +4603,16 @@
       "mappingFull": "Model mapping"
     },
     "needsAttention": "Needs attention",
-    "back": "Back"
+    "back": "Back",
+    "workspacesGroup": "Workspaces",
+    "addWorkspace": "Add workspace",
+    "workspacesEmptyHint": "Add a local project folder to manage agents, reviews, terminals, and sessions together.",
+    "workspaceMissing": "Directory missing",
+    "workspaceRunning": "{{count}} running",
+    "workspaceReview": "{{count}} to review",
+    "workspaceActions": "Actions for {{name}}",
+    "removeWorkspace": "Remove from sidebar",
+    "removeWorkspaceHint": "Removes from this list only; files on disk stay untouched"
   },
   "appsPage": {
     "showInSidebar": "Show {{name}} in the sidebar",
@@ -4636,7 +4656,8 @@
       "kimi": "Installs with npm (Node.js 22.19+)",
       "atomcode": "Installs with npm",
       "omo": "Installs with npm"
-    }
+    },
+    "openConfig": "Configure"
   },
   "appPage": {
     "home": "Home",
@@ -6464,7 +6485,8 @@
         "mcpHint": "To attach MCP to another CLI use phi mcp (stdio proxy); identity comes from PHI_CALLER.",
         "memory": "Let agents remember this repo",
         "memoryHint": "Each agent keeps its persona and memory under .phi/agents/ in the repo, and gains one lesson per successful run.",
-        "memoryLimit": "Memory cap (chars)"
+        "memoryLimit": "Memory cap (chars)",
+        "backend_process": "Background process"
       },
       "events": {
         "title": "Event triggers",
@@ -6570,7 +6592,13 @@
       "show": "Show patch",
       "hide": "Hide patch",
       "truncated": "Patch is long and was cut off",
-      "untracked": "new"
+      "untracked": "new",
+      "fileLoading": "Reading file content…",
+      "fileFailed": "Failed to read file: {{error}}",
+      "fileBinary": "Binary file cannot be previewed as text.",
+      "fileClose": "Close file",
+      "fileLoadMore": "Load more lines",
+      "fileLines": "Lines {{start}}–{{end}} of {{total}}"
     },
     "process": {
       "title": "Execution log ({{count}} sections)"
@@ -6646,7 +6674,12 @@
       "routeResume": "Continue in the same session ({{count}})",
       "routeRework": "Open a rework card ({{count}})",
       "routeHint": "Where the feedback goes: the same session keeps its context, a new one starts clean, and a rework card moves the notes into a fresh card while the original leaves the queue.",
-      "resumeUnavailable": "This run left no resumable session; use a new session or a rework card"
+      "resumeUnavailable": "This run left no resumable session; use a new session or a rework card",
+      "deliverSquash": "Squash & merge",
+      "deliverMerge": "Merge branch",
+      "deliverPr": "Push & PR",
+      "deliverDone": "Delivered: {{summary}}",
+      "deliverUnavailable": "No deliverable worktree branch"
     },
     "audit": {
       "title": "Who changed this card"

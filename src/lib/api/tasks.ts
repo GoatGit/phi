@@ -182,6 +182,10 @@ export interface TaskWorkspace {
   taskPrefix: string | null;
   valid: boolean;
   error: string | null;
+  /** 是否是 git 仓库（用于提示 Worktree 能力）。 */
+  isGitRepo?: boolean;
+  /** 目录在磁盘上是否已不存在。 */
+  missing?: boolean;
 }
 
 export interface NewTaskInput {
@@ -203,6 +207,9 @@ export interface NewTaskInput {
 
 export const tasksApi = {
   workspaces: () => invoke<TaskWorkspace[]>("task_workspaces"),
+  /** 登记任意本地目录为侧栏工作区（不强求目录内已有 backlog/）。 */
+  registerWorkspace: (root: string) =>
+    invoke<TaskWorkspace>("task_workspace_register", { root }),
   addWorkspace: (root: string) =>
     invoke<TaskWorkspace>("task_workspace_add", { root }),
   /** 目录里还没有 backlog 配置时，建一份最小的 `backlog/config.yml` + tasks/ */

@@ -30,6 +30,7 @@ const queue: ReviewItem[] = [
     diffNote: null,
     notes: 1,
     unsentNotes: 1,
+    branch: "phi/task-1",
   },
 ];
 
@@ -53,8 +54,10 @@ const api = vi.hoisted(() => ({
   reviewQueue: vi.fn(),
   reviewNotes: vi.fn(),
   sendReview: vi.fn(),
+  deliverReview: vi.fn(),
   forceEnd: vi.fn(),
   runDiff: vi.fn(),
+  reviewFile: vi.fn(),
   deleteReviewNote: vi.fn(),
   addReviewNote: vi.fn(),
 }));
@@ -73,10 +76,20 @@ beforeEach(() => {
   api.reviewNotes.mockResolvedValue(notes);
   api.sendReview.mockReset();
   api.sendReview.mockResolvedValue(1);
+  api.deliverReview.mockReset();
+  api.deliverReview.mockResolvedValue({
+    mode: "squash",
+    branch: "phi/task-1",
+    targetBranch: "main",
+    commit: "abc1234",
+    prUrl: null,
+    worktreeCleaned: true,
+  });
   api.forceEnd.mockReset();
   api.forceEnd.mockResolvedValue(undefined);
   api.runDiff.mockReset();
   api.runDiff.mockResolvedValue(null);
+  api.reviewFile.mockReset();
   api.deleteReviewNote.mockReset();
   api.deleteReviewNote.mockResolvedValue(undefined);
   api.addReviewNote.mockReset();
@@ -96,28 +109,28 @@ describe("ReviewQueue", () => {
 
     // 一屏要能看见「要你决定什么」与「验了什么」，而不是只看到标题。
     // 列表与右侧详情各出现一次标题：这里只要确认它渲染出来了。
-    expect((await screen.findAllByText("把导出重写成流式")).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText("把导出重写成流式")).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText(/要跑起来得先在 CI 上装 ffmpeg/)).toBeTruthy();
     expect(screen.getByText("cargo test")).toBeTruthy();
 
     // 三条回传路径都要看得见（R-RV-4）：默认那条把未发条数写在按钮上。
     const send = screen.getByRole("button", { name: /发回并重做（1）/ });
-    expect(
-      screen.getByRole("button", { name: /开返工卡（1）/ }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /开返工卡（1）/ })).toBeTruthy();
     await userEvent.click(send);
 
     await waitFor(() =>
       expect(api.sendReview).toHaveBeenCalledWith("/repo", "TASK-1", "requeue"),
     );
     // 发出去就等于退回：队列必须重取，否则刚才那张卡还挂在原地。
-    await waitFor(() => expect(api.reviewQueue.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() =>
+      expect(api.reviewQueue.mock.calls.length).toBeGreaterThan(1),
+    );
   });
 
   it("没有验证记录时照实说，不假装验过", async () => {
-    api.reviewQueue.mockResolvedValueOnce([
-      { ...queue[0], evidence: null },
-    ]);
+    api.reviewQueue.mockResolvedValueOnce([{ ...queue[0], evidence: null }]);
     render(
       <ReviewQueue
         activeRoot="/repo"
@@ -126,8 +139,32 @@ describe("ReviewQueue", () => {
         refreshKey={1}
       />,
     );
-    expect(
-      await screen.findByText(/智能体没有报验证记录/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/智能体没有报验证记录/)).toBeTruthy();
+  });
+
+  it("有工作树分支时可直接触发压缩合入并刷新审阅队列", async () => {
+    render(
+      <ReviewQueue
+        activeRoot="/repo"
+        busy={false}
+        onOpenTask={vi.fn()}
+        refreshKey={2}
+      />,
+    );
+    const squashBtn = await screen.findByRole("button", { name: /压缩合入/ });
+    expect(screen.getByRole("button", { name: /合并分支/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /推送提 PR/ })).toBeTruthy();
+
+    await userEvent.click(squashBtn);
+    await waitFor(() =>
+      expect(api.deliverReview).toHaveBeenCalledWith(
+        "/repo",
+        "TASK-1",
+        "squash",
+      ),
+    );
+    await waitFor(() =>
+      expect(api.reviewQueue.mock.calls.length).toBeGreaterThan(1),
+    );
   });
 });

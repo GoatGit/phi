@@ -97,14 +97,21 @@ pub(crate) fn precondition(trigger: &EventTrigger, event: &IncomingEvent) -> Res
         }
     }
     let branch = trigger.branch.trim();
-    if !branch.is_empty() && !event.branch.is_empty() {
+    if !branch.is_empty() {
+        // 与仓库前置条件同口径：规则指定了分支，事件说不清自己属于哪条分支时宁可不建卡，
+        // 避免无分支信息的外部事件绕过分支门禁。
+        let incoming = event.branch.trim();
+        if incoming.is_empty() {
+            log::debug!("event trigger skipped: branch-unknown trigger={}", trigger.id);
+            return Err("branch-unknown".into());
+        }
         let matched = if let Some(prefix) = branch.strip_suffix('*') {
-            event.branch.starts_with(prefix)
+            incoming.starts_with(prefix)
         } else {
-            event.branch == branch || event.branch.starts_with(&format!("{branch}/"))
+            incoming == branch || incoming.starts_with(&format!("{branch}/"))
         };
         if !matched {
-            return Err(format!("branch-mismatch:{}", event.branch));
+            return Err(format!("branch-mismatch:{incoming}"));
         }
     }
     for required in &trigger.require_labels {
@@ -133,6 +140,9 @@ fn normalize_repo(raw: &str) -> String {
         "https://github.com/",
         "http://github.com/",
         "git@github.com:",
+        "https://gitlab.com/",
+        "http://gitlab.com/",
+        "git@gitlab.com:",
     ] {
         if let Some(rest) = text.strip_prefix(prefix) {
             text = rest.to_string();
@@ -728,7 +738,18 @@ async fn poll_trigger(
 /// 约定的字段名（都可用默认值）：`title` / `branch` / `labels` / `url` /
 /// `reason` / `number` / `fingerprint`。顶层找不到时读 `data` 对象一层，
 /// 这样直接把 GitHub 的 webhook 原样转过来也能用。
+/// 把外部 JSON 载荷归一为 [`IncomingEvent`]，兼容 GitHub、GitLab、Linear、Sentry
+/// 原生 Webhook 与通用自定义 JSON，全部汇入同一条去重与建卡链路。
 pub(crate) fn from_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
+    if let Some(event) = from_gitlab_webhook(payload) {
+        return Some(event);
+    }
+    if let Some(event) = from_linear_webhook(payload) {
+        return Some(event);
+    }
+    if let Some(event) = from_sentry_webhook(payload) {
+        return Some(event);
+    }
     let object = payload
         .get("data")
         .filter(|value| value.is_object())
@@ -839,6 +860,379 @@ fn short_ref(raw: &str) -> String {
         .to_string()
 }
 
+/// 截断外部 webhook 的长摘要，避免单次事件正文过长污染卡片与指纹。
+const WEBHOOK_REASON_LIMIT: usize = 200;
+
+fn truncate_reason(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= WEBHOOK_REASON_LIMIT {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(WEBHOOK_REASON_LIMIT).collect();
+    out.push('…');
+    out
+}
+
+/// GitLab 原生 Webhook（Merge Request / Pipeline / Issue）。
+fn from_gitlab_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
+    let kind = payload.get("object_kind").and_then(serde_json::Value::as_str)?;
+    let attrs = payload.get("object_attributes")?;
+    let repo = payload
+        .get("project")
+        .and_then(|p| p.get("path_with_namespace"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let labels: Vec<String> = payload
+        .get("labels")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.get("title")
+                        .or_else(|| item.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                        .or_else(|| item.as_str())
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let explicit_fp = payload
+        .get("fingerprint")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+
+    match kind {
+        "merge_request" => {
+            let title = attrs.get("title").and_then(serde_json::Value::as_str)?.to_string();
+            let number = attrs.get("iid").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let branch = attrs
+                .get("source_branch")
+                .and_then(serde_json::Value::as_str)
+                .map(short_ref)
+                .unwrap_or_default();
+            let url = attrs
+                .get("url")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let action = attrs
+                .get("action")
+                .or_else(|| attrs.get("state"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("merge_request");
+            let reason = format!("gitlab merge_request ({action})");
+            let fingerprint = explicit_fp
+                .unwrap_or_else(|| format!("gitlab:mr:{repo}:{number}:{branch}:{action}"));
+            Some(IncomingEvent {
+                number,
+                repo,
+                title,
+                branch,
+                labels,
+                url,
+                reason,
+                fingerprint,
+            })
+        }
+        "pipeline" => {
+            let number = attrs.get("id").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let status = attrs
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown");
+            let branch = attrs
+                .get("ref")
+                .and_then(serde_json::Value::as_str)
+                .map(short_ref)
+                .unwrap_or_default();
+            let url = attrs
+                .get("url")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| {
+                    payload
+                        .get("project")
+                        .and_then(|p| p.get("web_url"))
+                        .and_then(serde_json::Value::as_str)
+                })
+                .unwrap_or_default()
+                .to_string();
+            let title = format!("Pipeline #{number} ({status})");
+            let reason = format!("gitlab pipeline {status} on {branch}");
+            let fingerprint = explicit_fp
+                .unwrap_or_else(|| format!("gitlab:pipeline:{repo}:{branch}:{status}:{number}"));
+            Some(IncomingEvent {
+                number,
+                repo,
+                title,
+                branch,
+                labels,
+                url,
+                reason,
+                fingerprint,
+            })
+        }
+        "issue" => {
+            let title = attrs.get("title").and_then(serde_json::Value::as_str)?.to_string();
+            let number = attrs.get("iid").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let url = attrs
+                .get("url")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let action = attrs
+                .get("action")
+                .or_else(|| attrs.get("state"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("issue");
+            let reason = format!("gitlab issue ({action})");
+            let fingerprint = explicit_fp
+                .unwrap_or_else(|| format!("gitlab:issue:{repo}:{number}:{action}"));
+            Some(IncomingEvent {
+                number,
+                repo,
+                title,
+                branch: String::new(),
+                labels,
+                url,
+                reason,
+                fingerprint,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Linear 原生 Webhook（Issue / Comment）。
+fn from_linear_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
+    let kind = payload.get("type").and_then(serde_json::Value::as_str)?;
+    if !matches!(kind, "Issue" | "Comment") {
+        return None;
+    }
+    let data = payload.get("data").filter(|v| v.is_object())?;
+    let action = payload
+        .get("action")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("update");
+    let url = payload
+        .get("url")
+        .or_else(|| data.get("url"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let repo = payload
+        .get("repo")
+        .or_else(|| data.get("repo"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let explicit_fp = payload
+        .get("fingerprint")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+
+    match kind {
+        "Issue" => {
+            let raw_title = data.get("title").and_then(serde_json::Value::as_str)?;
+            let identifier = data
+                .get("identifier")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let title = if identifier.is_empty() {
+                raw_title.to_string()
+            } else {
+                format!("{identifier} {raw_title}")
+            };
+            let number = data
+                .get("number")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let branch = data
+                .get("branchName")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let labels = data
+                .get("labels")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            item.get("name")
+                                .and_then(serde_json::Value::as_str)
+                                .or_else(|| item.as_str())
+                                .map(str::to_string)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let state = data
+                .get("state")
+                .and_then(|s| s.get("name"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let reason = if state.is_empty() {
+                format!("linear issue {action}")
+            } else {
+                format!("linear issue {action} ({state})")
+            };
+            let id = data
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(identifier);
+            let fingerprint = explicit_fp
+                .unwrap_or_else(|| format!("linear:issue:{id}:{action}:{state}"));
+            Some(IncomingEvent {
+                number,
+                repo,
+                title,
+                branch,
+                labels,
+                url,
+                reason,
+                fingerprint,
+            })
+        }
+        "Comment" => {
+            let issue = data.get("issue");
+            let issue_title = issue
+                .and_then(|v| v.get("title"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Linear Comment");
+            let identifier = issue
+                .and_then(|v| v.get("identifier"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let title = if identifier.is_empty() {
+                issue_title.to_string()
+            } else {
+                format!("{identifier} {issue_title}")
+            };
+            let body = data
+                .get("body")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let id = data
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let reason = truncate_reason(body);
+            let fingerprint =
+                explicit_fp.unwrap_or_else(|| format!("linear:comment:{id}:{action}"));
+            Some(IncomingEvent {
+                number: 0,
+                repo,
+                title,
+                branch: String::new(),
+                labels: Vec::new(),
+                url,
+                reason,
+                fingerprint,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Sentry 原生 Webhook（Issue Alert / Error Event）。
+fn from_sentry_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
+    let issue = payload
+        .get("data")
+        .and_then(|d| d.get("issue"))
+        .filter(|v| v.is_object());
+    let event = payload.get("event").filter(|v| v.is_object());
+    // 至少要有 Sentry 特征字段（data.issue.permalink 或 culprit / project_slug），避免误伤普通 JSON。
+    let looks_like_sentry = issue
+        .map(|i| i.get("permalink").is_some() || i.get("culprit").is_some() || i.get("shortId").is_some())
+        .unwrap_or(false)
+        || (event.is_some()
+            && (payload.get("project_slug").is_some()
+                || payload.get("culprit").is_some()
+                || event.and_then(|e| e.get("event_id")).is_some()));
+    if !looks_like_sentry {
+        return None;
+    }
+
+    let title = issue
+        .and_then(|i| i.get("title"))
+        .or_else(|| event.and_then(|e| e.get("title")))
+        .and_then(serde_json::Value::as_str)?
+        .to_string();
+    let url = issue
+        .and_then(|i| i.get("permalink").or_else(|| i.get("web_url")))
+        .or_else(|| payload.get("url"))
+        .or_else(|| event.and_then(|e| e.get("web_url")))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let repo = payload
+        .get("repo")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| payload.get("project_slug").and_then(serde_json::Value::as_str))
+        .or_else(|| {
+            issue
+                .and_then(|i| i.get("project"))
+                .and_then(|p| p.get("slug"))
+                .and_then(serde_json::Value::as_str)
+        })
+        .unwrap_or_default()
+        .to_string();
+    let level = issue
+        .and_then(|i| i.get("level"))
+        .or_else(|| payload.get("level"))
+        .or_else(|| event.and_then(|e| e.get("level")))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("error");
+    let culprit = issue
+        .and_then(|i| i.get("culprit"))
+        .or_else(|| payload.get("culprit"))
+        .or_else(|| event.and_then(|e| e.get("culprit")))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let reason = if culprit.is_empty() {
+        format!("sentry {level}")
+    } else {
+        truncate_reason(&format!("sentry {level}: {culprit}"))
+    };
+    let mut labels = vec![level.to_string()];
+    if let Some(short_id) = issue
+        .and_then(|i| i.get("shortId"))
+        .and_then(serde_json::Value::as_str)
+    {
+        labels.push(short_id.to_string());
+    }
+    let issue_id = issue
+        .and_then(|i| i.get("id"))
+        .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+        .or_else(|| {
+            event
+                .and_then(|e| e.get("event_id"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| title.clone());
+    let fingerprint = payload
+        .get("fingerprint")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("sentry:{repo}:{issue_id}"));
+
+    Some(IncomingEvent {
+        number: 0,
+        repo,
+        title,
+        branch: String::new(),
+        labels,
+        url,
+        reason,
+        fingerprint,
+    })
+}
+
 /// 交付给控制面的一次处理结果。保留独立的返回类型，免得命令层去构造内部结构。
 pub(crate) fn handle_for_root(
     db: &Database,
@@ -933,6 +1327,13 @@ mod tests {
         assert!(precondition(&trigger, &missing_label)
             .unwrap_err()
             .starts_with("label-missing"));
+
+        let mut missing_branch = event();
+        missing_branch.branch = String::new();
+        assert_eq!(
+            precondition(&trigger, &missing_branch).unwrap_err(),
+            "branch-unknown"
+        );
     }
 
     #[test]
@@ -1077,5 +1478,95 @@ mod tests {
         assert_eq!(event.number, 42);
         assert_eq!(event.repo, "o/n");
         assert_eq!(event.url, "https://github.com/o/n/pull/42");
+    }
+
+    #[test]
+    fn gitlab_mr_and_pipeline_webhooks_are_normalized() {
+        let mr = serde_json::json!({
+            "object_kind": "merge_request",
+            "project": {"path_with_namespace": "team/core"},
+            "labels": [{"title": "backend"}],
+            "object_attributes": {
+                "iid": 19,
+                "title": "修并发锁",
+                "source_branch": "feature/lock",
+                "action": "open",
+                "url": "https://gitlab.com/team/core/-/merge_requests/19"
+            }
+        });
+        let ev = from_webhook(&mr).expect("gitlab mr");
+        assert_eq!(ev.repo, "team/core");
+        assert_eq!(ev.number, 19);
+        assert_eq!(ev.title, "修并发锁");
+        assert_eq!(ev.branch, "feature/lock");
+        assert_eq!(ev.labels, vec!["backend"]);
+        assert!(ev.fingerprint.starts_with("gitlab:mr:team/core:19"));
+
+        let pipe = serde_json::json!({
+            "object_kind": "pipeline",
+            "project": {"path_with_namespace": "team/core", "web_url": "https://gitlab.com/team/core"},
+            "object_attributes": {
+                "id": 88,
+                "ref": "refs/heads/main",
+                "status": "failed"
+            }
+        });
+        let ev = from_webhook(&pipe).expect("gitlab pipeline");
+        assert_eq!(ev.branch, "main");
+        assert_eq!(ev.title, "Pipeline #88 (failed)");
+        assert!(ev.fingerprint.starts_with("gitlab:pipeline:team/core:main:failed:88"));
+
+        // GitLab URL 归一化应与 owner/name 匹配。
+        let mut trig = trigger();
+        trig.repo = "https://gitlab.com/team/core.git".into();
+        trig.branch = "main".into();
+        trig.require_labels.clear();
+        assert!(precondition(&trig, &ev).is_ok());
+    }
+
+    #[test]
+    fn linear_and_sentry_webhooks_are_normalized() {
+        let linear = serde_json::json!({
+            "action": "create",
+            "type": "Issue",
+            "url": "https://linear.app/acme/issue/ENG-42",
+            "data": {
+                "id": "lin-1",
+                "identifier": "ENG-42",
+                "number": 42,
+                "title": "补全审阅交付",
+                "branchName": "eng-42-deliver",
+                "state": {"name": "Todo"},
+                "labels": [{"name": "backend"}]
+            }
+        });
+        let ev = from_webhook(&linear).expect("linear issue");
+        assert_eq!(ev.title, "ENG-42 补全审阅交付");
+        assert_eq!(ev.branch, "eng-42-deliver");
+        assert_eq!(ev.labels, vec!["backend"]);
+        assert_eq!(ev.url, "https://linear.app/acme/issue/ENG-42");
+        assert!(ev.fingerprint.starts_with("linear:issue:lin-1:create"));
+
+        let sentry = serde_json::json!({
+            "action": "triggered",
+            "data": {
+                "issue": {
+                    "id": "9912",
+                    "shortId": "PHI-9A",
+                    "title": "Panic in forwarder",
+                    "culprit": "proxy/forwarder.rs",
+                    "level": "error",
+                    "permalink": "https://sentry.io/issues/9912/",
+                    "project": {"slug": "phi-desktop"}
+                }
+            }
+        });
+        let ev = from_webhook(&sentry).expect("sentry issue");
+        assert_eq!(ev.title, "Panic in forwarder");
+        assert_eq!(ev.repo, "phi-desktop");
+        assert_eq!(ev.url, "https://sentry.io/issues/9912/");
+        assert!(ev.reason.contains("proxy/forwarder.rs"));
+        assert!(ev.labels.contains(&"error".to_string()));
+        assert_eq!(ev.fingerprint, "sentry:phi-desktop:9912");
     }
 }

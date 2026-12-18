@@ -1,7 +1,4 @@
-import {
-  useTerminalWorkspace,
-  terminalAlive,
-} from "@/components/terminal/useTerminalWorkspace";
+import { useTerminalWorkspace } from "@/components/terminal/useTerminalWorkspace";
 import {
   AppTerminalTabs,
   TerminalCloseDialog,
@@ -77,12 +74,18 @@ import {
 } from "@/utils/errorUtils";
 import { deepClone } from "@/utils/deepClone";
 import { isLinux, isMac, isWindows } from "@/lib/platform";
+import { useWorkspaces } from "@/hooks/useWorkspaces";
+import { WorkspacePage } from "@/components/workspace/WorkspacePage";
+import { sessionsApi } from "@/lib/api/sessions";
 import {
   APP_STORAGE_KEY,
   appPageBelongsTo,
+  DEFAULT_WORKSPACE_TAB,
   isAppPage,
   pluginIdFromView,
   pluginView,
+  workspaceTabFromView,
+  workspaceView,
   readStoredView,
   sharedFeatureAppOf,
   storeToolboxTab,
@@ -213,7 +216,7 @@ function App() {
   const [activeLocalApp, setActiveLocalApp] =
     useState<LocalRoutableAppId | null>(null);
   // 路由页当前打开「设置应用路由」的应用；保留选中态
-  const [activeRoutingApp, setActiveRoutingApp] = useState<string | null>(null);
+  const [, setActiveRoutingApp] = useState<string | null>(null);
   const [routeAppRequest, setRouteAppRequest] =
     useState<RouteAppRequest | null>(null);
   const [currentView, setCurrentView] = useState<View>(readStoredView);
@@ -718,11 +721,64 @@ function App() {
     setPendingLeave(() => proceed);
     return true;
   };
+  const [activeWorkspaceTerminalId, setActiveWorkspaceTerminalId] = useState<
+    string | null
+  >(null);
   const terminals = useTerminalWorkspace(
     activeApp,
-    isAppPage(currentView),
+    isAppPage(currentView) || currentView === workspaceView("terminal"),
     confirmLeave,
   );
+  const workspaceStore = useWorkspaces(terminals.sessions);
+
+  const selectWorkspace = (root: string) => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(() => selectWorkspace(root))) return;
+    closeProviderPanels();
+    setActiveRoutingApp(null);
+    setActiveLocalApp(null);
+    setRouteAppRequest(null);
+    workspaceStore.setActiveRoot(root);
+    setCurrentView(workspaceView(DEFAULT_WORKSPACE_TAB));
+  };
+
+  const handleAddWorkspaceFromSidebar = async () => {
+    try {
+      const added = await workspaceStore.addWorkspaceByPicker();
+      if (added) {
+        selectWorkspace(added.root);
+      }
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    }
+  };
+
+  const handleRemoveWorkspaceFromSidebar = async (root: string) => {
+    try {
+      const wasActive =
+        workspaceTabFromView(currentViewRef.current) !== null &&
+        workspaceStore.activeRoot === root;
+      await workspaceStore.removeWorkspace(root);
+      if (wasActive) {
+        const remaining = workspaceStore.workspaces.find(
+          (ws) => ws.root !== root,
+        );
+        if (remaining) {
+          workspaceStore.setActiveRoot(remaining.root);
+        } else {
+          setCurrentView("routingOverview");
+        }
+      }
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    }
+  };
+
+  const handleRevealWorkspace = (root: string) => {
+    void sessionsApi
+      .revealPath(root)
+      .catch((error) => toast.error(extractErrorMessage(error)));
+  };
 
   /**
    * 进设置页并定位到某个页内标签。普通设置分区只是换标签，不涉及未保存内容；
@@ -1217,14 +1273,6 @@ function App() {
       }
     },
     [queryClient, t],
-  );
-
-  const handleAddSidebarApp = useCallback(
-    (appId: string) => {
-      if (!isSidebarAppId(appId) || sidebarApps.includes(appId)) return;
-      void saveSidebarApps([...sidebarApps, appId]);
-    },
-    [saveSidebarApps, sidebarApps],
   );
 
   const handleRemoveSidebarApp = useCallback(
@@ -1945,6 +1993,76 @@ function App() {
       );
     }
 
+    const workspaceTab = workspaceTabFromView(currentView);
+    if (workspaceTab) {
+      const activeWs =
+        workspaceStore.activeWorkspace ?? workspaceStore.workspaces[0] ?? null;
+      if (!activeWs) {
+        return (
+          <GatewayPage
+            onBack={drillInReturn ? exitDrillIn : undefined}
+            initialPolicyId={gatewayPolicyId}
+            onOpenPolicy={(id) => setGatewayPolicyId(id)}
+            routeAppRequest={routeAppRequest}
+            onRouteAppRequestHandled={() => setRouteAppRequest(null)}
+            onSelectApp={(app) => selectApp(app)}
+            onSelectLocalApp={selectLocalApp}
+          />
+        );
+      }
+      return (
+        <WorkspacePage
+          workspace={activeWs}
+          tab={workspaceTab}
+          onTabChange={(nextTab) => setCurrentView(workspaceView(nextTab))}
+          badges={workspaceStore.badgesByRoot[activeWs.root]}
+          terminals={terminals}
+          activeWorkspaceTerminalId={activeWorkspaceTerminalId}
+          onSelectWorkspaceTerminal={setActiveWorkspaceTerminalId}
+          onRevealWorkspace={handleRevealWorkspace}
+          onRemoveWorkspace={(root) =>
+            void handleRemoveWorkspaceFromSidebar(root)
+          }
+          onWorkspacesChanged={() => void workspaceStore.refresh()}
+          onOpenSettingsApps={() => openSettings("apps")}
+          onStartSession={async (root, appId, argumentsText) => {
+            const session = await terminals.launchSession(
+              appId as AppId,
+              root,
+              argumentsText ?? "",
+            );
+            setActiveWorkspaceTerminalId(session.id);
+            setCurrentView(workspaceView("terminal"));
+            return session.id;
+          }}
+          onOpenSession={async (appId, sessionId) => {
+            const opened = await terminals.openSession(
+              appId as AppId,
+              sessionId,
+            );
+            if (opened) {
+              setActiveWorkspaceTerminalId(sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return opened;
+          }}
+          onOpenWorker={async (root, taskId) => {
+            const opened = await superAgentApi.openWorker(root, taskId);
+            const shown = await terminals.openSession(
+              opened.appId as AppId,
+              opened.sessionId,
+            );
+            if (shown) {
+              setActiveWorkspaceTerminalId(opened.sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return shown;
+          }}
+          liveSessionIds={pluginPageProps.liveSessionIds}
+        />
+      );
+    }
+
     switch (currentView) {
       case "routingOverview":
         return (
@@ -1954,6 +2072,8 @@ function App() {
             onOpenPolicy={(id) => setGatewayPolicyId(id)}
             routeAppRequest={routeAppRequest}
             onRouteAppRequestHandled={() => setRouteAppRequest(null)}
+            onSelectApp={(app) => selectApp(app)}
+            onSelectLocalApp={selectLocalApp}
           />
         );
       case "plugins":
@@ -1991,27 +2111,16 @@ function App() {
     >
       <div className="flex h-screen overflow-hidden bg-app text-fg-1 selection:bg-action/25">
         <Sidebar
-          activeApp={activeApp}
           view={currentView}
-          sidebarApps={sidebarApps}
-          onAddSidebarApp={handleAddSidebarApp}
-          onRemoveSidebarApp={handleRemoveSidebarApp}
-          onSelectApp={selectApp}
-          activeRoutingApp={
-            currentView === "routingOverview" ? activeRoutingApp : null
+          workspaces={workspaceStore.workspaces}
+          activeWorkspaceRoot={workspaceStore.activeRoot}
+          workspaceBadges={workspaceStore.badgesByRoot}
+          onSelectWorkspace={selectWorkspace}
+          onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
+          onRemoveWorkspace={(root) =>
+            void handleRemoveWorkspaceFromSidebar(root)
           }
-          activeLocalApp={activeLocalApp}
-          onSelectLocalApp={selectLocalApp}
-          terminalCounts={Object.fromEntries(
-            terminals.sessions
-              .filter(terminalAlive)
-              .map((session) => [
-                session.appId,
-                terminals.sessions.filter(
-                  (item) => item.appId === session.appId && terminalAlive(item),
-                ).length,
-              ]),
-          )}
+          onRevealWorkspace={handleRevealWorkspace}
           onSelectPage={openPageFromNav}
           pinnedPlugins={pinnedPlugins}
           appsUpdateAvailable={

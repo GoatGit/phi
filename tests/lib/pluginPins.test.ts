@@ -13,13 +13,15 @@ describe("pluginPins", () => {
     localStorage.clear();
   });
 
-  it("首次打开先把 Super Agent 钉在侧栏", () => {
-    expect(readPinnedPlugins()).toEqual(["task-board"]);
-    expect(DEFAULT_PINNED_PLUGINS).toContain("task-board");
+  it("侧栏改为工作区列表后，首次打开不再默认钉住 Super Agent", () => {
+    expect(readPinnedPlugins()).toEqual([]);
+    expect(DEFAULT_PINNED_PLUGINS).toEqual([]);
   });
 
-  it("取消钉住之后不再把默认值加回来", () => {
-    storePinnedPlugins(togglePinnedPlugin(readPinnedPlugins(), "task-board"));
+  it("手动钉住后可以取消钉住并持久化空列表", () => {
+    const pinned = togglePinnedPlugin(readPinnedPlugins(), "task-board");
+    expect(pinned).toEqual(["task-board"]);
+    storePinnedPlugins(togglePinnedPlugin(pinned, "task-board"));
     expect(readPinnedPlugins()).toEqual([]);
   });
 

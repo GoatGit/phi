@@ -12,9 +12,11 @@
 //! 2. 新增但还没 `git add` 的文件 `git diff` 看不见，单独补进来。
 //! 3. 卡片目录本身（`backlog/`）的改动不算这次的产出，永远排除在 diff 之外。
 
-use std::path::Path;
+use std::io::Read;
+use std::path::{Component, Path};
+use std::process::Command;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::super_agent::worktree::git;
 
@@ -60,6 +62,429 @@ pub struct DiffFile {
 /// 补丁字符上限。超过就截断并置 `truncated`：一屏看不下几万行的补丁，
 /// 真要看全文件的人会去编辑器里看。
 const PATCH_LIMIT: usize = 200_000;
+/// 审阅文件上下文查看：单次最多返回的行数。
+const MAX_FILE_VIEW_LINES: usize = 400;
+/// 审阅文件上下文查看：默认单次返回行数。
+const DEFAULT_FILE_VIEW_LINES: usize = 200;
+/// 审阅文件上下文查看：最大扫描文件字节（1 MiB）。
+const MAX_FILE_VIEW_BYTES: usize = 1024 * 1024;
+/// 二进制文件探测窗口（字节）。
+const BINARY_PROBE_BYTES: usize = 8 * 1024;
+
+/// 工作树内单个文件的只读上下文视图（G4）。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeFileView {
+    pub path: String,
+    /// 1-based 起始行号。
+    pub start_line: usize,
+    pub total_lines: usize,
+    pub lines: Vec<String>,
+    pub truncated: bool,
+    pub binary: bool,
+}
+
+/// 审阅交付模式（G3）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeliverMode {
+    /// 将任务分支合入主仓库当前分支（--no-ff）。
+    Merge,
+    /// 将任务分支压缩合入主仓库当前分支并生成单条提交。
+    Squash,
+    /// 推送任务分支并创建 GitHub PR（依赖 `gh`）。
+    Pr,
+}
+
+impl DeliverMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Squash => "squash",
+            Self::Pr => "pr",
+        }
+    }
+}
+
+/// 一次交付的结果（G3）。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliverResult {
+    pub mode: String,
+    pub branch: String,
+    pub target_branch: Option<String>,
+    pub commit: Option<String>,
+    pub pr_url: Option<String>,
+    pub worktree_cleaned: bool,
+}
+
+/// 交付调用入参（纯数据，无 tauri 依赖，便于直接集成测试）。
+pub struct DeliverInput<'a> {
+    pub repo_root: &'a str,
+    pub worktree: &'a str,
+    pub branch: &'a str,
+    pub base: Option<&'a str>,
+    pub card_file: &'a str,
+    pub task_id: &'a str,
+    pub title: &'a str,
+    pub pr_body: &'a str,
+    pub mode: DeliverMode,
+    pub commit_message: Option<&'a str>,
+}
+
+/// 读取工作树内单个文件的只读文本上下文（G4）。
+///
+/// 与 `tasks/result.rs` 同等安全防线：拒绝绝对路径与 `..`，`canonicalize` 确认真实路径
+/// 严格落在工作树内，并屏蔽 `.git` 与看板目录。
+pub fn read_worktree_file(
+    worktree: Option<&str>,
+    card_file: &str,
+    relative_path: &str,
+    start_line: Option<usize>,
+    line_count: Option<usize>,
+) -> Result<WorktreeFileView, String> {
+    let tree = worktree
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| "no-worktree".to_string())?;
+    let tree_dir = Path::new(tree);
+    if !tree_dir.is_dir() {
+        return Err("no-worktree".into());
+    }
+
+    let rel_str = relative_path.trim().replace('\\', "/");
+    if rel_str.is_empty() {
+        return Err("invalid-path".into());
+    }
+    let rel_path = Path::new(&rel_str);
+    if rel_path.is_absolute() {
+        return Err("path-outside-worktree".into());
+    }
+    for component in rel_path.components() {
+        match component {
+            Component::Normal(part) => {
+                if part == ".git" {
+                    return Err("path-forbidden".into());
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err("path-outside-worktree".into());
+            }
+        }
+    }
+    let excludes = exclude_pathspecs(card_file);
+    if excluded(&rel_str, &excludes) {
+        return Err("path-forbidden".into());
+    }
+
+    let target = tree_dir.join(rel_path);
+    if !target.is_file() {
+        return Err("file-not-found".into());
+    }
+    let real_tree = tree_dir
+        .canonicalize()
+        .map_err(|error| format!("worktree-canonicalize:{error}"))?;
+    let real_target = target
+        .canonicalize()
+        .map_err(|error| format!("file-canonicalize:{error}"))?;
+    if !real_target.starts_with(&real_tree) {
+        log::warn!(
+            "review file view blocked symlink escape path={} target={}",
+            rel_str,
+            real_target.display()
+        );
+        return Err("path-outside-worktree".into());
+    }
+
+    let mut file = std::fs::File::open(&real_target)
+        .map_err(|error| format!("file-read-failed:{error}"))?;
+    let mut raw = Vec::new();
+    let mut limited = file.by_ref().take((MAX_FILE_VIEW_BYTES + 1) as u64);
+    limited
+        .read_to_end(&mut raw)
+        .map_err(|error| format!("file-read-failed:{error}"))?;
+
+    let mut truncated = false;
+    if raw.len() > MAX_FILE_VIEW_BYTES {
+        log::warn!(
+            "review file view truncated by byte limit path={} limit={}",
+            rel_str,
+            MAX_FILE_VIEW_BYTES
+        );
+        raw.truncate(MAX_FILE_VIEW_BYTES);
+        truncated = true;
+    }
+
+    let probe_len = raw.len().min(BINARY_PROBE_BYTES);
+    if raw[..probe_len].contains(&0) {
+        return Ok(WorktreeFileView {
+            path: rel_str,
+            start_line: 1,
+            total_lines: 0,
+            lines: Vec::new(),
+            truncated: false,
+            binary: true,
+        });
+    }
+
+    let content = String::from_utf8_lossy(&raw);
+    let all_lines: Vec<String> = content.lines().map(str::to_string).collect();
+    let total_lines = all_lines.len();
+    let start = start_line.unwrap_or(1).max(1);
+    let requested = line_count.unwrap_or(DEFAULT_FILE_VIEW_LINES).max(1);
+    let count = if requested > MAX_FILE_VIEW_LINES {
+        log::warn!(
+            "review file view line_count={} exceeds max {}, clamped",
+            requested,
+            MAX_FILE_VIEW_LINES
+        );
+        MAX_FILE_VIEW_LINES
+    } else {
+        requested
+    };
+    let start_idx = start.saturating_sub(1).min(total_lines);
+    let end_idx = start_idx.saturating_add(count).min(total_lines);
+    if end_idx < total_lines {
+        truncated = true;
+    }
+
+    Ok(WorktreeFileView {
+        path: rel_str,
+        start_line: start,
+        total_lines,
+        lines: all_lines[start_idx..end_idx].to_vec(),
+        truncated,
+        binary: false,
+    })
+}
+
+/// 交付一棵工作树的成果（G3）：本地 Merge / Squash 或 Push + 创建 GitHub PR。
+pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, String> {
+    let tree_dir = Path::new(input.worktree);
+    if !tree_dir.is_dir() {
+        return Err("no-worktree".into());
+    }
+    let repo_dir = Path::new(input.repo_root);
+    if !repo_dir.is_dir() {
+        return Err("invalid-repo".into());
+    }
+    let branch = input.branch.trim();
+    if branch.is_empty() {
+        return Err("no-branch".into());
+    }
+    let message = input
+        .commit_message
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("feat({}): {}", input.task_id, input.title.trim()));
+
+    // 1. 确保工作树里除 `backlog/` 之外的改动都已提交到任务分支。
+    let branch_commit = commit_worktree_changes(tree_dir, input.base, input.card_file, &message)?;
+
+    match input.mode {
+        DeliverMode::Merge | DeliverMode::Squash => {
+            let target_branch = current_branch(repo_dir)?;
+            if target_branch == branch {
+                return Err("same-branch".into());
+            }
+            ensure_main_clean(repo_dir, input.card_file)?;
+            let commit = match input.mode {
+                DeliverMode::Merge => merge_into_main(repo_dir, branch, &message)?,
+                DeliverMode::Squash => squash_into_main(repo_dir, branch, &message)?,
+                DeliverMode::Pr => unreachable!(),
+            };
+            Ok(DeliverResult {
+                mode: input.mode.as_str().into(),
+                branch: branch.into(),
+                target_branch: Some(target_branch),
+                commit: Some(commit),
+                pr_url: None,
+                worktree_cleaned: false,
+            })
+        }
+        DeliverMode::Pr => {
+            let push = git(tree_dir, &["push", "-u", "origin", branch])?;
+            if !push.status.success() {
+                return Err(format!("push-failed:{}", first_line(&push.stderr)));
+            }
+            let pr_url = create_or_find_pr(tree_dir, branch, input.title, input.pr_body)?;
+            Ok(DeliverResult {
+                mode: input.mode.as_str().into(),
+                branch: branch.into(),
+                target_branch: None,
+                commit: Some(branch_commit),
+                pr_url: Some(pr_url),
+                worktree_cleaned: false,
+            })
+        }
+    }
+}
+
+/// 将工作树里未提交的业务改动提交到任务分支，严格排除 `backlog/` 与 `.worktrees/`。
+fn commit_worktree_changes(
+    tree_dir: &Path,
+    base: Option<&str>,
+    card_file: &str,
+    message: &str,
+) -> Result<String, String> {
+    let excludes = exclude_pathspecs(card_file);
+    let mut add_args = vec!["add", "-A", "--", "."];
+    add_args.extend(excludes.iter().map(String::as_str));
+    let add = git(tree_dir, &add_args)?;
+    if !add.status.success() {
+        return Err(format!("git-add-failed:{}", first_line(&add.stderr)));
+    }
+    // 防止之前已有看板文件进入暂存区，显式取消暂存。
+    if let Some(board) = board_dir(card_file) {
+        let _ = git(tree_dir, &["reset", "-q", "HEAD", "--", board]);
+    }
+
+    let staged = git(tree_dir, &["diff", "--cached", "--quiet"])?;
+    let has_staged = !staged.status.success();
+    if has_staged {
+        let commit = git(tree_dir, &["commit", "-m", message])?;
+        if !commit.status.success() {
+            return Err(format!("git-commit-failed:{}", first_line(&commit.stderr)));
+        }
+    } else if let Some(base_sha) = base.map(str::trim).filter(|v| !v.is_empty()) {
+        // 没有新暂存改动时，确认相对基线至少有一个提交可交付。
+        let range = format!("{base_sha}..HEAD");
+        let count = git(tree_dir, &["rev-list", "--count", &range])?;
+        let commits: usize = String::from_utf8_lossy(&count.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        if commits == 0 {
+            return Err("nothing-to-deliver".into());
+        }
+    }
+
+    head_sha(tree_dir)
+}
+
+fn current_branch(repo_dir: &Path) -> Result<String, String> {
+    let output = git(repo_dir, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if !output.status.success() {
+        return Err(format!("git-head-failed:{}", first_line(&output.stderr)));
+    }
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if name.is_empty() || name == "HEAD" {
+        return Err("main-detached-head".into());
+    }
+    Ok(name)
+}
+
+fn head_sha(dir: &Path) -> Result<String, String> {
+    let output = git(dir, &["rev-parse", "--short", "HEAD"])?;
+    if !output.status.success() {
+        return Err(format!("git-head-failed:{}", first_line(&output.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// 保护主仓库：有未提交业务改动时拒绝自动合入，避免把用户正在改的代码与合并混在一起。
+fn ensure_main_clean(repo_dir: &Path, card_file: &str) -> Result<(), String> {
+    let excludes = exclude_pathspecs(card_file);
+    let mut args = vec!["status", "--porcelain", "--untracked-files=normal", "--", "."];
+    args.extend(excludes.iter().map(String::as_str));
+    let output = git_paths(repo_dir, &args)?;
+    if !output.status.success() {
+        return Err(format!("git-status-failed:{}", first_line(&output.stderr)));
+    }
+    if !String::from_utf8_lossy(&output.stdout).trim().is_empty() {
+        return Err("main-worktree-dirty".into());
+    }
+    Ok(())
+}
+
+fn conflicted_files(repo_dir: &Path) -> String {
+    let Ok(output) = git_paths(repo_dir, &["diff", "--name-only", "--diff-filter=U"]) else {
+        return String::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn merge_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<String, String> {
+    let output = git(repo_dir, &["merge", "--no-ff", "-m", message, branch])?;
+    if !output.status.success() {
+        let conflicts = conflicted_files(repo_dir);
+        let _ = git(repo_dir, &["merge", "--abort"]);
+        if !conflicts.is_empty() {
+            return Err(format!("merge-conflict:{conflicts}"));
+        }
+        return Err(format!("merge-failed:{}", first_line(&output.stderr)));
+    }
+    head_sha(repo_dir)
+}
+
+fn squash_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<String, String> {
+    let output = git(repo_dir, &["merge", "--squash", branch])?;
+    if !output.status.success() {
+        let conflicts = conflicted_files(repo_dir);
+        // squash 失败不产生 MERGE_HEAD，用 `reset --merge` 安全还原工作区和暂存区。
+        let _ = git(repo_dir, &["reset", "--merge"]);
+        if !conflicts.is_empty() {
+            return Err(format!("merge-conflict:{conflicts}"));
+        }
+        return Err(format!("merge-failed:{}", first_line(&output.stderr)));
+    }
+    let staged = git(repo_dir, &["diff", "--cached", "--quiet"])?;
+    if staged.status.success() {
+        return Err("nothing-to-deliver".into());
+    }
+    let commit = git(repo_dir, &["commit", "-m", message])?;
+    if !commit.status.success() {
+        let _ = git(repo_dir, &["reset", "--merge"]);
+        return Err(format!("git-commit-failed:{}", first_line(&commit.stderr)));
+    }
+    head_sha(repo_dir)
+}
+
+fn create_or_find_pr(
+    tree_dir: &Path,
+    branch: &str,
+    title: &str,
+    body: &str,
+) -> Result<String, String> {
+    let create = Command::new("gh")
+        .current_dir(tree_dir)
+        .args(["pr", "create", "--head", branch, "--title", title, "--body", body])
+        .output()
+        .map_err(|error| format!("gh-unavailable:{error}"))?;
+    if create.status.success() {
+        let url = String::from_utf8_lossy(&create.stdout)
+            .lines()
+            .rev()
+            .find(|line| line.trim().starts_with("http"))
+            .map(|line| line.trim().to_string())
+            .unwrap_or_else(|| String::from_utf8_lossy(&create.stdout).trim().to_string());
+        return Ok(url);
+    }
+    // 幂等兜底：同分支已存在 PR 时查回已有链接。
+    if let Ok(view) = Command::new("gh")
+        .current_dir(tree_dir)
+        .args(["pr", "view", branch, "--json", "url"])
+        .output()
+    {
+        if view.status.success() {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&view.stdout) {
+                if let Some(url) = value.get("url").and_then(serde_json::Value::as_str) {
+                    if !url.trim().is_empty() {
+                        return Ok(url.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+    Err(format!("pr-create-failed:{}", first_line(&create.stderr)))
+}
 
 /// 算一次运行的改动。
 ///
@@ -891,5 +1316,192 @@ mod tests {
         let evidence = evidence_from_body("## 结果\n只改了文案。\n");
         assert!(!evidence.reported);
         assert!(evidence.commands.is_empty());
+    }
+
+    #[test]
+    fn read_worktree_file_supports_pagination_and_blocks_escapes_and_binary() {
+        let temp = repo();
+        let root = temp.path();
+        std::fs::write(root.join("src.rs"), "line1\nline2\nline3\nline4\n").expect("write");
+        std::fs::write(root.join("bin.dat"), b"abc\0def").expect("bin");
+        std::fs::create_dir_all(root.join("backlog/tasks")).expect("backlog");
+        std::fs::write(root.join("backlog/tasks/task-1.md"), "card").expect("card");
+
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("secret.txt");
+        std::fs::write(&secret, "nope").expect("secret");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, root.join("link.txt")).expect("symlink");
+
+        let tree = root.to_string_lossy().into_owned();
+        let view = read_worktree_file(
+            Some(&tree),
+            "backlog/tasks/task-1.md",
+            "src.rs",
+            Some(2),
+            Some(2),
+        )
+        .expect("read");
+        assert_eq!(view.start_line, 2);
+        assert_eq!(view.total_lines, 4);
+        assert_eq!(view.lines, vec!["line2", "line3"]);
+        assert!(view.truncated);
+        assert!(!view.binary);
+
+        let bin = read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", "bin.dat", None, None)
+            .expect("binary");
+        assert!(bin.binary);
+        assert!(bin.lines.is_empty());
+
+        // 路径穿越、看板目录、.git、仓外软链都必须被拒。
+        assert_eq!(
+            read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", "../secret.txt", None, None)
+                .unwrap_err(),
+            "path-outside-worktree"
+        );
+        assert_eq!(
+            read_worktree_file(
+                Some(&tree),
+                "backlog/tasks/task-1.md",
+                "backlog/tasks/task-1.md",
+                None,
+                None
+            )
+            .unwrap_err(),
+            "path-forbidden"
+        );
+        assert_eq!(
+            read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", ".git/HEAD", None, None)
+                .unwrap_err(),
+            "path-forbidden"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", "link.txt", None, None)
+                .unwrap_err(),
+            "path-outside-worktree"
+        );
+    }
+
+    #[test]
+    fn deliver_worktree_merges_and_squashes_while_excluding_backlog() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        let tree = crate::super_agent::worktree::ensure(&root, "TASK-30")
+            .expect("ensure")
+            .expect("tree");
+        let tree_path = Path::new(&tree.path);
+        std::fs::write(tree_path.join("feature.txt"), "hello feature\n").expect("write");
+        // 模拟机器拷入的 backlog 文件：绝对不该进入业务提交。
+        std::fs::create_dir_all(tree_path.join("backlog/tasks")).expect("backlog");
+        std::fs::write(tree_path.join("backlog/tasks/task-30.md"), "machine copy").expect("card");
+
+        let result = deliver_worktree(&DeliverInput {
+            repo_root: &root,
+            worktree: &tree.path,
+            branch: &tree.branch,
+            base: Some(&tree.base),
+            card_file: "backlog/tasks/task-30.md",
+            task_id: "TASK-30",
+            title: "新增特性",
+            pr_body: "",
+            mode: DeliverMode::Squash,
+            commit_message: Some("feat(TASK-30): squash deliver"),
+        })
+        .expect("deliver squash");
+        assert_eq!(result.mode, "squash");
+        assert!(result.commit.is_some());
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("feature.txt")).expect("merged"),
+            "hello feature\n"
+        );
+        assert!(
+            !temp.path().join("backlog/tasks/task-30.md").exists(),
+            "backlog 机器副本绝不能混入主仓库合入提交"
+        );
+
+        // Merge 模式再跑一轮：验证 `--no-ff` 与主仓干净校验。
+        let tree2 = crate::super_agent::worktree::ensure(&root, "TASK-31")
+            .expect("ensure2")
+            .expect("tree2");
+        std::fs::write(Path::new(&tree2.path).join("second.txt"), "two\n").expect("write2");
+        // 主仓库有未提交业务改动时必须拒绝合入。
+        std::fs::write(temp.path().join("a.txt"), "dirty local edit\n").expect("dirty");
+        let dirty_err = deliver_worktree(&DeliverInput {
+            repo_root: &root,
+            worktree: &tree2.path,
+            branch: &tree2.branch,
+            base: Some(&tree2.base),
+            card_file: "backlog/tasks/task-31.md",
+            task_id: "TASK-31",
+            title: "第二项",
+            pr_body: "",
+            mode: DeliverMode::Merge,
+            commit_message: None,
+        })
+        .unwrap_err();
+        assert_eq!(dirty_err, "main-worktree-dirty");
+
+        // 清理主仓后正常 merge 成功。
+        std::fs::remove_file(temp.path().join("a.txt")).expect("clean dirty file");
+        let merged = deliver_worktree(&DeliverInput {
+            repo_root: &root,
+            worktree: &tree2.path,
+            branch: &tree2.branch,
+            base: Some(&tree2.base),
+            card_file: "backlog/tasks/task-31.md",
+            task_id: "TASK-31",
+            title: "第二项",
+            pr_body: "",
+            mode: DeliverMode::Merge,
+            commit_message: None,
+        })
+        .expect("merge ok");
+        assert_eq!(merged.mode, "merge");
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("second.txt")).expect("second"),
+            "two\n"
+        );
+    }
+
+    #[test]
+    fn deliver_worktree_aborts_cleanly_on_merge_conflict() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        let tree = crate::super_agent::worktree::ensure(&root, "TASK-32")
+            .expect("ensure")
+            .expect("tree");
+
+        // 两边同时改同一行制造冲突。
+        std::fs::write(Path::new(&tree.path).join("a.txt"), "worker side\n").expect("worker");
+        std::fs::write(temp.path().join("a.txt"), "main side\n").expect("main");
+        git_ok(temp.path(), &["add", "a.txt"]);
+        git_ok(temp.path(), &["commit", "-q", "-m", "main edit"]);
+
+        let err = deliver_worktree(&DeliverInput {
+            repo_root: &root,
+            worktree: &tree.path,
+            branch: &tree.branch,
+            base: Some(&tree.base),
+            card_file: "backlog/tasks/task-32.md",
+            task_id: "TASK-32",
+            title: "冲突任务",
+            pr_body: "",
+            mode: DeliverMode::Merge,
+            commit_message: None,
+        })
+        .unwrap_err();
+        assert!(err.starts_with("merge-conflict:"), "{err}");
+        assert!(err.contains("a.txt"), "{err}");
+        // 主仓库必须完整回滚，不能留在半合并脏态。
+        assert_eq!(
+            std::fs::read_to_string(temp.path().join("a.txt")).expect("reverted"),
+            "main side\n"
+        );
+        let status = git(temp.path(), &["status", "--porcelain"]).expect("status");
+        assert!(
+            String::from_utf8_lossy(&status.stdout).trim().is_empty(),
+            "冲突后主仓库不能残留脏状态"
+        );
     }
 }

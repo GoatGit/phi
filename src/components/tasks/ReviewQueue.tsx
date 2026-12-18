@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import {
   Check,
   CircleSlash,
+  GitMerge,
+  GitPullRequest,
   RefreshCw,
   SquareArrowOutUpRight,
 } from "lucide-react";
@@ -12,6 +14,7 @@ import { RunDiffSection } from "@/components/tasks/RunDiffSection";
 import { Button } from "@/components/ui/button";
 import {
   superAgentApi,
+  type DeliverMode,
   type ReviewItem,
   type ReviewNote,
 } from "@/lib/api/superAgent";
@@ -131,6 +134,31 @@ export function ReviewQueue({
     }, t("tasks.review.sendDone"));
   };
 
+  /** 直接交付工作树分支（压缩合入 / 合并分支 / 推送提 PR，G3）。 */
+  const deliver = async (mode: DeliverMode) => {
+    if (!current) return;
+    setWorking(true);
+    try {
+      const result = await superAgentApi.deliverReview(
+        current.root,
+        current.taskId,
+        mode,
+      );
+      const summary =
+        result.prUrl ??
+        (result.targetBranch && result.commit
+          ? `${result.targetBranch} (${result.commit})`
+          : result.branch);
+      setSelected(null);
+      await load();
+      toast.success(t("tasks.review.deliverDone", { summary }));
+    } catch (reason: unknown) {
+      toast.error(String(reason));
+    } finally {
+      setWorking(false);
+    }
+  };
+
   if (error) {
     return (
       <div className="p-6 text-caption text-warning-text">
@@ -246,7 +274,7 @@ export function ReviewQueue({
                   : ` · ${t("tasks.review.exitCodeUnknown")}`}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="ghost"
                 size="compact"
@@ -277,6 +305,44 @@ export function ReviewQueue({
                 <Check data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
                 {t("tasks.review.accept")}
               </Button>
+              {current.branch ? (
+                <>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    disabled={working || busy}
+                    onClick={() => void deliver("squash")}
+                  >
+                    <GitMerge
+                      data-icon
+                      className="h-3.5 w-3.5"
+                      strokeWidth={1.5}
+                    />
+                    {t("tasks.review.deliverSquash")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    disabled={working || busy}
+                    onClick={() => void deliver("merge")}
+                  >
+                    {t("tasks.review.deliverMerge")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    disabled={working || busy}
+                    onClick={() => void deliver("pr")}
+                  >
+                    <GitPullRequest
+                      data-icon
+                      className="h-3.5 w-3.5"
+                      strokeWidth={1.5}
+                    />
+                    {t("tasks.review.deliverPr")}
+                  </Button>
+                </>
+              ) : null}
               <Button
                 variant="outline"
                 size="compact"

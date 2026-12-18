@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Pencil, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 
 import {
   SessionDiff,
@@ -11,8 +11,12 @@ import {
   superAgentApi,
   type ReviewNote,
   type RunDiff,
+  type WorktreeFileView,
 } from "@/lib/api/superAgent";
 import { cn } from "@/lib/utils";
+
+/** 只读文件上下文单次分页加载的行数。 */
+const FILE_VIEW_PAGE_SIZE = 200;
 
 /**
  * 这次运行改了什么（R-RV-1），以及人在上面留的批注（R-RV-3）。
@@ -52,6 +56,50 @@ export function RunDiffSection({
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(
     null,
   );
+  // 工作树只读文件上下文预览（G4）。
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [fileView, setFileView] = useState<WorktreeFileView | null>(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedFile(null);
+    setFileView(null);
+    setFileError(null);
+  }, [root, taskId, fingerprint]);
+
+  const openFileContext = async (path: string, append = false) => {
+    if (!root) return;
+    const nextStart =
+      append && fileView && fileView.path === path
+        ? fileView.startLine + fileView.lines.length
+        : 1;
+    setSelectedFile(path);
+    setFileLoading(true);
+    setFileError(null);
+    try {
+      const chunk = await superAgentApi.reviewFile(
+        root,
+        taskId,
+        path,
+        nextStart,
+        FILE_VIEW_PAGE_SIZE,
+      );
+      setFileView((prev) =>
+        append && prev && prev.path === path
+          ? {
+              ...chunk,
+              startLine: prev.startLine,
+              lines: [...prev.lines, ...chunk.lines],
+            }
+          : chunk,
+      );
+    } catch (reason: unknown) {
+      setFileError(String(reason));
+    } finally {
+      setFileLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!root) return;
@@ -126,29 +174,141 @@ export function RunDiffSection({
       ) : (
         <>
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-caption">
-            {diff.files.map((file) => (
-              <li
-                key={file.path}
-                className="flex min-w-0 items-center justify-between gap-2"
-              >
-                <span
-                  className="min-w-0 truncate font-mono text-fg-2"
-                  title={file.path}
+            {diff.files.map((file) => {
+              const isSelected = selectedFile === file.path;
+              return (
+                <li
+                  key={file.path}
+                  className="flex min-w-0 items-center justify-between gap-2"
                 >
-                  {file.path}
-                </span>
-                <span className="shrink-0 tabular-nums text-fg-3">
-                  {file.untracked ? (
-                    <span className="mr-1.5 text-fg-3">
-                      {t("tasks.diff.untracked")}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isSelected) {
+                        setSelectedFile(null);
+                        setFileView(null);
+                        setFileError(null);
+                      } else {
+                        void openFileContext(file.path, false);
+                      }
+                    }}
+                    className={cn(
+                      "min-w-0 truncate bg-transparent p-0 text-left font-mono hover:text-fg-1 hover:underline",
+                      isSelected
+                        ? "font-medium text-fg-1 underline"
+                        : "text-fg-2",
+                    )}
+                    title={file.path}
+                  >
+                    {file.path}
+                  </button>
+                  <span className="shrink-0 tabular-nums text-fg-3">
+                    {file.untracked ? (
+                      <span className="mr-1.5 text-fg-3">
+                        {t("tasks.diff.untracked")}
+                      </span>
+                    ) : null}
+                    <span className="text-success-text">+{file.added}</span>{" "}
+                    <span className="text-danger-text">−{file.deleted}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+
+          {selectedFile ? (
+            <div className="space-y-1.5 rounded-[8px] border border-border bg-surface p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-mono text-caption text-fg-1">
+                  {selectedFile}
+                  {fileView && !fileView.binary && fileView.totalLines > 0 ? (
+                    <span className="ml-2 font-sans text-fg-3">
+                      {t("tasks.diff.fileLines", {
+                        start: fileView.startLine,
+                        end: fileView.startLine + fileView.lines.length - 1,
+                        total: fileView.totalLines,
+                      })}
                     </span>
                   ) : null}
-                  <span className="text-success-text">+{file.added}</span>{" "}
-                  <span className="text-danger-text">−{file.deleted}</span>
                 </span>
-              </li>
-            ))}
-          </ul>
+                <button
+                  type="button"
+                  aria-label={t("tasks.diff.fileClose")}
+                  onClick={() => {
+                    setSelectedFile(null);
+                    setFileView(null);
+                    setFileError(null);
+                  }}
+                  className="rounded p-1 text-fg-3 hover:text-fg-1"
+                >
+                  <X data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                </button>
+              </div>
+              {fileError ? (
+                <p className="m-0 text-caption text-warning-text">
+                  {t("tasks.diff.fileFailed", { error: fileError })}
+                </p>
+              ) : fileLoading && !fileView ? (
+                <p className="m-0 text-caption text-fg-3">
+                  {t("tasks.diff.fileLoading")}
+                </p>
+              ) : fileView?.binary ? (
+                <p className="m-0 text-caption text-fg-3">
+                  {t("tasks.diff.fileBinary")}
+                </p>
+              ) : fileView ? (
+                <>
+                  <div className="max-h-[320px] overflow-auto rounded-[6px] border border-border bg-canvas font-mono text-caption">
+                    {fileView.lines.map((lineText, idx) => {
+                      const lineNo = fileView.startLine + idx;
+                      const isAnnotated = annotated.has(
+                        `${fileView.path}:new:${lineNo}`,
+                      );
+                      return (
+                        <div
+                          key={lineNo}
+                          onClick={
+                            onAddNote
+                              ? () =>
+                                  setPending({
+                                    path: fileView.path,
+                                    line: lineNo,
+                                    side: "new",
+                                  })
+                              : undefined
+                          }
+                          className={cn(
+                            "flex gap-2 px-2 py-0.5 leading-5",
+                            onAddNote ? "cursor-pointer hover:bg-subtle" : "",
+                            isAnnotated ? "bg-selected" : "",
+                          )}
+                        >
+                          <span className="w-10 shrink-0 select-none text-right tabular-nums text-fg-3">
+                            {lineNo}
+                          </span>
+                          <span className="min-w-0 whitespace-pre text-fg-1">
+                            {lineText}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {fileView.truncated &&
+                  fileView.startLine + fileView.lines.length - 1 <
+                    fileView.totalLines ? (
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      disabled={fileLoading}
+                      onClick={() => void openFileContext(fileView.path, true)}
+                    >
+                      {t("tasks.diff.fileLoadMore")}
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="flex items-center gap-2">
             <Button

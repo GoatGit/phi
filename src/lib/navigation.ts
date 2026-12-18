@@ -62,12 +62,49 @@ export const PLUGIN_VIEW_PREFIX = "plugin:";
 
 export type PluginView = `${typeof PLUGIN_VIEW_PREFIX}${string}`;
 
+/**
+ * 工作区工作台页签：`workspace:<tab>`。
+ *
+ * 点击侧栏某个工作区（目录）后进入该工作区的工作台，默认落在「智能体 / 看板」。
+ * 与 OpenClaw 专属的 `AppPage = "workspace"` 不冲突（这里带 `workspace:` 前缀）。
+ */
+export const WORKSPACE_VIEW_PREFIX = "workspace:";
+
+export const WORKSPACE_TABS = [
+  "board",
+  "review",
+  "terminal",
+  "sessions",
+] as const;
+
+export type WorkspaceTab = (typeof WORKSPACE_TABS)[number];
+
+export type WorkspaceView = `${typeof WORKSPACE_VIEW_PREFIX}${WorkspaceTab}`;
+
+/** 点击侧栏工作区默认落「智能体 / 看板」。 */
+export const DEFAULT_WORKSPACE_TAB: WorkspaceTab = "board";
+
+export function workspaceView(tab: WorkspaceTab): WorkspaceView {
+  return `${WORKSPACE_VIEW_PREFIX}${tab}`;
+}
+
+export function workspaceTabFromView(
+  view: string | null | undefined,
+): WorkspaceTab | null {
+  if (!view || !view.startsWith(WORKSPACE_VIEW_PREFIX)) return null;
+  const tab = view.slice(WORKSPACE_VIEW_PREFIX.length);
+  return (WORKSPACE_TABS as readonly string[]).includes(tab)
+    ? (tab as WorkspaceTab)
+    : null;
+}
+
 export type GlobalPage =
   | "routingOverview"
   | "plugins"
   | "usage"
   | ToolboxView
-  | PluginView;
+  | PluginView
+  | WorkspaceView;
 
 export type View = AppPage | GlobalPage | "settings";
 
@@ -166,6 +203,7 @@ export function isGlobalPage(view: View): view is GlobalPage {
   return (
     pluginIdFromView(view) !== null ||
     toolboxTabFromView(view) !== null ||
+    workspaceTabFromView(view) !== null ||
     (GLOBAL_PAGES as string[]).includes(view)
   );
 }
@@ -180,6 +218,8 @@ export function parseView(value: string | null | undefined): View | null {
   if (toolboxTab) return toolboxView(toolboxTab);
   const pluginId = pluginIdFromView(value);
   if (pluginId) return pluginView(pluginId);
+  const wsTab = workspaceTabFromView(value);
+  if (wsTab) return workspaceView(wsTab);
   return null;
 }
 
@@ -231,6 +271,25 @@ export function storeToolboxTab(tab: ToolboxTab) {
     localStorage.setItem(TOOLBOX_TAB_STORAGE_KEY, tab);
   } catch {
     // 存不了就算了：下次点「工具箱」回到默认页签
+  }
+}
+
+export const WORKSPACE_ROOT_STORAGE_KEY = "phi-last-workspace";
+
+export function readStoredWorkspaceRoot(): string | null {
+  try {
+    return localStorage.getItem(WORKSPACE_ROOT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function storeWorkspaceRoot(root: string | null) {
+  try {
+    if (root) localStorage.setItem(WORKSPACE_ROOT_STORAGE_KEY, root);
+    else localStorage.removeItem(WORKSPACE_ROOT_STORAGE_KEY);
+  } catch {
+    // 存不了就算了：本次会话内仍保持当前工作区
   }
 }
 

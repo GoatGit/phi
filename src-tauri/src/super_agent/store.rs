@@ -1075,13 +1075,15 @@ pub(crate) fn decisions_json(decisions: &[Decision]) -> String {
 /// worker 跑在哪个运行时里。
 ///
 /// `Zellij` 的进程不归 phi 的 PTY 所有，关终端、关应用都不杀它；
-/// `Terminal` 是旧路径（托管 PTY），应用退出就一起结束。
+/// `Terminal` 是旧路径（托管 PTY），应用退出就一起结束；
+/// `Process` 是跨平台无头子进程后端，不依赖 Ghostty 或 Zellij。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorkerBackend {
     /// 跑在 zellij 里。非 macOS 上不会产生这条记录。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Zellij,
     Terminal,
+    Process,
 }
 
 impl WorkerBackend {
@@ -1089,6 +1091,7 @@ impl WorkerBackend {
         match self {
             Self::Zellij => "zellij",
             Self::Terminal => "terminal",
+            Self::Process => "process",
         }
     }
 
@@ -1096,6 +1099,7 @@ impl WorkerBackend {
         match value {
             "zellij" => Some(Self::Zellij),
             "terminal" => Some(Self::Terminal),
+            "process" => Some(Self::Process),
             _ => None,
         }
     }

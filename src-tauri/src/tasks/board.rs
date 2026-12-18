@@ -57,6 +57,8 @@ pub fn info(root: &Path) -> WorkspaceInfo {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let missing = !root.is_dir();
+    let is_git_repo = !missing && root.join(".git").exists();
     match document::open(root) {
         Ok(workspace) => WorkspaceInfo {
             root: workspace.root.to_string_lossy().into_owned(),
@@ -67,6 +69,8 @@ pub fn info(root: &Path) -> WorkspaceInfo {
             task_prefix: Some(workspace.config.task_prefix.clone()),
             valid: true,
             error: None,
+            is_git_repo,
+            missing: false,
         },
         Err(error) => WorkspaceInfo {
             root: root.to_string_lossy().into_owned(),
@@ -77,6 +81,8 @@ pub fn info(root: &Path) -> WorkspaceInfo {
             task_prefix: None,
             valid: false,
             error: Some(error),
+            is_git_repo,
+            missing,
         },
     }
 }
@@ -162,6 +168,34 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let info = info(temp.path());
         assert!(!info.valid);
+        assert!(!info.missing);
+        assert!(!info.is_git_repo);
         assert_eq!(info.error.as_deref(), Some("no-backlog"));
+    }
+
+    #[test]
+    fn register_workspace_accepts_plain_directories_and_detects_git_and_missing() {
+        let db = crate::Database::memory().expect("memory db");
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(temp.path().join(".git")).expect("fake git dir");
+        let root = temp.path().to_string_lossy().into_owned();
+
+        let registered =
+            crate::tasks::commands::register_workspace_in(&db, &root).expect("register plain dir");
+        assert!(!registered.valid, "未初始化 backlog 时 valid 为 false");
+        assert!(!registered.missing);
+        assert!(registered.is_git_repo);
+        assert_eq!(db.task_workspaces().expect("list").len(), 1);
+
+        // 不存在的目录必须被拒绝。
+        let vanished = temp.path().join("does-not-exist");
+        assert_eq!(
+            crate::tasks::commands::register_workspace_in(&db, &vanished.to_string_lossy())
+                .unwrap_err(),
+            "invalid-directory"
+        );
+        let vanished_info = info(&vanished);
+        assert!(vanished_info.missing);
+        assert!(!vanished_info.is_git_repo);
     }
 }

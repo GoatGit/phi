@@ -306,6 +306,29 @@ pub fn router_run_diff(
 
 // ------------------------------------------------------------ 审阅队列（R-RV-5）
 
+/// 读取工作树内单个文件的只读上下文（G4）。
+#[tauri::command]
+pub fn router_review_file(
+    root: String,
+    task_id: String,
+    path: String,
+    start_line: Option<usize>,
+    line_count: Option<usize>,
+) -> Result<crate::super_agent::review::WorktreeFileView, String> {
+    let workspace =
+        crate::tasks::document::open(std::path::Path::new(&root)).map_err(|e| e.to_string())?;
+    let card = crate::tasks::repository::read(&workspace, &task_id)
+        .map_err(|e| e.to_string())?
+        .task;
+    crate::super_agent::review::read_worktree_file(
+        card.worktree.as_deref(),
+        &card.file,
+        &path,
+        start_line,
+        line_count,
+    )
+}
+
 /// 审阅队列：等着人决定「收还是退」的运行。
 ///
 /// 收进来的只有两种运行态：`needs-you`（跑完了但不能自动认定完成）与 `done`
@@ -365,6 +388,12 @@ pub(crate) fn review_queue(db: &crate::Database) -> Result<Vec<ReviewItem>, Stri
             diff_note: diff.note.clone(),
             notes: notes.len(),
             unsent_notes: unsent,
+            branch: detail
+                .task
+                .worktree
+                .as_deref()
+                .filter(|p| std::path::Path::new(p).is_dir())
+                .and(detail.task.branch.clone()),
         });
     }
     // 新的排前面：审阅是一件「趁热」的事。
@@ -589,6 +618,117 @@ pub(crate) fn resolve_review(
             Ok(false)
         }
     }
+}
+
+/// 审阅队列交付闭环（G3）：把通过审阅的工作树分支本地合入 / Squash 或推送建 PR，
+/// 成功后收尾卡片（置 Done、记录交付结果、离开审阅队列，可选立即清理工作树）。
+#[tauri::command]
+pub fn router_review_deliver(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    mode: crate::super_agent::review::DeliverMode,
+    commit_message: Option<String>,
+    cleanup_worktree: Option<bool>,
+) -> Result<crate::super_agent::review::DeliverResult, String> {
+    deliver_review(
+        &state.db,
+        &root,
+        &task_id,
+        mode,
+        commit_message.as_deref(),
+        cleanup_worktree,
+    )
+}
+
+pub(crate) fn deliver_review(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+    mode: crate::super_agent::review::DeliverMode,
+    commit_message: Option<&str>,
+    cleanup_worktree: Option<bool>,
+) -> Result<crate::super_agent::review::DeliverResult, String> {
+    let workspace = crate::tasks::commands::open_in(db, root)?;
+    let detail = crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+    let worktree = detail
+        .task
+        .worktree
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| "no-worktree".to_string())?;
+    let branch = detail
+        .task
+        .branch
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| "no-branch".to_string())?;
+
+    let mut pr_body = format!("任务卡片：`{task_id}`\n\n{}", detail.task.title);
+    if !detail.acceptance.is_empty() {
+        pr_body.push_str("\n\n## 验收标准\n");
+        for item in &detail.acceptance {
+            let mark = if item.done { "x" } else { " " };
+            pr_body.push_str(&format!("- [{mark}] {}\n", item.text));
+        }
+    }
+
+    let mut result = crate::super_agent::review::deliver_worktree(
+        &crate::super_agent::review::DeliverInput {
+            repo_root: root,
+            worktree,
+            branch,
+            base: detail.task.base.as_deref(),
+            card_file: &detail.task.file,
+            task_id,
+            title: &detail.task.title,
+            pr_body: &pr_body,
+            mode,
+            commit_message,
+        },
+    )?;
+
+    let now = store::now_ms();
+    let summary = match (&result.pr_url, &result.target_branch, &result.commit) {
+        (Some(url), _, _) => format!("已推送分支 `{}` 并创建 PR：{}", result.branch, url),
+        (None, Some(target), Some(sha)) => {
+            format!("已通过 {} 合入 `{}`（提交 {}）", result.mode, target, sha)
+        }
+        _ => format!("已交付分支 `{}`（{}）", result.branch, result.mode),
+    };
+    let line = format!("{} · {summary}", crate::tasks::document::timestamp());
+    let _ = crate::tasks::repository::append_section_notes(
+        &workspace,
+        task_id,
+        "交付记录",
+        &[line],
+        None,
+    );
+
+    // 重新读取最新指纹再置 Done，避免追加交付记录导致指纹冲突。
+    if let Ok(fresh) = crate::tasks::repository::read(&workspace, task_id) {
+        if fresh.task.status != "Done" {
+            let _ = crate::tasks::repository::set_status(
+                &workspace,
+                task_id,
+                "Done",
+                &fresh.task.fingerprint,
+            );
+        }
+    }
+    db.set_router_state(root, task_id, RunState::Idle, Some(&summary), now)
+        .map_err(|e| e.to_string())?;
+    db.release_router_lease(root, task_id)
+        .map_err(|e| e.to_string())?;
+
+    let should_clean = cleanup_worktree.unwrap_or(!matches!(
+        mode,
+        crate::super_agent::review::DeliverMode::Pr
+    ));
+    if should_clean && tick::drop_worktree(root, task_id, true).is_some() {
+        result.worktree_cleaned = true;
+    }
+    Ok(result)
 }
 
 /// 把没发过的批注写回卡片，并让这张卡重新排一次（R-RV-4）。

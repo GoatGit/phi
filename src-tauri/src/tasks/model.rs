@@ -225,6 +225,10 @@ pub struct WorkspaceInfo {
     pub task_prefix: Option<String>,
     pub valid: bool,
     pub error: Option<String>,
+    /// 该目录是否是 git 仓库（包含 `.git` 目录或文件，如 worktree）。
+    pub is_git_repo: bool,
+    /// 目录在磁盘上是否已不存在（被删除或移动）。
+    pub missing: bool,
 }
 
 /// 新建任务的输入。缺省值由当前 config 补齐（状态、优先级、前缀）。

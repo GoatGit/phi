@@ -3491,7 +3491,18 @@
       "searching": "搜尋中...",
       "searchFailed": "搜尋失敗",
       "matchCount": "{{count}} 處相符"
-    }
+    },
+    "tabBoard": "智能體 / 看板",
+    "tabReview": "審閱",
+    "tabTerminal": "終端",
+    "tabSessions": "會話",
+    "newTerminal": "新建終端",
+    "terminalEmptyTitle": "在這個工作區裡啟動終端",
+    "terminalEmptyHint": "選擇一個 CLI，將直接在 {{name}} 目錄下開啟終端頁籤；可在同一工作區並行執行多個工具。",
+    "terminalUnsupportedTitle": "目前平台不支援內嵌終端",
+    "terminalUnsupportedHint": "背景智能體任務會自動使用跨平台無頭子程序執行，日誌儲存在本機 worker-logs 目錄。",
+    "missingTitle": "找不到這個工作區目錄",
+    "missingHint": "目錄可能已被移動或刪除。從側欄移除不會影響其他設定，重新新增路徑即可恢復。"
   },
   "openclaw": {
     "backupCreated": "已建立備份：{{path}}",
@@ -4592,7 +4603,16 @@
       "mappingFull": "模型映射"
     },
     "needsAttention": "需要處理",
-    "back": "返回"
+    "back": "返回",
+    "workspacesGroup": "工作區",
+    "addWorkspace": "新增工作區",
+    "workspacesEmptyHint": "新增本機專案目錄，在這裡集中管理智能體、審閱、終端與會話。",
+    "workspaceMissing": "目錄不存在",
+    "workspaceRunning": "{{count}} 個執行中",
+    "workspaceReview": "{{count}} 條待審閱",
+    "workspaceActions": "{{name}} 的工作區操作",
+    "removeWorkspace": "從側欄移除",
+    "removeWorkspaceHint": "僅從清單移除，不會刪除磁碟上的目錄"
   },
   "appsPage": {
     "showInSidebar": "在側欄顯示 {{name}}",
@@ -4636,7 +4656,8 @@
       "kimi": "透過 npm 安裝（需要 Node.js 22.19+）",
       "atomcode": "透過 npm 安裝",
       "omo": "透過 npm 安裝"
-    }
+    },
+    "openConfig": "開啟設定"
   },
   "appPage": {
     "home": "首頁",
@@ -6464,7 +6485,8 @@
         "mcpHint": "要給別的 CLI 掛 MCP 就用 phi mcp（stdio 轉發），身分寫在 PHI_CALLER 裡。",
         "memory": "讓智慧體記住這個倉庫",
         "memoryHint": "每個智慧體在倉庫的 .phi/agents/ 下有自己的人設與記憶；成功跑完一輪會追加一條經驗。",
-        "memoryLimit": "記憶上限（字元）"
+        "memoryLimit": "記憶上限（字元）",
+        "backend_process": "背景子程序"
       },
       "events": {
         "title": "事件觸發",
@@ -6570,7 +6592,13 @@
       "show": "展開補丁",
       "hide": "收起補丁",
       "truncated": "補丁過長，已截斷",
-      "untracked": "新檔案"
+      "untracked": "新檔案",
+      "fileLoading": "正在讀取檔案內容…",
+      "fileFailed": "讀不到檔案：{{error}}",
+      "fileBinary": "二進位檔案，不支援文字預覽。",
+      "fileClose": "關閉檔案",
+      "fileLoadMore": "載入更多行",
+      "fileLines": "第 {{start}}–{{end}} 行 / 共 {{total}} 行"
     },
     "process": {
       "title": "執行紀錄（{{count}} 段）"
@@ -6646,7 +6674,12 @@
       "routeResume": "原會話續做（{{count}}）",
       "routeRework": "開返工卡（{{count}}）",
       "routeHint": "回饋給誰、怎麼繼續：原會話能接上同一段上下文；新會話較乾淨；開返工卡會把意見搬進一張新卡，原卡留在隊列外。",
-      "resumeUnavailable": "這條運行沒有留下可續接的會話，只能用新會話或返工卡"
+      "resumeUnavailable": "這條運行沒有留下可續接的會話，只能用新會話或返工卡",
+      "deliverSquash": "壓縮合入",
+      "deliverMerge": "合併分支",
+      "deliverPr": "推送提 PR",
+      "deliverDone": "已交付：{{summary}}",
+      "deliverUnavailable": "沒有可交付的工作樹分支"
     },
     "audit": {
       "title": "誰改過這張卡"

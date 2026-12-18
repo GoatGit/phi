@@ -113,6 +113,14 @@ interface TaskBoardPageProps {
   onOpenWorker: (root: string, taskId: string) => Promise<boolean>;
   /** 后端当前确实持有的会话 id，用来区分「还能打开」与「会话已结束」 */
   liveSessionIds: string[];
+  /** 由外部工作区工作台锁定当前目录：隐藏看板自带的仓库下拉切换器。 */
+  controlledRoot?: string | null;
+  /** 由外部工作区页签强制指定视图（例如工作区的「审阅」大页签）。 */
+  controlledViewMode?: "board" | "agents" | "review";
+  /** 在工作区「智能体 / 看板」大页签下隐藏子切换里的「审阅」，避免双份入口。 */
+  hideReviewInSwitch?: boolean;
+  /** 初始化或移除工作区后通知外层侧栏刷新列表。 */
+  onWorkspacesChanged?: () => void;
 }
 
 function readStoredRoot() {
@@ -138,11 +146,16 @@ export function TaskBoardPage({
   onOpenSession,
   onOpenWorker,
   liveSessionIds,
+  controlledRoot,
+  controlledViewMode,
+  hideReviewInSwitch = false,
+  onWorkspacesChanged,
 }: TaskBoardPageProps) {
   const { t } = useTranslation();
+  const isControlledRoot = controlledRoot !== undefined;
   const [workspaces, setWorkspaces] = useState<TaskWorkspace[]>([]);
   const [activeRoot, setActiveRoot] = useState<string | null>(() =>
-    readStoredRoot(),
+    controlledRoot !== undefined ? controlledRoot : readStoredRoot(),
   );
   const [board, setBoard] = useState<TaskBoard | null>(null);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
@@ -168,9 +181,10 @@ export function TaskBoardPage({
    *
    * 这个状态不落盘，也不跨会话记忆：每次进来先看到的是「这队人现在手上有什么」。
    */
-  const [viewMode, setViewMode] = useState<"board" | "agents" | "review">(
-    "agents",
-  );
+  const [internalViewMode, setViewMode] = useState<
+    "board" | "agents" | "review"
+  >("agents");
+  const viewMode = controlledViewMode ?? internalViewMode;
   const [agentEditor, setAgentEditor] = useState<{
     agent: RouterAgent;
     isNew: boolean;
@@ -201,9 +215,20 @@ export function TaskBoardPage({
   useEffect(() => {
     let disposed = false;
     void (async () => {
+      setLoading(true);
+      setBoard(null);
+      setDetail(null);
       try {
         const list = await loadWorkspaces();
         if (disposed) return;
+        if (controlledRoot !== undefined) {
+          setActiveRoot(controlledRoot);
+          const target = list.find((entry) => entry.root === controlledRoot);
+          if (target?.valid) {
+            await loadBoard(target.root);
+          }
+          return;
+        }
         const stored = readStoredRoot();
         const preferred =
           list.find((entry) => entry.root === stored && entry.valid) ??
@@ -222,7 +247,7 @@ export function TaskBoardPage({
     return () => {
       disposed = true;
     };
-  }, [loadWorkspaces, loadBoard, t]);
+  }, [controlledRoot, loadWorkspaces, loadBoard, t]);
 
   const selectWorkspace = async (root: string) => {
     setActiveRoot(root);
@@ -280,6 +305,7 @@ export function TaskBoardPage({
       const info = await tasksApi.initWorkspace(root);
       await loadWorkspaces();
       await selectWorkspace(info.root);
+      onWorkspacesChanged?.();
       toast.success(t("tasks.initDone"));
     } catch (error) {
       toast.error(taskErrorMessage(error, t));
@@ -291,11 +317,14 @@ export function TaskBoardPage({
     try {
       await tasksApi.removeWorkspace(root);
       const list = await loadWorkspaces();
+      onWorkspacesChanged?.();
       const next = list.find((entry) => entry.valid) ?? null;
       setBoard(null);
       setDetail(null);
-      if (next) await selectWorkspace(next.root);
-      else setActiveRoot(null);
+      if (!isControlledRoot) {
+        if (next) await selectWorkspace(next.root);
+        else setActiveRoot(null);
+      }
     } catch (error) {
       toast.error(taskErrorMessage(error, t));
     }
@@ -1055,38 +1084,42 @@ export function TaskBoardPage({
       .catch((error) => toast.error(taskErrorMessage(error, t)));
   };
 
-  // 页头那排操作：独立页放在页头，嵌进插件中心时放在内容顶部。
-  // 选仓库和管仓库是一件事，合成同一个下拉：仓库列表 + 添加 + 移出。
+  const switchModes = hideReviewInSwitch
+    ? (["agents", "board"] as const)
+    : (["agents", "board", "review"] as const);
+
+  // 页头那排操作：独立页放在页头，嵌进插件中心或工作区时放在内容顶部。
   const headerActions =
     workspaces.length > 0 ? (
       <>
-        {/* 智能体是一级入口：和自动调度、仓库同一排，而不是藏在调度弹窗里。 */}
-        <div
-          role="group"
-          aria-label={t("tasks.agentView.switchLabel")}
-          className="flex h-8 items-center rounded-control border border-border bg-surface p-0.5"
-        >
-          {(["agents", "board", "review"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={viewMode === mode}
-              onClick={() => setViewMode(mode)}
-              className={cn(
-                "h-7 rounded-[6px] px-2.5 text-caption transition-colors",
-                viewMode === mode
-                  ? "bg-subtle font-medium text-fg-1"
-                  : "text-fg-2 hover:text-fg-1",
-              )}
-            >
-              {mode === "board"
-                ? t("tasks.agentView.board")
-                : mode === "review"
-                  ? t("tasks.agentView.review")
-                  : t("tasks.agentView.agents")}
-            </button>
-          ))}
-        </div>
+        {controlledViewMode === undefined && (
+          <div
+            role="group"
+            aria-label={t("tasks.agentView.switchLabel")}
+            className="flex h-8 items-center rounded-control border border-border bg-surface p-0.5"
+          >
+            {switchModes.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={viewMode === mode}
+                onClick={() => setViewMode(mode)}
+                className={cn(
+                  "h-7 rounded-[6px] px-2.5 text-caption transition-colors",
+                  viewMode === mode
+                    ? "bg-subtle font-medium text-fg-1"
+                    : "text-fg-2 hover:text-fg-1",
+                )}
+              >
+                {mode === "board"
+                  ? t("tasks.agentView.board")
+                  : mode === "review"
+                    ? t("tasks.agentView.review")
+                    : t("tasks.agentView.agents")}
+              </button>
+            ))}
+          </div>
+        )}
         <AutoRouterPanel
           status={router.status}
           statuses={board?.statuses ?? []}
@@ -1096,7 +1129,8 @@ export function TaskBoardPage({
           onSave={router.saveSettings}
           onRunNow={router.runNow}
         />
-        <DropdownMenu>
+        {!isControlledRoot && (
+          <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
@@ -1160,6 +1194,7 @@ export function TaskBoardPage({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
         <HoverTip content={t("tasks.refresh")}>
           <Button
             variant="ghost"

@@ -62,7 +62,7 @@ export function RuntimeSettingsSection({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {["auto", "zellij", "terminal"].map((value) => (
+            {["auto", "zellij", "terminal", "process"].map((value) => (
               <SelectItem key={value} value={value}>
                 {t(`tasks.router.runtime.backend_${value}`)}
               </SelectItem>

@@ -260,6 +260,31 @@ export interface ReviewItem {
   diffNote: string | null;
   notes: number;
   unsentNotes: number;
+  /** 任务分支名；存在有效工作树时才非空，用于交付合入或提 PR。 */
+  branch?: string | null;
+}
+
+/** 工作树内单个文件的只读上下文视图（G4）。 */
+export interface WorktreeFileView {
+  path: string;
+  startLine: number;
+  totalLines: number;
+  lines: string[];
+  truncated: boolean;
+  binary: boolean;
+}
+
+/** 审阅交付模式（G3）。 */
+export type DeliverMode = "merge" | "squash" | "pr";
+
+/** 一次交付的结果（G3）。 */
+export interface DeliverResult {
+  mode: DeliverMode | string;
+  branch: string;
+  targetBranch: string | null;
+  commit: string | null;
+  prUrl: string | null;
+  worktreeCleaned: boolean;
 }
 
 /** 一个智能体在这个仓库里的记忆（R-MEM）。 */
@@ -440,6 +465,21 @@ export const superAgentApi = {
   /** 这次运行改了什么：只给仓库与卡号，工作树与基线都在卡片里。 */
   runDiff: (root: string, taskId: string) =>
     invoke<RunDiff>("router_run_diff", { root, taskId }),
+  /** 读取工作树内单个文件的只读上下文（G4）。 */
+  reviewFile: (
+    root: string,
+    taskId: string,
+    path: string,
+    startLine?: number,
+    lineCount?: number,
+  ) =>
+    invoke<WorktreeFileView>("router_review_file", {
+      root,
+      taskId,
+      path,
+      startLine: startLine ?? null,
+      lineCount: lineCount ?? null,
+    }),
   /**
    * 手动「开始会话」要交给 CLI 的参数：与自动派发同一句指令，且已由 Rust 侧转义。
    * 前端不自己拼任务描述，否则两条入口的说法迟早会分叉。
@@ -559,6 +599,21 @@ export const superAgentApi = {
     taskId: string,
     action: "accept" | "reject" | "park",
   ) => invoke<void>("router_review_resolve", { root, taskId, action }),
+  /** 在审阅队列里直接交付分支：本地合入 / 压缩合入 / 推送并建 PR（G3）。 */
+  deliverReview: (
+    root: string,
+    taskId: string,
+    mode: DeliverMode,
+    commitMessage?: string,
+    cleanupWorktree?: boolean,
+  ) =>
+    invoke<DeliverResult>("router_review_deliver", {
+      root,
+      taskId,
+      mode,
+      commitMessage: commitMessage ?? null,
+      cleanupWorktree: cleanupWorktree ?? null,
+    }),
   /** 把未发出的批注写回卡片并让这张卡重新排一次（R-RV-4）。 */
   sendReview: (
     root: string,
