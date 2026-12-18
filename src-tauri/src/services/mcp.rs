@@ -35,16 +35,29 @@ impl McpService {
             .map(|s| s.apps.clone())
             .unwrap_or_default();
 
-        // MCode / Pi 的文件和数据库一起提交：任一步失败都恢复原样
+        // MCode / Pi / Antigravity 的文件和数据库一起提交：任一步失败都恢复原样
+        let save_with_antigravity = || {
+            if server.apps.antigravity || prev_apps.antigravity {
+                mcp::antigravity::sync_and_commit(
+                    &server.id,
+                    mcp::antigravity::AntigravityChange::from_enabled(
+                        server.apps.antigravity.then_some(&server.server),
+                    ),
+                    || state.db.save_mcp_server(&server),
+                )
+            } else {
+                state.db.save_mcp_server(&server)
+            }
+        };
         let save_with_pi = || {
             if server.apps.pi || prev_apps.pi {
                 mcp::pi::sync_and_commit(
                     &server.id,
                     mcp::pi::PiChange::from_enabled(server.apps.pi.then_some(&server.server)),
-                    || state.db.save_mcp_server(&server),
+                    save_with_antigravity,
                 )
             } else {
-                state.db.save_mcp_server(&server)
+                save_with_antigravity()
             }
         };
         if server.apps.mcode || prev_apps.mcode {
@@ -88,13 +101,22 @@ impl McpService {
         let server = state.db.get_all_mcp_servers()?.shift_remove(id);
 
         if let Some(server) = server {
-            let delete_with_pi = || {
-                if server.apps.pi {
-                    mcp::pi::sync_and_commit(id, mcp::pi::PiChange::Remove, || {
-                        state.db.delete_mcp_server(id)
-                    })
+            let delete_with_antigravity = || {
+                if server.apps.antigravity {
+                    mcp::antigravity::sync_and_commit(
+                        id,
+                        mcp::antigravity::AntigravityChange::Remove,
+                        || state.db.delete_mcp_server(id),
+                    )
                 } else {
                     state.db.delete_mcp_server(id)
+                }
+            };
+            let delete_with_pi = || {
+                if server.apps.pi {
+                    mcp::pi::sync_and_commit(id, mcp::pi::PiChange::Remove, delete_with_antigravity)
+                } else {
+                    delete_with_antigravity()
                 }
             };
             if server.apps.mcode {
@@ -106,6 +128,11 @@ impl McpService {
                 // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）
                 if let Err(err) = mcp::pi::remove_disabled_if_managed(id, &server.server) {
                     log::warn!("清理 Pi 中已禁用的 MCP 条目 '{id}' 失败: {err}");
+                }
+            }
+            if !server.apps.antigravity {
+                if let Err(err) = mcp::antigravity::remove_disabled_if_managed(id, &server.server) {
+                    log::warn!("清理 Antigravity 中已禁用的 MCP 条目 '{id}' 失败: {err}");
                 }
             }
 
@@ -124,7 +151,7 @@ impl McpService {
         app: AppType,
         enabled: bool,
     ) -> Result<(), AppError> {
-        if matches!(app, AppType::Mcode | AppType::Pi) {
+        if matches!(app, AppType::Mcode | AppType::Pi | AppType::Antigravity) {
             if let Some(server) = state.db.get_all_mcp_servers()?.get(server_id) {
                 let spec = enabled.then_some(&server.server);
                 let commit = || {
@@ -132,14 +159,25 @@ impl McpService {
                         .db
                         .update_mcp_server_app_enabled(server_id, &app, enabled)
                 };
-                if app == AppType::Mcode {
-                    mcp::mcode::sync_and_commit(server_id, spec, commit)?;
-                } else {
-                    mcp::pi::sync_and_commit(
-                        server_id,
-                        mcp::pi::PiChange::from_enabled(spec),
-                        commit,
-                    )?;
+                match app {
+                    AppType::Mcode => {
+                        mcp::mcode::sync_and_commit(server_id, spec, commit)?;
+                    }
+                    AppType::Pi => {
+                        mcp::pi::sync_and_commit(
+                            server_id,
+                            mcp::pi::PiChange::from_enabled(spec),
+                            commit,
+                        )?;
+                    }
+                    AppType::Antigravity => {
+                        mcp::antigravity::sync_and_commit(
+                            server_id,
+                            mcp::antigravity::AntigravityChange::from_enabled(spec),
+                            commit,
+                        )?;
+                    }
+                    _ => unreachable!(),
                 }
             }
             return Ok(());
@@ -163,7 +201,7 @@ impl McpService {
     fn sync_server_to_apps(state: &AppState, server: &McpServer) -> Result<(), AppError> {
         let mut projection = RouterProjection::begin(state);
         for app in server.apps.enabled_apps() {
-            if matches!(app, AppType::Mcode | AppType::Pi) {
+            if matches!(app, AppType::Mcode | AppType::Pi | AppType::Antigravity) {
                 continue; // Already written before saving the managed state.
             }
             projection.sync(server, &app)?;
@@ -192,6 +230,7 @@ impl McpService {
             AppType::ClaudeDesktop => {
                 log::debug!("Claude Desktop 3P profiles do not use PHI MCP sync, skipping");
             }
+            AppType::Antigravity => mcp::antigravity::sync(id, Some(spec))?,
             AppType::Codex => {
                 // Codex uses TOML format, must use the correct function
                 mcp::sync_single_server_to_codex(&Default::default(), id, spec)?;
@@ -232,7 +271,7 @@ impl McpService {
         let mut projection = RouterProjection::begin(state);
         // 从所有曾启用的应用中移除
         for app in server.apps.enabled_apps() {
-            if matches!(app, AppType::Mcode | AppType::Pi) {
+            if matches!(app, AppType::Mcode | AppType::Pi | AppType::Antigravity) {
                 continue; // Already removed before deleting the managed record.
             }
             projection.remove(id, &app, true)?;
@@ -256,6 +295,7 @@ impl McpService {
             AppType::ClaudeDesktop => {
                 log::debug!("Claude Desktop 3P profiles do not use PHI MCP sync, skipping");
             }
+            AppType::Antigravity => mcp::antigravity::sync(id, None)?,
             AppType::Codex => mcp::remove_server_from_codex(id)?,
             AppType::Gemini => mcp::remove_server_from_gemini(id)?,
             AppType::GrokBuild => mcp::remove_server_from_grokbuild(id)?,
@@ -395,8 +435,8 @@ impl McpService {
             let enabled_here = server.apps.is_enabled_for(app);
             if enabled_here && projection.allows(app, &server.id) {
                 to_sync.push(server);
-            } else if matches!(app, AppType::Mcode | AppType::Pi) {
-                // MCode / Pi's false flag also covers pre-existing, unmanaged servers.
+            } else if matches!(app, AppType::Mcode | AppType::Pi | AppType::Antigravity) {
+                // MCode / Pi / Antigravity's false flag also covers pre-existing, unmanaged servers.
                 // Only explicit disable/delete operations may remove those entries.
             } else if let Err(err) = projection.remove(&server.id, app, !enabled_here) {
                 log::warn!("清理 MCP 服务器 '{}' 于 {app:?} 失败: {err}", server.id);
@@ -705,10 +745,11 @@ impl McpService {
         let mut total = 0;
         let mut failures: Vec<String> = Vec::new();
 
-        let results: [(&str, Result<usize, AppError>); 8] = [
+        let results: [(&str, Result<usize, AppError>); 9] = [
             ("claude", Self::import_from_claude(state)),
             ("codex", Self::import_from_codex(state)),
             ("gemini", Self::import_from_gemini(state)),
+            ("antigravity", mcp::antigravity::import(state)),
             ("grokbuild", Self::import_from_grokbuild(state)),
             ("opencode", Self::import_from_opencode(state)),
             ("hermes", Self::import_from_hermes(state)),
@@ -743,7 +784,12 @@ impl McpService {
 fn supports_mcp_routing(app: &AppType) -> bool {
     !matches!(
         app,
-        AppType::Mcode | AppType::Pi | AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Zcode
+        AppType::Mcode
+            | AppType::Pi
+            | AppType::OpenClaw
+            | AppType::ClaudeDesktop
+            | AppType::Zcode
+            | AppType::Antigravity
     )
 }
 

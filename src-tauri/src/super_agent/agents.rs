@@ -261,10 +261,17 @@ impl RouterAgent {
                 | ("gemini", "--sandbox")
                 | ("gemini", "--skip-trust")
                 | ("gemini", "--yolo")
+                | ("antigravity", "--sandbox")
+                | ("antigravity", "--dangerously-skip-permissions")
                 | ("opencode", "--pure")
                 | ("opencode", "--auto") => (),
                 ("claude", "--effort")
                     if matches!(args.next(), Some("low" | "medium" | "high")) => {}
+                ("antigravity", "--effort")
+                    if matches!(
+                        args.next(),
+                        Some("none" | "low" | "medium" | "high" | "xhigh" | "max")
+                    ) => {}
                 // 只放开更严格的那一档：写边界与网络策略仍按 phi 派发时的设定。
                 ("codex", "--sandbox") if matches!(args.next(), Some("read-only")) => {}
                 _ => return Err(format!("unsupported-agent-argument: {flag}")),

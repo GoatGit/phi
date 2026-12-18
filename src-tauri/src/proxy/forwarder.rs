@@ -1524,7 +1524,7 @@ impl RequestForwarder {
             .as_ref()
             .and_then(|r| r.models.get(&provider.id))
         {
-            if matches!(app_type, AppType::Gemini) {
+            if matches!(app_type, AppType::Gemini | AppType::Antigravity) {
                 if let Some(old) = super::handler_context::extract_gemini_model_from_path(endpoint)
                 {
                     routed_endpoint = endpoint.replace("%2F", "/").replace("%2f", "/").replacen(

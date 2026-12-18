@@ -278,12 +278,50 @@ pub fn terminal_create(
     begin_start(window, snapshot.clone());
     Ok(snapshot)
 }
+/// Antigravity CLI 的凭据与端点只从进程环境读，所以托管终端启动它时，把当前供应商的
+/// 这两个变量注入子进程；其他应用不注入。
+pub(crate) fn antigravity_launch_env(
+    handle: &tauri::AppHandle,
+    app_id: &str,
+) -> Vec<(String, String)> {
+    if app_id != "antigravity" {
+        return Vec::new();
+    }
+    let state = handle.state::<crate::store::AppState>();
+    let app = crate::app_config::AppType::Antigravity;
+    // 正在用的是哪一行要经 provider_for 取：代理接管时那是路由行，否则才是直连行。
+    let current = match crate::mode::current::provider_for(
+        state.db.as_ref(),
+        &app,
+        crate::mode::current::Purpose::InUse,
+    ) {
+        Ok(current) => current,
+        Err(error) => {
+            log::warn!("读取 antigravity 当前供应商失败，跳过环境注入: {error}");
+            return Vec::new();
+        }
+    };
+    let Some(current) = current else {
+        return Vec::new();
+    };
+    match state.db.get_provider_by_id(&current, "antigravity") {
+        Ok(Some(provider)) => crate::antigravity_config::launch_env(&provider.settings_config),
+        Ok(None) => Vec::new(),
+        Err(error) => {
+            log::warn!("读取 antigravity 当前供应商失败，跳过环境注入: {error}");
+            Vec::new()
+        }
+    }
+}
+
 fn begin_start(window: tauri::WebviewWindow, session: Snapshot) {
     #[cfg(target_os = "macos")]
     {
         let plan_session = session.clone();
+        let handle = window.app_handle().clone();
         begin_start_with(window, session, move || {
             let journal = crate::exit_hook::journal_path();
+            let extra_env = antigravity_launch_env(&handle, &plan_session.app_id);
             // 每个托管会话都记账：接棒的第一手事实是 CLI 自己的退出码。
             launch::prepare_with(
                 &plan_session.app_id,
@@ -293,6 +331,7 @@ fn begin_start(window: tauri::WebviewWindow, session: Snapshot) {
                     terminal_id: &plan_session.id,
                     journal: &journal,
                 }),
+                extra_env,
             )
         });
     }

@@ -827,6 +827,7 @@
     "switchSuccess": "切り替え成功！",
     "codexRestartRequired": "切り替えました。反映するにはクライアントを再起動してください",
     "geminiRestartRequired": "切り替えました。反映するには Gemini CLI を再起動してください",
+    "antigravityRestartRequired": "切り替えました。反映するには Antigravity CLI を再起動してください",
     "grokBuildRestartRequired": "切り替えました。反映するには Grok Build を再起動してください",
     "claudeDesktopRestartRequired": "切り替えました。反映するには Claude Desktop を再起動してください",
     "claudeDesktopProxyRestartRequired": "切り替えました。PHI を起動したまま Claude Desktop を再起動してください",
@@ -1949,6 +1950,7 @@
         "claude": "思考中…",
         "codex": "推論",
         "gemini": "考え",
+        "antigravity": "思考",
         "opencode": "Thought",
         "pi": "Thinking…",
         "generic": "思考"
@@ -2509,6 +2511,11 @@
     "keyFieldsHint": "エンドポイント、キー、モデル名、認証方式はプロバイダーに合わせて切り替わります。その他の環境変数と settings.json は Gemini CLI のグローバル設定で、保存するとすべてのプロバイダーに適用されます。",
     "inactiveFieldsHint": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると上に追加され、保存後はすべてのプロバイダーに適用されます。",
     "addToGlobalSettings": "グローバル設定に追加"
+  },
+  "antigravityConfig": {
+    "envFile": "環境変数（起動時に注入）",
+    "envFileHint": "phi が agy を起動するときにこの 2 つの変数を子プロセスの環境へ注入します。.env ファイルは書きません。agy が読むのはこの 3 つだけです。",
+    "keyFieldsHint": "接続先・Key・モデル名はプロバイダーごとに切り替わります。agy は他の環境変数を読まないため、ここに書いた 3 つだけが有効になり、それ以外のキーはそのまま残します。"
   },
   "opencode": {
     "npmPackage": "API フォーマット",
@@ -3453,6 +3460,17 @@
     "clearSuccess": "プロジェクトを使用しない状態に切り替えました"
   },
   "workspace": {
+    "tabBoard": "エージェント / ボード",
+    "tabReview": "レビュー",
+    "tabTerminal": "ターミナル",
+    "tabSessions": "セッション",
+    "newTerminal": "新規ターミナル",
+    "terminalEmptyTitle": "このワークスペースでターミナルを起動",
+    "terminalEmptyHint": "CLI を選ぶと {{name}} ディレクトリで直接タブが開きます。同じワークスペース内で複数のツールを並行利用できます。",
+    "terminalUnsupportedTitle": "このプラットフォームでは内蔵ターミナル未対応です",
+    "terminalUnsupportedHint": "バックグラウンドエージェントはクロスプラットフォームのヘッドレスプロセスで自動実行され、ログは worker-logs に保存されます。",
+    "missingTitle": "ワークスペースディレクトリが見つかりません",
+    "missingHint": "フォルダが移動または削除された可能性があります。サイドバーから外してもディスク上のファイルには影響しません。",
     "title": "ワークスペースファイル",
     "manage": "ワークスペース",
     "files": {
@@ -3492,17 +3510,6 @@
       "searchFailed": "検索に失敗しました",
       "matchCount": "{{count}}件一致"
     },
-    "tabBoard": "エージェント / ボード",
-    "tabReview": "レビュー",
-    "tabTerminal": "ターミナル",
-    "tabSessions": "セッション",
-    "newTerminal": "新規ターミナル",
-    "terminalEmptyTitle": "このワークスペースでターミナルを起動",
-    "terminalEmptyHint": "CLI を選ぶと {{name}} ディレクトリで直接タブが開きます。同じワークスペース内で複数のツールを並行利用できます。",
-    "terminalUnsupportedTitle": "このプラットフォームでは内蔵ターミナル未対応です",
-    "terminalUnsupportedHint": "バックグラウンドエージェントはクロスプラットフォームのヘッドレスプロセスで自動実行され、ログは worker-logs に保存されます。",
-    "missingTitle": "ワークスペースディレクトリが見つかりません",
-    "missingHint": "フォルダが移動または削除された可能性があります。サイドバーから外してもディスク上のファイルには影響しません。",
     "splitRight": "右に分割"
   },
   "openclaw": {
@@ -4578,6 +4585,15 @@
     "expandSidebar": "サイドバーを展開",
     "collapseSidebar": "サイドバーを折りたたむ",
     "appsGroup": "アプリ",
+    "workspacesGroup": "ワークスペース",
+    "addWorkspace": "ワークスペースを追加",
+    "workspacesEmptyHint": "ローカルのプロジェクトフォルダを追加し、エージェント・レビュー・ターミナル・セッションをまとめて管理します。",
+    "workspaceMissing": "ディレクトリなし",
+    "workspaceRunning": "{{count}} 件実行中",
+    "workspaceReview": "{{count}} 件レビュー待ち",
+    "workspaceActions": "{{name}} の操作",
+    "removeWorkspace": "サイドバーから外す",
+    "removeWorkspaceHint": "一覧から外すだけで、ディスク上のフォルダは削除されません",
     "emptyAppsHint": "アプリはまだありません",
     "addApp": "アプリを追加",
     "allAppsAdded": "すべてのアプリを追加済みです",
@@ -4605,20 +4621,15 @@
     },
     "needsAttention": "対応が必要",
     "back": "戻る",
-    "workspacesGroup": "ワークスペース",
-    "addWorkspace": "ワークスペースを追加",
-    "workspacesEmptyHint": "ローカルのプロジェクトフォルダを追加し、エージェント・レビュー・ターミナル・セッションをまとめて管理します。",
-    "workspaceMissing": "ディレクトリなし",
-    "workspaceRunning": "{{count}} 件実行中",
-    "workspaceReview": "{{count}} 件レビュー待ち",
-    "workspaceActions": "{{name}} の操作",
-    "removeWorkspace": "サイドバーから外す",
-    "removeWorkspaceHint": "一覧から外すだけで、ディスク上のフォルダは削除されません",
     "expandWorkspace": "{{name}} を展開",
-    "collapseWorkspace": "{{name}} を折りたたむ"
+    "collapseWorkspace": "{{name}} を折りたたむ",
+    "botsGroup": "Bots & グループ",
+    "addBotOrGroup": "新規 Bot / グループ",
+    "botsEmptyHint": "グローバル Bot やグループを作成し、ワークスペースに縛られずいつでも対話・協働できます。"
   },
   "appsPage": {
     "showInSidebar": "{{name}} をサイドバーに表示",
+    "openConfig": "設定を開く",
     "lastChecked": "最終確認 {{time}}",
     "neverChecked": "まだ更新を確認していません",
     "helpTitle": "アプリ",
@@ -4658,9 +4669,9 @@
       "droid": "npm でインストール",
       "kimi": "npm でインストール（Node.js 22.19 以降）",
       "atomcode": "npm でインストール",
-      "omo": "npm でインストール"
-    },
-    "openConfig": "設定を開く"
+      "omo": "npm でインストール",
+      "agy": "antigravity.google の公式手順でインストールしてください（phi はインストーラーを実行しません）"
+    }
   },
   "appPage": {
     "home": "ホーム",
@@ -6333,6 +6344,7 @@
       "agentArgumentSandboxReadOnly": "読み取り専用サンドボックス：読む・読取専用コマンドは可、書き込みは不可",
       "agentArgumentBypassSandbox": "確認もサンドボックスもなし。隔離済みのマシンだけで",
       "agentArgumentGeminiSandbox": "Gemini 内蔵のサンドボックスで実行する",
+      "agentArgumentAntigravitySandbox": "Antigravity CLI 内蔵の端末制限付きサンドボックスで実行する",
       "agentArgumentSkipTrust": "このワークスペースを信頼し、初回の確認を省略する",
       "agentArgumentYolo": "すべてのツールを自動許可（承認なし）",
       "agentArgumentPure": "外部プラグインを読み込まず、内蔵ツールだけを使う",
@@ -6475,6 +6487,7 @@
         "backend_auto": "自動（zellij 優先）",
         "backend_zellij": "zellij",
         "backend_terminal": "管理ターミナル",
+        "backend_process": "バックグラウンドプロセス",
         "backendHint": "2 つのバックエンドの違い：管理ターミナルは phi のウィンドウ内で動くため、ペインを閉じると SIGHUP、アプリを終了すると一緒に終わります。zellij の worker は phi の外のセッションで動き、終了後も走り続け、再起動時に引き継げます。終了コードはどちらも記録し、取れないときは 0 ではなく「不明」と書きます。",
         "control": "エージェントから phi を操作できるようにする",
         "controlHint": "127.0.0.1 のみで待ち受けます。これがないとエージェントは実行状態を読めず、カードも変更できません。",
@@ -6488,8 +6501,7 @@
         "mcpHint": "他の CLI に MCP を繋ぐ場合は phi mcp（stdio 転送）を使い、身元は PHI_CALLER で渡します。",
         "memory": "エージェントにこのリポジトリを記憶させる",
         "memoryHint": "各エージェントはリポジトリの .phi/agents/ にペルソナと記憶を持ち、成功した実行ごとに学びを 1 件追加します。",
-        "memoryLimit": "記憶の上限（文字）",
-        "backend_process": "バックグラウンドプロセス"
+        "memoryLimit": "記憶の上限（文字）"
       },
       "events": {
         "title": "イベントトリガー",
@@ -6712,6 +6724,113 @@
       "memoryPlaceholder": "空にすると記憶を消します：次のディスパッチには何も引き継がれません。",
       "save": "保存",
       "saved": "保存しました"
+    }
+  },
+  "bots": {
+    "newBot": "新規 Bot",
+    "newGroup": "新規グループ",
+    "showMore": "すべて表示（他 {{count}} 件）",
+    "showLess": "一部を折りたたむ",
+    "moreActions": "{{name}} のその他の操作",
+    "deleted": "Bot を削除しました",
+    "groupDeleted": "グループを削除しました",
+    "notFound": "Bot が見つかりません。削除された可能性があります。",
+    "groupNotFound": "グループが見つかりません。削除された可能性があります。",
+    "workspaceUnmounted": "グローバル・ワークスペース未接続",
+    "workspaceUnmountedShort": "グローバル",
+    "workspaceMountLabel": "このスレッドのワークスペースを切り替え",
+    "workspaceMountedToast": "このスレッドにワークスペースを接続しました",
+    "workspaceUnmountedToast": "ワークスペース接続を解除し、グローバルモードに戻しました",
+    "openTerminal": "ターミナル",
+    "threads": "スレッド",
+    "newThread": "新規スレッド",
+    "untitledThread": "無題のスレッド",
+    "groupMembersLabel": "メンバー（クリックで @ 挿入）：",
+    "emptyScopeGlobal": "グローバルモード（ワークスペース未接続）：分析・設計・草案作成に集中できます。上部バーからいつでもワークスペースを接続できます。",
+    "emptyScopeMounted": "ワークスペース「{{workspace}}」を接続中。プロジェクト固有メモリを自動適用し、ターミナルへワンクリック移動できます。",
+    "emptyHintMention": "@メンションモード：@Bot名 または @all で対象メンバーを指定。未指定時はリーダーのみ返信します。",
+    "emptyHintArena": "Arena モード：同一プロンプトを全メンバーへ並列送信し、回答を並べて比較・採用できます。",
+    "emptyHintRelay": "Relay モード：リーダーから開始し、最大 {{hops}} ホップまで自動リレー後にユーザー判断へ戻します。",
+    "thinking": "応答を生成しています…",
+    "mentionAllDesc": "グループ内の全 Bot を呼び出す",
+    "mentionSuggestions": "@メンション候補",
+    "composerPlaceholderBot": "{{name}} へメッセージを送信…（Enter で送信、Shift+Enter で改行）",
+    "composerPlaceholderMention": "メッセージを入力（@ でメンバー指定、@all で全員）…",
+    "composerPlaceholderArena": "全 Bot で並列比較する課題を入力…",
+    "composerPlaceholderRelay": "自動リレーを開始する目標を入力…",
+    "send": "送信",
+    "retry": "再試行",
+    "modes": {
+      "mention": "@メンション",
+      "mentionDesc": "指名されたメンバーのみ返信",
+      "arena": "Arena 競争",
+      "arenaDesc": "並列生成して比較・採用",
+      "relay": "自動リレー",
+      "relayDesc": "上限ホップ付きで自動引き継ぎ"
+    },
+    "arena": {
+      "adopt": "採用する",
+      "adopted": "採用済み",
+      "winnerSelected": "この回答をメイン案として採用しました",
+      "worktreeHint": "ワークスペース接続中：ボードのタスクカードから複数 Worktree のコード競争を開始できます。",
+      "openWorkspaceBoard": "ボードを開く"
+    },
+    "relay": {
+      "continue": "次のホップへ続行"
+    },
+    "memory": {
+      "button": "2層メモリ",
+      "title": "{{name}} · 2層メモリ",
+      "subtitle": "グローバルメモリは全スレッドで共通、ワークスペースメモリは接続中のプロジェクトのみ適用されます。",
+      "globalTab": "グローバルメモリ",
+      "workspaceTab": "ワークスペース重ね合わせ",
+      "workspaceNotMounted": "プロジェクトメモリを編集するにはワークスペースを接続してください",
+      "personaLabel": "ペルソナ・スタイル（persona.md）",
+      "personaPlaceholder": "一貫した振る舞い・出力形式・制約を記述…",
+      "memoryLabel": "長期メモリ（memory.md）",
+      "memoryPlaceholder": "再利用できる知見・注意点・規約を記録…",
+      "saved": "メモリを保存しました"
+    },
+    "editor": {
+      "newTitle": "新規グローバル Bot",
+      "editTitle": "Bot を編集",
+      "subtitle": "ボードのエージェントと単一データソースを共有。グローバル会話にもワークスペース実行にも対応します。",
+      "avatar": "アバター",
+      "name": "名前",
+      "namePlaceholder": "例：アーキテクト、ドキュメント調査員、コードレビュアー",
+      "nameRequired": "Bot 名を入力してください",
+      "engine": "エンジン",
+      "description": "役割の概要",
+      "descriptionPlaceholder": "得意なタスクや依頼に適した場面",
+      "model": "モデル上書き（任意）",
+      "modelPlaceholder": "空欄の場合は既定のルーターモデルを使用",
+      "defaultWorkspace": "既定ワークスペース（任意）",
+      "prompt": "ロールプロンプト",
+      "promptPlaceholder": "役割・出力構成・行動指針を記述…",
+      "boundary": "責務境界（任意）",
+      "boundaryPlaceholder": "例：確認なしで破壊的変更を行わない",
+      "pinnedInSidebar": "サイドバーの Bots セクションに固定表示",
+      "created": "Bot を作成しました",
+      "updated": "Bot を更新しました"
+    },
+    "groupEditor": {
+      "newTitle": "新規 Bot グループ",
+      "editTitle": "Bot グループを編集",
+      "subtitle": "複数のグローバル Bot を束ねて、@メンション・Arena・自動リレーで協働させます。",
+      "name": "グループ名",
+      "namePlaceholder": "例：設計レビュー団、仕様〜実装リレー組",
+      "nameRequired": "グループ名を入力してください",
+      "description": "説明",
+      "descriptionPlaceholder": "このグループが扱う課題の種類",
+      "mode": "協働モード",
+      "members": "メンバー",
+      "membersRequired": "Bot メンバーを 1 人以上選択してください",
+      "arenaNeedsTwo": "Arena モードには 2 人以上の Bot メンバーが必要です",
+      "noBotsYet": "グローバル Bot がまだありません。先に Bot を作成してください。",
+      "leadBot": "リーダー / 最初の担当",
+      "maxHops": "最大自動リレーホップ数",
+      "created": "グループを作成しました",
+      "updated": "グループを更新しました"
     }
   }
 }

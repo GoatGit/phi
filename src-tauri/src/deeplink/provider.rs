@@ -167,6 +167,11 @@ pub(crate) fn build_provider_from_request(
                 "ZCode providers are read from its native session database".into(),
             ))
         }
+        AppType::Antigravity => {
+            return Err(AppError::InvalidInput(
+                "Antigravity providers are configured from the app page, not deep links".into(),
+            ))
+        }
     };
 
     // Build usage script configuration if provided

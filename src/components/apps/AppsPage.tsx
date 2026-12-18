@@ -56,6 +56,7 @@ import {
   ROUTE_TOOL_APP_IDS,
   TOOL_APP_IDS,
   TOOL_NAMES,
+  TOOLS_WITHOUT_AUTO_INSTALL,
   toolDisplayName,
   useToolManagement,
   WSL_SHELL_FLAG_OPTIONS,
@@ -510,12 +511,17 @@ function ToolRow({
   const isOutdated = isUpdateAvailable(info?.version, info?.latest_version);
   const broken = Boolean(info?.installed_but_broken);
   const isBusy = tools.busyTools.has(tool);
+  // 上游没有可自动执行的安装脚本的工具（Antigravity CLI）未安装时不提供安装按钮，
+  // 行内改用 installHint 写清楚要用户自己去官网装。
+  const canAutoInstall = !TOOLS_WITHOUT_AUTO_INSTALL.has(tool);
   const action: ToolLifecycleAction | null =
     tools.busyTools.get(tool) ??
     (isVersionLoading || broken
       ? null
       : !info?.version
-        ? "install"
+        ? canAutoInstall
+          ? "install"
+          : null
         : isOutdated
           ? "update"
           : null);

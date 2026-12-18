@@ -1,10 +1,11 @@
 #[cfg(target_os = "macos")]
 use std::{collections::BTreeMap, path::PathBuf};
 
-pub const CLI_APPS: [&str; 9] = [
+pub const CLI_APPS: [&str; 10] = [
     "claude",
     "codex",
     "gemini",
+    "antigravity",
     "grokbuild",
     "opencode",
     "openclaw",
@@ -17,6 +18,7 @@ pub fn cli(app: &str) -> Option<(&'static str, &'static [&'static str])> {
         "claude" => ("claude", &[]),
         "codex" => ("codex", &[]),
         "gemini" => ("gemini", &[]),
+        "antigravity" => ("agy", &[]),
         "grokbuild" => ("grok", &[]),
         "opencode" => ("opencode", &[]),
         "openclaw" => ("openclaw", &["tui"]),
@@ -56,6 +58,9 @@ pub fn worker_flags(app: &str) -> Option<&'static [&'static str]> {
         // 非交互模式下没人能点「允许」：至少要放开编辑，否则它一个字都改不了。
         "claude" => &["-p", "--permission-mode", "acceptEdits"],
         "gemini" => &["-p", "--approval-mode", "auto_edit"],
+        // agy 没有 --approval-mode：对应物是 `--mode`（accept-edits / auto / plan，
+        // 见 `agy --help`）。和 Gemini CLI 同一口径：无人值守时至少要放开编辑。
+        "antigravity" => &["-p", "--mode", "accept-edits"],
         "opencode" => &["run"],
         _ => return None,
     })
@@ -79,6 +84,7 @@ pub fn resume_arguments(app: &str, session: &str) -> Option<Vec<String>> {
     match app {
         "claude" => Some(vec!["--resume".into(), session.to_string()]),
         "opencode" => Some(vec!["-s".into(), session.to_string()]),
+        "antigravity" => Some(vec!["--conversation".into(), session.to_string()]),
         _ => None,
     }
 }
@@ -173,10 +179,17 @@ struct Resolved {
     path: String,
     /// 该 CLI 自己的配置目录（CLAUDE_CONFIG_DIR / CODEX_HOME …）。
     custom: Option<(&'static str, String)>,
+    /// 启动时要注入子进程的额外环境变量（目前只有 Antigravity CLI 用它）。
+    extra_env: Vec<(String, String)>,
 }
 
 #[cfg(target_os = "macos")]
-fn resolve(app: &str, cwd: &str, arguments: &str) -> Result<Resolved, String> {
+fn resolve(
+    app: &str,
+    cwd: &str,
+    arguments: &str,
+    extra_env: Vec<(String, String)>,
+) -> Result<Resolved, String> {
     let (tool, args) = cli(app).ok_or("unsupported-app")?;
     let extra_args = parse_arguments(arguments)?;
     validate_directory(cwd)?;
@@ -224,6 +237,7 @@ fn resolve(app: &str, cwd: &str, arguments: &str) -> Result<Resolved, String> {
         args,
         path,
         custom: custom.map(|(key, value)| (key, value.to_string_lossy().into_owned())),
+        extra_env,
     })
 }
 
@@ -233,8 +247,9 @@ pub fn prepare_with(
     cwd: &str,
     arguments: &str,
     exit_hook: Option<ExitHookEnv<'_>>,
+    extra_env: Vec<(String, String)>,
 ) -> Result<LaunchPlan, String> {
-    let resolved = resolve(app, cwd, arguments)?;
+    let resolved = resolve(app, cwd, arguments, extra_env)?;
     // The PTY belongs to the terminal session, not to the initial CLI.
     // Run the CLI as a child, then return to a usable shell when it exits.
     let command = session_command(
@@ -246,6 +261,9 @@ pub fn prepare_with(
         BTreeMap::from([("PATH".to_string(), resolved.path)]);
     if let Some((key, value)) = resolved.custom {
         environment.insert(key.into(), value);
+    }
+    for (key, value) in resolved.extra_env {
+        environment.insert(key, value);
     }
     if let Some(exit_hook) = exit_hook {
         // session.sh 只认这三个环境变量：没有它们就完全不记账，
@@ -274,12 +292,16 @@ pub fn prepare_worker(
     cwd: &str,
     arguments: &str,
     exit_hook: ExitHookEnv<'_>,
+    extra_env: Vec<(String, String)>,
 ) -> Result<WorkerLaunch, String> {
-    let resolved = resolve(app, cwd, arguments)?;
+    let resolved = resolve(app, cwd, arguments, extra_env)?;
     let mut environment: BTreeMap<String, String> =
         BTreeMap::from([("PATH".to_string(), resolved.path)]);
     if let Some((key, value)) = resolved.custom {
         environment.insert(key.into(), value);
+    }
+    for (key, value) in resolved.extra_env {
+        environment.insert(key, value);
     }
     environment.insert(
         crate::exit_hook::JOURNAL_ENV.into(),
@@ -388,6 +410,13 @@ mod tests {
             resume_arguments("opencode", "ses_2ab31").unwrap(),
             vec!["-s".to_string(), "ses_2ab31".to_string()]
         );
+        assert_eq!(
+            resume_arguments("antigravity", "00fad5b7-e6d0-44f6-bc15-a6adb35b8107").unwrap(),
+            vec![
+                "--conversation".to_string(),
+                "00fad5b7-e6d0-44f6-bc15-a6adb35b8107".to_string()
+            ]
+        );
         // gemini 的 --resume 收的是项目内序号，codex 的 resume 是子命令且沙箱参数
         // 挂在父命令上：都没有可靠依据，因此不支持。
         assert_eq!(resume_arguments("gemini", "latest"), None);
@@ -420,14 +449,28 @@ mod tests {
             parse_arguments(&worker_arguments("opencode", &[], &resume, prompt)).unwrap(),
             vec!["run", "-s", "ses_2ab31", prompt]
         );
+        let resume = resume_arguments("antigravity", "conv-1").unwrap();
+        assert_eq!(
+            parse_arguments(&worker_arguments("antigravity", &[], &resume, prompt)).unwrap(),
+            vec![
+                "-p",
+                "--mode",
+                "accept-edits",
+                "--conversation",
+                "conv-1",
+                prompt
+            ]
+        );
     }
 
     #[test]
     fn capabilities_are_not_proxy_apps() {
-        assert_eq!(CLI_APPS.len(), 9);
+        assert_eq!(CLI_APPS.len(), 10);
         assert!(cli("claude-desktop").is_none());
         assert_eq!(cli("openclaw"), Some(("openclaw", &["tui"][..])));
         assert_eq!(cli("grokbuild").unwrap().0, "grok");
+        // Antigravity CLI 的命令名是 agy，不是 antigravity。
+        assert_eq!(cli("antigravity").unwrap().0, "agy");
         assert!(cli("claude; rm").is_none());
     }
     #[test]

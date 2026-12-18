@@ -689,6 +689,9 @@ impl SkillService {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
             }
             AppType::Zcode => {} // ZCode 暂不支持 PHI 的 Skills 同步
+            AppType::Antigravity => {
+                return Ok(crate::antigravity_config::get_antigravity_skills_dir());
+            }
         }
 
         // 默认路径：回退到用户主目录下的标准位置。
@@ -708,6 +711,7 @@ impl SkillService {
             AppType::Hermes => crate::hermes_config::get_hermes_dir().join("skills"),
             AppType::Pi => crate::pi_config::get_pi_agent_dir()?.join("skills"),
             AppType::Zcode => home.join(".zcode").join("skills"),
+            AppType::Antigravity => crate::antigravity_config::get_antigravity_skills_dir(),
         })
     }
 

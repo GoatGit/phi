@@ -295,6 +295,19 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
             }
             _ => false,
         },
+        AppType::Antigravity => match serde_json::from_str::<Value>(trimmed) {
+            Ok(Value::Object(source_map)) => {
+                let Some(target_map) = settings.get("env").and_then(Value::as_object) else {
+                    return false;
+                };
+                source_map.iter().all(|(key, source_value)| {
+                    target_map
+                        .get(key)
+                        .is_some_and(|target_value| json_is_subset(target_value, source_value))
+                })
+            }
+            _ => false,
+        },
         AppType::GrokBuild
         | AppType::OpenCode
         | AppType::OpenClaw
@@ -372,6 +385,16 @@ pub(crate) fn remove_common_config_from_settings(
             }
             Ok(result)
         }
+        AppType::Antigravity => {
+            let source = serde_json::from_str::<Value>(trimmed).map_err(|e| {
+                AppError::Message(format!("Invalid Antigravity common config: {e}"))
+            })?;
+            let mut result = settings.clone();
+            if let Some(env) = result.get_mut("env") {
+                json_deep_remove(env, &source);
+            }
+            Ok(result)
+        }
         AppType::GrokBuild
         | AppType::OpenCode
         | AppType::OpenClaw
@@ -407,6 +430,12 @@ pub(crate) fn write_live_for_state(
             Some(provider),
             crate::mode::state::PendingTarget::default(),
         )?;
+        return Ok(());
+    }
+    if matches!(app_type, AppType::Antigravity) {
+        // agy 只需要把 modelProvider 落进它自己的 settings.json；凭据与端点不落盘，
+        // 由终端启动时注入子进程环境（见 crate::antigravity_config::launch_env）。
+        crate::antigravity_config::apply_provider(&provider.settings_config)?;
         return Ok(());
     }
     if matches!(app_type, AppType::Gemini) {
@@ -552,6 +581,13 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
                 "gemini.live.requires_engine",
                 "Gemini CLI 配置只能经关键字段写入流程写入",
                 "Gemini CLI configuration must be written through the key-field write flow",
+            ));
+        }
+        AppType::Antigravity => {
+            return Err(AppError::localized(
+                "antigravity.live.requires_engine",
+                "Antigravity CLI 配置只能经关键字段写入流程写入",
+                "Antigravity CLI configuration must be written through the key-field write flow",
             ));
         }
         AppType::GrokBuild => {
@@ -879,6 +915,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
 /// Read current live settings for an app type
 pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
     match app_type {
+        AppType::Antigravity => crate::antigravity_config::read_settings(),
         AppType::Codex => {
             let mut result = crate::codex_config::read_codex_live_settings()?;
             // `modelCatalog` is a phi private field that lives only in
@@ -1030,6 +1067,7 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
     }
 
     let settings_config = match app_type {
+        AppType::Antigravity => crate::antigravity_config::read_settings()?,
         AppType::Codex => crate::codex_config::read_codex_live_settings()?,
         AppType::GrokBuild => {
             let mut settings = crate::grok_config::read_grok_live_settings()?;

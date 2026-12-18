@@ -827,6 +827,7 @@
     "switchSuccess": "切換成功！",
     "codexRestartRequired": "切換成功，請重新啟動客戶端以套用",
     "geminiRestartRequired": "切換成功，請重新啟動 Gemini CLI 以套用",
+    "antigravityRestartRequired": "切換成功，請重新啟動 Antigravity CLI 以套用",
     "grokBuildRestartRequired": "切換成功，請重新啟動 Grok Build 以套用",
     "claudeDesktopRestartRequired": "切換成功，重新啟動 Claude Desktop 後生效",
     "claudeDesktopProxyRestartRequired": "切換成功，請保持 PHI 執行，並重新啟動 Claude Desktop 後生效",
@@ -1949,6 +1950,7 @@
         "claude": "思考中…",
         "codex": "推理",
         "gemini": "想法",
+        "antigravity": "思考",
         "opencode": "Thought",
         "pi": "Thinking…",
         "generic": "思考"
@@ -2509,6 +2511,11 @@
     "keyFieldsHint": "位址、Key、模型名稱和認證方式隨供應商切換；其餘環境變數和 settings.json 是 Gemini CLI 全域設定，儲存後對所有供應商生效。",
     "inactiveFieldsHint": "這些是舊版存進卡裡的設定，現在切換不會寫出去。點一下加入上方，儲存後對所有供應商生效。",
     "addToGlobalSettings": "加入全域設定"
+  },
+  "antigravityConfig": {
+    "envFile": "環境變數（啟動時注入）",
+    "envFileHint": "phi 啟動 agy 時把這兩個變數注入子行程環境，不寫 .env 檔；agy 只認這三項。",
+    "keyFieldsHint": "位址、Key、模型名稱隨供應商切換；其他環境變數 agy 不認，這裡寫的只有這三項會生效，其餘鍵保留不寫。"
   },
   "opencode": {
     "npmPackage": "API 格式",
@@ -3453,6 +3460,17 @@
     "clearSuccess": "已切換為不使用專案"
   },
   "workspace": {
+    "tabBoard": "智能體 / 看板",
+    "tabReview": "審閱",
+    "tabTerminal": "終端",
+    "tabSessions": "會話",
+    "newTerminal": "新建終端",
+    "terminalEmptyTitle": "在這個工作區裡啟動終端",
+    "terminalEmptyHint": "選擇一個 CLI，將直接在 {{name}} 目錄下開啟終端頁籤；可在同一工作區並行執行多個工具。",
+    "terminalUnsupportedTitle": "目前平台不支援內嵌終端",
+    "terminalUnsupportedHint": "背景智能體任務會自動使用跨平台無頭子程序執行，日誌儲存在本機 worker-logs 目錄。",
+    "missingTitle": "找不到這個工作區目錄",
+    "missingHint": "目錄可能已被移動或刪除。從側欄移除不會影響其他設定，重新新增路徑即可恢復。",
     "title": "Workspace 檔案管理",
     "manage": "Workspace",
     "files": {
@@ -3492,17 +3510,6 @@
       "searchFailed": "搜尋失敗",
       "matchCount": "{{count}} 處相符"
     },
-    "tabBoard": "智能體 / 看板",
-    "tabReview": "審閱",
-    "tabTerminal": "終端",
-    "tabSessions": "會話",
-    "newTerminal": "新建終端",
-    "terminalEmptyTitle": "在這個工作區裡啟動終端",
-    "terminalEmptyHint": "選擇一個 CLI，將直接在 {{name}} 目錄下開啟終端頁籤；可在同一工作區並行執行多個工具。",
-    "terminalUnsupportedTitle": "目前平台不支援內嵌終端",
-    "terminalUnsupportedHint": "背景智能體任務會自動使用跨平台無頭子程序執行，日誌儲存在本機 worker-logs 目錄。",
-    "missingTitle": "找不到這個工作區目錄",
-    "missingHint": "目錄可能已被移動或刪除。從側欄移除不會影響其他設定，重新新增路徑即可恢復。",
     "splitRight": "向右分屏"
   },
   "openclaw": {
@@ -4578,6 +4585,15 @@
     "expandSidebar": "展開側欄",
     "collapseSidebar": "收起側欄",
     "appsGroup": "應用",
+    "workspacesGroup": "工作區",
+    "addWorkspace": "新增工作區",
+    "workspacesEmptyHint": "新增本機專案目錄，在這裡集中管理智能體、審閱、終端與會話。",
+    "workspaceMissing": "目錄不存在",
+    "workspaceRunning": "{{count}} 個執行中",
+    "workspaceReview": "{{count}} 條待審閱",
+    "workspaceActions": "{{name}} 的工作區操作",
+    "removeWorkspace": "從側欄移除",
+    "removeWorkspaceHint": "僅從清單移除，不會刪除磁碟上的目錄",
     "emptyAppsHint": "尚未新增應用",
     "addApp": "新增應用",
     "allAppsAdded": "所有應用都已新增",
@@ -4605,20 +4621,15 @@
     },
     "needsAttention": "需要處理",
     "back": "返回",
-    "workspacesGroup": "工作區",
-    "addWorkspace": "新增工作區",
-    "workspacesEmptyHint": "新增本機專案目錄，在這裡集中管理智能體、審閱、終端與會話。",
-    "workspaceMissing": "目錄不存在",
-    "workspaceRunning": "{{count}} 個執行中",
-    "workspaceReview": "{{count}} 條待審閱",
-    "workspaceActions": "{{name}} 的工作區操作",
-    "removeWorkspace": "從側欄移除",
-    "removeWorkspaceHint": "僅從清單移除，不會刪除磁碟上的目錄",
     "expandWorkspace": "展開 {{name}}",
-    "collapseWorkspace": "收起 {{name}}"
+    "collapseWorkspace": "收起 {{name}}",
+    "botsGroup": "Bots 與群組",
+    "addBotOrGroup": "新增 Bot 或群組",
+    "botsEmptyHint": "建立全域 Bot 或群組，不綁定工作區也能隨時對話協作。"
   },
   "appsPage": {
     "showInSidebar": "在側欄顯示 {{name}}",
+    "openConfig": "開啟設定",
     "lastChecked": "上次檢查 {{time}}",
     "neverChecked": "還沒檢查過更新",
     "helpTitle": "應用",
@@ -4658,9 +4669,9 @@
       "droid": "透過 npm 安裝",
       "kimi": "透過 npm 安裝（需要 Node.js 22.19+）",
       "atomcode": "透過 npm 安裝",
-      "omo": "透過 npm 安裝"
-    },
-    "openConfig": "開啟設定"
+      "omo": "透過 npm 安裝",
+      "agy": "需到 antigravity.google 按官方步驟安裝（phi 不代跑安裝腳本）"
+    }
   },
   "appPage": {
     "home": "首頁",
@@ -6333,6 +6344,7 @@
       "agentArgumentSandboxReadOnly": "唯讀沙箱：能讀能跑唯讀指令，寫不了檔案",
       "agentArgumentBypassSandbox": "既不詢問也不進沙箱；只在已經隔離好的機器上用",
       "agentArgumentGeminiSandbox": "在 Gemini 自帶的沙箱裡跑",
+      "agentArgumentAntigravitySandbox": "在 Antigravity CLI 自帶的終端受限沙箱裡跑",
       "agentArgumentSkipTrust": "信任目前工作區，跳過首次信任詢問",
       "agentArgumentYolo": "所有工具都自動放行，等於放開審批",
       "agentArgumentPure": "不載入外部外掛，只用內建工具",
@@ -6475,6 +6487,7 @@
         "backend_auto": "自動（zellij 優先）",
         "backend_zellij": "zellij",
         "backend_terminal": "託管終端",
+        "backend_process": "背景子程序",
         "backendHint": "兩種後端的差別：託管終端活在 phi 的視窗裡——關掉窗格就 SIGHUP、結束應用就一起結束；zellij 的 worker 活在 phi 之外的會話裡，結束應用也繼續跑，重開 phi 能重新接管。退出碼兩種都會記，拿不到就寫「未知」，不補 0。",
         "control": "允許智慧體反向驅動 phi",
         "controlHint": "開啟後只在本機 127.0.0.1 上監聽控制面，智慧體才能讀執行態、改卡片。",
@@ -6488,8 +6501,7 @@
         "mcpHint": "要給別的 CLI 掛 MCP 就用 phi mcp（stdio 轉發），身分寫在 PHI_CALLER 裡。",
         "memory": "讓智慧體記住這個倉庫",
         "memoryHint": "每個智慧體在倉庫的 .phi/agents/ 下有自己的人設與記憶；成功跑完一輪會追加一條經驗。",
-        "memoryLimit": "記憶上限（字元）",
-        "backend_process": "背景子程序"
+        "memoryLimit": "記憶上限（字元）"
       },
       "events": {
         "title": "事件觸發",
@@ -6712,6 +6724,113 @@
       "memoryPlaceholder": "留空就是清空這份記憶：下一次派發不會帶上任何經驗。",
       "save": "儲存",
       "saved": "已儲存"
+    }
+  },
+  "bots": {
+    "newBot": "新增 Bot",
+    "newGroup": "新增群組",
+    "showMore": "展開全部（還有 {{count}} 個）",
+    "showLess": "收合部分",
+    "moreActions": "{{name}} 更多操作",
+    "deleted": "Bot 已刪除",
+    "groupDeleted": "群組已刪除",
+    "notFound": "找不到該 Bot，可能已被刪除。",
+    "groupNotFound": "找不到該群組，可能已被刪除。",
+    "workspaceUnmounted": "全域 · 不掛載工作區",
+    "workspaceUnmountedShort": "全域模式",
+    "workspaceMountLabel": "切換目前對話掛載的工作區",
+    "workspaceMountedToast": "已為目前對話掛載工作區上下文",
+    "workspaceUnmountedToast": "已卸載工作區，回到全域對話模式",
+    "openTerminal": "切到終端",
+    "threads": "對話",
+    "newThread": "新增對話執行緒",
+    "untitledThread": "未命名對話",
+    "groupMembersLabel": "群組成員（點擊插入 @）：",
+    "emptyScopeGlobal": "目前處於全域模式（未掛載工作區），僅作分析、規劃與方案建議；可隨時在頂欄掛載任意本機工作區。",
+    "emptyScopeMounted": "目前已掛載工作區「{{workspace}}」，回覆會自動疊加該專案的疊加記憶並支援一鍵切到終端。",
+    "emptyHintMention": "@點名模式：輸入 @Bot名 或 @all 喚醒指定成員；未顯式點名時僅由主持人回覆，避免多餘消耗。",
+    "emptyHintArena": "同題競跑（Arena）模式：同一條指令會並發發給群組內全部成員，並排展示結果由你採納為主線。",
+    "emptyHintRelay": "自動接力（Relay）模式：主持人先處理，按需自動交接給下一位成員，最多連續 {{hops}} 跳後交回給你拍板。",
+    "thinking": "正在思考並生成回覆…",
+    "mentionAllDesc": "喚醒群組內全部 Bot",
+    "mentionSuggestions": "@點名候選清單",
+    "composerPlaceholderBot": "給 {{name}} 發訊息…（Enter 送出，Shift+Enter 換行）",
+    "composerPlaceholderMention": "輸入訊息，用 @ 點名指定成員或 @all…",
+    "composerPlaceholderArena": "輸入同一道題，讓群組內全部 Bot 並排競跑…",
+    "composerPlaceholderRelay": "輸入目標，由主持人拆解並自動接力協作…",
+    "send": "送出",
+    "retry": "重試",
+    "modes": {
+      "mention": "@點名",
+      "mentionDesc": "僅被 @ 的成員回覆，省流可控",
+      "arena": "同題競跑",
+      "arenaDesc": "並發出題、並排對比後採納",
+      "relay": "自動接力",
+      "relayDesc": "自動交接多跳，設硬上限防失控"
+    },
+    "arena": {
+      "adopt": "採納為主線",
+      "adopted": "已採納",
+      "winnerSelected": "已採納該方案為主線上下文",
+      "worktreeHint": "目前已掛載工作區，可在工作區看板對具體任務卡啟動多 Worktree 程式碼級競跑。",
+      "openWorkspaceBoard": "前往工作區看板"
+    },
+    "relay": {
+      "continue": "繼續下一跳"
+    },
+    "memory": {
+      "button": "雙層記憶",
+      "title": "{{name}} · 雙層記憶",
+      "subtitle": "全域記憶跨所有專案常駐；工作區疊加記憶僅在掛載對應專案時生效，切換即隔離。",
+      "globalTab": "全域記憶（常駐）",
+      "workspaceTab": "工作區疊加記憶",
+      "workspaceNotMounted": "目前對話未掛載工作區，無法編輯專案疊加記憶",
+      "personaLabel": "人設與風格（persona.md）",
+      "personaPlaceholder": "寫下該 Bot 穩定的做事風格、輸出偏好與邊界…",
+      "memoryLabel": "長期經驗（memory.md）",
+      "memoryPlaceholder": "記錄可複用的經驗、避坑清單與約定…",
+      "saved": "記憶已儲存"
+    },
+    "editor": {
+      "newTitle": "新增全域 Bot",
+      "editTitle": "編輯 Bot",
+      "subtitle": "與看板智能體共享同一資料來源，全域隨時可聊，也可掛載到任意工作區執行。",
+      "avatar": "頭像",
+      "name": "名稱",
+      "namePlaceholder": "例如：架構師、文件調研員、程式碼審閱官",
+      "nameRequired": "請填寫 Bot 名稱",
+      "engine": "底層引擎",
+      "description": "一句話分工",
+      "descriptionPlaceholder": "擅長什麼任務，什麼場景適合找它",
+      "model": "模型覆蓋（可選）",
+      "modelPlaceholder": "留空則跟隨預設路由模型",
+      "defaultWorkspace": "預設掛載工作區（可選）",
+      "prompt": "角色提示詞",
+      "promptPlaceholder": "定義該 Bot 的角色定位、輸出結構與行為準則…",
+      "boundary": "能力邊界（可選）",
+      "boundaryPlaceholder": "例如：不做破壞性遷移、不臆造未驗證事實",
+      "pinnedInSidebar": "常駐顯示在左側欄 Bots 區塊",
+      "created": "Bot 已建立",
+      "updated": "Bot 已更新"
+    },
+    "groupEditor": {
+      "newTitle": "新增 Bot 群組",
+      "editTitle": "編輯 Bot 群組",
+      "subtitle": "把多個全域 Bot 編成協作小組，按需選擇 @點名、同題競跑或自動接力模式。",
+      "name": "群組名稱",
+      "namePlaceholder": "例如：方案評審團、需求到實作接力組",
+      "nameRequired": "請填寫群組名稱",
+      "description": "群組說明",
+      "descriptionPlaceholder": "這個群組用來解決哪類問題",
+      "mode": "協作模式",
+      "members": "群組成員",
+      "membersRequired": "請至少選擇 1 個 Bot 成員",
+      "arenaNeedsTwo": "同題競跑（Arena）模式至少需要 2 個 Bot 成員",
+      "noBotsYet": "還沒有全域 Bot，請先新增 Bot。",
+      "leadBot": "主持人 / 預設首棒",
+      "maxHops": "單輪最大接力跳數",
+      "created": "群組已建立",
+      "updated": "群組已更新"
     }
   }
 }

@@ -90,6 +90,15 @@ pub async fn get_config_status(
 
             Ok(ConfigStatus { exists, path })
         }
+        AppType::Antigravity => {
+            let settings_path = crate::antigravity_config::get_antigravity_settings_path();
+            Ok(ConfigStatus {
+                exists: settings_path.exists(),
+                path: crate::antigravity_config::get_antigravity_dir()
+                    .to_string_lossy()
+                    .to_string(),
+            })
+        }
         AppType::Gemini => {
             let env_path = crate::gemini_config::get_gemini_env_path();
             let exists = env_path.exists();
@@ -188,6 +197,7 @@ pub async fn get_config_dir(app: String) -> Result<String, String> {
             .unwrap()
             .to_path_buf(),
         AppType::Zcode => crate::services::session_usage_zcode::get_zcode_db_dir(),
+        AppType::Antigravity => crate::antigravity_config::get_antigravity_dir(),
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -212,6 +222,7 @@ pub async fn open_config_folder(handle: AppHandle, app: String) -> Result<bool, 
             .unwrap()
             .to_path_buf(),
         AppType::Zcode => crate::services::session_usage_zcode::get_zcode_db_dir(),
+        AppType::Antigravity => crate::antigravity_config::get_antigravity_dir(),
     };
 
     if !config_dir.exists() {

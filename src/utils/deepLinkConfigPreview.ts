@@ -4,7 +4,7 @@ import { decodeBase64Utf8 } from "@/lib/utils/base64";
 import { isSensitiveConfigKey, maskSensitiveValue } from "@/utils/deeplinkRisk";
 
 export interface ParsedDeepLinkConfig {
-  type: "claude" | "codex" | "gemini" | "grokbuild";
+  type: "claude" | "codex" | "gemini" | "antigravity" | "grokbuild";
   env?: Record<string, string>;
   auth?: Record<string, string>;
   tomlConfig?: string;
@@ -71,10 +71,16 @@ export function parseDeepLinkConfigPreview(
         tomlConfig: config ? sanitizeTomlForPreview(config) : "",
       };
     }
-    if (request.app === "gemini") {
+    if (request.app === "gemini" || request.app === "antigravity") {
+      const env =
+        parsed.env &&
+        typeof parsed.env === "object" &&
+        !Array.isArray(parsed.env)
+          ? (parsed.env as Record<string, string>)
+          : (parsed as Record<string, string>);
       return {
-        type: "gemini",
-        env: parsed as Record<string, string>,
+        type: request.app,
+        env,
       };
     }
     if (request.app === "grokbuild") {

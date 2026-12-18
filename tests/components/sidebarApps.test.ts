@@ -130,7 +130,7 @@ describe("sidebar app priority", () => {
       "claude",
       "pi",
       "claude-desktop",
-      "grokbuild",
+      "antigravity",
     ]);
     expect(sidebarAppRank(apps[0])).toBe(0);
     expect(sidebarAppRank(apps[2])).toBe(2);
@@ -157,7 +157,7 @@ describe("sidebar app priority", () => {
       "claude-desktop",
       "codex",
       "gemini",
-      "grokbuild",
+      "antigravity",
     ]);
     // 同一份输入重复构图不会改变顺序
     const again = buildSidebarApps({ appIds: everyApp, traces: [] });

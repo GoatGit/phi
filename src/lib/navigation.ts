@@ -98,13 +98,56 @@ export function workspaceTabFromView(
     : null;
 }
 
+/**
+ * 全局 Bot 与群组对话视图：`bot:<id>` / `group:<id>`。
+ *
+ * 与工作区解耦：点击侧栏任意 Bot 或群组即进入独立原生对话工作台，可按需动态挂载工作区。
+ */
+export const BOT_VIEW_PREFIX = "bot:";
+export const GROUP_VIEW_PREFIX = "group:";
+
+export type BotView = `${typeof BOT_VIEW_PREFIX}${string}`;
+export type GroupView = `${typeof GROUP_VIEW_PREFIX}${string}`;
+
+export function botView(botId: string): BotView {
+  return `${BOT_VIEW_PREFIX}${botId}`;
+}
+
+export function groupView(groupId: string): GroupView {
+  return `${GROUP_VIEW_PREFIX}${groupId}`;
+}
+
+export function botIdFromView(
+  view: string | null | undefined,
+): string | null {
+  if (!view || !view.startsWith(BOT_VIEW_PREFIX)) return null;
+  const id = view.slice(BOT_VIEW_PREFIX.length);
+  return id || null;
+}
+
+export function groupIdFromView(
+  view: string | null | undefined,
+): string | null {
+  if (!view || !view.startsWith(GROUP_VIEW_PREFIX)) return null;
+  const id = view.slice(GROUP_VIEW_PREFIX.length);
+  return id || null;
+}
+
+export function isBotChatView(
+  view: string | null | undefined,
+): view is BotView | GroupView {
+  return botIdFromView(view) !== null || groupIdFromView(view) !== null;
+}
+
 export type GlobalPage =
   | "routingOverview"
   | "plugins"
   | "usage"
   | ToolboxView
   | PluginView
-  | WorkspaceView;
+  | WorkspaceView
+  | BotView
+  | GroupView;
 
 export type View = AppPage | GlobalPage | "settings";
 
@@ -160,11 +203,10 @@ export function visibleSettingsSections(
 
 const APP_PAGES: AppPage[] = ["home", "providers", "workspace", "hermesMemory"];
 
-const GLOBAL_PAGES: Exclude<GlobalPage, PluginView | ToolboxView>[] = [
-  "routingOverview",
-  "plugins",
-  "usage",
-];
+const GLOBAL_PAGES: Exclude<
+  GlobalPage,
+  PluginView | ToolboxView | WorkspaceView | BotView | GroupView
+>[] = ["routingOverview", "plugins", "usage"];
 
 export const VIEW_STORAGE_KEY = "phi-last-view";
 export const APP_STORAGE_KEY = "phi-last-app";
@@ -204,6 +246,7 @@ export function isGlobalPage(view: View): view is GlobalPage {
     pluginIdFromView(view) !== null ||
     toolboxTabFromView(view) !== null ||
     workspaceTabFromView(view) !== null ||
+    isBotChatView(view) ||
     (GLOBAL_PAGES as string[]).includes(view)
   );
 }
@@ -220,6 +263,10 @@ export function parseView(value: string | null | undefined): View | null {
   if (pluginId) return pluginView(pluginId);
   const wsTab = workspaceTabFromView(value);
   if (wsTab) return workspaceView(wsTab);
+  const botId = botIdFromView(value);
+  if (botId) return botView(botId);
+  const groupId = groupIdFromView(value);
+  if (groupId) return groupView(groupId);
   return null;
 }
 

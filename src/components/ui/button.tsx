@@ -10,26 +10,26 @@ const buttonVariants = cva(
       variant: {
         // 旧变体都映射到 v7 的样式（不再有蓝色 / 绿色按钮）
         default:
-          "border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
+          "phi-glass-btn-solid border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
         destructive:
-          "border border-transparent bg-danger text-white hover:brightness-110",
+          "phi-glass-btn-solid border border-transparent bg-danger text-white hover:brightness-110",
         outline:
-          "border border-border-strong bg-surface text-fg-1 hover:bg-subtle",
+          "phi-glass-btn-outline border border-border-strong text-fg-1 hover:bg-subtle",
         // 工具栏辅助操作：无常驻描边，展开或筛选生效时保留状态底色。
         toolbar:
           "border border-transparent text-fg-2 hover:bg-subtle hover:text-fg-1 data-[state=open]:bg-subtle data-[state=open]:text-fg-1 data-[active=true]:bg-selected data-[active=true]:text-fg-1",
         secondary: "text-fg-2 hover:bg-subtle hover:text-fg-1",
         ghost: "text-fg-2 hover:bg-subtle hover:text-fg-1",
-        mcp: "border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
+        mcp: "phi-glass-btn-solid border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
         link: "text-action-text underline-offset-4 hover:underline",
         // ── v7（tokens.css 的 btn-*）：一个视图只有一个实心按钮，其余用 neutral ──
         // 中性实心：页头主操作（操作色，以后的主题色只改这一组变量）
         // 主题色白字对比度偏低，统一 600 字重
         solid:
-          "border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
+          "phi-glass-btn-solid border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
         // 中性描边：卡片上的「切换」「添加」「设为默认」等
         neutral:
-          "border border-border-strong bg-surface text-fg-1 hover:bg-subtle disabled:opacity-100 disabled:border-border disabled:bg-transparent disabled:text-fg-3",
+          "phi-glass-btn-outline border border-border-strong text-fg-1 hover:bg-subtle disabled:opacity-100 disabled:border-border disabled:bg-transparent disabled:text-fg-3 disabled:shadow-none",
         // 透明：页头里带 ⌄ / › 的次要操作
         quiet: "border border-transparent text-fg-1 hover:bg-subtle",
         // 模式色实心：只用于模式切换的主操作

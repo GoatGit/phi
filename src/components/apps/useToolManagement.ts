@@ -51,6 +51,9 @@ export const TOOL_NAMES = [
   "kimi",
   "atomcode",
   "omo",
+  // Antigravity CLI。这里的值必须等于二进制名（后端直接拿它当命令名跑
+  // `agy --version` / `agy update`），所以是 `agy` 而不是应用 id `antigravity`。
+  "agy",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type ToolLifecycleAction = "install" | "update";
@@ -159,7 +162,10 @@ npm i -g @moonshot-ai/kimi-code@latest
 # AtomCode
 npm i -g @atomgit.com/atomcode@latest
 # OmO
-npm i -g omo-ai@latest`;
+npm i -g omo-ai@latest
+# Antigravity CLI
+# 官方只提供原生安装包（无 npm 包、无 install.sh），请到 https://antigravity.google 安装；
+# 装好后的升级由 phi 代跑 agy update。`;
 
 const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
 ${CLAUDE_NPM_INSTALL_COMMAND}
@@ -190,7 +196,10 @@ npm i -g @moonshot-ai/kimi-code@latest
 # AtomCode
 npm i -g @atomgit.com/atomcode@latest
 # OmO
-npm i -g omo-ai@latest`;
+npm i -g omo-ai@latest
+# Antigravity CLI
+# 官方只提供原生安装包（无 npm 包、无安装脚本），请到 https://antigravity.google 安装；
+# 装好后的升级由 phi 代跑 agy update。`;
 
 export const ONE_CLICK_INSTALL_COMMANDS = isWindows()
   ? WINDOWS_ONE_CLICK_INSTALL_COMMANDS
@@ -212,6 +221,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   kimi: "Kimi Code",
   atomcode: "AtomCode",
   omo: "OmO",
+  agy: "Antigravity CLI",
 };
 
 // 后端返回的 tool 是 string；这里收敛唯一的 ToolName 断言与兜底，供升级确认
@@ -230,7 +240,18 @@ export const TOOL_APP_IDS: Partial<Record<ToolName, AppId>> = {
   hermes: "hermes",
   pi: "pi",
   mcode: "mcode",
+  agy: "antigravity",
 };
+
+/**
+ * 没有可自动执行安装脚本的工具：上游只提供原生二进制 + 自升级（`agy update`）。
+ * 它们未安装时不给「安装」按钮（点了也只有一条如实拒绝的错误），改为在行内写清楚
+ * 要用户自己去官网装。数据来源：`src-tauri/src/commands/misc.rs` 里
+ * `tool_action_shell_command_for_shell` 对这些工具返回 `None`。
+ */
+export const TOOLS_WITHOUT_AUTO_INSTALL: ReadonlySet<ToolName> = new Set([
+  "agy",
+]);
 
 /** 路由专用应用的 CLI → 侧栏 AppId。它们没有完整应用页，不出现在 visibleApps 里。 */
 export const ROUTE_TOOL_APP_IDS: Partial<Record<ToolName, LocalRoutableAppId>> =

@@ -1637,6 +1637,7 @@ describe("route groups and routing data", () => {
       "claude",
       "claude-desktop",
       "gemini",
+      "antigravity",
     ]);
     expect(
       inferGroupApps(

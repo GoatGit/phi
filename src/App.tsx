@@ -79,11 +79,21 @@ import {
   type WorkspaceActivityItem,
 } from "@/hooks/useWorkspaces";
 import { WorkspacePage } from "@/components/workspace/WorkspacePage";
+import { useBots } from "@/hooks/useBots";
+import { BotChatPage } from "@/components/bots/BotChatPage";
+import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
+import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
+import type { BotGroup } from "@/lib/api/bots";
+import type { RouterAgent } from "@/lib/api/superAgent";
 import { sessionsApi } from "@/lib/api/sessions";
 import {
   APP_STORAGE_KEY,
   appPageBelongsTo,
+  botIdFromView,
+  botView,
   DEFAULT_WORKSPACE_TAB,
+  groupIdFromView,
+  groupView,
   isAppPage,
   pluginIdFromView,
   pluginView,
@@ -195,6 +205,7 @@ import {
 import { AppHomePage, type AppHomeTile } from "@/components/app/AppHomePage";
 import { ConfigDirectoryDialog } from "@/components/app/ConfigDirectoryDialog";
 import type { DirectoryAppId } from "@/components/settings/DirectorySettings";
+import { hasDirectoryOverride } from "@/components/settings/DirectorySettings";
 import { SkillsIcon } from "@/components/BrandIcons";
 
 type OpenClawConfigTab = "env" | "tools" | "agents";
@@ -265,6 +276,11 @@ function App() {
   const [mcpManagementBusy, setMcpManagementBusy] = useState(false);
   const [skillsNavigationBusy, setSkillsNavigationBusy] = useState(false);
   const [promptNavigationBusy, setPromptNavigationBusy] = useState(false);
+  const botsStore = useBots();
+  const [botEditorOpen, setBotEditorOpen] = useState(false);
+  const [editingBot, setEditingBot] = useState<RouterAgent | null>(null);
+  const [groupEditorOpen, setGroupEditorOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
 
   useEffect(() => {
     storeView(currentView);
@@ -285,6 +301,20 @@ function App() {
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
+
+  // 原生液态玻璃窗口仅在 Tauri 桌面端的 macOS / Windows 上启用透明透射，
+  // 浏览器预览、测试环境与 Linux 自动保留不透明外壳回退。
+  useEffect(() => {
+    const inTauri =
+      typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (inTauri && (isMac() || isWindows())) {
+      document.documentElement.dataset.liquidGlass = "true";
+      return () => {
+        delete document.documentElement.dataset.liquidGlass;
+      };
+    }
+    delete document.documentElement.dataset.liquidGlass;
+  }, []);
   const visibleApps = useMemo<VisibleApps>(
     () => ({
       ...DEFAULT_VISIBLE_APPS,
@@ -742,6 +772,7 @@ function App() {
     setActiveLocalApp(null);
     setRouteAppRequest(null);
     workspaceStore.setActiveRoot(root);
+    // 拍板 A1：点击左侧工作区默认统一落「智能体 / 看板」
     setCurrentView(workspaceView(DEFAULT_WORKSPACE_TAB));
   };
 
@@ -1348,6 +1379,24 @@ function App() {
   };
   const activeUsageApp = usageAppOf(activeApp);
 
+  /**
+   * 「配置目录」入口：能改目录的应用弹窗改（写入设置、需要重启）；目录由应用自己固定的
+   * （mcode / zcode / Antigravity）没有可保存的覆盖字段，直接打开那个目录，
+   * 不弹一个改了也不生效的输入框。
+   */
+  const openConfigDirectory = (app: AppId) => {
+    const target = app === "claude-desktop" ? "claude" : app;
+    if (hasDirectoryOverride(target)) {
+      setConfigDirectoryApp(target);
+      return;
+    }
+    void settingsApi.openConfigFolder(target).catch((error: unknown) => {
+      toast.error(t("console.openConfigFolderFailed"), {
+        description: extractErrorMessage(error) || undefined,
+      });
+    });
+  };
+
   const appMenu = (
     <DropdownMenu>
       <HoverTip content={t("common.more")}>
@@ -1394,13 +1443,7 @@ function App() {
           {t("gateway.providers")}
         </DropdownMenuItem>
         {activeApp !== "mcode" && (
-          <DropdownMenuItem
-            onSelect={() =>
-              setConfigDirectoryApp(
-                activeApp === "claude-desktop" ? "claude" : activeApp,
-              )
-            }
-          >
+          <DropdownMenuItem onSelect={() => openConfigDirectory(activeApp)}>
             {t("appPage.configDirectory")}
           </DropdownMenuItem>
         )}
@@ -1782,19 +1825,14 @@ function App() {
         },
       });
     }
-    // 配置目录：claude-desktop 与 Claude 共用目录；mcode 没有目录覆盖
-    const directoryApp: DirectoryAppId | null =
-      activeApp === "claude-desktop"
-        ? "claude"
-        : activeApp === "mcode"
-          ? null
-          : (activeApp as DirectoryAppId);
-    if (directoryApp) {
+    // 配置目录：能改目录的弹窗改，目录固定的（zcode / Antigravity）直接打开目录；
+    // mcode 的目录就是它自己的库目录，不给入口。
+    if (activeApp !== "mcode") {
       tiles.push({
         key: "config",
         label: t("appPage.configDirectory"),
         icon: Settings2,
-        onSelect: () => setConfigDirectoryApp(directoryApp),
+        onSelect: () => openConfigDirectory(activeApp),
       });
     }
     return tiles;
@@ -2017,6 +2055,92 @@ function App() {
       );
     }
 
+    const activeBotId = botIdFromView(currentView);
+    if (activeBotId) {
+      const targetBot =
+        botsStore.bots.find((b) => b.id === activeBotId) ?? null;
+      return (
+        <BotChatPage
+          targetKind="bot"
+          bot={targetBot}
+          group={null}
+          allBots={botsStore.bots}
+          workspaces={workspaceStore.workspaces}
+          onEditBot={(b) => {
+            setEditingBot(b);
+            setBotEditorOpen(true);
+          }}
+          onEditGroup={(g) => {
+            setEditingGroup(g);
+            setGroupEditorOpen(true);
+          }}
+          onOpenWorkspaceBoard={(root) => {
+            workspaceStore.setActiveRoot(root);
+            setCurrentView(workspaceView("board"));
+          }}
+          onOpenWorkspaceTerminal={(root, appId) => {
+            workspaceStore.setActiveRoot(root);
+            void (async () => {
+              try {
+                const session = await terminals.launchSession(
+                  (appId as AppId) || "claude",
+                  root,
+                  "",
+                );
+                setActiveWorkspaceTerminalId(session.id);
+                setCurrentView(workspaceView("terminal"));
+              } catch {
+                setCurrentView(workspaceView("terminal"));
+              }
+            })();
+          }}
+        />
+      );
+    }
+
+    const activeGroupId = groupIdFromView(currentView);
+    if (activeGroupId) {
+      const targetGroup =
+        botsStore.groups.find((g) => g.id === activeGroupId) ?? null;
+      return (
+        <BotChatPage
+          targetKind="group"
+          bot={null}
+          group={targetGroup}
+          allBots={botsStore.bots}
+          workspaces={workspaceStore.workspaces}
+          onEditBot={(b) => {
+            setEditingBot(b);
+            setBotEditorOpen(true);
+          }}
+          onEditGroup={(g) => {
+            setEditingGroup(g);
+            setGroupEditorOpen(true);
+          }}
+          onOpenWorkspaceBoard={(root) => {
+            workspaceStore.setActiveRoot(root);
+            setCurrentView(workspaceView("board"));
+          }}
+          onOpenWorkspaceTerminal={(root, appId) => {
+            workspaceStore.setActiveRoot(root);
+            void (async () => {
+              try {
+                const session = await terminals.launchSession(
+                  (appId as AppId) || "claude",
+                  root,
+                  "",
+                );
+                setActiveWorkspaceTerminalId(session.id);
+                setCurrentView(workspaceView("terminal"));
+              } catch {
+                setCurrentView(workspaceView("terminal"));
+              }
+            })();
+          }}
+        />
+      );
+    }
+
     const workspaceTab = workspaceTabFromView(currentView);
     if (workspaceTab) {
       const activeWs =
@@ -2133,9 +2257,51 @@ function App() {
     <WindowControlsContext.Provider
       value={useAppWindowControls ? <WindowControls /> : null}
     >
-      <div className="flex h-screen overflow-hidden bg-app text-fg-1 selection:bg-action/25">
+      <div className="phi-glass-shell flex h-screen overflow-hidden text-fg-1 selection:bg-action/25">
         <Sidebar
           view={currentView}
+          bots={botsStore.bots}
+          botGroups={botsStore.groups}
+          onSelectBot={(id) => openPageFromNav(botView(id))}
+          onSelectGroup={(id) => openPageFromNav(groupView(id))}
+          onCreateBot={() => {
+            setEditingBot(null);
+            setBotEditorOpen(true);
+          }}
+          onEditBot={(b) => {
+            setEditingBot(b);
+            setBotEditorOpen(true);
+          }}
+          onDeleteBot={(id) => {
+            void botsStore
+              .deleteBot(id)
+              .then(() => {
+                if (botIdFromView(currentViewRef.current) === id) {
+                  setCurrentView("routingOverview");
+                }
+                toast.success(t("bots.deleted"));
+              })
+              .catch((err) => toast.error(String(err)));
+          }}
+          onCreateGroup={() => {
+            setEditingGroup(null);
+            setGroupEditorOpen(true);
+          }}
+          onEditGroup={(g) => {
+            setEditingGroup(g);
+            setGroupEditorOpen(true);
+          }}
+          onDeleteGroup={(id) => {
+            void botsStore
+              .deleteGroup(id)
+              .then(() => {
+                if (groupIdFromView(currentViewRef.current) === id) {
+                  setCurrentView("routingOverview");
+                }
+                toast.success(t("bots.groupDeleted"));
+              })
+              .catch((err) => toast.error(String(err)));
+          }}
           workspaces={workspaceStore.workspaces}
           activeWorkspaceRoot={workspaceStore.activeRoot}
           workspaceBadges={workspaceStore.badgesByRoot}
@@ -2156,7 +2322,7 @@ function App() {
         <main
           ref={mainScrollRef}
           id="content-area"
-          className="relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-app"
+          className="phi-glass-canvas relative isolate m-2 ms-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]"
         >
           {showEnvBanner && envConflicts.length > 0 && (
             <EnvWarningBanner
@@ -2341,6 +2507,31 @@ function App() {
           })();
         }}
         onCancel={() => setLaunchDashboardOpen(false)}
+      />
+
+      <BotEditorDialog
+        open={botEditorOpen}
+        initialBot={editingBot}
+        workspaces={workspaceStore.workspaces}
+        onOpenChange={setBotEditorOpen}
+        onSave={async (draftBot) => {
+          const saved = await botsStore.saveBot(draftBot);
+          openPageFromNav(botView(saved.id));
+          return saved;
+        }}
+      />
+
+      <GroupEditorDialog
+        open={groupEditorOpen}
+        initialGroup={editingGroup}
+        bots={botsStore.bots}
+        workspaces={workspaceStore.workspaces}
+        onOpenChange={setGroupEditorOpen}
+        onSave={async (draftGroup) => {
+          const saved = await botsStore.saveGroup(draftGroup);
+          openPageFromNav(groupView(saved.id));
+          return saved;
+        }}
       />
 
       <DeepLinkImportDialog />

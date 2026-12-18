@@ -7,10 +7,29 @@ import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
 import type { ResolvedDirectories } from "@/hooks/useSettings";
 
+// Antigravity 的配置目录固定是 ~/.gemini/antigravity-cli，后端没有目录覆盖项，
+// 所以它和 claude-desktop / mcode / zcode 一样不参与目录设置。
 export type DirectoryAppId = Exclude<
   AppId,
-  "claude-desktop" | "mcode" | "zcode"
+  "claude-desktop" | "mcode" | "zcode" | "antigravity"
 >;
+
+/** 有独立配置目录覆盖项的应用（顺序就是设置页里的顺序）。 */
+export const DIRECTORY_APPS: DirectoryAppId[] = [
+  "claude",
+  "codex",
+  "gemini",
+  "grokbuild",
+  "opencode",
+  "openclaw",
+  "hermes",
+  "pi",
+];
+
+/** 这个应用能不能在设置里改配置目录；不能的（mcode / zcode / Antigravity）目录由它自己固定。 */
+export function hasDirectoryOverride(app: string): app is DirectoryAppId {
+  return (DIRECTORY_APPS as string[]).includes(app);
+}
 
 interface DirectorySettingsProps {
   appConfigDir?: string;

@@ -152,22 +152,14 @@ pub fn import_mcp_from_deeplink(
 
 /// Parse apps string into McpApps struct
 pub(crate) fn parse_mcp_apps(apps_str: &str) -> Result<McpApps, AppError> {
-    let mut apps = McpApps {
-        claude: false,
-        codex: false,
-        gemini: false,
-        grokbuild: false,
-        opencode: false,
-        hermes: false,
-        mcode: false,
-        pi: false,
-    };
+    let mut apps = McpApps::default();
 
     for app in apps_str.split(',') {
         match app.trim() {
             "claude" => apps.claude = true,
             "codex" => apps.codex = true,
             "gemini" => apps.gemini = true,
+            "antigravity" | "agy" | "antigravity-cli" => apps.antigravity = true,
             "grokbuild" | "grok" => apps.grokbuild = true,
             "opencode" => apps.opencode = true,
             "openclaw" => {

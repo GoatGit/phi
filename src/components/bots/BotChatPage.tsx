@@ -1,0 +1,1119 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { useTranslation } from "react-i18next";
+import {
+  AlertCircle,
+  ArrowRight,
+  AtSign,
+  BookOpen,
+  Check,
+  Crown,
+  Folder,
+  Globe,
+  Loader2,
+  MessageSquarePlus,
+  Pencil,
+  Play,
+  RotateCcw,
+  Send,
+  Swords,
+  Terminal as TerminalIcon,
+  Trash2,
+  Users,
+  Workflow,
+} from "lucide-react";
+import { toast } from "sonner";
+import { AppPageHeader } from "@/components/shell/AppPageHeader";
+import { AgentAvatar } from "@/components/tasks/AgentAvatar";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { BotMemoryDialog } from "./BotMemoryDialog";
+import {
+  botsApi,
+  type ArenaCandidateReply,
+  type BotAttachment,
+  type BotGroup,
+  type BotMessage,
+  type BotThread,
+  type ThreadTargetKind,
+} from "@/lib/api/bots";
+import type { RouterAgent } from "@/lib/api/superAgent";
+import type { TaskWorkspace } from "@/lib/api/tasks";
+import { cn } from "@/lib/utils";
+
+interface BotChatPageProps {
+  targetKind: ThreadTargetKind;
+  bot: RouterAgent | null;
+  group: BotGroup | null;
+  allBots: RouterAgent[];
+  workspaces: TaskWorkspace[];
+  onEditBot: (bot: RouterAgent) => void;
+  onEditGroup: (group: BotGroup) => void;
+  onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
+  onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
+}
+
+interface MentionCandidate {
+  id: string;
+  label: string;
+  sublabel: string;
+  avatar?: string;
+}
+
+export function BotChatPage({
+  targetKind,
+  bot,
+  group,
+  allBots,
+  workspaces,
+  onEditBot,
+  onEditGroup,
+  onOpenWorkspaceBoard,
+  onOpenWorkspaceTerminal,
+}: BotChatPageProps) {
+  const { t } = useTranslation();
+  const targetId = targetKind === "bot" ? (bot?.id ?? "") : (group?.id ?? "");
+  const defaultWorkspace =
+    targetKind === "bot"
+      ? (bot?.defaultWorkspace ?? null)
+      : (group?.defaultWorkspace ?? null);
+
+  const [threads, setThreads] = useState<BotThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<BotMessage[]>([]);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryBotId, setMemoryBotId] = useState<string>("");
+  const [memoryBotName, setMemoryBotName] = useState<string>("");
+
+  // @mention 补全状态
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const streamEndRef = useRef<HTMLDivElement>(null);
+
+  const groupMembers = useMemo(() => {
+    if (targetKind !== "group" || !group) return [];
+    return group.memberBotIds
+      .map((id) => allBots.find((b) => b.id === id))
+      .filter((b): b is RouterAgent => Boolean(b));
+  }, [targetKind, group, allBots]);
+
+  const activeThread = useMemo(
+    () => threads.find((th) => th.id === activeThreadId) ?? threads[0] ?? null,
+    [threads, activeThreadId],
+  );
+
+  const mountedWorkspace = useMemo(() => {
+    if (!activeThread?.workspaceRoot) return null;
+    return (
+      workspaces.find((ws) => ws.root === activeThread.workspaceRoot) ?? null
+    );
+  }, [activeThread?.workspaceRoot, workspaces]);
+
+  // 切换目标 Bot/Group 时加载或创建首个线程
+  useEffect(() => {
+    if (!targetId) return;
+    let cancelled = false;
+    setLoadingThread(true);
+    setMessages([]);
+    setDraft("");
+    setMentionQuery(null);
+
+    void botsApi
+      .listThreads(targetKind, targetId)
+      .then(async (list) => {
+        if (cancelled) return;
+        if (list.length > 0) {
+          setThreads(list);
+          setActiveThreadId(list[0].id);
+        } else {
+          const created = await botsApi.createThread(
+            targetKind,
+            targetId,
+            "",
+            defaultWorkspace,
+          );
+          if (cancelled) return;
+          setThreads([created]);
+          setActiveThreadId(created.id);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) toast.error(String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingThread(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetKind, targetId, defaultWorkspace]);
+
+  // 加载当前线程的消息
+  useEffect(() => {
+    if (!activeThread?.id) return;
+    let cancelled = false;
+    void botsApi
+      .listMessages(activeThread.id)
+      .then((list) => {
+        if (!cancelled) setMessages(list);
+      })
+      .catch((err) => {
+        if (!cancelled) toast.error(String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThread?.id]);
+
+  // 消息更新时平滑滚动到底部
+  useEffect(() => {
+    streamEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, sending]);
+
+  const handleNewThread = useCallback(async () => {
+    if (!targetId) return;
+    try {
+      const created = await botsApi.createThread(
+        targetKind,
+        targetId,
+        "",
+        activeThread?.workspaceRoot ?? defaultWorkspace,
+      );
+      setThreads((prev) => [created, ...prev]);
+      setActiveThreadId(created.id);
+      setMessages([]);
+    } catch (err) {
+      toast.error(String(err));
+    }
+  }, [targetId, targetKind, activeThread?.workspaceRoot, defaultWorkspace]);
+
+  const handleDeleteThread = useCallback(
+    async (threadId: string) => {
+      try {
+        await botsApi.deleteThread(threadId);
+        const remaining = threads.filter((th) => th.id !== threadId);
+        if (remaining.length > 0) {
+          setThreads(remaining);
+          if (activeThreadId === threadId) {
+            setActiveThreadId(remaining[0].id);
+          }
+        } else if (targetId) {
+          const fresh = await botsApi.createThread(
+            targetKind,
+            targetId,
+            "",
+            defaultWorkspace,
+          );
+          setThreads([fresh]);
+          setActiveThreadId(fresh.id);
+          setMessages([]);
+        }
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [threads, activeThreadId, targetId, targetKind, defaultWorkspace],
+  );
+
+  const handleMountWorkspace = useCallback(
+    async (workspaceRoot: string | null) => {
+      if (!activeThread) return;
+      try {
+        const updated = await botsApi.mountWorkspace(
+          activeThread.id,
+          workspaceRoot,
+        );
+        setThreads((prev) =>
+          prev.map((th) => (th.id === updated.id ? updated : th)),
+        );
+        toast.success(
+          workspaceRoot
+            ? t("bots.workspaceMountedToast")
+            : t("bots.workspaceUnmountedToast"),
+        );
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [activeThread, t],
+  );
+
+  const handleSend = useCallback(
+    async (overrideText?: string, continueRelay = false) => {
+      if (!activeThread || sending) return;
+      const text = (overrideText ?? draft).trim();
+      if (!continueRelay && !text) return;
+
+      setSending(true);
+      if (!overrideText && !continueRelay) {
+        setDraft("");
+      }
+      setMentionQuery(null);
+
+      try {
+        const res = await botsApi.sendMessage(
+          activeThread.id,
+          continueRelay ? null : text,
+          continueRelay,
+        );
+        setThreads((prev) =>
+          prev.map((th) => (th.id === res.thread.id ? res.thread : th)),
+        );
+        setMessages((prev) => {
+          const additions: BotMessage[] = [];
+          if (res.userMessage) additions.push(res.userMessage);
+          additions.push(...res.replies);
+          return [...prev, ...additions];
+        });
+      } catch (err) {
+        toast.error(String(err));
+        if (!overrideText && !continueRelay) {
+          // 保留用户输入防止丢失
+          setDraft(text);
+        }
+      } finally {
+        setSending(false);
+      }
+    },
+    [activeThread, sending, draft],
+  );
+
+  const handlePickArenaWinner = useCallback(
+    async (messageId: string, winnerBotId: string) => {
+      try {
+        const updated = await botsApi.selectArenaWinner(messageId, winnerBotId);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === updated.id ? updated : m)),
+        );
+        toast.success(t("bots.arena.winnerSelected"));
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [t],
+  );
+
+  // @mention 候选列表
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    if (targetKind !== "group" || mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    const list: MentionCandidate[] = [
+      {
+        id: "all",
+        label: "@all",
+        sublabel: t("bots.mentionAllDesc"),
+      },
+      ...groupMembers.map((m) => ({
+        id: m.id,
+        label: m.name,
+        sublabel: `@${m.id}`,
+        avatar: m.avatar,
+      })),
+    ];
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.id.toLowerCase().includes(q) ||
+        item.label.toLowerCase().includes(q),
+    );
+  }, [targetKind, mentionQuery, groupMembers, t]);
+
+  const handleDraftChange = (value: string) => {
+    setDraft(value);
+    if (targetKind !== "group") {
+      setMentionQuery(null);
+      return;
+    }
+    const cursor = textareaRef.current?.selectionStart ?? value.length;
+    const beforeCursor = value.slice(0, cursor);
+    const match = beforeCursor.match(/(?:^|\s)@([^\s@]*)$/);
+    if (match) {
+      setMentionQuery(match[1]);
+      setMentionIndex(0);
+    } else {
+      setMentionQuery(null);
+    }
+  };
+
+  const insertMention = (candidate: MentionCandidate) => {
+    const cursor = textareaRef.current?.selectionStart ?? draft.length;
+    const before = draft.slice(0, cursor);
+    const after = draft.slice(cursor);
+    const replaced = before.replace(/@([^\s@]*)$/, `@${candidate.id} `);
+    setDraft(`${replaced}${after}`);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionQuery !== null && mentionCandidates.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex(
+          (i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length,
+        );
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        insertMention(mentionCandidates[mentionIndex] ?? mentionCandidates[0]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionQuery(null);
+        return;
+      }
+    }
+
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void handleSend();
+    }
+  };
+
+  const openMemoryFor = (targetBot: RouterAgent) => {
+    setMemoryBotId(targetBot.id);
+    setMemoryBotName(targetBot.name);
+    setMemoryOpen(true);
+  };
+
+  if (targetKind === "bot" && !bot) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+        {t("bots.notFound")}
+      </div>
+    );
+  }
+  if (targetKind === "group" && !group) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+        {t("bots.groupNotFound")}
+      </div>
+    );
+  }
+
+  const pageTitle = targetKind === "bot" ? bot!.name : group!.name;
+  const pageDesc = targetKind === "bot" ? bot!.description : group!.description;
+
+  const modeBadge =
+    targetKind === "group" && group ? (
+      <span className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-2">
+        {group.mode === "arena" ? (
+          <Swords className="h-3 w-3" />
+        ) : group.mode === "relay" ? (
+          <Workflow className="h-3 w-3" />
+        ) : (
+          <AtSign className="h-3 w-3" />
+        )}
+        <span>
+          {group.mode === "arena"
+            ? t("bots.modes.arena")
+            : group.mode === "relay"
+              ? `${t("bots.modes.relay")} · ${group.maxHops}x`
+              : t("bots.modes.mention")}
+        </span>
+      </span>
+    ) : null;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <AppPageHeader
+        title={
+          <span className="flex items-center gap-2">
+            {targetKind === "bot" && bot ? (
+              <AgentAvatar
+                agentId={bot.id}
+                avatar={bot.avatar}
+                size={24}
+                className="rounded-full"
+              />
+            ) : (
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-fg-2">
+                <Users className="h-3.5 w-3.5" />
+              </span>
+            )}
+            <span className="truncate">{pageTitle}</span>
+            {modeBadge}
+          </span>
+        }
+        actions={
+          <div className="flex items-center gap-1.5">
+            {/* 工作区动态挂载切换器 */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("bots.workspaceMountLabel")}
+                  className={cn(
+                    "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
+                    activeThread?.workspaceRoot
+                      ? "border-action/40 bg-subtle text-fg-1"
+                      : "border-border bg-surface text-fg-2 hover:text-fg-1",
+                  )}
+                >
+                  {activeThread?.workspaceRoot ? (
+                    <Folder className="h-3.5 w-3.5 text-action" />
+                  ) : (
+                    <Globe className="h-3.5 w-3.5 text-fg-3" />
+                  )}
+                  <span className="max-w-[140px] truncate">
+                    {activeThread?.workspaceRoot
+                      ? (mountedWorkspace?.projectName ??
+                        mountedWorkspace?.name ??
+                        activeThread.workspaceRoot.split("/").pop())
+                      : t("bots.workspaceUnmountedShort")}
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuItem onSelect={() => void handleMountWorkspace(null)}>
+                  <Globe className="h-3.5 w-3.5" />
+                  <span className="flex-1 truncate">
+                    {t("bots.workspaceUnmounted")}
+                  </span>
+                  {!activeThread?.workspaceRoot && (
+                    <Check className="h-3.5 w-3.5 text-action" />
+                  )}
+                </DropdownMenuItem>
+                {workspaces.length > 0 && <DropdownMenuSeparator />}
+                {workspaces.map((ws) => (
+                  <DropdownMenuItem
+                    key={ws.root}
+                    onSelect={() => void handleMountWorkspace(ws.root)}
+                  >
+                    <Folder className="h-3.5 w-3.5" />
+                    <span className="flex-1 truncate">
+                      {ws.projectName ?? ws.name}
+                    </span>
+                    {activeThread?.workspaceRoot === ws.root && (
+                      <Check className="h-3.5 w-3.5 text-action" />
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* 挂载工作区后，支持一键跳底层终端 */}
+            {activeThread?.workspaceRoot && onOpenWorkspaceTerminal && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-caption"
+                onClick={() =>
+                  onOpenWorkspaceTerminal(
+                    activeThread.workspaceRoot!,
+                    bot?.appId,
+                  )
+                }
+              >
+                <TerminalIcon className="h-3.5 w-3.5" />
+                <span>{t("bots.openTerminal")}</span>
+              </Button>
+            )}
+
+            {/* 双层记忆按钮（单 Bot 直接开，群组选成员开） */}
+            {targetKind === "bot" && bot ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-caption"
+                onClick={() => openMemoryFor(bot)}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>{t("bots.memory.button")}</span>
+              </Button>
+            ) : groupMembers.length > 0 ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-caption"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    <span>{t("bots.memory.button")}</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  {groupMembers.map((member) => (
+                    <DropdownMenuItem
+                      key={member.id}
+                      onSelect={() => openMemoryFor(member)}
+                    >
+                      <AgentAvatar
+                        agentId={member.id}
+                        avatar={member.avatar}
+                        size={16}
+                        className="rounded-full"
+                      />
+                      <span className="truncate">{member.name}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+
+            {/* 线程切换 / 新建线程 */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-caption"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  <span>{t("bots.threads")}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuItem onSelect={() => void handleNewThread()}>
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  <span>{t("bots.newThread")}</span>
+                </DropdownMenuItem>
+                {threads.length > 0 && <DropdownMenuSeparator />}
+                {threads.map((th) => (
+                  <DropdownMenuItem
+                    key={th.id}
+                    onSelect={() => setActiveThreadId(th.id)}
+                    className="flex items-center gap-2"
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {th.title || t("bots.untitledThread")}
+                    </span>
+                    {th.id === activeThread?.id && (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                    )}
+                    {threads.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={t("common.delete")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteThread(th.id);
+                        }}
+                        className="rounded p-0.5 text-fg-3 hover:text-danger-text"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              aria-label={t("common.edit")}
+              onClick={() => {
+                if (targetKind === "bot" && bot) onEditBot(bot);
+                else if (group) onEditGroup(group);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        }
+      />
+
+      {/* 群组成员条（仅群组模式显示） */}
+      {targetKind === "group" && group && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 px-6 py-2">
+          <span className="text-[11px] text-fg-3">
+            {t("bots.groupMembersLabel")}
+          </span>
+          {groupMembers.map((member) => (
+            <button
+              key={member.id}
+              type="button"
+              onClick={() => {
+                setDraft((prev) =>
+                  prev.includes(`@${member.id}`)
+                    ? prev
+                    : `${prev ? `${prev} ` : ""}@${member.id} `,
+                );
+                textareaRef.current?.focus();
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle/60 px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action/40 hover:text-fg-1"
+            >
+              <AgentAvatar
+                agentId={member.id}
+                avatar={member.avatar}
+                size={14}
+                className="rounded-full"
+              />
+              <span>{member.name}</span>
+              {group.leadBotId === member.id && (
+                <Crown className="h-2.5 w-2.5 text-warning-text" />
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 消息流主体 */}
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="mx-auto flex max-w-3xl flex-col gap-4">
+          {loadingThread ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-caption text-fg-3">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>{t("common.loading")}</span>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="phi-glass-card flex flex-col items-center gap-3 rounded-card p-8 text-center">
+              {targetKind === "bot" && bot ? (
+                <AgentAvatar
+                  agentId={bot.id}
+                  avatar={bot.avatar}
+                  size={48}
+                  className="rounded-full"
+                />
+              ) : (
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-subtle text-fg-2">
+                  <Users className="h-6 w-6" />
+                </span>
+              )}
+              <div className="space-y-1">
+                <h2 className="text-heading-sm font-semibold text-fg-1">
+                  {pageTitle}
+                </h2>
+                {pageDesc && (
+                  <p className="max-w-md text-caption text-fg-2">{pageDesc}</p>
+                )}
+              </div>
+              <p className="max-w-md text-[12px] text-fg-3">
+                {activeThread?.workspaceRoot
+                  ? t("bots.emptyScopeMounted", {
+                      workspace:
+                        mountedWorkspace?.projectName ??
+                        mountedWorkspace?.name ??
+                        activeThread.workspaceRoot,
+                    })
+                  : t("bots.emptyScopeGlobal")}
+              </p>
+              {targetKind === "group" && group && (
+                <p className="max-w-md rounded-control bg-subtle px-3 py-1.5 text-[12px] text-fg-2">
+                  {group.mode === "arena"
+                    ? t("bots.emptyHintArena")
+                    : group.mode === "relay"
+                      ? t("bots.emptyHintRelay", { hops: group.maxHops })
+                      : t("bots.emptyHintMention")}
+                </p>
+              )}
+            </div>
+          ) : (
+            messages.map((msg) => (
+              <MessageBubble
+                key={msg.id}
+                message={msg}
+                allBots={allBots}
+                mountedWorkspaceRoot={activeThread?.workspaceRoot ?? null}
+                sending={sending}
+                onSelectArenaWinner={handlePickArenaWinner}
+                onContinueRelay={() => void handleSend(undefined, true)}
+                onRetry={() => {
+                  const lastUser = [...messages]
+                    .reverse()
+                    .find((m) => m.senderKind === "user");
+                  if (lastUser) void handleSend(lastUser.content, false);
+                }}
+                onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+              />
+            ))
+          )}
+
+          {sending && (
+            <div className="flex items-center gap-2 text-caption text-fg-3">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>{t("bots.thinking")}</span>
+            </div>
+          )}
+          <div ref={streamEndRef} />
+        </div>
+      </div>
+
+      {/* 底部输入栏（支持 @点名自动补全） */}
+      <div className="shrink-0 border-t border-border/70 px-6 py-3">
+        <div className="relative mx-auto max-w-3xl">
+          {mentionQuery !== null && mentionCandidates.length > 0 && (
+            <div
+              role="listbox"
+              aria-label={t("bots.mentionSuggestions")}
+              className="phi-glass-popover absolute bottom-full start-0 z-20 mb-2 w-64 overflow-hidden rounded-card p-1"
+            >
+              {mentionCandidates.map((cand, idx) => (
+                <button
+                  key={cand.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === mentionIndex}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    insertMention(cand);
+                  }}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-start text-caption transition-colors",
+                    idx === mentionIndex
+                      ? "bg-subtle text-fg-1"
+                      : "text-fg-2 hover:bg-subtle/60",
+                  )}
+                >
+                  {cand.id === "all" ? (
+                    <Users className="h-4 w-4 shrink-0 text-fg-2" />
+                  ) : (
+                    <AgentAvatar
+                      agentId={cand.id}
+                      avatar={cand.avatar}
+                      size={18}
+                      className="shrink-0 rounded-full"
+                    />
+                  )}
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {cand.label}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-fg-3">
+                    {cand.sublabel}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="phi-glass-card flex items-end gap-2 rounded-card p-2">
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              value={draft}
+              disabled={sending || !activeThread}
+              onChange={(e) => handleDraftChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                targetKind === "group" && group?.mode === "mention"
+                  ? t("bots.composerPlaceholderMention")
+                  : targetKind === "group" && group?.mode === "arena"
+                    ? t("bots.composerPlaceholderArena")
+                    : targetKind === "group" && group?.mode === "relay"
+                      ? t("bots.composerPlaceholderRelay")
+                      : t("bots.composerPlaceholderBot", { name: pageTitle })
+              }
+              className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={sending || !draft.trim() || !activeThread}
+              onClick={() => void handleSend()}
+              className="h-8 gap-1.5 px-3"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{t("bots.send")}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <BotMemoryDialog
+        open={memoryOpen}
+        botId={memoryBotId}
+        botName={memoryBotName}
+        workspaceRoot={activeThread?.workspaceRoot ?? null}
+        onOpenChange={setMemoryOpen}
+      />
+    </div>
+  );
+}
+
+// ─── 单条消息与结构化卡片渲染 ───────────────────────────────────────────────
+
+function MessageBubble({
+  message,
+  allBots,
+  mountedWorkspaceRoot,
+  sending,
+  onSelectArenaWinner,
+  onContinueRelay,
+  onRetry,
+  onOpenWorkspaceBoard,
+}: {
+  message: BotMessage;
+  allBots: RouterAgent[];
+  mountedWorkspaceRoot: string | null;
+  sending: boolean;
+  onSelectArenaWinner: (messageId: string, winnerBotId: string) => void;
+  onContinueRelay: () => void;
+  onRetry: () => void;
+  onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
+}) {
+  const { t } = useTranslation();
+
+  if (message.senderKind === "user") {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs">
+          {message.content}
+        </div>
+      </div>
+    );
+  }
+
+  const bot = message.senderBotId
+    ? allBots.find((b) => b.id === message.senderBotId)
+    : undefined;
+
+  const arenaAttachment = message.attachments.find(
+    (a): a is Extract<BotAttachment, { kind: "arena-compare" }> =>
+      a.kind === "arena-compare",
+  );
+  const relayAttachment = message.attachments.find(
+    (a): a is Extract<BotAttachment, { kind: "relay-handoff" }> =>
+      a.kind === "relay-handoff",
+  );
+  const routingNote = message.attachments.find(
+    (a): a is Extract<BotAttachment, { kind: "routing-note" }> =>
+      a.kind === "routing-note",
+  );
+
+  return (
+    <div className="flex items-start gap-2.5">
+      {bot ? (
+        <AgentAvatar
+          agentId={bot.id}
+          avatar={bot.avatar}
+          size={28}
+          className="mt-0.5 shrink-0 rounded-full"
+        />
+      ) : (
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
+          <Swords className="h-3.5 w-3.5" />
+        </span>
+      )}
+
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-wrap items-center gap-2 text-caption">
+          <span className="font-semibold text-fg-1">
+            {message.senderName || bot?.name || "Bot"}
+          </span>
+          {message.hopIndex > 0 && (
+            <span className="rounded bg-subtle px-1.5 py-px text-[10px] font-medium text-fg-2">
+              Hop #{message.hopIndex}
+            </span>
+          )}
+          {message.durationMs != null && message.durationMs > 0 && (
+            <span className="text-[11px] tabular-nums text-fg-3">
+              {(message.durationMs / 1000).toFixed(1)}s
+            </span>
+          )}
+        </div>
+
+        {routingNote && (
+          <div className="inline-flex items-center gap-1 rounded-control bg-subtle px-2 py-0.5 text-[11px] text-fg-3">
+            <span>{routingNote.note}</span>
+          </div>
+        )}
+
+        {message.status === "error" ? (
+          <div className="flex items-start justify-between gap-3 rounded-card border border-danger/40 bg-danger/5 p-3 text-caption text-danger-text">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="whitespace-pre-wrap">{message.content}</span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={sending}
+              onClick={onRetry}
+              className="h-7 shrink-0 gap-1 px-2 text-caption"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{t("bots.retry")}</span>
+            </Button>
+          </div>
+        ) : arenaAttachment ? (
+          <ArenaCompareCard
+            messageId={message.id}
+            candidates={arenaAttachment.candidates}
+            winnerBotId={arenaAttachment.winnerBotId}
+            mountedWorkspaceRoot={mountedWorkspaceRoot}
+            onSelectWinner={onSelectArenaWinner}
+            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+          />
+        ) : (
+          <div className="phi-glass-card whitespace-pre-wrap rounded-card px-3.5 py-2.5 text-body leading-relaxed text-fg-1">
+            {message.content}
+          </div>
+        )}
+
+        {relayAttachment && (
+          <div
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-2 rounded-control border px-3 py-2 text-caption",
+              relayAttachment.awaitingUser
+                ? "border-warning/40 bg-warning/5 text-fg-1"
+                : "border-border bg-subtle/60 text-fg-2",
+            )}
+          >
+            <div className="flex items-center gap-1.5">
+              <Workflow className="h-3.5 w-3.5 shrink-0 text-fg-2" />
+              <span>
+                Hop {relayAttachment.hop}/{relayAttachment.maxHops}
+              </span>
+              {relayAttachment.toBotId && (
+                <>
+                  <ArrowRight className="h-3 w-3 text-fg-3" />
+                  <span className="font-medium">
+                    @{relayAttachment.toBotId}
+                  </span>
+                </>
+              )}
+              <span className="text-fg-3">· {relayAttachment.note}</span>
+            </div>
+            {relayAttachment.awaitingUser && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={sending}
+                onClick={onContinueRelay}
+                className="h-7 gap-1 px-2.5 text-caption"
+              >
+                <Play className="h-3 w-3" />
+                <span>{t("bots.relay.continue")}</span>
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ArenaCompareCard({
+  messageId,
+  candidates,
+  winnerBotId,
+  mountedWorkspaceRoot,
+  onSelectWinner,
+  onOpenWorkspaceBoard,
+}: {
+  messageId: string;
+  candidates: ArenaCandidateReply[];
+  winnerBotId: string | null;
+  mountedWorkspaceRoot: string | null;
+  onSelectWinner: (messageId: string, winnerBotId: string) => void;
+  onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        {candidates.map((cand) => {
+          const isWinner = winnerBotId === cand.botId;
+          return (
+            <div
+              key={cand.botId}
+              className={cn(
+                "phi-glass-card flex flex-col gap-2 rounded-card p-3 transition-all",
+                isWinner && "ring-2 ring-action/60",
+              )}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <AgentAvatar
+                    agentId={cand.botId}
+                    avatar={cand.botAvatar}
+                    size={22}
+                    className="shrink-0 rounded-full"
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate text-caption font-semibold text-fg-1">
+                      {cand.botName}
+                    </div>
+                    <div className="truncate text-[10px] text-fg-3">
+                      {cand.model || "default"}
+                      {cand.durationMs > 0
+                        ? ` · ${(cand.durationMs / 1000).toFixed(1)}s`
+                        : ""}
+                    </div>
+                  </div>
+                </div>
+                {isWinner ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-action/15 px-2 py-0.5 text-[11px] font-medium text-action">
+                    <Crown className="h-3 w-3" />
+                    <span>{t("bots.arena.adopted")}</span>
+                  </span>
+                ) : !cand.error ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 shrink-0 px-2 text-[11px]"
+                    onClick={() => onSelectWinner(messageId, cand.botId)}
+                  >
+                    {t("bots.arena.adopt")}
+                  </Button>
+                ) : null}
+              </div>
+
+              {cand.error ? (
+                <div className="rounded bg-danger/5 p-2 text-caption text-danger-text">
+                  {cand.error}
+                </div>
+              ) : (
+                <div className="max-h-72 overflow-y-auto whitespace-pre-wrap text-caption leading-relaxed text-fg-1">
+                  {cand.content}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {mountedWorkspaceRoot && onOpenWorkspaceBoard && (
+        <div className="flex items-center justify-between rounded-control border border-border/70 bg-subtle/40 px-3 py-1.5 text-[11px] text-fg-2">
+          <span>{t("bots.arena.worktreeHint")}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-[11px]"
+            onClick={() => onOpenWorkspaceBoard(mountedWorkspaceRoot)}
+          >
+            {t("bots.arena.openWorkspaceBoard")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

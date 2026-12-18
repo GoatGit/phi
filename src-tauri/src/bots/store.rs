@@ -1,0 +1,816 @@
+//! Bots 群组、线程、消息的 SQLite 持久化 + 双层记忆文件读写。
+//!
+//! 遵循 `database.md`：不建数据库级外键约束，由服务层保证引用一致性与清理。
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{params, OptionalExtension};
+
+use crate::bots::model::{
+    BotAttachment, BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, MessageSenderKind,
+    MessageStatus, ThreadTargetKind, BOT_MEMORY_INJECT_LIMIT, MAX_DESC_CHARS, MAX_GROUP_MEMBERS,
+    MAX_TITLE_CHARS,
+};
+use crate::config::get_app_config_dir;
+use crate::database::lock_conn;
+use crate::error::AppError;
+use crate::super_agent::{agents::slugify, memory, store::now_ms};
+use crate::Database;
+
+const GLOBAL_BOTS_DIR: &str = "bots";
+const PERSONA_FILE: &str = "persona.md";
+const MEMORY_FILE: &str = "memory.md";
+
+fn db_err(e: impl std::fmt::Display) -> AppError {
+    AppError::Database(format!("Bots: {e}"))
+}
+
+pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS bot_groups (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            avatar TEXT NOT NULL DEFAULT '',
+            mode TEXT NOT NULL DEFAULT 'mention',
+            member_bot_ids TEXT NOT NULL DEFAULT '[]',
+            lead_bot_id TEXT,
+            max_hops INTEGER NOT NULL DEFAULT 2,
+            default_workspace TEXT,
+            pinned INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS bot_threads (
+            id TEXT PRIMARY KEY,
+            target_kind TEXT NOT NULL,
+            target_id TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            workspace_root TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bot_threads_target
+            ON bot_threads(target_kind, target_id, updated_at DESC);
+        CREATE TABLE IF NOT EXISTS bot_messages (
+            id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL,
+            sender_kind TEXT NOT NULL,
+            sender_bot_id TEXT,
+            sender_name TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            attachments_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'done',
+            hop_index INTEGER NOT NULL DEFAULT 0,
+            duration_ms INTEGER,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bot_messages_thread
+            ON bot_messages(thread_id, created_at ASC);",
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
+fn new_id(prefix: &str) -> String {
+    format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
+}
+
+fn normalize_workspace(path: Option<String>) -> Option<String> {
+    path.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+fn validate_group(group: &mut BotGroup) -> Result<(), AppError> {
+    group.name = group.name.trim().to_string();
+    group.description = group.description.trim().to_string();
+    group.avatar = group.avatar.trim().to_string();
+    group.default_workspace = normalize_workspace(group.default_workspace.take());
+
+    if group.name.is_empty() || group.name.chars().count() > MAX_TITLE_CHARS {
+        return Err(AppError::InvalidInput("invalid-group-name".into()));
+    }
+    if group.description.chars().count() > MAX_DESC_CHARS {
+        return Err(AppError::InvalidInput("invalid-group-description".into()));
+    }
+
+    // 去重并保序，限制群成员上限
+    let mut unique_members = Vec::new();
+    for id in &group.member_bot_ids {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() && !unique_members.iter().any(|existing| existing == trimmed) {
+            unique_members.push(trimmed.to_string());
+        }
+    }
+    if unique_members.is_empty() {
+        return Err(AppError::InvalidInput("group-members-required".into()));
+    }
+    if unique_members.len() > MAX_GROUP_MEMBERS {
+        return Err(AppError::InvalidInput("group-too-many-members".into()));
+    }
+    if group.mode == GroupMode::Arena && unique_members.len() < 2 {
+        return Err(AppError::InvalidInput(
+            "arena-group-requires-two-bots".into(),
+        ));
+    }
+    group.member_bot_ids = unique_members;
+
+    // lead_bot_id 若填写必须属于本群成员，否则回退为 None
+    group.lead_bot_id = group
+        .lead_bot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && group.member_bot_ids.iter().any(|m| m == id))
+        .map(str::to_string);
+
+    let clamped = group.clamped_max_hops();
+    if clamped != group.max_hops {
+        log::warn!(
+            "bot group '{}' max_hops {} out of bounds, clamped to {}",
+            group.name,
+            group.max_hops,
+            clamped
+        );
+        group.max_hops = clamped;
+    }
+
+    Ok(())
+}
+
+impl Database {
+    // --------------------------------------------------------- bot_groups
+
+    pub fn list_bot_groups(&self) -> Result<Vec<BotGroup>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, description, avatar, mode, member_bot_ids,
+                        lead_bot_id, max_hops, default_workspace, pinned,
+                        created_at, updated_at
+                 FROM bot_groups
+                 ORDER BY pinned DESC, updated_at DESC, name ASC",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                let mode_raw: String = row.get(4)?;
+                let members_raw: String = row.get(5)?;
+                let members: Vec<String> = serde_json::from_str(&members_raw).unwrap_or_default();
+                let max_hops = row.get::<_, i64>(7)?.clamp(1, 5) as u32;
+                Ok(BotGroup {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    avatar: row.get(3)?,
+                    mode: GroupMode::parse(&mode_raw),
+                    member_bot_ids: members,
+                    lead_bot_id: row.get(6)?,
+                    max_hops,
+                    default_workspace: row.get(8)?,
+                    pinned: row.get::<_, i64>(9)? != 0,
+                    created_at: row.get(10)?,
+                    updated_at: row.get(11)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+    }
+
+    pub fn get_bot_group(&self, id: &str) -> Result<Option<BotGroup>, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row(
+            "SELECT id, name, description, avatar, mode, member_bot_ids,
+                    lead_bot_id, max_hops, default_workspace, pinned,
+                    created_at, updated_at
+             FROM bot_groups
+             WHERE id = ?1",
+            params![id],
+            |row| {
+                let mode_raw: String = row.get(4)?;
+                let members_raw: String = row.get(5)?;
+                let members: Vec<String> = serde_json::from_str(&members_raw).unwrap_or_default();
+                let max_hops = row.get::<_, i64>(7)?.clamp(1, 5) as u32;
+                Ok(BotGroup {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    avatar: row.get(3)?,
+                    mode: GroupMode::parse(&mode_raw),
+                    member_bot_ids: members,
+                    lead_bot_id: row.get(6)?,
+                    max_hops,
+                    default_workspace: row.get(8)?,
+                    pinned: row.get::<_, i64>(9)? != 0,
+                    created_at: row.get(10)?,
+                    updated_at: row.get(11)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(db_err)
+    }
+
+    pub fn save_bot_group(&self, mut group: BotGroup) -> Result<BotGroup, AppError> {
+        validate_group(&mut group)?;
+        let now = now_ms();
+        let existing_created = if group.id.trim().is_empty() {
+            let base = slugify(&group.name);
+            let mut candidate = format!("grp-{base}");
+            let mut suffix = 2u32;
+            while self.get_bot_group(&candidate)?.is_some() {
+                candidate = format!("grp-{base}-{suffix}");
+                suffix += 1;
+            }
+            group.id = candidate;
+            None
+        } else {
+            group.id = group.id.trim().to_string();
+            self.get_bot_group(&group.id)?.map(|g| g.created_at)
+        };
+
+        group.created_at = existing_created.unwrap_or(now);
+        group.updated_at = now;
+        let members_json = serde_json::to_string(&group.member_bot_ids).map_err(db_err)?;
+
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO bot_groups (
+                id, name, description, avatar, mode, member_bot_ids,
+                lead_bot_id, max_hops, default_workspace, pinned,
+                created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                description = excluded.description,
+                avatar = excluded.avatar,
+                mode = excluded.mode,
+                member_bot_ids = excluded.member_bot_ids,
+                lead_bot_id = excluded.lead_bot_id,
+                max_hops = excluded.max_hops,
+                default_workspace = excluded.default_workspace,
+                pinned = excluded.pinned,
+                updated_at = excluded.updated_at",
+            params![
+                group.id,
+                group.name,
+                group.description,
+                group.avatar,
+                group.mode.as_str(),
+                members_json,
+                group.lead_bot_id,
+                group.max_hops as i64,
+                group.default_workspace,
+                if group.pinned { 1 } else { 0 },
+                group.created_at,
+                group.updated_at,
+            ],
+        )
+        .map_err(db_err)?;
+
+        Ok(group)
+    }
+
+    pub fn delete_bot_group(&self, id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "DELETE FROM bot_messages
+             WHERE thread_id IN (
+                SELECT id FROM bot_threads WHERE target_kind = 'group' AND target_id = ?1
+             )",
+            params![id],
+        )
+        .map_err(db_err)?;
+        conn.execute(
+            "DELETE FROM bot_threads WHERE target_kind = 'group' AND target_id = ?1",
+            params![id],
+        )
+        .map_err(db_err)?;
+        conn.execute("DELETE FROM bot_groups WHERE id = ?1", params![id])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    // --------------------------------------------------------- bot_threads
+
+    pub fn list_bot_threads(
+        &self,
+        target_kind: ThreadTargetKind,
+        target_id: &str,
+    ) -> Result<Vec<BotThread>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, target_kind, target_id, title, workspace_root, created_at, updated_at
+                 FROM bot_threads
+                 WHERE target_kind = ?1 AND target_id = ?2
+                 ORDER BY updated_at DESC",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![target_kind.as_str(), target_id], |row| {
+                let kind_raw: String = row.get(1)?;
+                Ok(BotThread {
+                    id: row.get(0)?,
+                    target_kind: ThreadTargetKind::parse(&kind_raw)
+                        .unwrap_or(ThreadTargetKind::Bot),
+                    target_id: row.get(2)?,
+                    title: row.get(3)?,
+                    workspace_root: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+    }
+
+    pub fn get_bot_thread(&self, thread_id: &str) -> Result<Option<BotThread>, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row(
+            "SELECT id, target_kind, target_id, title, workspace_root, created_at, updated_at
+             FROM bot_threads
+             WHERE id = ?1",
+            params![thread_id],
+            |row| {
+                let kind_raw: String = row.get(1)?;
+                Ok(BotThread {
+                    id: row.get(0)?,
+                    target_kind: ThreadTargetKind::parse(&kind_raw)
+                        .unwrap_or(ThreadTargetKind::Bot),
+                    target_id: row.get(2)?,
+                    title: row.get(3)?,
+                    workspace_root: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(db_err)
+    }
+
+    pub fn create_bot_thread(
+        &self,
+        target_kind: ThreadTargetKind,
+        target_id: &str,
+        title: Option<String>,
+        workspace_root: Option<String>,
+    ) -> Result<BotThread, AppError> {
+        let target_id = target_id.trim();
+        if target_id.is_empty() {
+            return Err(AppError::InvalidInput("thread-target-required".into()));
+        }
+        let now = now_ms();
+        let thread = BotThread {
+            id: new_id("thr"),
+            target_kind,
+            target_id: target_id.to_string(),
+            title: title
+                .unwrap_or_default()
+                .trim()
+                .chars()
+                .take(MAX_TITLE_CHARS)
+                .collect(),
+            workspace_root: normalize_workspace(workspace_root),
+            created_at: now,
+            updated_at: now,
+        };
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO bot_threads (
+                id, target_kind, target_id, title, workspace_root, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                thread.id,
+                thread.target_kind.as_str(),
+                thread.target_id,
+                thread.title,
+                thread.workspace_root,
+                thread.created_at,
+                thread.updated_at,
+            ],
+        )
+        .map_err(db_err)?;
+        Ok(thread)
+    }
+
+    pub fn mount_bot_thread_workspace(
+        &self,
+        thread_id: &str,
+        workspace_root: Option<String>,
+    ) -> Result<BotThread, AppError> {
+        let normalized = normalize_workspace(workspace_root);
+        let now = now_ms();
+        {
+            let conn = lock_conn!(self.conn);
+            let updated = conn
+                .execute(
+                    "UPDATE bot_threads
+                     SET workspace_root = ?1, updated_at = ?2
+                     WHERE id = ?3",
+                    params![normalized, now, thread_id],
+                )
+                .map_err(db_err)?;
+            if updated == 0 {
+                return Err(AppError::InvalidInput("thread-not-found".into()));
+            }
+        }
+        self.get_bot_thread(thread_id)?
+            .ok_or_else(|| AppError::InvalidInput("thread-not-found".into()))
+    }
+
+    pub fn update_bot_thread_title_if_empty(
+        &self,
+        thread_id: &str,
+        candidate_title: &str,
+    ) -> Result<(), AppError> {
+        let trimmed: String = candidate_title
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(48)
+            .collect();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let now = now_ms();
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE bot_threads
+             SET title = CASE WHEN trim(title) = '' THEN ?1 ELSE title END,
+                 updated_at = ?2
+             WHERE id = ?3",
+            params![trimmed, now, thread_id],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn touch_bot_thread(&self, thread_id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE bot_threads SET updated_at = ?1 WHERE id = ?2",
+            params![now_ms(), thread_id],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn delete_bot_thread(&self, thread_id: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "DELETE FROM bot_messages WHERE thread_id = ?1",
+            params![thread_id],
+        )
+        .map_err(db_err)?;
+        conn.execute("DELETE FROM bot_threads WHERE id = ?1", params![thread_id])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    // --------------------------------------------------------- bot_messages
+
+    pub fn list_bot_messages(&self, thread_id: &str) -> Result<Vec<BotMessage>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, thread_id, sender_kind, sender_bot_id, sender_name,
+                        content, attachments_json, status, hop_index, duration_ms, created_at
+                 FROM bot_messages
+                 WHERE thread_id = ?1
+                 ORDER BY created_at ASC, rowid ASC",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![thread_id], |row| {
+                let kind_raw: String = row.get(2)?;
+                let attach_raw: String = row.get(6)?;
+                let status_raw: String = row.get(7)?;
+                let attachments: Vec<BotAttachment> =
+                    serde_json::from_str(&attach_raw).unwrap_or_default();
+                Ok(BotMessage {
+                    id: row.get(0)?,
+                    thread_id: row.get(1)?,
+                    sender_kind: MessageSenderKind::parse(&kind_raw),
+                    sender_bot_id: row.get(3)?,
+                    sender_name: row.get(4)?,
+                    content: row.get(5)?,
+                    attachments,
+                    status: MessageStatus::parse(&status_raw),
+                    hop_index: row.get::<_, i64>(8)?.max(0) as u32,
+                    duration_ms: row.get(9)?,
+                    created_at: row.get(10)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+    }
+
+    pub fn insert_bot_message(&self, mut msg: BotMessage) -> Result<BotMessage, AppError> {
+        if msg.id.trim().is_empty() {
+            msg.id = new_id("msg");
+        }
+        if msg.created_at <= 0 {
+            msg.created_at = now_ms();
+        }
+        let attach_json = serde_json::to_string(&msg.attachments).map_err(db_err)?;
+        {
+            let conn = lock_conn!(self.conn);
+            conn.execute(
+                "INSERT INTO bot_messages (
+                    id, thread_id, sender_kind, sender_bot_id, sender_name,
+                    content, attachments_json, status, hop_index, duration_ms, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    msg.id,
+                    msg.thread_id,
+                    msg.sender_kind.as_str(),
+                    msg.sender_bot_id,
+                    msg.sender_name,
+                    msg.content,
+                    attach_json,
+                    msg.status.as_str(),
+                    msg.hop_index as i64,
+                    msg.duration_ms,
+                    msg.created_at,
+                ],
+            )
+            .map_err(db_err)?;
+        }
+        self.touch_bot_thread(&msg.thread_id)?;
+        Ok(msg)
+    }
+
+    pub fn select_arena_winner(
+        &self,
+        message_id: &str,
+        winner_bot_id: &str,
+    ) -> Result<BotMessage, AppError> {
+        let winner_bot_id = winner_bot_id.trim();
+        if winner_bot_id.is_empty() {
+            return Err(AppError::InvalidInput("winner-bot-id-required".into()));
+        }
+
+        let mut msg = {
+            let conn = lock_conn!(self.conn);
+            conn.query_row(
+                "SELECT id, thread_id, sender_kind, sender_bot_id, sender_name,
+                        content, attachments_json, status, hop_index, duration_ms, created_at
+                 FROM bot_messages
+                 WHERE id = ?1",
+                params![message_id],
+                |row| {
+                    let kind_raw: String = row.get(2)?;
+                    let attach_raw: String = row.get(6)?;
+                    let status_raw: String = row.get(7)?;
+                    let attachments: Vec<BotAttachment> =
+                        serde_json::from_str(&attach_raw).unwrap_or_default();
+                    Ok(BotMessage {
+                        id: row.get(0)?,
+                        thread_id: row.get(1)?,
+                        sender_kind: MessageSenderKind::parse(&kind_raw),
+                        sender_bot_id: row.get(3)?,
+                        sender_name: row.get(4)?,
+                        content: row.get(5)?,
+                        attachments,
+                        status: MessageStatus::parse(&status_raw),
+                        hop_index: row.get::<_, i64>(8)?.max(0) as u32,
+                        duration_ms: row.get(9)?,
+                        created_at: row.get(10)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(db_err)?
+            .ok_or_else(|| AppError::InvalidInput("message-not-found".into()))?
+        };
+
+        let mut matched_content: Option<(String, String)> = None;
+        for attachment in &mut msg.attachments {
+            if let BotAttachment::ArenaCompare {
+                candidates,
+                winner_bot_id: ref mut slot,
+                ..
+            } = attachment
+            {
+                if let Some(winner) = candidates.iter().find(|c| c.bot_id == winner_bot_id) {
+                    *slot = Some(winner.bot_id.clone());
+                    matched_content = Some((winner.bot_name.clone(), winner.content.clone()));
+                }
+            }
+        }
+
+        let (winner_name, winner_content) = matched_content
+            .ok_or_else(|| AppError::InvalidInput("arena-winner-not-in-candidates".into()))?;
+
+        msg.sender_bot_id = Some(winner_bot_id.to_string());
+        msg.sender_name = winner_name;
+        msg.content = winner_content;
+
+        let attach_json = serde_json::to_string(&msg.attachments).map_err(db_err)?;
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE bot_messages
+             SET sender_bot_id = ?1, sender_name = ?2, content = ?3, attachments_json = ?4
+             WHERE id = ?5",
+            params![
+                msg.sender_bot_id,
+                msg.sender_name,
+                msg.content,
+                attach_json,
+                msg.id,
+            ],
+        )
+        .map_err(db_err)?;
+
+        Ok(msg)
+    }
+}
+
+// ------------------------------------------------------------------ 双层记忆
+
+/// 全局 Bot 记忆目录：`~/.phi/bots/<slug>/`
+pub fn global_bot_memory_dir(bot_id: &str) -> PathBuf {
+    global_bot_memory_dir_in(&get_app_config_dir(), bot_id)
+}
+
+pub(crate) fn global_bot_memory_dir_in(config_root: &Path, bot_id: &str) -> PathBuf {
+    config_root.join(GLOBAL_BOTS_DIR).join(memory::slug(bot_id))
+}
+
+fn read_trimmed_file(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn write_optional_file(path: &Path, text: &str) -> Result<(), AppError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        if path.exists() {
+            std::fs::remove_file(path)
+                .map_err(|e| AppError::IoContext {
+                    context: format!("删除空记忆文件 {}", path.display()),
+                    source: e,
+                })?;
+        }
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| AppError::IoContext {
+            context: format!("创建记忆目录 {}", parent.display()),
+            source: e,
+        })?;
+    }
+    std::fs::write(path, format!("{trimmed}\n")).map_err(|e| AppError::IoContext {
+        context: format!("写入记忆文件 {}", path.display()),
+        source: e,
+    })?;
+    Ok(())
+}
+
+/// 读取双层记忆：全局层总是读取；工作区叠加层仅在提供 `workspace_root` 时读取。
+pub fn read_dual_memory(bot_id: &str, workspace_root: Option<&str>) -> BotDualMemory {
+    read_dual_memory_in(&get_app_config_dir(), bot_id, workspace_root)
+}
+
+pub(crate) fn read_dual_memory_in(
+    config_root: &Path,
+    bot_id: &str,
+    workspace_root: Option<&str>,
+) -> BotDualMemory {
+    let global_dir = global_bot_memory_dir_in(config_root, bot_id);
+    let global_persona = read_trimmed_file(&global_dir.join(PERSONA_FILE));
+    let global_memory = read_trimmed_file(&global_dir.join(MEMORY_FILE));
+
+    let normalized_ws = workspace_root
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.contains('\0'));
+
+    let (workspace_persona, workspace_memory, workspace_dir) = match normalized_ws {
+        Some(root) => {
+            let ws_dir = memory::dir(root, bot_id);
+            (
+                memory::read_persona(root, bot_id).unwrap_or_default(),
+                memory::read_memory(root, bot_id).unwrap_or_default(),
+                Some(ws_dir.to_string_lossy().into_owned()),
+            )
+        }
+        None => (String::new(), String::new(), None),
+    };
+
+    BotDualMemory {
+        bot_id: bot_id.to_string(),
+        global_persona,
+        global_memory,
+        global_dir: global_dir.to_string_lossy().into_owned(),
+        workspace_root: normalized_ws.map(str::to_string),
+        workspace_persona,
+        workspace_memory,
+        workspace_dir,
+    }
+}
+
+/// 保存指定层的记忆。`scope = "global"` 写全局目录，`scope = "workspace"` 写当前挂载工作区目录。
+pub fn save_dual_memory(
+    bot_id: &str,
+    scope: &str,
+    workspace_root: Option<&str>,
+    persona: &str,
+    memory_text: &str,
+) -> Result<BotDualMemory, AppError> {
+    save_dual_memory_in(
+        &get_app_config_dir(),
+        bot_id,
+        scope,
+        workspace_root,
+        persona,
+        memory_text,
+    )
+}
+
+pub(crate) fn save_dual_memory_in(
+    config_root: &Path,
+    bot_id: &str,
+    scope: &str,
+    workspace_root: Option<&str>,
+    persona: &str,
+    memory_text: &str,
+) -> Result<BotDualMemory, AppError> {
+    match scope.trim() {
+        "global" => {
+            let dir = global_bot_memory_dir_in(config_root, bot_id);
+            write_optional_file(&dir.join(PERSONA_FILE), persona)?;
+            write_optional_file(&dir.join(MEMORY_FILE), memory_text)?;
+        }
+        "workspace" => {
+            let root = workspace_root
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.contains('\0'))
+                .ok_or_else(|| AppError::InvalidInput("workspace-not-mounted".into()))?;
+            let dir = memory::dir(root, bot_id);
+            write_optional_file(&dir.join(PERSONA_FILE), persona)?;
+            write_optional_file(&dir.join(MEMORY_FILE), memory_text)?;
+        }
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "invalid-memory-scope: {other}"
+            )));
+        }
+    }
+    Ok(read_dual_memory_in(config_root, bot_id, workspace_root))
+}
+
+fn clip_tail(text: &str, limit: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= limit {
+        return text.to_string();
+    }
+    chars[chars.len() - limit..].iter().collect()
+}
+
+/// 组装带出处标记的双层记忆提示词片段。
+///
+/// 强约束：未挂载工作区时绝不读取或注入任何项目级记忆。
+pub fn compose_dual_memory_prompt(bot_id: &str, workspace_root: Option<&str>) -> Option<String> {
+    compose_dual_memory_prompt_in(&get_app_config_dir(), bot_id, workspace_root)
+}
+
+pub(crate) fn compose_dual_memory_prompt_in(
+    config_root: &Path,
+    bot_id: &str,
+    workspace_root: Option<&str>,
+) -> Option<String> {
+    let dual = read_dual_memory_in(config_root, bot_id, workspace_root);
+    let mut out = String::new();
+
+    if !dual.global_persona.is_empty() {
+        out.push_str("\n\n[全局 persona.md（跨项目生效）]\n");
+        out.push_str(&clip_tail(&dual.global_persona, BOT_MEMORY_INJECT_LIMIT));
+    }
+    if !dual.global_memory.is_empty() {
+        out.push_str("\n\n[全局 memory.md（跨项目长期经验）]\n");
+        out.push_str(&clip_tail(&dual.global_memory, BOT_MEMORY_INJECT_LIMIT));
+    }
+    if let Some(root) = dual.workspace_root.as_deref() {
+        if !dual.workspace_persona.is_empty() {
+            out.push_str(&format!("\n\n[工作区叠加 persona.md（当前工作区: {root}）]\n"));
+            out.push_str(&clip_tail(&dual.workspace_persona, BOT_MEMORY_INJECT_LIMIT));
+        }
+        if !dual.workspace_memory.is_empty() {
+            out.push_str(&format!("\n\n[工作区叠加 memory.md（当前工作区: {root}）]\n"));
+            out.push_str(&clip_tail(&dual.workspace_memory, BOT_MEMORY_INJECT_LIMIT));
+        }
+    }
+
+    (!out.is_empty()).then_some(out)
+}

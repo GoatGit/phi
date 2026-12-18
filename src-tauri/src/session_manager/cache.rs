@@ -126,6 +126,17 @@ pub fn source_fingerprint(source: &ValidatedSource) -> io::Result<Fingerprint> {
             }
         }
         "opencode" if path.is_dir() => merge_opencode_parts(path, &mut fp),
+        // agy 用 WAL：新写入可能只落了 `<id>.db-wal`，主库的 mtime 不一定变。
+        // 不并进来的话，同一条会话刚续写过的内容会命中旧缓存。
+        // 只并 `-wal`，不并 `-shm`：`-shm` 是共享内存索引，任何一次打开（包括我们
+        // 自己刚读过）都会改它的 mtime，会把这个缓存钉死在「永远命中不了」。
+        "antigravity" => {
+            let mut sidecar = path.as_os_str().to_owned();
+            sidecar.push("-wal");
+            if let Ok(meta) = fs::metadata(Path::new(&sidecar)) {
+                fp.merge(Fingerprint::of_metadata(&meta));
+            }
+        }
         _ => {}
     }
     Ok(fp)

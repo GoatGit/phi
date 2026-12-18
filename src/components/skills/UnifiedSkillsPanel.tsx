@@ -253,6 +253,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         claude: skill.foundIn.includes("claude"),
         codex: skill.foundIn.includes("codex"),
         gemini: skill.foundIn.includes("gemini"),
+        antigravity: skill.foundIn.includes("antigravity"),
         grokbuild: skill.foundIn.includes("grokbuild"),
         opencode: skill.foundIn.includes("opencode"),
         openclaw: false,

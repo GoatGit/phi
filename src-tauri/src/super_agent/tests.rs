@@ -3714,6 +3714,8 @@ fn the_argument_allow_list_matches_the_picker() {
         ("codex", vec!["--dangerously-bypass-approvals-and-sandbox"]),
         ("gemini", vec!["--sandbox", "--skip-trust"]),
         ("gemini", vec!["--yolo"]),
+        ("antigravity", vec!["--effort", "high", "--sandbox"]),
+        ("antigravity", vec!["--dangerously-skip-permissions"]),
         ("opencode", vec!["--pure", "--auto"]),
     ] {
         assert!(

@@ -5,6 +5,11 @@ import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
 
 interface GeminiConfigEditorProps {
+  /**
+   * `gemini` = Gemini CLI（env + settings.json 两层）；
+   * `antigravity` = Antigravity CLI（`agy` 只从进程环境读凭据与端点，没有可写的扩展配置）。
+   */
+  variant?: "gemini" | "antigravity";
   envValue: string;
   configValue: string;
   onEnvChange: (value: string) => void;
@@ -57,6 +62,7 @@ const parseConfig = (configText: string): Record<string, unknown> | null => {
 };
 
 const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
+  variant = "gemini",
   envValue,
   configValue,
   onEnvChange,
@@ -67,12 +73,15 @@ const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
   inactiveFields = [],
 }) => {
   const { t } = useTranslation();
+  const isAntigravity = variant === "antigravity";
 
   // 已经加进上方编辑器（值相同）的不再列出。
   const pendingInactiveFields = useMemo(() => {
     const config = parseConfig(configValue);
     return inactiveFields.filter((field) => {
       const [scope, key] = field.path;
+      // agy 没有 config 那一层，属于 config 的字段在这里无从处理。
+      if (scope === "config" && isAntigravity) return false;
       if (scope === "env") {
         return envValueOf(envValue, key) !== String(field.value);
       }
@@ -81,7 +90,7 @@ const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
       }
       return true;
     });
-  }, [inactiveFields, envValue, configValue]);
+  }, [inactiveFields, envValue, configValue, isAntigravity]);
 
   const handleAddInactiveField = (field: ProviderEditorInactiveField) => {
     const [scope, key] = field.path;
@@ -100,24 +109,32 @@ const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
   return (
     <div className="space-y-6">
       <p className="text-xs text-fg-2">
-        {t("geminiConfig.keyFieldsHint", {
-          defaultValue:
-            "地址、Key、模型名和认证方式随供应商切换；其余环境变量和 settings.json 是 Gemini CLI 全局设置，保存后对所有供应商生效。",
-        })}
+        {isAntigravity
+          ? t("antigravityConfig.keyFieldsHint", {
+              defaultValue:
+                "地址、Key、模型名随供应商切换；别的环境变量 agy 不认，这里写的只有这三项会生效，其余键保留不写。",
+            })
+          : t("geminiConfig.keyFieldsHint", {
+              defaultValue:
+                "地址、Key、模型名和认证方式随供应商切换；其余环境变量和 settings.json 是 Gemini CLI 全局设置，保存后对所有供应商生效。",
+            })}
       </p>
 
       <GeminiEnvSection
+        variant={variant}
         value={envValue}
         onChange={onEnvChange}
         onBlur={onEnvBlur}
         error={envError}
       />
 
-      <GeminiConfigSection
-        value={configValue}
-        onChange={onConfigChange}
-        configError={configError}
-      />
+      {!isAntigravity && (
+        <GeminiConfigSection
+          value={configValue}
+          onChange={onConfigChange}
+          configError={configError}
+        />
+      )}
 
       <InactiveFieldsPanel
         fields={pendingInactiveFields}

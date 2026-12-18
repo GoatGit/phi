@@ -1,3 +1,4 @@
+pub mod antigravity;
 mod blocks;
 pub mod claude;
 pub mod codex;
@@ -10,7 +11,7 @@ pub mod opencode;
 mod opencode_blocks;
 pub mod pi;
 mod pi_blocks;
-mod utils;
+pub(crate) mod utils;
 pub mod zcode;
 
 pub mod mcode;

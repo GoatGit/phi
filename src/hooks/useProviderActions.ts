@@ -259,6 +259,9 @@ export function useProviderActions(
           } else if (activeApp === "gemini") {
             messageKey = "notifications.geminiRestartRequired";
             defaultMessage = "切换成功，请重启 Gemini CLI 以生效";
+          } else if (activeApp === "antigravity") {
+            messageKey = "notifications.antigravityRestartRequired";
+            defaultMessage = "切换成功，请重启 Antigravity CLI 以生效";
           } else if (activeApp === "grokbuild") {
             messageKey = "notifications.grokBuildRestartRequired";
             defaultMessage = "切换成功，请重启 Grok Build 以生效";

@@ -171,6 +171,15 @@ pub const GEMINI_PARSER_CONFIG: UsageParserConfig = UsageParserConfig {
     app_type_str: "gemini",
 };
 
+/// Antigravity CLI（agy）使用 Gemini 原生协议，但按独立应用记账
+pub const ANTIGRAVITY_PARSER_CONFIG: UsageParserConfig = UsageParserConfig {
+    stream_parser: TokenUsage::from_gemini_stream_chunks,
+    response_parser: TokenUsage::from_gemini_response,
+    model_extractor: gemini_model_extractor,
+    stream_event_filter: Some(gemini_stream_usage_event_filter),
+    app_type_str: "antigravity",
+};
+
 // ============================================================================
 // Handler 配置（预留，用于进一步简化）
 // ============================================================================

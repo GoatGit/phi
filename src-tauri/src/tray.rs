@@ -60,6 +60,7 @@ fn app_display_name(app: &AppType) -> &'static str {
         AppType::GrokBuild => "Grok Build",
         AppType::OpenCode => "OpenCode",
         AppType::Zcode => "ZCode",
+        AppType::Antigravity => "Antigravity CLI",
         AppType::OpenClaw => "OpenClaw",
         AppType::Hermes => "Hermes",
         AppType::Pi => "Pi",

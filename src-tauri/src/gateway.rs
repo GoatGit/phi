@@ -341,7 +341,7 @@ fn supplier_direct_settings(
             );
             serde_json::json!({ "env": serde_json::Value::Object(env) })
         }
-        AppType::Gemini => {
+        AppType::Gemini | AppType::Antigravity => {
             let mut env = serde_json::Map::new();
             env.insert(
                 "GOOGLE_GEMINI_BASE_URL".into(),
@@ -357,7 +357,14 @@ fn supplier_direct_settings(
                     serde_json::Value::String(model.clone()),
                 );
             }
-            serde_json::json!({ "env": serde_json::Value::Object(env) })
+            if *app == AppType::Antigravity {
+                serde_json::json!({
+                    "env": serde_json::Value::Object(env),
+                    "modelProvider": crate::antigravity_config::PROVIDER_GEMINI,
+                })
+            } else {
+                serde_json::json!({ "env": serde_json::Value::Object(env) })
+            }
         }
         AppType::Codex | AppType::GrokBuild => {
             let mut settings = serde_json::json!({
@@ -487,7 +494,7 @@ fn supplier_from_provider(app_id: &str, provider: &Provider) -> Result<Supplier,
                 _ => "anthropic",
             }
         }
-        "gemini" => "gemini_native",
+        "gemini" | "antigravity" => "gemini_native",
         "opencode" | "openclaw" | "hermes" | "pi" | "mcode" => "openai_chat",
         _ => {
             if crate::proxy::providers::should_convert_codex_responses_to_anthropic(
@@ -887,7 +894,7 @@ impl Database {
                 provider.settings_config["env"]["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] =
                     serde_json::json!("1");
             }
-            "gemini" => {
+            "gemini" | "antigravity" => {
                 provider.settings_config["env"]["GEMINI_MODEL"] = serde_json::json!(entry_model);
             }
             "grokbuild" => {
@@ -1723,7 +1730,7 @@ impl Database {
                     "ANTHROPIC_API_KEY".to_string()
                 }
                 ("claude" | "claude-desktop", _) => "ANTHROPIC_AUTH_TOKEN".to_string(),
-                ("gemini", _) => "GEMINI_API_KEY".to_string(),
+                ("gemini" | "antigravity", _) => "GEMINI_API_KEY".to_string(),
                 ("typesafe", _) => "TYPESAFE_API_KEY".to_string(),
                 // Chat 入口（OpenCode / Pi …）接 Anthropic 上游时同样要考虑鉴权方式：
                 // x-api-key 的供应商用 Bearer 会 401。
@@ -1747,7 +1754,7 @@ impl Database {
                     env.insert(api_key_field, serde_json::Value::String(secret.api_key));
                     serde_json::json!({"env": env})
                 }
-                "gemini" => {
+                "gemini" | "antigravity" => {
                     serde_json::json!({"env": {"GOOGLE_GEMINI_BASE_URL": base, "GEMINI_API_KEY": secret.api_key}})
                 }
                 "typesafe" => {

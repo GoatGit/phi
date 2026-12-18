@@ -50,6 +50,10 @@ export interface RouterAgent {
   constraints: string[];
   /** 怎样才算完成。 */
   completion: AgentCompletion;
+  /** 是否在左侧栏 Bots 区块常驻展示（默认 true）。 */
+  pinned?: boolean;
+  /** 新建单 Bot 对话时可选默认挂载的工作区根路径（null = 全局未挂载）。 */
+  defaultWorkspace?: string | null;
 }
 
 /** 「指派」/「指派并开工」的结果。 */

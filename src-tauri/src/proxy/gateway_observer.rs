@@ -199,7 +199,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                         });
                         let usage = json.as_ref().and_then(|value| match app.as_str() {
                             "claude" => TokenUsage::from_claude_response(value),
-                            "gemini" => TokenUsage::from_gemini_response(value),
+                            "gemini" | "antigravity" => TokenUsage::from_gemini_response(value),
                             _ => TokenUsage::from_codex_response_auto(value),
                         });
                         completion.finish(
@@ -223,12 +223,12 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         let usage = if oversized || (streaming && !terminal) { None } else if streaming {
             match app.as_str() {
                 "claude" => TokenUsage::from_claude_stream_events(&events),
-                "gemini" => TokenUsage::from_gemini_stream_chunks(&events),
+                "gemini" | "antigravity" => TokenUsage::from_gemini_stream_chunks(&events),
                 _ => TokenUsage::from_codex_stream_events_auto(&events),
             }
         } else { json.and_then(|value| match app.as_str() {
             "claude" => TokenUsage::from_claude_response(&value),
-            "gemini" => TokenUsage::from_gemini_response(&value),
+            "gemini" | "antigravity" => TokenUsage::from_gemini_response(&value),
             _ => TokenUsage::from_codex_response_auto(&value),
         }) };
         let outcome = if !successful || upstream_error { "response_error" } else if streaming && !terminal { "interrupted" } else { "completed" };

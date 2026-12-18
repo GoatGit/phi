@@ -332,7 +332,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     const { AppsPage } = await import("@/components/apps/AppsPage");
     const view = mountApps(AppsPage);
     await waitFor(() =>
-      expect(mocks.getToolVersions).toHaveBeenCalledTimes(15),
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(16),
     );
     view.unmount();
     const remounted = await renderApps();
@@ -345,6 +345,31 @@ describe("AppsPage concurrent CLI upgrades", () => {
     remounted.unmount();
     await renderApps();
     expect(isReady("Claude Code")).toBe(true);
+  });
+
+  it("antigravity row has no install button and upgrades through agy update", async () => {
+    // 未安装：上游没有可脚本化的安装方式，不给会失败的空按钮（安装提示文案走 i18n
+    // 的 appsPage.installHint.agy，测试环境未加载语包，故这里只断言“没有按钮 + 未安装态”）。
+    missing.add("agy");
+    await renderApps();
+    const notInstalled = card("Antigravity CLI");
+    expect(
+      notInstalled.queryByRole("button", { name: /settings\.toolInstall/ }),
+    ).toBeNull();
+    expect(notInstalled.getByText("common.notInstalled")).toBeInTheDocument();
+  });
+
+  it("updates antigravity through its own anchored command", async () => {
+    outdated.add("agy");
+    await renderApps();
+    fireEvent.click(updateButton("Antigravity CLI"));
+    await waitFor(() => expect(isReady("Antigravity CLI")).toBe(true));
+    expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["agy"]);
+    expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+      ["agy"],
+      "update",
+      expect.anything(),
+    );
   });
 
   it("preserves WSL execution and refresh parameters when confirming a mixed batch after remount", async () => {

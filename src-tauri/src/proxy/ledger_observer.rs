@@ -261,14 +261,14 @@ fn normalized(app: &str, u: TokenUsage) -> Usage {
 fn parse_json(app: &str, value: &Value) -> Option<TokenUsage> {
     match app {
         "claude" | "claude-desktop" => TokenUsage::from_claude_response(value),
-        "gemini" => TokenUsage::from_gemini_response(value),
+        "gemini" | "antigravity" => TokenUsage::from_gemini_response(value),
         _ => TokenUsage::from_codex_response_auto(value),
     }
 }
 fn stream_usage(app: &str, events: &[Value]) -> Option<TokenUsage> {
     match app {
         "claude" | "claude-desktop" => TokenUsage::from_claude_stream_events(events),
-        "gemini" => TokenUsage::from_gemini_stream_chunks(events),
+        "gemini" | "antigravity" => TokenUsage::from_gemini_stream_chunks(events),
         _ => TokenUsage::from_codex_stream_events_auto(events),
     }
 }
@@ -569,7 +569,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                 Err(error)=>{let _=completion.finish("interrupted",None);yield Err(std::io::Error::other(error.to_string()));return;}
             }
         }
-        let usage=if oversized{None}else if streaming{match active.app.as_str(){"claude"|"claude-desktop"=>TokenUsage::from_claude_stream_events(&events),"gemini"=>TokenUsage::from_gemini_stream_chunks(&events),_=>TokenUsage::from_codex_stream_events_auto(&events)}}else{
+        let usage=if oversized{None}else if streaming{match active.app.as_str(){"claude"|"claude-desktop"=>TokenUsage::from_claude_stream_events(&events),"gemini"|"antigravity"=>TokenUsage::from_gemini_stream_chunks(&events),_=>TokenUsage::from_codex_stream_events_auto(&events)}}else{
             serde_json::from_str::<Value>(&buffer).ok().and_then(|v|{failed|=v.get("error").is_some();parse_json(&active.app,&v)})
         };
         let state=if !success||failed{"failed"}else if streaming&&!terminal{"interrupted"}else{"completed"};

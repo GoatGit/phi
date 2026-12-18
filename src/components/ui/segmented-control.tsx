@@ -49,7 +49,7 @@ export function SegmentedControl<T extends string>({
       role="group"
       aria-label={rest["aria-label"]}
       className={cn(
-        "relative inline-flex items-stretch bg-subtle p-[3px]",
+        "phi-glass-track relative inline-flex items-stretch p-[3px]",
         size === "md" ? "h-9 rounded-[10px]" : "h-7 rounded-[8px]",
         className,
       )}

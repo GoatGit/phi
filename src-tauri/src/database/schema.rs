@@ -29,6 +29,7 @@ impl Database {
         crate::exit_hook::create_tables(conn)?;
         crate::report_card::create_tables(conn)?;
         crate::super_agent::create_tables(conn)?;
+        crate::bots::create_tables(conn)?;
         // 1. Providers 表
         conn.execute(
             "CREATE TABLE IF NOT EXISTS providers (
@@ -76,7 +77,8 @@ impl Database {
             enabled_opencode BOOLEAN NOT NULL DEFAULT 0,
             enabled_mcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
-            enabled_pi BOOLEAN NOT NULL DEFAULT 0
+            enabled_pi BOOLEAN NOT NULL DEFAULT 0,
+            enabled_antigravity BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -107,6 +109,7 @@ impl Database {
             enabled_opencode BOOLEAN NOT NULL DEFAULT 0,
             enabled_mcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
+            enabled_antigravity BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
             updated_at INTEGER NOT NULL DEFAULT 0
@@ -663,6 +666,29 @@ impl Database {
                         Self::migrate_v32_to_v33(conn)?;
                         Self::set_user_version(conn, 33)?;
                     }
+                    33 => {
+                        log::info!(
+                            "迁移数据库从 v33 到 v34（MCP 与 Skills 添加 Antigravity CLI 支持）"
+                        );
+                        for table in ["mcp_servers", "skills"] {
+                            if Self::table_exists(conn, table)? {
+                                Self::add_column_if_missing(
+                                    conn,
+                                    table,
+                                    "enabled_antigravity",
+                                    "BOOLEAN NOT NULL DEFAULT 0",
+                                )?;
+                            }
+                        }
+                        Self::set_user_version(conn, 34)?;
+                    }
+                    34 => {
+                        log::info!(
+                            "迁移数据库从 v34 到 v35（新增全局 Bots 群组、对话线程与消息表）"
+                        );
+                        Self::migrate_v34_to_v35(conn)?;
+                        Self::set_user_version(conn, 35)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -686,6 +712,11 @@ impl Database {
                 Err(e)
             }
         }
+    }
+
+    /// v34 -> v35 迁移：新增全局 Bots 群组、对话线程与消息表
+    fn migrate_v34_to_v35(conn: &Connection) -> Result<(), AppError> {
+        crate::bots::create_tables(conn)
     }
 
     /// v0 -> v1 迁移：补齐所有缺失列
@@ -4667,6 +4698,60 @@ mod tests {
         )?;
         assert_eq!(byte_offset, None, "存量行的字节游标必须为 NULL");
         assert_eq!(fingerprint, None, "存量行的尾部指纹必须为 NULL");
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v33_to_v34_adds_antigravity_columns_to_mcp_and_skills() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE mcp_servers (
+                id TEXT PRIMARY KEY,
+                enabled_codex BOOLEAN NOT NULL DEFAULT 0,
+                enabled_pi BOOLEAN NOT NULL DEFAULT 0
+             );
+             CREATE TABLE skills (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                directory TEXT NOT NULL,
+                enabled_gemini BOOLEAN NOT NULL DEFAULT 0
+             );
+             INSERT INTO mcp_servers (id, enabled_codex, enabled_pi) VALUES ('mcp-1', 1, 1);
+             INSERT INTO skills (id, name, directory, enabled_gemini) VALUES ('sk-1', 'Demo', 'demo', 1);",
+        )?;
+        Database::set_user_version(&conn, 33)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let mcp_row: (bool, bool, bool) = conn.query_row(
+            "SELECT enabled_codex, enabled_pi, enabled_antigravity FROM mcp_servers WHERE id = 'mcp-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(mcp_row, (true, true, false));
+        let skill_row: (bool, bool) = conn.query_row(
+            "SELECT enabled_gemini, enabled_antigravity FROM skills WHERE id = 'sk-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(skill_row, (true, false));
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v34_to_v35_creates_bot_tables_and_indexes() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::set_user_version(&conn, 34)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        assert!(Database::table_exists(&conn, "bot_groups")?);
+        assert!(Database::table_exists(&conn, "bot_threads")?);
+        assert!(Database::table_exists(&conn, "bot_messages")?);
+        // 幂等验证：重复调用 create_tables 不会报错
+        crate::bots::create_tables(&conn)?;
         Ok(())
     }
 }

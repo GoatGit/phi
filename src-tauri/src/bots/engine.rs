@@ -1,0 +1,1150 @@
+//! 全局 Bot 对话与群组三大协作引擎（`@点名` / `同题竞跑 Arena` / `自动接力调度 Relay`）。
+
+use std::collections::HashSet;
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use tokio::task::JoinSet;
+
+use crate::bots::model::{
+    ArenaCandidateReply, BotAttachment, BotGroup, BotMessage, GroupMode, MessageSenderKind,
+    MessageStatus, SendMessageResult, ThreadTargetKind, MAX_ARENA_MEMBERS, MAX_GROUP_MEMBERS,
+    MAX_MESSAGE_CHARS,
+};
+use crate::bots::store::compose_dual_memory_prompt;
+use crate::error::AppError;
+use crate::super_agent::model::RouterAgent;
+use crate::super_agent::sidecar::SidecarEpisode;
+use crate::super_agent::store::now_ms;
+use crate::Database;
+
+/// 单次 Bot 回复等待上限。
+const BOT_REPLY_DEADLINE: Duration = Duration::from_secs(90);
+/// 拼进上下文的历史消息条数上限。
+const HISTORY_MESSAGE_LIMIT: usize = 16;
+
+// ------------------------------------------------------------------ @Mention 解析
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MentionRouting {
+    pub target_bot_ids: Vec<String>,
+    pub routing_note: Option<String>,
+    pub mentioned_all: bool,
+}
+
+/// 解析群消息里的 `@<id>`、`@<name>` 与 `@all`（大小写不敏感，去重保序）。
+///
+/// 安全约束：若用户未显式 `@` 任何成员，仅路由给 `lead_bot_id` 或首位成员并给出明确
+/// `routing_note`，绝不静默全员回复烧 Token。
+pub fn parse_mentions(
+    content: &str,
+    members: &[RouterAgent],
+    lead_bot_id: Option<&str>,
+) -> MentionRouting {
+    if members.is_empty() {
+        return MentionRouting {
+            target_bot_ids: Vec::new(),
+            routing_note: Some("群内暂无可用 Bot 成员".into()),
+            mentioned_all: false,
+        };
+    }
+
+    let lower = content.to_lowercase();
+
+    // 检查 @all（独立 token，避免误命中 email 如 foo@all.com）
+    if contains_at_token(&lower, "all") {
+        let all_ids: Vec<String> = members
+            .iter()
+            .take(MAX_GROUP_MEMBERS)
+            .map(|m| m.id.clone())
+            .collect();
+        return MentionRouting {
+            target_bot_ids: all_ids,
+            routing_note: Some("已 @all，派发给群内全部成员".into()),
+            mentioned_all: true,
+        };
+    }
+
+    // 收集所有出现位置并按出现顺序去重
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for member in members {
+        let id_needle = member.id.trim().to_lowercase();
+        let name_needle = member.name.trim().to_lowercase();
+
+        let id_pos = (!id_needle.is_empty())
+            .then(|| find_at_token_pos(&lower, &id_needle))
+            .flatten();
+        let name_pos = (!name_needle.is_empty())
+            .then(|| find_at_token_pos(&lower, &name_needle))
+            .flatten();
+
+        let earliest = match (id_pos, name_pos) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+
+        if let Some(pos) = earliest {
+            hits.push((pos, member.id.clone()));
+        }
+    }
+
+    hits.sort_by_key(|(pos, _)| *pos);
+    let mut seen = HashSet::new();
+    let mut target_bot_ids = Vec::new();
+    for (_, id) in hits {
+        if seen.insert(id.clone()) {
+            target_bot_ids.push(id);
+        }
+    }
+
+    if !target_bot_ids.is_empty() {
+        return MentionRouting {
+            target_bot_ids,
+            routing_note: None,
+            mentioned_all: false,
+        };
+    }
+
+    // 未显式点名：仅交由主持人或首位成员回复
+    let fallback = lead_bot_id
+        .and_then(|lead| members.iter().find(|m| m.id == lead))
+        .unwrap_or(&members[0]);
+    MentionRouting {
+        target_bot_ids: vec![fallback.id.clone()],
+        routing_note: Some(format!(
+            "未显式 @点名，已默认交由「{}」回复（使用 @Bot名 或 @all 可指定其他成员）",
+            fallback.name
+        )),
+        mentioned_all: false,
+    }
+}
+
+fn contains_at_token(lower_text: &str, token: &str) -> bool {
+    find_at_token_pos(lower_text, token).is_some()
+}
+
+fn is_token_boundary_before(ch: char) -> bool {
+    !ch.is_alphanumeric() && ch != '_' && ch != '-'
+}
+
+fn is_token_boundary_after(ch: char) -> bool {
+    !ch.is_alphanumeric() && ch != '_' && ch != '-'
+}
+
+fn find_at_token_pos(lower_text: &str, lower_token: &str) -> Option<usize> {
+    if lower_token.is_empty() {
+        return None;
+    }
+    let needle = format!("@{lower_token}");
+    let mut search_from = 0;
+    while let Some(rel) = lower_text[search_from..].find(&needle) {
+        let start = search_from + rel;
+        let end = start + needle.len();
+
+        let prev_ok = lower_text[..start]
+            .chars()
+            .next_back()
+            .map(is_token_boundary_before)
+            .unwrap_or(true);
+        let next_ok = lower_text[end..]
+            .chars()
+            .next()
+            .map(is_token_boundary_after)
+            .unwrap_or(true);
+
+        if prev_ok && next_ok {
+            return Some(start);
+        }
+        search_from = start + 1;
+    }
+    None
+}
+
+// ------------------------------------------------------------------ Relay 协议解析
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelayDirective {
+    /// 交接给指定群成员继续下一跳。
+    Handoff { target: String, note: String },
+    /// 暂停并交回给用户决策。
+    AwaitUser { note: String },
+    /// 自然结束本轮接力。
+    Done,
+}
+
+/// 从 Bot 回复文本中解析接力控制指令，同时返回去掉控制标记后的干净正文。
+pub fn parse_relay_directive(raw: &str) -> (String, RelayDirective) {
+    let mut cleaned_lines: Vec<&str> = Vec::new();
+    let mut directive = RelayDirective::Done;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("[[HANDOFF:") {
+            if let Some(end_idx) = rest.find("]]") {
+                let target_raw = rest[..end_idx].trim().trim_start_matches('@').trim();
+                let note = rest[end_idx + 2..].trim().to_string();
+                if !target_raw.is_empty() {
+                    directive = RelayDirective::Handoff {
+                        target: target_raw.to_string(),
+                        note,
+                    };
+                    continue;
+                }
+            }
+        }
+        if let Some(rest) = trimmed.strip_prefix("[[AWAIT_USER]]") {
+            directive = RelayDirective::AwaitUser {
+                note: rest.trim().to_string(),
+            };
+            continue;
+        }
+        if trimmed == "[[DONE]]" {
+            directive = RelayDirective::Done;
+            continue;
+        }
+        cleaned_lines.push(line);
+    }
+
+    let cleaned = cleaned_lines.join("\n").trim().to_string();
+    (cleaned, directive)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayStepOutcome {
+    pub bot_id: String,
+    pub bot_name: String,
+    pub content: String,
+    pub status: MessageStatus,
+    pub hop_index: u32,
+    pub duration_ms: i64,
+    pub handoff: Option<BotAttachment>,
+}
+
+/// 可测试的 Relay 自动接力循环核心。
+///
+/// 强制执行三大安全闸门：
+/// 1. 跳数严格钳位在 `group.clamped_max_hops()`（`1..=5`），到达上限若仍有交接则暂停并 `awaiting_user = true`；
+/// 2. `[[AWAIT_USER]]` 立即暂停并交回给人；
+/// 3. 禁止接力给自己或非本群成员（直接收敛并记日志）。
+pub async fn run_relay_loop<F, Fut>(
+    members: &[RouterAgent],
+    start_bot_id: &str,
+    max_hops: u32,
+    initial_prompt: &str,
+    mut responder: F,
+) -> (Vec<RelayStepOutcome>, bool)
+where
+    F: FnMut(&RouterAgent, u32, &str) -> Fut,
+    Fut: Future<Output = Result<(String, i64), String>>,
+{
+    let budget = max_hops.clamp(
+        crate::bots::model::MIN_RELAY_HOPS,
+        crate::bots::model::MAX_RELAY_HOPS,
+    );
+    let mut steps = Vec::new();
+    let mut current_id = start_bot_id.to_string();
+    let mut hop_prompt = initial_prompt.to_string();
+    let mut awaiting_user = false;
+
+    for hop in 1..=budget {
+        let Some(bot) = members.iter().find(|m| m.id == current_id) else {
+            log::warn!("relay target bot '{current_id}' not found in group members, stopping");
+            break;
+        };
+
+        match responder(bot, hop, &hop_prompt).await {
+            Ok((raw_reply, duration_ms)) => {
+                let (cleaned, directive) = parse_relay_directive(&raw_reply);
+                match directive {
+                    RelayDirective::Done => {
+                        steps.push(RelayStepOutcome {
+                            bot_id: bot.id.clone(),
+                            bot_name: bot.name.clone(),
+                            content: cleaned,
+                            status: MessageStatus::Done,
+                            hop_index: hop,
+                            duration_ms,
+                            handoff: None,
+                        });
+                        break;
+                    }
+                    RelayDirective::AwaitUser { note } => {
+                        awaiting_user = true;
+                        steps.push(RelayStepOutcome {
+                            bot_id: bot.id.clone(),
+                            bot_name: bot.name.clone(),
+                            content: if cleaned.is_empty() {
+                                note.clone()
+                            } else {
+                                cleaned
+                            },
+                            status: MessageStatus::AwaitingUser,
+                            hop_index: hop,
+                            duration_ms,
+                            handoff: Some(BotAttachment::RelayHandoff {
+                                from_bot_id: bot.id.clone(),
+                                to_bot_id: None,
+                                hop,
+                                max_hops: budget,
+                                note: if note.is_empty() {
+                                    "需要你的确认后再继续下一跳".into()
+                                } else {
+                                    note
+                                },
+                                awaiting_user: true,
+                            }),
+                        });
+                        break;
+                    }
+                    RelayDirective::Handoff { target, note } => {
+                        let resolved = resolve_member(members, &target);
+                        match resolved {
+                            None => {
+                                log::warn!(
+                                    "relay handoff from '{}' to unknown member '{}', converging",
+                                    bot.id,
+                                    target
+                                );
+                                steps.push(RelayStepOutcome {
+                                    bot_id: bot.id.clone(),
+                                    bot_name: bot.name.clone(),
+                                    content: cleaned,
+                                    status: MessageStatus::Done,
+                                    hop_index: hop,
+                                    duration_ms,
+                                    handoff: Some(BotAttachment::RoutingNote {
+                                        note: format!("忽略无效接力目标 @{target}，已自动结束本轮"),
+                                    }),
+                                });
+                                break;
+                            }
+                            Some(next_bot) if next_bot.id == bot.id => {
+                                log::warn!(
+                                    "relay self-handoff blocked for bot '{}', converging",
+                                    bot.id
+                                );
+                                steps.push(RelayStepOutcome {
+                                    bot_id: bot.id.clone(),
+                                    bot_name: bot.name.clone(),
+                                    content: cleaned,
+                                    status: MessageStatus::Done,
+                                    hop_index: hop,
+                                    duration_ms,
+                                    handoff: Some(BotAttachment::RoutingNote {
+                                        note: "已拦截自接力，本轮自动收敛".into(),
+                                    }),
+                                });
+                                break;
+                            }
+                            Some(next_bot) => {
+                                let reached_limit = hop >= budget;
+                                if reached_limit {
+                                    awaiting_user = true;
+                                }
+                                let handoff_note = if note.is_empty() {
+                                    format!("交接给「{}」继续处理", next_bot.name)
+                                } else {
+                                    note.clone()
+                                };
+                                steps.push(RelayStepOutcome {
+                                    bot_id: bot.id.clone(),
+                                    bot_name: bot.name.clone(),
+                                    content: cleaned.clone(),
+                                    status: if reached_limit {
+                                        MessageStatus::AwaitingUser
+                                    } else {
+                                        MessageStatus::Done
+                                    },
+                                    hop_index: hop,
+                                    duration_ms,
+                                    handoff: Some(BotAttachment::RelayHandoff {
+                                        from_bot_id: bot.id.clone(),
+                                        to_bot_id: Some(next_bot.id.clone()),
+                                        hop,
+                                        max_hops: budget,
+                                        note: handoff_note.clone(),
+                                        awaiting_user: reached_limit,
+                                    }),
+                                });
+
+                                if reached_limit {
+                                    break;
+                                }
+
+                                current_id = next_bot.id.clone();
+                                hop_prompt = format!(
+                                    "上一棒「{}」（@{}）的交接内容：\n{}\n\n交接说明：{}\n\n请接续完成你的职责。",
+                                    bot.name, bot.id, cleaned, handoff_note
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                steps.push(RelayStepOutcome {
+                    bot_id: bot.id.clone(),
+                    bot_name: bot.name.clone(),
+                    content: err,
+                    status: MessageStatus::Error,
+                    hop_index: hop,
+                    duration_ms: 0,
+                    handoff: None,
+                });
+                break;
+            }
+        }
+    }
+
+    (steps, awaiting_user)
+}
+
+fn resolve_member<'a>(members: &'a [RouterAgent], token: &str) -> Option<&'a RouterAgent> {
+    let needle = token.trim().to_lowercase();
+    members
+        .iter()
+        .find(|m| m.id.to_lowercase() == needle || m.name.to_lowercase() == needle)
+}
+
+// ------------------------------------------------------------------ 提示词组装
+
+pub fn compose_bot_system_prompt(
+    bot: &RouterAgent,
+    workspace_root: Option<&str>,
+    memory_block: Option<&str>,
+    group: Option<(&BotGroup, &[RouterAgent])>,
+) -> String {
+    let mut sys = String::new();
+    let harness = bot.harness();
+    if harness.is_empty() {
+        sys.push_str(&format!(
+            "你是 PHI 全局 Bot「{}」（id: {}）。请用清晰、务实、结构化的中文（或跟随用户语言）回复。",
+            bot.name, bot.id
+        ));
+    } else {
+        sys.push_str(&harness);
+    }
+
+    match workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(root) => {
+            sys.push_str(&format!(
+                "\n\n[当前上下文作用域]\n你当前挂载在本地工作区：{root}。回答请紧密结合该项目的工程语境，避免臆造未验证的文件内容。"
+            ));
+        }
+        None => {
+            sys.push_str(
+                "\n\n[当前上下文作用域]\n当前处于全局对话模式（未挂载任何本地代码工作区）。你只负责分析、规划、问答与草案生成，不要假装自己已经修改了本地文件或执行了终端命令。",
+            );
+        }
+    }
+
+    if let Some(mem) = memory_block.map(str::trim).filter(|s| !s.is_empty()) {
+        sys.push_str("\n");
+        sys.push_str(mem);
+    }
+
+    if let Some((grp, members)) = group {
+        let roster = members
+            .iter()
+            .map(|m| {
+                if m.description.trim().is_empty() {
+                    format!("- @{}（{}）", m.id, m.name)
+                } else {
+                    format!("- @{}（{}）：{}", m.id, m.name, m.description.trim())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        sys.push_str(&format!(
+            "\n\n[当前群组协作上下文]\n群组名：{}（模式：{}）\n群成员：\n{roster}",
+            grp.name,
+            grp.mode.as_str()
+        ));
+
+        match grp.mode {
+            GroupMode::Mention => {
+                sys.push_str("\n你是本群被点名回复的成员，请聚焦你的专业职责作答，不必重复其他成员已给出的内容。");
+            }
+            GroupMode::Arena => {
+                sys.push_str("\n当前为同题竞跑（Arena）模式：你需要独立给出高质量、可直接采纳的完整方案，无需客套。");
+            }
+            GroupMode::Relay => {
+                sys.push_str(
+                    "\n当前为自动接力调度（Relay）模式。请先输出你的正文结论，然后在最后单独一行按需附带以下控制标记之一：\n\
+                     - 需要交给群内另一位成员继续时：`[[HANDOFF:@成员id]] 简短交接说明`\n\
+                     - 需要先请人类拍板或补充信息时：`[[AWAIT_USER]] 需要确认的问题`\n\
+                     - 本轮已经完成时：`[[DONE]]`（或省略标记）\n\
+                     注意：不要接力给自己，也不要编造不在群成员列表中的 id。",
+                );
+            }
+        }
+    }
+
+    sys
+}
+
+fn compose_user_prompt(history: &[BotMessage], current_input: &str) -> String {
+    let mut out = String::new();
+    let start = history.len().saturating_sub(HISTORY_MESSAGE_LIMIT);
+    for msg in &history[start..] {
+        if msg.content.trim().is_empty() {
+            continue;
+        }
+        match msg.sender_kind {
+            MessageSenderKind::User => {
+                out.push_str(&format!("用户：{}\n\n", msg.content.trim()));
+            }
+            MessageSenderKind::Bot => {
+                let who = if msg.sender_name.trim().is_empty() {
+                    "Bot"
+                } else {
+                    msg.sender_name.trim()
+                };
+                out.push_str(&format!("{who}：{}\n\n", msg.content.trim()));
+            }
+            MessageSenderKind::System => {}
+        }
+    }
+    out.push_str(&format!("当前指令：{}", current_input.trim()));
+    out
+}
+
+// ------------------------------------------------------------------ 运行时调用
+
+fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String, String> {
+    let explicit = bot.model.trim();
+    if !explicit.is_empty() {
+        return Ok(explicit.to_string());
+    }
+    crate::super_agent::runtime::episode_model(app)
+        .ok_or_else(|| "bot-model-missing: 请先在 Bot 设置中指定模型，或在智能体设置中配置默认路由模型".to_string())
+}
+
+async fn invoke_bot_chat(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+) -> Result<(String, i64, String), String> {
+    let model = resolve_bot_model(app, bot)?;
+    let sidecar = SidecarEpisode::bundled(app)
+        .ok_or_else(|| "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string())?
+        .with_model(model.clone())
+        .with_deadline(BOT_REPLY_DEADLINE);
+    let started = Instant::now();
+    let text = sidecar.chat(system, prompt).await?;
+    let elapsed_ms = started.elapsed().as_millis() as i64;
+    Ok((text, elapsed_ms, model))
+}
+
+/// 统一发送入口：驱动单 Bot 对话与群组 `@mention` / `arena` / `relay` 三种协作模式。
+pub async fn send_message(
+    app: &tauri::AppHandle,
+    db: &Database,
+    thread_id: &str,
+    content: Option<String>,
+    continue_relay: bool,
+) -> Result<SendMessageResult, AppError> {
+    let thread = db
+        .get_bot_thread(thread_id)?
+        .ok_or_else(|| AppError::InvalidInput("thread-not-found".into()))?;
+
+    let history_before = db.list_bot_messages(thread_id)?;
+
+    let user_text = content.unwrap_or_default().trim().to_string();
+    if !continue_relay {
+        if user_text.is_empty() {
+            return Err(AppError::InvalidInput("message-content-empty".into()));
+        }
+        if user_text.chars().count() > MAX_MESSAGE_CHARS {
+            return Err(AppError::InvalidInput("message-content-too-long".into()));
+        }
+    }
+
+    let user_message = if !user_text.is_empty() {
+        db.update_bot_thread_title_if_empty(thread_id, &user_text)?;
+        Some(db.insert_bot_message(BotMessage {
+            id: String::new(),
+            thread_id: thread.id.clone(),
+            sender_kind: MessageSenderKind::User,
+            sender_bot_id: None,
+            sender_name: "你".into(),
+            content: user_text.clone(),
+            attachments: Vec::new(),
+            status: MessageStatus::Done,
+            hop_index: 0,
+            duration_ms: None,
+            created_at: now_ms(),
+        })?)
+    } else {
+        None
+    };
+
+    let settings = db.router_settings()?;
+    let workspace_root = thread.workspace_root.as_deref();
+
+    let (replies, awaiting_user) = match thread.target_kind {
+        ThreadTargetKind::Bot => {
+            let bot = settings
+                .agent(&thread.target_id)
+                .ok_or_else(|| AppError::InvalidInput("bot-not-found".into()))?;
+            let mem = compose_dual_memory_prompt(&bot.id, workspace_root);
+            let sys = compose_bot_system_prompt(&bot, workspace_root, mem.as_deref(), None);
+            let prompt = compose_user_prompt(&history_before, &user_text);
+
+            let reply_msg = match invoke_bot_chat(app, &bot, &sys, &prompt).await {
+                Ok((text, duration_ms, _model)) => BotMessage {
+                    id: String::new(),
+                    thread_id: thread.id.clone(),
+                    sender_kind: MessageSenderKind::Bot,
+                    sender_bot_id: Some(bot.id.clone()),
+                    sender_name: bot.name.clone(),
+                    content: text,
+                    attachments: Vec::new(),
+                    status: MessageStatus::Done,
+                    hop_index: 0,
+                    duration_ms: Some(duration_ms),
+                    created_at: now_ms(),
+                },
+                Err(err) => BotMessage {
+                    id: String::new(),
+                    thread_id: thread.id.clone(),
+                    sender_kind: MessageSenderKind::Bot,
+                    sender_bot_id: Some(bot.id.clone()),
+                    sender_name: bot.name.clone(),
+                    content: err,
+                    attachments: Vec::new(),
+                    status: MessageStatus::Error,
+                    hop_index: 0,
+                    duration_ms: None,
+                    created_at: now_ms(),
+                },
+            };
+            let saved = db.insert_bot_message(reply_msg)?;
+            (vec![saved], false)
+        }
+        ThreadTargetKind::Group => {
+            let group = db
+                .get_bot_group(&thread.target_id)?
+                .ok_or_else(|| AppError::InvalidInput("group-not-found".into()))?;
+            let members: Vec<RouterAgent> = group
+                .member_bot_ids
+                .iter()
+                .filter_map(|id| settings.agent(id))
+                .collect();
+            if members.is_empty() {
+                return Err(AppError::InvalidInput("group-has-no-valid-members".into()));
+            }
+
+            match group.mode {
+                GroupMode::Mention => {
+                    let routing =
+                        parse_mentions(&user_text, &members, group.lead_bot_id.as_deref());
+                    let prompt = compose_user_prompt(&history_before, &user_text);
+                    let targets: Vec<RouterAgent> = routing
+                        .target_bot_ids
+                        .iter()
+                        .filter_map(|id| members.iter().find(|m| &m.id == id).cloned())
+                        .collect();
+
+                    let mut set = JoinSet::new();
+                    for (idx, bot) in targets.into_iter().enumerate() {
+                        let app_clone = app.clone();
+                        let ws_owned = workspace_root.map(str::to_string);
+                        let group_clone = group.clone();
+                        let members_clone = members.clone();
+                        let prompt_clone = prompt.clone();
+                        set.spawn(async move {
+                            let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
+                            let sys = compose_bot_system_prompt(
+                                &bot,
+                                ws_owned.as_deref(),
+                                mem.as_deref(),
+                                Some((&group_clone, &members_clone)),
+                            );
+                            let res =
+                                invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                            (idx, bot, res)
+                        });
+                    }
+
+                    let mut ordered = Vec::new();
+                    while let Some(joined) = set.join_next().await {
+                        if let Ok(item) = joined {
+                            ordered.push(item);
+                        }
+                    }
+                    ordered.sort_by_key(|(idx, _, _)| *idx);
+
+                    let mut saved_replies = Vec::new();
+                    for (i, (_, bot, res)) in ordered.into_iter().enumerate() {
+                        let mut attachments = Vec::new();
+                        if i == 0 {
+                            if let Some(note) = &routing.routing_note {
+                                attachments.push(BotAttachment::RoutingNote { note: note.clone() });
+                            }
+                        }
+                        let msg = match res {
+                            Ok((text, duration_ms, _model)) => BotMessage {
+                                id: String::new(),
+                                thread_id: thread.id.clone(),
+                                sender_kind: MessageSenderKind::Bot,
+                                sender_bot_id: Some(bot.id.clone()),
+                                sender_name: bot.name.clone(),
+                                content: text,
+                                attachments,
+                                status: MessageStatus::Done,
+                                hop_index: 0,
+                                duration_ms: Some(duration_ms),
+                                created_at: now_ms(),
+                            },
+                            Err(err) => BotMessage {
+                                id: String::new(),
+                                thread_id: thread.id.clone(),
+                                sender_kind: MessageSenderKind::Bot,
+                                sender_bot_id: Some(bot.id.clone()),
+                                sender_name: bot.name.clone(),
+                                content: err,
+                                attachments,
+                                status: MessageStatus::Error,
+                                hop_index: 0,
+                                duration_ms: None,
+                                created_at: now_ms(),
+                            },
+                        };
+                        saved_replies.push(db.insert_bot_message(msg)?);
+                    }
+                    (saved_replies, false)
+                }
+                GroupMode::Arena => {
+                    let prompt = compose_user_prompt(&history_before, &user_text);
+                    let contenders: Vec<RouterAgent> =
+                        members.iter().take(MAX_ARENA_MEMBERS).cloned().collect();
+
+                    let mut set = JoinSet::new();
+                    for (idx, bot) in contenders.into_iter().enumerate() {
+                        let app_clone = app.clone();
+                        let ws_owned = workspace_root.map(str::to_string);
+                        let group_clone = group.clone();
+                        let members_clone = members.clone();
+                        let prompt_clone = prompt.clone();
+                        set.spawn(async move {
+                            let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
+                            let sys = compose_bot_system_prompt(
+                                &bot,
+                                ws_owned.as_deref(),
+                                mem.as_deref(),
+                                Some((&group_clone, &members_clone)),
+                            );
+                            let res =
+                                invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                            (idx, bot, res)
+                        });
+                    }
+
+                    let mut ordered = Vec::new();
+                    while let Some(joined) = set.join_next().await {
+                        if let Ok(item) = joined {
+                            ordered.push(item);
+                        }
+                    }
+                    ordered.sort_by_key(|(idx, _, _)| *idx);
+
+                    let mut candidates = Vec::new();
+                    let mut all_failed = true;
+                    for (_, bot, res) in ordered {
+                        match res {
+                            Ok((text, duration_ms, model)) => {
+                                all_failed = false;
+                                candidates.push(ArenaCandidateReply {
+                                    bot_id: bot.id,
+                                    bot_name: bot.name,
+                                    bot_avatar: bot.avatar,
+                                    model,
+                                    content: text,
+                                    duration_ms,
+                                    error: None,
+                                });
+                            }
+                            Err(err) => {
+                                candidates.push(ArenaCandidateReply {
+                                    bot_id: bot.id,
+                                    bot_name: bot.name,
+                                    bot_avatar: bot.avatar,
+                                    model: bot.model,
+                                    content: String::new(),
+                                    duration_ms: 0,
+                                    error: Some(err),
+                                });
+                            }
+                        }
+                    }
+
+                    let summary = format!(
+                        "同题竞跑已完成（{} 位 Bot 参与），请对比并选择要采纳为主线的方案。",
+                        candidates.len()
+                    );
+                    let arena_msg = db.insert_bot_message(BotMessage {
+                        id: String::new(),
+                        thread_id: thread.id.clone(),
+                        sender_kind: MessageSenderKind::Bot,
+                        sender_bot_id: None,
+                        sender_name: format!("{} · Arena", group.name),
+                        content: summary,
+                        attachments: vec![BotAttachment::ArenaCompare {
+                            candidates,
+                            winner_bot_id: None,
+                            worktree_arena_task_id: None,
+                        }],
+                        status: if all_failed {
+                            MessageStatus::Error
+                        } else {
+                            MessageStatus::Done
+                        },
+                        hop_index: 0,
+                        duration_ms: None,
+                        created_at: now_ms(),
+                    })?;
+                    (vec![arena_msg], false)
+                }
+                GroupMode::Relay => {
+                    // 确定起始棒：若是人工点击「继续接力」，优先取最后一条 RelayHandoff 的目标成员
+                    let resume_target = if continue_relay {
+                        history_before.iter().rev().find_map(|msg| {
+                            msg.attachments.iter().find_map(|att| match att {
+                                BotAttachment::RelayHandoff {
+                                    to_bot_id: Some(next_id),
+                                    ..
+                                } => Some(next_id.clone()),
+                                _ => None,
+                            })
+                        })
+                    } else {
+                        None
+                    };
+
+                    let start_bot_id = resume_target
+                        .or_else(|| {
+                            group
+                                .lead_bot_id
+                                .clone()
+                                .filter(|id| members.iter().any(|m| &m.id == id))
+                        })
+                        .unwrap_or_else(|| members[0].id.clone());
+
+                    let initial_prompt = if continue_relay && user_text.is_empty() {
+                        compose_user_prompt(
+                            &history_before,
+                            "用户已授权继续下一跳接力，请承接上文继续完成你的职责。",
+                        )
+                    } else {
+                        compose_user_prompt(&history_before, &user_text)
+                    };
+
+                    let app_ref = app;
+                    let ws_ref = workspace_root;
+                    let group_ref = &group;
+                    let members_ref = &members;
+                    let (outcomes, awaiting) = run_relay_loop(
+                        members_ref,
+                        &start_bot_id,
+                        group.clamped_max_hops(),
+                        &initial_prompt,
+                        |bot, _hop, hop_prompt| {
+                            let bot_clone = bot.clone();
+                            let prompt_owned = hop_prompt.to_string();
+                            let ws_owned = ws_ref.map(str::to_string);
+                            let group_clone = group_ref.clone();
+                            let members_owned = members_ref.to_vec();
+                            let app_clone = app_ref.clone();
+                            async move {
+                                let mem = compose_dual_memory_prompt(
+                                    &bot_clone.id,
+                                    ws_owned.as_deref(),
+                                );
+                                let sys = compose_bot_system_prompt(
+                                    &bot_clone,
+                                    ws_owned.as_deref(),
+                                    mem.as_deref(),
+                                    Some((&group_clone, &members_owned)),
+                                );
+                                let (text, duration_ms, _model) = invoke_bot_chat(
+                                    &app_clone,
+                                    &bot_clone,
+                                    &sys,
+                                    &prompt_owned,
+                                )
+                                .await?;
+                                Ok((text, duration_ms))
+                            }
+                        },
+                    )
+                    .await;
+
+                    let mut saved_replies = Vec::new();
+                    for step in outcomes {
+                        let attachments = step.handoff.into_iter().collect();
+                        let msg = db.insert_bot_message(BotMessage {
+                            id: String::new(),
+                            thread_id: thread.id.clone(),
+                            sender_kind: MessageSenderKind::Bot,
+                            sender_bot_id: Some(step.bot_id),
+                            sender_name: step.bot_name,
+                            content: step.content,
+                            attachments,
+                            status: step.status,
+                            hop_index: step.hop_index,
+                            duration_ms: Some(step.duration_ms),
+                            created_at: now_ms(),
+                        })?;
+                        saved_replies.push(msg);
+                    }
+                    (saved_replies, awaiting)
+                }
+            }
+        }
+    };
+
+    let updated_thread = db.get_bot_thread(thread_id)?.unwrap_or(thread);
+    Ok(SendMessageResult {
+        thread: updated_thread,
+        user_message,
+        replies,
+        awaiting_user,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bots::store::{compose_dual_memory_prompt_in, save_dual_memory_in};
+    use crate::Database;
+
+    fn sample_bot(id: &str, name: &str) -> RouterAgent {
+        RouterAgent {
+            id: id.into(),
+            name: name.into(),
+            app_id: "claude".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn mention_routes_explicit_targets_in_order_and_deduplicates() {
+        let members = vec![
+            sample_bot("pm", "产品经理"),
+            sample_bot("eng", "工程师"),
+            sample_bot("qa", "测试"),
+        ];
+        let r = parse_mentions("请 @工程师 和 @pm 一起看看，顺便再问 @eng", &members, Some("pm"));
+        assert_eq!(r.target_bot_ids, vec!["eng", "pm"]);
+        assert!(!r.mentioned_all);
+        assert!(r.routing_note.is_none());
+    }
+
+    #[test]
+    fn mention_without_at_defaults_to_lead_only_never_fans_out() {
+        let members = vec![
+            sample_bot("pm", "产品经理"),
+            sample_bot("eng", "工程师"),
+        ];
+        let r = parse_mentions("帮我分析这个需求", &members, Some("eng"));
+        assert_eq!(r.target_bot_ids, vec!["eng"]);
+        assert!(r.routing_note.is_some());
+    }
+
+    #[test]
+    fn mention_all_ignores_email_addresses() {
+        let members = vec![sample_bot("pm", "产品经理"), sample_bot("eng", "工程师")];
+        let email = parse_mentions("发邮件给 team@all.com 确认一下", &members, Some("pm"));
+        assert!(!email.mentioned_all);
+        assert_eq!(email.target_bot_ids, vec!["pm"]);
+
+        let real = parse_mentions("@all 请各自给出意见", &members, Some("pm"));
+        assert!(real.mentioned_all);
+        assert_eq!(real.target_bot_ids, vec!["pm", "eng"]);
+    }
+
+    #[test]
+    fn relay_directive_parser_extracts_handoff_and_await_user() {
+        let (clean, dir) = parse_relay_directive("方案已拆解完毕。\n[[HANDOFF:@eng]] 请落地实现");
+        assert_eq!(clean, "方案已拆解完毕。");
+        assert_eq!(
+            dir,
+            RelayDirective::Handoff {
+                target: "eng".into(),
+                note: "请落地实现".into()
+            }
+        );
+
+        let (clean2, dir2) = parse_relay_directive("需要确认预算上限。\n[[AWAIT_USER]] 请选 A 或 B");
+        assert_eq!(clean2, "需要确认预算上限。");
+        assert_eq!(
+            dir2,
+            RelayDirective::AwaitUser {
+                note: "请选 A 或 B".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn relay_loop_stops_at_max_hops_and_sets_awaiting_user() {
+        let members = vec![
+            sample_bot("pm", "产品经理"),
+            sample_bot("eng", "工程师"),
+            sample_bot("qa", "测试"),
+        ];
+
+        let (steps, awaiting) = run_relay_loop(&members, "pm", 2, "需求", |bot, hop, _prompt| {
+            let reply = match bot.id.as_str() {
+                "pm" => format!("PM 结论(hop {hop})\n[[HANDOFF:@eng]] 交开发"),
+                "eng" => format!("ENG 结论(hop {hop})\n[[HANDOFF:@qa]] 交测试"),
+                _ => "QA 结论\n[[DONE]]".into(),
+            };
+            async move { Ok((reply, 12)) }
+        })
+        .await;
+
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].bot_id, "pm");
+        assert_eq!(steps[0].status, MessageStatus::Done);
+        assert_eq!(steps[1].bot_id, "eng");
+        assert_eq!(steps[1].status, MessageStatus::AwaitingUser);
+        assert!(awaiting);
+    }
+
+    #[tokio::test]
+    async fn relay_loop_blocks_self_handoff_and_unknown_member() {
+        let members = vec![sample_bot("pm", "产品经理"), sample_bot("eng", "工程师")];
+
+        let (self_steps, self_await) =
+            run_relay_loop(&members, "pm", 4, "hi", |_bot, _hop, _p| async {
+                Ok(("我要自接力\n[[HANDOFF:@pm]] 循环".into(), 5))
+            })
+            .await;
+        assert_eq!(self_steps.len(), 1);
+        assert!(!self_await);
+
+        let (unknown_steps, unknown_await) =
+            run_relay_loop(&members, "pm", 4, "hi", |_bot, _hop, _p| async {
+                Ok(("交给外人\n[[HANDOFF:@ghost]] 接一下".into(), 5))
+            })
+            .await;
+        assert_eq!(unknown_steps.len(), 1);
+        assert!(!unknown_await);
+    }
+
+    #[test]
+    fn dual_memory_isolates_workspace_overlay_when_unmounted() {
+        let cfg = tempfile::tempdir().expect("cfg");
+        let ws_a = tempfile::tempdir().expect("ws_a");
+        let ws_b = tempfile::tempdir().expect("ws_b");
+
+        save_dual_memory_in(cfg.path(), "eng", "global", None, "全局人设", "全局经验")
+            .expect("save global");
+        save_dual_memory_in(
+            cfg.path(),
+            "eng",
+            "workspace",
+            Some(ws_a.path().to_str().unwrap()),
+            "A项目规范",
+            "A项目坑",
+        )
+        .expect("save ws_a");
+
+        // 未挂载工作区：只能看到全局记忆，严禁泄露 A 项目记忆
+        let global_only = compose_dual_memory_prompt_in(cfg.path(), "eng", None).unwrap();
+        assert!(global_only.contains("全局人设"));
+        assert!(!global_only.contains("A项目规范"));
+
+        // 挂载 A 工作区：双层叠加
+        let with_a =
+            compose_dual_memory_prompt_in(cfg.path(), "eng", ws_a.path().to_str()).unwrap();
+        assert!(with_a.contains("全局人设"));
+        assert!(with_a.contains("A项目规范"));
+
+        // 切换到 B 工作区：A 项目记忆立即消失
+        let with_b =
+            compose_dual_memory_prompt_in(cfg.path(), "eng", ws_b.path().to_str()).unwrap();
+        assert!(with_b.contains("全局人设"));
+        assert!(!with_b.contains("A项目规范"));
+    }
+
+    #[test]
+    fn store_crud_and_arena_winner_selection_roundtrip() {
+        let db = Database::memory().expect("mem db");
+        let group = db
+            .save_bot_group(BotGroup {
+                name: "评审团".into(),
+                mode: GroupMode::Arena,
+                member_bot_ids: vec!["pm".into(), "eng".into()],
+                max_hops: 99, // 应被自动钳位到 5
+                ..Default::default()
+            })
+            .expect("save group");
+        assert_eq!(group.max_hops, crate::bots::model::MAX_RELAY_HOPS);
+
+        let thread = db
+            .create_bot_thread(
+                ThreadTargetKind::Group,
+                &group.id,
+                Some("架构评审".into()),
+                None,
+            )
+            .expect("create thread");
+        assert!(thread.workspace_root.is_none());
+
+        let mounted = db
+            .mount_bot_thread_workspace(&thread.id, Some("/tmp/demo-repo".into()))
+            .expect("mount");
+        assert_eq!(mounted.workspace_root.as_deref(), Some("/tmp/demo-repo"));
+
+        let arena_msg = db
+            .insert_bot_message(BotMessage {
+                id: String::new(),
+                thread_id: thread.id.clone(),
+                sender_kind: MessageSenderKind::Bot,
+                sender_bot_id: None,
+                sender_name: "评审团 · Arena".into(),
+                content: "对比中".into(),
+                attachments: vec![BotAttachment::ArenaCompare {
+                    candidates: vec![
+                        ArenaCandidateReply {
+                            bot_id: "pm".into(),
+                            bot_name: "产品经理".into(),
+                            bot_avatar: "avatar-09".into(),
+                            model: "claude".into(),
+                            content: "方案 A".into(),
+                            duration_ms: 100,
+                            error: None,
+                        },
+                        ArenaCandidateReply {
+                            bot_id: "eng".into(),
+                            bot_name: "工程师".into(),
+                            bot_avatar: "avatar-13".into(),
+                            model: "codex".into(),
+                            content: "方案 B".into(),
+                            duration_ms: 90,
+                            error: None,
+                        },
+                    ],
+                    winner_bot_id: None,
+                    worktree_arena_task_id: None,
+                }],
+                status: MessageStatus::Done,
+                hop_index: 0,
+                duration_ms: None,
+                created_at: now_ms(),
+            })
+            .expect("insert arena");
+
+        let picked = db
+            .select_arena_winner(&arena_msg.id, "eng")
+            .expect("pick winner");
+        assert_eq!(picked.sender_bot_id.as_deref(), Some("eng"));
+        assert_eq!(picked.content, "方案 B");
+    }
+}

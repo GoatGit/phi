@@ -608,6 +608,17 @@ pub fn toggle(app: &tauri::AppHandle, rect: tauri::Rect) -> tauri::Result<()> {
             .visible(false)
             .build()?
     };
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        let _ = window.set_effects(
+            EffectsBuilder::new()
+                .effect(Effect::Popover)
+                .state(EffectState::Active)
+                .radius(16.0)
+                .build(),
+        );
+    }
     let initial = rect.position.to_physical::<f64>(window.scale_factor()?);
     let monitor = window
         .monitor_from_point(initial.x, initial.y)?

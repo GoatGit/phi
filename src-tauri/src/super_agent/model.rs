@@ -88,7 +88,11 @@ pub struct AgentCompletion {
 ///
 /// 前六个字段回答「怎么启动」，后面五段回答「它是谁、负责什么、怎样算完成」。
 /// 五个新段全为空时 [`RouterAgent::harness`] 返回空串，派发退回老行为。
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_bot_pinned() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RouterAgent {
     pub id: String,
@@ -116,6 +120,35 @@ pub struct RouterAgent {
     pub constraints: Vec<String>,
     /// 怎样才算完成。
     pub completion: AgentCompletion,
+    /// 是否在左侧栏 Bots 区块常驻展示（默认 true，向后兼容既有设置）。
+    #[serde(default = "default_bot_pinned")]
+    pub pinned: bool,
+    /// 新建对话时可选默认挂载的工作区根路径（None = 全局不挂载）。
+    #[serde(default)]
+    pub default_workspace: Option<String>,
+}
+
+impl Default for RouterAgent {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            avatar: String::new(),
+            description: String::new(),
+            app_id: String::new(),
+            prompt: String::new(),
+            model: String::new(),
+            arguments: Vec::new(),
+            outcome: String::new(),
+            boundary: String::new(),
+            ask_user_when: Vec::new(),
+            steps: Vec::new(),
+            constraints: Vec::new(),
+            completion: AgentCompletion::default(),
+            pinned: true,
+            default_workspace: None,
+        }
+    }
 }
 
 /// Router 的开关、配额与阈值。整份存进 `router_settings` 一行 JSON。

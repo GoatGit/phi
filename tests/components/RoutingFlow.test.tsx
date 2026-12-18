@@ -314,6 +314,7 @@ describe("routing flow model", () => {
       "claude-desktop",
       "codex",
       "gemini",
+      "antigravity",
       "grokbuild",
       "opencode",
       "openclaw",
@@ -399,6 +400,7 @@ describe("routing flow model", () => {
       "pi", // 已接入路由组但没有流量
       "claude-desktop", // 其余按配置清单顺序
       "gemini",
+      "antigravity",
       "opencode",
       "openclaw",
       "hermes",
@@ -698,7 +700,7 @@ describe("routing flow diagram", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "gateway.flow.moreApps" }),
     );
-    expect(list.children).toHaveLength(17);
+    expect(list.children).toHaveLength(18);
     // 展开后列表在自己的框里滚动：整列撑高会把另外三列推到一屏之外，
     // 连线全变成贴边的竖线（以前就是这样）。
     expect(list).toHaveAttribute("data-scroll", "true");
@@ -788,6 +790,7 @@ describe("routing flow diagram", () => {
       "claude",
       "codex",
       "gemini",
+      "antigravity",
       "grokbuild",
       "opencode",
       "openclaw",
@@ -838,7 +841,7 @@ describe("routing flow diagram", () => {
       screen.getByRole("button", { name: "gateway.flow.moreApps" }),
     );
     // 展开后补齐剩下的应用与连线。
-    expect(appList.children).toHaveLength(17);
+    expect(appList.children).toHaveLength(18);
     expect(
       regionOf(container, "app").querySelectorAll('[data-state="static"]'),
     ).toHaveLength(1);

@@ -827,6 +827,7 @@
     "switchSuccess": "切换成功！",
     "codexRestartRequired": "切换成功，请重启客户端以生效",
     "geminiRestartRequired": "切换成功，请重启 Gemini CLI 以生效",
+    "antigravityRestartRequired": "切换成功，请重启 Antigravity CLI 以生效",
     "grokBuildRestartRequired": "切换成功，请重启 Grok Build 以生效",
     "claudeDesktopRestartRequired": "切换成功，重启 Claude Desktop 后生效",
     "claudeDesktopProxyRestartRequired": "切换成功，请保持 PHI 运行，并重启 Claude Desktop 后生效",
@@ -1949,6 +1950,7 @@
         "claude": "思考中…",
         "codex": "推理",
         "gemini": "想法",
+        "antigravity": "思考",
         "opencode": "Thought",
         "pi": "Thinking…",
         "generic": "思考"
@@ -2509,6 +2511,11 @@
     "keyFieldsHint": "地址、Key、模型名和认证方式随供应商切换；其余环境变量和 settings.json 是 Gemini CLI 全局设置，保存后对所有供应商生效。",
     "inactiveFieldsHint": "这些是旧版存进卡里的设置，现在切换不会写出去。点一下加入上方，保存后对所有供应商生效。",
     "addToGlobalSettings": "加入全局设置"
+  },
+  "antigravityConfig": {
+    "envFile": "环境变量（启动时注入）",
+    "envFileHint": "phi 启动 agy 时把这两个变量注入子进程环境，不写 .env 文件；agy 只认这三项。",
+    "keyFieldsHint": "地址、Key、模型名随供应商切换；别的环境变量 agy 不认，这里写的只有这三项会生效，其余键保留不写。"
   },
   "opencode": {
     "npmPackage": "接口格式",
@@ -3453,6 +3460,17 @@
     "clearSuccess": "已切换为不使用项目"
   },
   "workspace": {
+    "tabBoard": "智能体 / 看板",
+    "tabReview": "审阅",
+    "tabTerminal": "终端",
+    "tabSessions": "会话",
+    "newTerminal": "新建终端",
+    "terminalEmptyTitle": "在这个工作区里启动终端",
+    "terminalEmptyHint": "选择一个 CLI，将直接在 {{name}} 目录下打开终端标签页；可以在同一工作区并行运行多个工具。",
+    "terminalUnsupportedTitle": "当前平台不支持内嵌终端",
+    "terminalUnsupportedHint": "后台智能体任务会自动使用跨平台无头子进程执行，日志保存在本机 worker-logs 目录。",
+    "missingTitle": "找不到这个工作区目录",
+    "missingHint": "目录可能已被移动或删除。从侧栏移除不会影响其他配置，重新添加新路径即可恢复。",
     "title": "Workspace 文件管理",
     "manage": "Workspace",
     "files": {
@@ -3492,17 +3510,6 @@
       "searchFailed": "搜索失败",
       "matchCount": "{{count}} 处匹配"
     },
-    "tabBoard": "智能体 / 看板",
-    "tabReview": "审阅",
-    "tabTerminal": "终端",
-    "tabSessions": "会话",
-    "newTerminal": "新建终端",
-    "terminalEmptyTitle": "在这个工作区里启动终端",
-    "terminalEmptyHint": "选择一个 CLI，将直接在 {{name}} 目录下打开终端标签页；可以在同一工作区并行运行多个工具。",
-    "terminalUnsupportedTitle": "当前平台不支持内嵌终端",
-    "terminalUnsupportedHint": "后台智能体任务会自动使用跨平台无头子进程执行，日志保存在本机 worker-logs 目录。",
-    "missingTitle": "找不到这个工作区目录",
-    "missingHint": "目录可能已被移动或删除。从侧栏移除不会影响其他配置，重新添加新路径即可恢复。",
     "splitRight": "向右分屏"
   },
   "openclaw": {
@@ -4578,6 +4585,15 @@
     "expandSidebar": "展开侧栏",
     "collapseSidebar": "收起侧栏",
     "appsGroup": "应用",
+    "workspacesGroup": "工作区",
+    "addWorkspace": "添加工作区",
+    "workspacesEmptyHint": "添加本地项目目录，在这里集中管理智能体、审阅、终端与会话。",
+    "workspaceMissing": "目录不存在",
+    "workspaceRunning": "{{count}} 个运行中",
+    "workspaceReview": "{{count}} 条待审阅",
+    "workspaceActions": "{{name}} 的工作区操作",
+    "removeWorkspace": "从侧栏移除",
+    "removeWorkspaceHint": "仅从列表移除，不会删除磁盘上的目录",
     "emptyAppsHint": "还没有添加应用",
     "addApp": "添加应用",
     "allAppsAdded": "所有应用都已添加",
@@ -4605,20 +4621,15 @@
     },
     "needsAttention": "需要处理",
     "back": "返回",
-    "workspacesGroup": "工作区",
-    "addWorkspace": "添加工作区",
-    "workspacesEmptyHint": "添加本地项目目录，在这里集中管理智能体、审阅、终端与会话。",
-    "workspaceMissing": "目录不存在",
-    "workspaceRunning": "{{count}} 个运行中",
-    "workspaceReview": "{{count}} 条待审阅",
-    "workspaceActions": "{{name}} 的工作区操作",
-    "removeWorkspace": "从侧栏移除",
-    "removeWorkspaceHint": "仅从列表移除，不会删除磁盘上的目录",
     "expandWorkspace": "展开 {{name}}",
-    "collapseWorkspace": "收起 {{name}}"
+    "collapseWorkspace": "收起 {{name}}",
+    "botsGroup": "Bots & 群组",
+    "addBotOrGroup": "新建 Bot 或群组",
+    "botsEmptyHint": "创建全局 Bot 或群组，不绑定工作区也能随时对话协作。"
   },
   "appsPage": {
     "showInSidebar": "在侧栏显示 {{name}}",
+    "openConfig": "打开配置",
     "lastChecked": "上次检查 {{time}}",
     "neverChecked": "还没检查过更新",
     "helpTitle": "应用",
@@ -4658,9 +4669,9 @@
       "droid": "通过 npm 安装",
       "kimi": "通过 npm 安装（需要 Node.js 22.19+）",
       "atomcode": "通过 npm 安装",
-      "omo": "通过 npm 安装"
-    },
-    "openConfig": "打开配置"
+      "omo": "通过 npm 安装",
+      "agy": "需到 antigravity.google 按官方步骤安装（phi 不代跑安装脚本）"
+    }
   },
   "appPage": {
     "home": "首页",
@@ -6333,6 +6344,7 @@
       "agentArgumentSandboxReadOnly": "只读沙箱：能读能跑只读命令，写不了文件",
       "agentArgumentBypassSandbox": "既不询问也不进沙箱；只在已经隔离好的机器上用",
       "agentArgumentGeminiSandbox": "在 Gemini 自带的沙箱里跑",
+      "agentArgumentAntigravitySandbox": "在 Antigravity CLI 自带的终端受限沙箱里跑",
       "agentArgumentSkipTrust": "信任当前工作区，跳过首次信任询问",
       "agentArgumentYolo": "所有工具都自动放行，等于放开审批",
       "agentArgumentPure": "不加载外部插件，只用内置工具",
@@ -6475,6 +6487,7 @@
         "backend_auto": "自动（zellij 优先）",
         "backend_zellij": "zellij",
         "backend_terminal": "托管终端",
+        "backend_process": "后台子进程",
         "backendHint": "两种后端的差别：托管终端活在 phi 的窗口里——关掉窗格就 SIGHUP、退出应用就一起结束；zellij 的 worker 活在 phi 之外的会话里，退出应用也继续跑，重开 phi 能重新接管。退出码两种都会记，拿不到就写「未知」，不补 0。",
         "control": "允许智能体反向驱动 phi",
         "controlHint": "开启后只在本机 127.0.0.1 上监听控制面，智能体才能读运行态、改卡片。",
@@ -6488,8 +6501,7 @@
         "mcpHint": "要给别的 CLI 挂 MCP 就用 phi mcp（stdio 转发），身份写在 PHI_CALLER 里。",
         "memory": "让智能体记住这个仓库",
         "memoryHint": "每个智能体在仓库的 .phi/agents/ 下有自己的 persona 与记忆；成功跑完一轮会追加一条经验。",
-        "memoryLimit": "记忆上限（字符）",
-        "backend_process": "后台子进程"
+        "memoryLimit": "记忆上限（字符）"
       },
       "events": {
         "title": "事件触发",
@@ -6712,6 +6724,113 @@
       "memoryPlaceholder": "留空就是清空这份记忆：下一次派发不会带上任何经验。",
       "save": "保存",
       "saved": "已保存"
+    }
+  },
+  "bots": {
+    "newBot": "新建 Bot",
+    "newGroup": "新建群组",
+    "showMore": "展开全部（还有 {{count}} 个）",
+    "showLess": "收起部分",
+    "moreActions": "{{name}} 更多操作",
+    "deleted": "Bot 已删除",
+    "groupDeleted": "群组已删除",
+    "notFound": "未找到该 Bot，可能已被删除。",
+    "groupNotFound": "未找到该群组，可能已被删除。",
+    "workspaceUnmounted": "全局 · 不挂载工作区",
+    "workspaceUnmountedShort": "全局模式",
+    "workspaceMountLabel": "切换当前对话挂载的工作区",
+    "workspaceMountedToast": "已为当前对话挂载工作区上下文",
+    "workspaceUnmountedToast": "已卸载工作区，回到全局对话模式",
+    "openTerminal": "切到终端",
+    "threads": "对话",
+    "newThread": "新建对话线程",
+    "untitledThread": "未命名对话",
+    "groupMembersLabel": "群成员（点击插入 @）：",
+    "emptyScopeGlobal": "当前处于全局模式（未挂载工作区），仅作分析、规划与方案建议；可随时在顶栏挂载任意本地工作区。",
+    "emptyScopeMounted": "当前已挂载工作区「{{workspace}}」，回复会自动叠加该项目的叠加记忆并支持一键切到终端。",
+    "emptyHintMention": "@点名模式：输入 @Bot名 或 @all 唤醒指定成员；未显式点名时仅由主持人回复，防止多余消耗。",
+    "emptyHintArena": "同题竞跑（Arena）模式：同一条指令会并发发给群内全部成员，并排展示结果由你采纳为主线。",
+    "emptyHintRelay": "自动接力（Relay）模式：主持人先处理，按需自动交接给下一位成员，最多连续 {{hops}} 跳后交回给你拍板。",
+    "thinking": "正在思考并生成回复…",
+    "mentionAllDesc": "唤醒群内全部 Bot",
+    "mentionSuggestions": "@点名候选列表",
+    "composerPlaceholderBot": "给 {{name}} 发消息…（Enter 发送，Shift+Enter 换行）",
+    "composerPlaceholderMention": "输入消息，用 @ 点名指定成员或 @all…",
+    "composerPlaceholderArena": "输入同一道题，让群内全部 Bot 并排竞跑…",
+    "composerPlaceholderRelay": "输入目标，由主持人拆解并自动接力协作…",
+    "send": "发送",
+    "retry": "重试",
+    "modes": {
+      "mention": "@点名",
+      "mentionDesc": "仅被 @ 的成员回复，省流可控",
+      "arena": "同题竞跑",
+      "arenaDesc": "并发出题、并排对比后采纳",
+      "relay": "自动接力",
+      "relayDesc": "自动交接多跳，设硬上限防失控"
+    },
+    "arena": {
+      "adopt": "采纳为主线",
+      "adopted": "已采纳",
+      "winnerSelected": "已采纳该方案为主线上下文",
+      "worktreeHint": "当前已挂载工作区，可在工作区看板对具体任务卡启动多 Worktree 代码级竞跑。",
+      "openWorkspaceBoard": "前往工作区看板"
+    },
+    "relay": {
+      "continue": "继续下一跳"
+    },
+    "memory": {
+      "button": "双层记忆",
+      "title": "{{name}} · 双层记忆",
+      "subtitle": "全局记忆跨所有项目常驻；工作区叠加记忆仅在挂载对应项目时生效，切换即隔离。",
+      "globalTab": "全局记忆（常驻）",
+      "workspaceTab": "工作区叠加记忆",
+      "workspaceNotMounted": "当前对话未挂载工作区，无法编辑项目叠加记忆",
+      "personaLabel": "人设与风格（persona.md）",
+      "personaPlaceholder": "写下该 Bot 稳定的做事风格、输出偏好与边界…",
+      "memoryLabel": "长期经验（memory.md）",
+      "memoryPlaceholder": "记录可复用的经验、避坑清单与约定…",
+      "saved": "记忆已保存"
+    },
+    "editor": {
+      "newTitle": "新建全局 Bot",
+      "editTitle": "编辑 Bot",
+      "subtitle": "与看板智能体共享同一数据源，全局随时可聊，也可挂载到任意工作区执行。",
+      "avatar": "头像",
+      "name": "名称",
+      "namePlaceholder": "例如：架构师、文档调研员、代码审阅官",
+      "nameRequired": "请填写 Bot 名称",
+      "engine": "底层引擎",
+      "description": "一句话分工",
+      "descriptionPlaceholder": "擅长什么任务，什么场景适合找它",
+      "model": "模型覆盖（可选）",
+      "modelPlaceholder": "留空则跟随默认路由模型",
+      "defaultWorkspace": "默认挂载工作区（可选）",
+      "prompt": "角色提示词",
+      "promptPlaceholder": "定义该 Bot 的角色定位、输出结构与行为准则…",
+      "boundary": "能力边界（可选）",
+      "boundaryPlaceholder": "例如：不做破坏性迁移、不臆造未验证事实",
+      "pinnedInSidebar": "常驻显示在左侧栏 Bots 区块",
+      "created": "Bot 已创建",
+      "updated": "Bot 已更新"
+    },
+    "groupEditor": {
+      "newTitle": "新建 Bot 群组",
+      "editTitle": "编辑 Bot 群组",
+      "subtitle": "把多个全局 Bot 编成协作小组，按需选择 @点名、同题竞跑或自动接力模式。",
+      "name": "群组名称",
+      "namePlaceholder": "例如：方案评审团、需求到实现接力组",
+      "nameRequired": "请填写群组名称",
+      "description": "群组说明",
+      "descriptionPlaceholder": "这个群组用来解决哪类问题",
+      "mode": "协作模式",
+      "members": "群成员",
+      "membersRequired": "请至少选择 1 个 Bot 成员",
+      "arenaNeedsTwo": "同题竞跑（Arena）模式至少需要 2 个 Bot 成员",
+      "noBotsYet": "还没有全局 Bot，请先新建 Bot。",
+      "leadBot": "主持人 / 默认首棒",
+      "maxHops": "单轮最大接力跳数",
+      "created": "群组已创建",
+      "updated": "群组已更新"
     }
   }
 }

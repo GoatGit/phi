@@ -87,6 +87,14 @@ fn remember_id(app_id: &str, record: Option<AttachmentRecord>) -> Result<(), Str
 /// 本地网关里该应用的入口根地址。
 fn ingress_base(proxy_url: &str, app: &AppType) -> Result<String, String> {
     let spec = apps::spec(app).ok_or_else(|| unsupported(app))?;
+    if *app == AppType::Antigravity {
+        // Gemini 原生 SDK 会自己拼 `/v1beta/models/...` 或 `/v1/models/...`，根地址不能带 `/v1`。
+        return Ok(format!(
+            "{}{}",
+            proxy_url.trim_end_matches('/'),
+            spec.ingress
+        ));
+    }
     Ok(format!(
         "{}{}/v1",
         proxy_url.trim_end_matches('/'),
@@ -755,6 +763,26 @@ mod tests {
         }
         let routes = crate::claude_desktop_config::proxy_model_routes(&provider).unwrap();
         assert_eq!(routes.len(), 2);
+    }
+
+    #[test]
+    fn antigravity_route_provider_uses_unversioned_gemini_ingress_base() {
+        let models = vec!["gemini-2.5-pro".to_string()];
+        let provider =
+            build_provider(&AppType::Antigravity, "http://127.0.0.1:15821/", &models).unwrap();
+        assert_eq!(provider.id, "phi-route-antigravity");
+        assert_eq!(
+            provider.settings_config["env"]["GOOGLE_GEMINI_BASE_URL"],
+            "http://127.0.0.1:15821/antigravity"
+        );
+        assert_eq!(
+            provider.settings_config["modelProvider"],
+            crate::antigravity_config::PROVIDER_GEMINI
+        );
+        assert_eq!(
+            provider.settings_config["env"]["GEMINI_MODEL"],
+            "gemini-2.5-pro"
+        );
     }
 
     /// 审计复现：首连接记录不到“上一家”，之后的失败重连不能删除已存在的

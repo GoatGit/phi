@@ -21,6 +21,7 @@ export const APP_IDS: AppId[] = [
   "claude-desktop",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "openclaw",
@@ -39,6 +40,7 @@ export const DEFAULT_VISIBLE_APPS: VisibleApps = {
   "claude-desktop": true,
   codex: true,
   gemini: true,
+  antigravity: true,
   grokbuild: true,
   opencode: true,
   openclaw: true,
@@ -53,6 +55,7 @@ export const SKILLS_APP_IDS: AppId[] = [
   "claude",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "hermes",
@@ -112,6 +115,7 @@ export function isLocalRoutableAppId(
 export type RoutableAppId =
   | ProxyAppId
   | "claude-desktop"
+  | "antigravity"
   | "opencode"
   | "openclaw"
   | "hermes"
@@ -125,6 +129,7 @@ export const ROUTABLE_APP_IDS: RoutableAppId[] = [
   "claude-desktop",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "openclaw",
@@ -202,12 +207,13 @@ export function usesEditorView(appId: AppId): boolean {
   return EDITOR_VIEW_APP_IDS.includes(appId);
 }
 
-/** Claude Desktop、OpenClaw 不由 PHI 管理 MCP；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`） */
+/** Claude Desktop、OpenClaw 不由 PHI 管理 MCP；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`），Antigravity CLI 走 `~/.gemini/config/mcp_config.json` */
 export type McpAppId = Exclude<AppId, "claude-desktop" | "openclaw">;
 export const MCP_APP_IDS: McpAppId[] = [
   "claude",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "hermes",
@@ -251,6 +257,22 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
       "bg-blue-500/10 ring-1 ring-blue-500/20 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400",
     badgeClass:
       "bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 border-0 gap-1.5",
+  },
+  // Antigravity CLI 是 Gemini CLI 的继任者，图标用它与众不同的配色，避免与 Gemini 混淆。
+  antigravity: {
+    label: "Antigravity",
+    icon: (
+      <ProviderIcon
+        icon="antigravity"
+        name="Antigravity"
+        size={14}
+        showFallback={false}
+      />
+    ),
+    activeClass:
+      "bg-teal-500/10 ring-1 ring-teal-500/20 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300",
+    badgeClass:
+      "bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 border-0 gap-1.5",
   },
   grokbuild: {
     label: "Grok Build",

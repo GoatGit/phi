@@ -10,7 +10,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import {
   Blocks,
+  Bot,
   ChartColumn,
+  ChevronDown,
   ChevronRight,
   Folder,
   FolderGit2,
@@ -19,15 +21,23 @@ import {
   FolderX,
   GitPullRequest,
   MoreHorizontal,
+  Pencil,
   Play,
+  Plus,
   Route,
   Settings,
+  Swords,
   Terminal as TerminalIcon,
   ToolCase,
+  Trash2,
+  Users,
+  Workflow,
   X,
 } from "lucide-react";
 import type { GlobalPage, View } from "@/lib/navigation";
 import {
+  botIdFromView,
+  groupIdFromView,
   isAppPage,
   pluginView,
   readStoredToolboxTab,
@@ -36,6 +46,9 @@ import {
   workspaceTabFromView,
 } from "@/lib/navigation";
 import type { TaskWorkspace } from "@/lib/api/tasks";
+import type { BotGroup } from "@/lib/api/bots";
+import type { RouterAgent } from "@/lib/api/superAgent";
+import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import type {
   WorkspaceActivityItem,
   WorkspaceBadgeCounts,
@@ -67,7 +80,27 @@ type IconComponent = ComponentType<{ className?: string }>;
 
 interface SidebarProps {
   view: View;
-  /** 已登记的工作区（目录）列表，作为左侧栏主体内容。 */
+  /** 全局 Bots 列表（与 RouterAgent 共享 SSOT）。 */
+  bots?: RouterAgent[];
+  /** 全局 Bot 群组列表。 */
+  botGroups?: BotGroup[];
+  /** 点击某个全局 Bot：进入该 Bot 的原生对话工作台。 */
+  onSelectBot?: (botId: string) => void;
+  /** 点击某个 Bot 群组：进入该群组的协作对话工作台。 */
+  onSelectGroup?: (groupId: string) => void;
+  /** 点击新建 Bot。 */
+  onCreateBot?: () => void;
+  /** 点击编辑 Bot。 */
+  onEditBot?: (bot: RouterAgent) => void;
+  /** 点击删除 Bot。 */
+  onDeleteBot?: (botId: string) => void;
+  /** 点击新建群组。 */
+  onCreateGroup?: () => void;
+  /** 点击编辑群组。 */
+  onEditGroup?: (group: BotGroup) => void;
+  /** 点击删除群组。 */
+  onDeleteGroup?: (groupId: string) => void;
+  /** 已登记的工作区（目录）列表，作为左侧栏中下区主体内容。 */
   workspaces: TaskWorkspace[];
   /** 当前选中的工作区根路径。 */
   activeWorkspaceRoot: string | null;
@@ -99,8 +132,11 @@ type DirectoryProps = SidebarProps & {
   collapsed: boolean;
 };
 
+const EMPTY_BOTS: RouterAgent[] = [];
+const EMPTY_GROUPS: BotGroup[] = [];
 const EMPTY_BADGES: Record<string, WorkspaceBadgeCounts> = {};
 const EMPTY_ACTIVITIES: Record<string, WorkspaceActivityItem[]> = {};
+const BOTS_VISIBLE_CAP = 6;
 
 /**
  * 主导航（v9）：顶条 44 → 品牌行（PHI + 今日花费）→ 路由/插件中心/工具箱/设置 → 滚动区（工作区目录列表）。
@@ -120,7 +156,7 @@ export function Sidebar(props: SidebarProps) {
       data-sidebar-collapsed={collapsed && isMac()}
       aria-label={t("nav.mainLabel")}
       className={cn(
-        "relative flex h-full shrink-0 flex-col overflow-hidden whitespace-nowrap border-e border-border bg-sidebar text-body text-fg-1",
+        "phi-glass-sidebar relative flex h-full shrink-0 flex-col overflow-hidden whitespace-nowrap text-body text-fg-1",
       )}
       style={{ width: sidebarWidth(collapsed) }}
     >
@@ -202,7 +238,7 @@ function SidebarTopBar({
         aria-label={label}
         aria-expanded={!collapsed}
         style={NO_DRAG}
-        className="flex h-7 w-7 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:bg-subtle hover:text-fg-1 active:scale-[0.96]"
+        className="phi-glass-nav-item flex h-7 w-7 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:text-fg-1 active:scale-[0.96]"
       >
         <svg
           aria-hidden="true"
@@ -251,10 +287,10 @@ function SidebarTopBar({
       title={t("nav.usage")}
       style={NO_DRAG}
       className={cn(
-        "flex h-[22px] min-w-0 items-center overflow-hidden whitespace-nowrap rounded-full px-2 text-[11px] font-medium tabular-nums transition-colors",
+        "flex h-[22px] min-w-0 items-center overflow-hidden whitespace-nowrap rounded-full px-2 text-[11px] font-medium tabular-nums transition-[background-color,box-shadow,color]",
         usageSelected
-          ? "bg-selected text-fg-1"
-          : "text-fg-3 hover:bg-subtle hover:text-fg-1",
+          ? "phi-glass-pill text-fg-1"
+          : "phi-glass-nav-item text-fg-3 hover:text-fg-1",
       )}
     >
       <span className="truncate">{todayLabel}</span>
@@ -270,8 +306,10 @@ function SidebarTopBar({
         aria-current={usageSelected ? "page" : undefined}
         style={NO_DRAG}
         className={cn(
-          "flex h-7 w-7 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1",
-          usageSelected && "bg-selected text-fg-1 hover:bg-selected",
+          "flex h-7 w-7 items-center justify-center rounded-control text-fg-3 transition-[background-color,box-shadow,color] hover:text-fg-1",
+          usageSelected
+            ? "phi-glass-pill text-fg-1"
+            : "phi-glass-nav-item",
         )}
       >
         <ChartColumn aria-hidden className="h-[18px] w-[18px]" />
@@ -347,6 +385,16 @@ function SidebarTopBar({
 function MainDirectory({
   collapsed,
   view,
+  bots = EMPTY_BOTS,
+  botGroups = EMPTY_GROUPS,
+  onSelectBot,
+  onSelectGroup,
+  onCreateBot,
+  onEditBot,
+  onDeleteBot,
+  onCreateGroup,
+  onEditGroup,
+  onDeleteGroup,
   workspaces,
   activeWorkspaceRoot,
   workspaceBadges = EMPTY_BADGES,
@@ -371,90 +419,177 @@ function MainDirectory({
     [pinnedPlugins, pluginEntries],
   );
   const workspaceListId = useId();
+  const botsListId = useId();
   const [expandedRoots, setExpandedRoots] = useState<Record<string, boolean>>(
     {},
   );
+  const [showAllBots, setShowAllBots] = useState(false);
   const toggleWorkspaceExpand = (root: string) =>
     setExpandedRoots((prev) => ({ ...prev, [root]: !prev[root] }));
   const toolboxTab = toolboxTabFromView(view);
   const onWorkspacePage = workspaceTabFromView(view) !== null;
+  const activeBotId = botIdFromView(view);
+  const activeGroupId = groupIdFromView(view);
   // 单个应用详情页从「路由 → 应用」下钻进入，因此路由项保持高亮。
   const routingSelected = view === "routingOverview" || isAppPage(view);
 
+  const orderedEntities = useMemo(() => {
+    const pinnedGroups = botGroups.filter((g) => g.pinned !== false);
+    const otherGroups = botGroups.filter((g) => g.pinned === false);
+    const pinnedBots = bots.filter((b) => b.pinned !== false);
+    const otherBots = bots.filter((b) => b.pinned === false);
+    const items: Array<
+      | { kind: "group"; group: BotGroup }
+      | { kind: "bot"; bot: RouterAgent }
+    > = [
+      ...pinnedGroups.map((group) => ({ kind: "group" as const, group })),
+      ...pinnedBots.map((bot) => ({ kind: "bot" as const, bot })),
+      ...otherGroups.map((group) => ({ kind: "group" as const, group })),
+      ...otherBots.map((bot) => ({ kind: "bot" as const, bot })),
+    ];
+    return items;
+  }, [botGroups, bots]);
+
+  const visibleEntities =
+    showAllBots || orderedEntities.length <= BOTS_VISIBLE_CAP
+      ? orderedEntities
+      : orderedEntities.slice(0, BOTS_VISIBLE_CAP);
+  const hiddenBotCount = Math.max(
+    0,
+    orderedEntities.length - visibleEntities.length,
+  );
+
   return (
     <>
-      <div className="flex shrink-0 flex-col pb-2.5">
-        <NavItem
-          collapsed={collapsed}
-          selected={routingSelected}
-          icon={Route}
-          label={t("gateway.routing")}
-          onClick={() => onSelectPage("routingOverview")}
-        />
-        {pinnedPluginEntries.map((entry) => (
-          <NavItem
-            key={entry.id}
-            collapsed={collapsed}
-            selected={view === pluginView(entry.id)}
-            icon={entry.icon}
-            label={entry.title}
-            onClick={() => onSelectPage(pluginView(entry.id))}
-          />
-        ))}
-        <NavItem
-          collapsed={collapsed}
-          selected={view === "plugins"}
-          icon={Blocks}
-          label={t("pluginCenter.title")}
-          onClick={() => onSelectPage("plugins")}
-        />
-        <NavItem
-          collapsed={collapsed}
-          selected={toolboxTab !== null}
-          icon={ToolCase}
-          label={t("nav.toolbox")}
-          onClick={() =>
-            onSelectPage(toolboxView(toolboxTab ?? readStoredToolboxTab()))
-          }
-        />
-        <NavItem
-          collapsed={collapsed}
-          selected={view === "settings"}
-          icon={Settings}
-          label={t("nav.settings")}
-          title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
-          dot={hasUpdate || appsUpdateAvailable}
-          dotTone={hasUpdate ? "success" : "neutral"}
-          onClick={() => onSelectPage("settings")}
-        />
-      </div>
-
-      {/* 侧栏主体滚动区：工作区（目录）列表 */}
-      <div className="mx-3 mb-1.5 border-t border-border" />
-      {!collapsed && (
-        <div className="mb-1 flex shrink-0 items-center justify-between px-4">
-          <span className="text-[11px] font-medium text-fg-3">
-            {t("nav.workspacesGroup")}
-          </span>
-          <HoverTip content={t("nav.addWorkspace")} side="right">
-            <button
-              type="button"
-              aria-label={t("nav.addWorkspace")}
-              onClick={onAddWorkspace}
-              className="flex h-5 w-5 items-center justify-center rounded text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            >
-              <FolderPlus aria-hidden className="h-3.5 w-3.5" />
-            </button>
-          </HoverTip>
-        </div>
-      )}
-
+      {/* 侧栏主体滚动区：上段 Bots & 群组 + 下段工作区目录 */}
       <div
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-y-auto scroll-stable overflow-x-hidden pb-2 pt-0.5",
           collapsed && "no-scrollbar",
         )}
       >
+        {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
+        {!collapsed && (
+          <div className="mb-1 flex shrink-0 items-center justify-between px-4">
+            <span className="text-[11px] font-medium text-fg-3">
+              {t("nav.botsGroup")}
+            </span>
+            {(onCreateBot || onCreateGroup) && (
+              <DropdownMenu>
+                <HoverTip content={t("nav.addBotOrGroup")} side="right">
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={t("nav.addBotOrGroup")}
+                      className="flex h-5 w-5 items-center justify-center rounded text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                    >
+                      <Plus aria-hidden className="h-3.5 w-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                </HoverTip>
+                <DropdownMenuContent align="end" side="right" className="w-40">
+                  {onCreateBot && (
+                    <DropdownMenuItem onSelect={onCreateBot}>
+                      <Bot className="h-3.5 w-3.5" />
+                      <span>{t("bots.newBot")}</span>
+                    </DropdownMenuItem>
+                  )}
+                  {onCreateGroup && (
+                    <DropdownMenuItem onSelect={onCreateGroup}>
+                      <Users className="h-3.5 w-3.5" />
+                      <span>{t("bots.newGroup")}</span>
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        )}
+
+        <div
+          id={botsListId}
+          role="group"
+          aria-label={t("nav.botsGroup")}
+          className="flex shrink-0 flex-col gap-0.5"
+        >
+          {orderedEntities.length === 0 && !collapsed && (
+            <p className="mx-3 mb-1.5 mt-0.5 whitespace-normal text-caption leading-relaxed text-fg-3">
+              {t("nav.botsEmptyHint")}
+            </p>
+          )}
+          {visibleEntities.map((item) =>
+            item.kind === "group" ? (
+              <BotGroupNavItem
+                key={`grp:${item.group.id}`}
+                group={item.group}
+                collapsed={collapsed}
+                selected={activeGroupId === item.group.id}
+                onSelect={() => onSelectGroup?.(item.group.id)}
+                onEdit={
+                  onEditGroup ? () => onEditGroup(item.group) : undefined
+                }
+                onDelete={
+                  onDeleteGroup
+                    ? () => onDeleteGroup(item.group.id)
+                    : undefined
+                }
+              />
+            ) : (
+              <BotNavItem
+                key={`bot:${item.bot.id}`}
+                bot={item.bot}
+                collapsed={collapsed}
+                selected={activeBotId === item.bot.id}
+                onSelect={() => onSelectBot?.(item.bot.id)}
+                onEdit={onEditBot ? () => onEditBot(item.bot) : undefined}
+                onDelete={
+                  onDeleteBot ? () => onDeleteBot(item.bot.id) : undefined
+                }
+              />
+            ),
+          )}
+          {!collapsed && orderedEntities.length > BOTS_VISIBLE_CAP && (
+            <button
+              type="button"
+              onClick={() => setShowAllBots((v) => !v)}
+              className="mx-2 mt-0.5 flex h-6 w-[184px] items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn(
+                  "h-3 w-3 transition-transform",
+                  showAllBots && "rotate-180",
+                )}
+              />
+              <span className="truncate">
+                {showAllBots
+                  ? t("bots.showLess")
+                  : t("bots.showMore", { count: hiddenBotCount })}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* ── 中下区：工作区（目录）列表 ────────────────────────────── */}
+        <div className="mx-3 my-2 shrink-0 border-t border-border" />
+        {!collapsed && (
+          <div className="mb-1 flex shrink-0 items-center justify-between px-4">
+            <span className="text-[11px] font-medium text-fg-3">
+              {t("nav.workspacesGroup")}
+            </span>
+            <HoverTip content={t("nav.addWorkspace")} side="right">
+              <button
+                type="button"
+                aria-label={t("nav.addWorkspace")}
+                onClick={onAddWorkspace}
+                className="flex h-5 w-5 items-center justify-center rounded text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <FolderPlus aria-hidden className="h-3.5 w-3.5" />
+              </button>
+            </HoverTip>
+          </div>
+        )}
+
         <div
           id={workspaceListId}
           role="group"
@@ -490,7 +625,345 @@ function MainDirectory({
 
         <SidebarAddWorkspace collapsed={collapsed} onAdd={onAddWorkspace} />
       </div>
+
+      {/* ── 底部固定区：系统基础能力紧凑 Dock ───────────────────────── */}
+      <div className="shrink-0 border-t border-border/70 pb-2 pt-1.5">
+        {pinnedPluginEntries.length > 0 && (
+          <div className="mb-1 flex flex-col gap-0.5">
+            {pinnedPluginEntries.map((entry) => (
+              <NavItem
+                key={entry.id}
+                collapsed={collapsed}
+                selected={view === pluginView(entry.id)}
+                icon={entry.icon}
+                label={entry.title}
+                onClick={() => onSelectPage(pluginView(entry.id))}
+              />
+            ))}
+          </div>
+        )}
+        {collapsed ? (
+          <div className="flex flex-col gap-0.5">
+            <NavItem
+              collapsed
+              selected={routingSelected}
+              icon={Route}
+              label={t("gateway.routing")}
+              onClick={() => onSelectPage("routingOverview")}
+            />
+            <NavItem
+              collapsed
+              selected={view === "plugins"}
+              icon={Blocks}
+              label={t("pluginCenter.title")}
+              onClick={() => onSelectPage("plugins")}
+            />
+            <NavItem
+              collapsed
+              selected={toolboxTab !== null}
+              icon={ToolCase}
+              label={t("nav.toolbox")}
+              onClick={() =>
+                onSelectPage(toolboxView(toolboxTab ?? readStoredToolboxTab()))
+              }
+            />
+            <NavItem
+              collapsed
+              selected={view === "settings"}
+              icon={Settings}
+              label={t("nav.settings")}
+              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              dot={hasUpdate || appsUpdateAvailable}
+              dotTone={hasUpdate ? "success" : "neutral"}
+              onClick={() => onSelectPage("settings")}
+            />
+          </div>
+        ) : (
+          <div className="mx-2 grid grid-cols-4 gap-1">
+            <DockButton
+              selected={routingSelected}
+              icon={Route}
+              label={t("gateway.routing")}
+              onClick={() => onSelectPage("routingOverview")}
+            />
+            <DockButton
+              selected={view === "plugins"}
+              icon={Blocks}
+              label={t("pluginCenter.title")}
+              onClick={() => onSelectPage("plugins")}
+            />
+            <DockButton
+              selected={toolboxTab !== null}
+              icon={ToolCase}
+              label={t("nav.toolbox")}
+              onClick={() =>
+                onSelectPage(toolboxView(toolboxTab ?? readStoredToolboxTab()))
+              }
+            />
+            <DockButton
+              selected={view === "settings"}
+              icon={Settings}
+              label={t("nav.settings")}
+              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              dot={hasUpdate || appsUpdateAvailable}
+              dotTone={hasUpdate ? "success" : "neutral"}
+              onClick={() => onSelectPage("settings")}
+            />
+          </div>
+        )}
+      </div>
     </>
+  );
+}
+
+function DockButton({
+  selected,
+  icon: Icon,
+  label,
+  title,
+  dot = false,
+  dotTone = "neutral",
+  onClick,
+}: {
+  selected: boolean;
+  icon: IconComponent;
+  label: string;
+  title?: string;
+  dot?: boolean;
+  dotTone?: "neutral" | "success";
+  onClick: () => void;
+}) {
+  const dotFill = dotTone === "success" ? "bg-success" : "bg-fg-1";
+  return (
+    <HoverTip content={title ?? label} side="top" disableHoverableContent>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={label}
+        aria-current={selected ? "page" : undefined}
+        className={cn(
+          "relative flex h-8 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow,color] hover:text-fg-1",
+          selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+        )}
+      >
+        <Icon aria-hidden className="h-[17px] w-[17px]" />
+        {dot && (
+          <span
+            aria-hidden
+            className={cn(
+              "absolute end-2 top-1.5 h-2 w-2 rounded-full",
+              dotFill,
+            )}
+          />
+        )}
+      </button>
+    </HoverTip>
+  );
+}
+
+function BotNavItem({
+  bot,
+  collapsed,
+  selected,
+  onSelect,
+  onEdit,
+  onDelete,
+}: {
+  bot: RouterAgent;
+  collapsed: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
+}) {
+  const { t } = useTranslation();
+  const title = bot.description ? `${bot.name} · ${bot.description}` : bot.name;
+
+  if (collapsed) {
+    return (
+      <HoverTip content={title} side="right" disableHoverableContent>
+        <button
+          type="button"
+          onClick={onSelect}
+          aria-label={bot.name}
+          aria-current={selected ? "page" : undefined}
+          className={cn(
+            "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+            selected ? "phi-glass-pill" : "phi-glass-nav-item",
+          )}
+        >
+          <AgentAvatar
+            agentId={bot.id}
+            avatar={bot.avatar}
+            size={20}
+            className="rounded-full"
+          />
+        </button>
+      </HoverTip>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "group relative mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+      )}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        title={title}
+        aria-current={selected ? "page" : undefined}
+        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start"
+      >
+        <AgentAvatar
+          agentId={bot.id}
+          avatar={bot.avatar}
+          size={18}
+          className="shrink-0 rounded-full"
+        />
+        <span className="min-w-0 flex-1 truncate text-fg-1">{bot.name}</span>
+      </button>
+      {(onEdit || onDelete) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("bots.moreActions", { name: bot.name })}
+              onClick={(e) => e.stopPropagation()}
+              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 group-hover:opacity-100"
+            >
+              <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" side="right" className="w-36">
+            {onEdit && (
+              <DropdownMenuItem onSelect={onEdit}>
+                <Pencil className="h-3.5 w-3.5" />
+                <span>{t("common.edit")}</span>
+              </DropdownMenuItem>
+            )}
+            {onDelete && (
+              <DropdownMenuItem
+                onSelect={onDelete}
+                className="text-danger-text focus:text-danger-text"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{t("common.delete")}</span>
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
+
+function BotGroupNavItem({
+  group,
+  collapsed,
+  selected,
+  onSelect,
+  onEdit,
+  onDelete,
+}: {
+  group: BotGroup;
+  collapsed: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
+}) {
+  const { t } = useTranslation();
+  const modeIcon =
+    group.mode === "arena"
+      ? Swords
+      : group.mode === "relay"
+        ? Workflow
+        : Users;
+  const ModeIcon = modeIcon;
+  const modeShort =
+    group.mode === "arena"
+      ? "Arena"
+      : group.mode === "relay"
+        ? "Relay"
+        : "@";
+  const tip = `${group.name} (${modeShort} · ${group.memberBotIds.length})`;
+
+  if (collapsed) {
+    return (
+      <HoverTip content={tip} side="right" disableHoverableContent>
+        <button
+          type="button"
+          onClick={onSelect}
+          aria-label={group.name}
+          aria-current={selected ? "page" : undefined}
+          className={cn(
+            "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
+            selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+          )}
+        >
+          <ModeIcon aria-hidden className="h-[18px] w-[18px]" />
+        </button>
+      </HoverTip>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "group relative mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+      )}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        title={tip}
+        aria-current={selected ? "page" : undefined}
+        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start"
+      >
+        <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
+          <ModeIcon aria-hidden className="h-3 w-3" />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-fg-1">{group.name}</span>
+        <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] font-medium text-fg-3">
+          {modeShort}
+        </span>
+      </button>
+      {(onEdit || onDelete) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("bots.moreActions", { name: group.name })}
+              onClick={(e) => e.stopPropagation()}
+              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 group-hover:opacity-100"
+            >
+              <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" side="right" className="w-36">
+            {onEdit && (
+              <DropdownMenuItem onSelect={onEdit}>
+                <Pencil className="h-3.5 w-3.5" />
+                <span>{t("common.edit")}</span>
+              </DropdownMenuItem>
+            )}
+            {onDelete && (
+              <DropdownMenuItem
+                onSelect={onDelete}
+                className="text-danger-text focus:text-danger-text"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{t("common.delete")}</span>
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
   );
 }
 
@@ -511,7 +984,7 @@ function SidebarAddWorkspace({
           type="button"
           onClick={onAdd}
           aria-label={label}
-          className="mx-auto mt-1 flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+          className="phi-glass-nav-item mx-auto mt-1 flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-3 transition-colors hover:text-fg-1"
         >
           <FolderPlus aria-hidden className="h-4 w-4" />
         </button>
@@ -523,7 +996,7 @@ function SidebarAddWorkspace({
     <button
       type="button"
       onClick={onAdd}
-      className="mx-2 mt-1.5 flex h-7 w-[184px] shrink-0 items-center gap-2 rounded-control border border-dashed border-border px-2 text-start text-caption text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+      className="phi-glass-nav-item mx-2 mt-1.5 flex h-7 w-[184px] shrink-0 items-center gap-2 rounded-control border border-dashed border-border px-2 text-start text-caption text-fg-3 transition-colors hover:text-fg-1"
     >
       <FolderPlus aria-hidden className="h-3.5 w-3.5 shrink-0" />
       <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -586,8 +1059,8 @@ function WorkspaceNavItem({
           aria-label={statusParts.join(" · ")}
           aria-current={selected ? "page" : undefined}
           className={cn(
-            "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle",
-            selected && "bg-selected hover:bg-selected",
+            "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+            selected ? "phi-glass-pill" : "phi-glass-nav-item",
           )}
         >
           <span className="relative flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-[11px] font-semibold text-fg-1">
@@ -616,8 +1089,8 @@ function WorkspaceNavItem({
     <div className="flex flex-col">
       <div
         className={cn(
-          "group mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-colors hover:bg-subtle",
-          selected && "bg-selected font-medium hover:bg-selected",
+          "group mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+          selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
         )}
       >
         {canExpand && (
@@ -856,8 +1329,8 @@ function NavItem({
           aria-label={title ?? accessibleName}
           aria-current={selected ? "page" : undefined}
           className={cn(
-            "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle",
-            selected && "bg-selected hover:bg-selected",
+            "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+            selected ? "phi-glass-pill" : "phi-glass-nav-item",
           )}
         >
           {glyph(20)}
@@ -877,9 +1350,9 @@ function NavItem({
         onClick={onClick}
         aria-current={selected ? "page" : undefined}
         className={cn(
-          "flex h-7 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
+          "flex h-7 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-[background-color,box-shadow]",
           inset ? "ms-6 me-2 w-[168px]" : "mx-2 w-[184px]",
-          selected && "bg-selected font-medium hover:bg-selected",
+          selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
         )}
       >
         {glyph(18)}

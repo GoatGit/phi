@@ -128,7 +128,7 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 15] = [
+const VALID_TOOLS: [&str; 16] = [
     "claude",
     "codex",
     "gemini",
@@ -146,6 +146,9 @@ const VALID_TOOLS: [&str; 15] = [
     "kimi",
     "atomcode",
     "omo",
+    // Antigravity CLI 的二进制名是 `agy`（不是应用 id `antigravity`）：这一列的值
+    // 直接当命令名用（`agy --version` / `agy update`），所以只能填二进制名。
+    "agy",
 ];
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -536,6 +539,7 @@ fn tool_display_name(tool: &str) -> &'static str {
         "kimi" => "Kimi Code",
         "atomcode" => "AtomCode",
         "omo" => "OmO",
+        "agy" => "Antigravity CLI",
         _ => "Unknown",
     }
 }
@@ -791,6 +795,9 @@ fn npm_install_extra_args(tool: &str) -> &'static str {
 fn official_update_args(tool: &str) -> Option<&'static str> {
     match tool {
         "claude" | "codex" | "grok" | "hermes" => Some("update"),
+        // Antigravity CLI 只有一个自升级子命令：`agy update`（原位替换它正在运行的那个
+        // 二进制；已是最新时是 no-op，实测输出 "Already on the latest version."）。
+        "agy" => Some("update"),
         "openclaw" => Some("update --yes"),
         "opencode" => Some("upgrade"),
         _ => None,
@@ -860,6 +867,16 @@ fn tool_action_shell_command_for_shell(
             }
             .to_string(),
         );
+    }
+
+    // Antigravity CLI：没有 npm 包，上游也没有可丢名执行的安装脚本
+    // （官方自动更新服务的根路径只提供版本信息，没有 install.sh）。所以只能给 update，
+    // install 如实返回 None，由 `build_tool_action_line` 报可读的错误。
+    if tool == "agy" {
+        return match action {
+            ToolLifecycleAction::Update => bare_official_update_command(tool),
+            ToolLifecycleAction::Install => None,
+        };
     }
 
     let install = npm_install_command_for(tool)?;
@@ -945,7 +962,7 @@ fn build_tool_action_line(
             }
         };
         if command.is_empty() {
-            return Err(format!("Unsupported tool action target: {tool}"));
+            return Err(unsupported_tool_action_error(tool, action));
         }
         // .bat 调用 .cmd/.bat 必须用 `call` 否则当前脚本被替换、后续 `if errorlevel`
         // 行被跳过;对 .exe 加 call 无害(等同直接调用)。锚定命令头部可能是 .cmd
@@ -974,7 +991,7 @@ fn build_tool_action_line(
             ToolLifecycleAction::Install => install_command_for(tool),
         };
         if command.is_empty() {
-            return Err(format!("Unsupported tool action target: {tool}"));
+            return Err(unsupported_tool_action_error(tool, action));
         }
         Ok(command)
     }
@@ -1151,6 +1168,7 @@ async fn get_single_tool_version_impl(
             fetch_npm_latest_for_tool(&client, "@atomgit.com/atomcode", tool, local).await
         }
         "omo" => fetch_npm_latest_for_tool(&client, "omo-ai", tool, local).await,
+        "agy" => fetch_antigravity_latest_version(&client, local).await,
         _ => None,
     };
 
@@ -1391,6 +1409,43 @@ async fn fetch_hermes_latest_version(
     }
     let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
     drop_latest_behind_local(pypi, local_version)
+}
+
+/// Antigravity CLI 的发行信息地址。
+///
+/// 上游既没有 npm 包也没有 GitHub Release（`agy` 是自包含原生二进制），能匿名读到
+/// 「稳定版是哪个版本号」的地方只有一个：官方自动更新服务的根路径，返回一句纯文本
+/// （实测 2026-12-06：`Antigravity CLI auto updater is running! Stable Version: 1.5.25.
+/// Rolled out to 100%`，与同机 `agy --version` 一致）。同一服务的 /install.sh、
+/// /download、/latest、/manifest.json 都是 404，没有可脚本化的下载入口。
+const ANTIGRAVITY_RELEASE_INFO_URL: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
+
+/// 从发行信息正文中取稳定版版本号。只认 `Stable Version:` 后面紧跟的三段式版本号；
+/// 正文格式不保证稳定（它本质是给运维看的一段话），解析不到就返回 None，让前端
+/// 显示「未知」而不是拿错的版本号触发假的升级按钮。
+fn parse_antigravity_stable_version(body: &str) -> Option<String> {
+    let rest = body.split_once("Stable Version:")?.1;
+    let token = rest.split_whitespace().next()?;
+    let candidate = token.trim_end_matches(['.', ',', ';']);
+    release_display_version(candidate)
+}
+
+async fn fetch_antigravity_latest_version(
+    client: &reqwest::Client,
+    local_version: Option<&str>,
+) -> Option<String> {
+    let resp = client
+        .get(ANTIGRAVITY_RELEASE_INFO_URL)
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.text().await.ok()?;
+    drop_latest_behind_local(parse_antigravity_stable_version(&body), local_version)
 }
 
 /// Helper function to fetch latest version from PyPI
@@ -3375,6 +3430,10 @@ fn grok_native_update_command(update: String) -> String {
 /// npm 锚定升级；真正损坏（`runnable=false`）时由 `installs_anchored_command` 的门控改用
 /// `codex_repair_command` 的 uninstall+install 自愈，而非交给 codex 自身的 self-update。
 fn prefers_official_update(tool: &str, shell: LifecycleCommandShell) -> bool {
+    // Antigravity CLI 没有 npm 包，「官方 CLI 自升级」是它唯一存在的升级方式，两平台同。
+    if tool == "agy" {
+        return true;
+    }
     match shell {
         LifecycleCommandShell::Posix => {
             matches!(tool, "claude" | "opencode" | "openclaw")
@@ -4173,6 +4232,13 @@ fn run_wsl_tool_command(
 fn installs_anchored_command(tool: &str, installs: &[ToolInstallation]) -> Option<String> {
     let inst = default_install(installs)?;
     let real = inst.real.to_string_lossy();
+    // Antigravity CLI 是自包含原生二进制（实测 `~/.local/bin/agy`，无软链、无
+    // node_modules）。不先认领就会被 `is_unmanaged_native_install` 判成「认不出安装器
+    // 的原生可执行文件」而拒绝升级（#7650 那类误判）；而它的升级方式其实唯一且明确：
+    // 锚到命令行实际命中的那个二进制跑 `agy update`（它会原位替换自身）。
+    if tool == "agy" {
+        return anchored_official_update_command(tool, &inst.path);
+    }
     // Codex 平台分发包损坏自愈：主包在但平台二进制缺失时 codex 跑不起来
     // （runnable=false），此时正常锚定的 `npm i -g @latest` 是 no-op 修不好——改用
     // uninstall+install 重装补回平台二进制。**但仅限会锚定到 sibling npm 的 node 管理器
@@ -4266,6 +4332,19 @@ fn is_native_executable(path: &Path) -> bool {
             | [0xfe, 0xed, 0xfa, 0xce]
             | [0xca, 0xfe, 0xba, 0xbe]
     ) || magic.starts_with(b"MZ")
+}
+
+/// 命令为空 = 这个工具不支持该动作。Antigravity CLI 只有 `agy update`（原生自升级），
+/// 上游没有可匿名执行的安装脚本（官方更新服务只提供版本信息、没有 install.sh），
+/// 所以 install 必须如实拒绝，而不是凭空造一条命令让用户看假成功。
+fn unsupported_tool_action_error(tool: &str, action: ToolLifecycleAction) -> String {
+    match (tool, action) {
+        ("agy", ToolLifecycleAction::Install) => format!(
+            "{} 没有可自动执行的安装脚本，请先按 https://antigravity.google 的官方步骤安装",
+            tool_display_name(tool)
+        ),
+        _ => format!("Unsupported tool action target: {tool}"),
+    }
 }
 
 /// 执行路径的兜底报错。正常流程里前端已按 probe 的 `unmanaged` 跳过该工具并给出
@@ -9228,5 +9307,78 @@ mod tests {
         let (unc_command, unc_env) = build_windows_cwd_command_str(r"\\server\共享\repo");
         assert!(unc_command.starts_with("pushd \"%PHI_INTERNAL_CWD%\" || exit /b 1\r\n"));
         assert_eq!(unc_env.as_deref(), Some(r"\\server\共享\repo"));
+    }
+
+    #[test]
+    fn antigravity_stable_version_comes_from_the_release_server_banner() {
+        // 实测正文（2026-12-06）。
+        let body =
+            "Antigravity CLI auto updater is running! Stable Version: 1.5.25. Rolled out to 100%";
+        assert_eq!(
+            parse_antigravity_stable_version(body).as_deref(),
+            Some("1.5.25")
+        );
+        // 句末标点不能进版本号，否则前端的版本比较会当场失效。
+        assert_eq!(
+            parse_antigravity_stable_version("Stable Version: 2.0.1.").as_deref(),
+            Some("2.0.1")
+        );
+        // 文案改过 / 被代理插页时宁可显示未知，也不能拿别的数字当版本号。
+        assert_eq!(parse_antigravity_stable_version("updater is running"), None);
+        assert_eq!(
+            parse_antigravity_stable_version("Stable Version: rolled out"),
+            None
+        );
+        // 日历式数字不是产品版本号（沿用 release_display_version 的既有约束）。
+        assert_eq!(
+            parse_antigravity_stable_version("Stable Version: 2026.12.06"),
+            None
+        );
+    }
+
+    #[test]
+    fn antigravity_updates_through_its_own_binary_and_has_no_install_script() {
+        assert_eq!(official_update_args("agy"), Some("update"));
+        assert_eq!(tool_display_name("agy"), "Antigravity CLI");
+        // 上游没有 npm 包：install 端不能凭空造命令。
+        assert_eq!(npm_package_for("agy"), None);
+        assert_eq!(
+            tool_action_shell_command_for_shell(
+                "agy",
+                ToolLifecycleAction::Install,
+                LifecycleCommandShell::Posix
+            ),
+            None
+        );
+        assert_eq!(
+            tool_action_shell_command_for_shell(
+                "agy",
+                ToolLifecycleAction::Update,
+                LifecycleCommandShell::Posix
+            ),
+            Some("agy update".to_string())
+        );
+        assert!(
+            unsupported_tool_action_error("agy", ToolLifecycleAction::Install)
+                .contains("antigravity.google")
+        );
+        assert_eq!(
+            unsupported_tool_action_error("omo", ToolLifecycleAction::Install),
+            "Unsupported tool action target: omo"
+        );
+        // 自包含原生二进制必须被认领，否则会落到 Unmanaged 而被拒绝升级。
+        let install = ToolInstallation {
+            path: "/Users/me/.local/bin/agy".to_string(),
+            version: Some("1.5.25".to_string()),
+            runnable: true,
+            error: None,
+            source: infer_install_source(Path::new("/Users/me/.local/bin/agy")).to_string(),
+            is_path_default: true,
+            real: PathBuf::from("/Users/me/.local/bin/agy"),
+        };
+        assert_eq!(
+            installs_anchored_command("agy", &[install]),
+            Some("/Users/me/.local/bin/agy update".to_string())
+        );
     }
 }

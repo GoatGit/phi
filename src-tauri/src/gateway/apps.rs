@@ -45,7 +45,7 @@ pub struct RoutingApp {
 }
 
 /// 全部可路由应用。顺序与前端流程图一致。
-pub const ROUTING_APPS: [RoutingApp; 10] = [
+pub const ROUTING_APPS: [RoutingApp; 11] = [
     RoutingApp {
         app: AppType::Claude,
         id: "claude",
@@ -81,6 +81,15 @@ pub const ROUTING_APPS: [RoutingApp; 10] = [
         direct_protocol: Some("gemini_native"),
         route_protocol: "gemini_native",
         attachment: Attachment::ProxyMode,
+    },
+    RoutingApp {
+        app: AppType::Antigravity,
+        id: "antigravity",
+        label: "Antigravity CLI",
+        ingress: "/antigravity",
+        direct_protocol: Some("gemini_native"),
+        route_protocol: "gemini_native",
+        attachment: Attachment::Provider,
     },
     RoutingApp {
         app: AppType::GrokBuild,
@@ -181,7 +190,7 @@ pub fn accepts_protocol(app: &AppType, protocol: &str) -> bool {
         return false;
     };
     match spec.app {
-        AppType::Gemini => protocol == "gemini_native",
+        AppType::Gemini | AppType::Antigravity => protocol == "gemini_native",
         // Claude 入口由 Claude 适配器转换到 anthropic / openai_chat /
         // openai_responses / gemini_native，四种上游都能用。
         AppType::Claude | AppType::ClaudeDesktop => {
@@ -231,6 +240,19 @@ pub fn provider_settings(
                 env.insert("GEMINI_MODEL".into(), json!(model));
             }
             json!({ "env": env })
+        }
+        // agy 与 gemini 同一套 env 键，另外要显式声明 modelProvider 才会走 API Key 模式。
+        AppType::Antigravity => {
+            let mut env = Map::new();
+            env.insert("GOOGLE_GEMINI_BASE_URL".into(), json!(base_url));
+            env.insert("GEMINI_API_KEY".into(), json!(api_key));
+            if let Some(model) = models.first() {
+                env.insert("GEMINI_MODEL".into(), json!(model));
+            }
+            json!({
+                "env": env,
+                "modelProvider": crate::antigravity_config::PROVIDER_GEMINI,
+            })
         }
         AppType::Codex | AppType::GrokBuild => json!({
             "auth": { "OPENAI_API_KEY": api_key },
@@ -324,6 +346,10 @@ pub fn provider_credentials(app: &AppType, settings: &Value) -> Option<(String, 
             text(settings.get("base_url")),
             text(settings.get("api_key")),
         ),
+        AppType::Antigravity => (
+            text(settings.pointer("/env/GOOGLE_GEMINI_BASE_URL")),
+            text(settings.pointer("/env/GEMINI_API_KEY")),
+        ),
         AppType::Codex | AppType::GrokBuild | AppType::Gemini | AppType::Zcode => return None,
     };
     Some((base_url?, api_key?))
@@ -340,6 +366,7 @@ mod tests {
             "claude-desktop",
             "codex",
             "gemini",
+            "antigravity",
             "grokbuild",
             "opencode",
             "openclaw",
@@ -431,6 +458,7 @@ mod tests {
     fn credentials_round_trip_for_provider_rows() {
         let models = vec!["glm-5".to_string()];
         for app in [
+            AppType::Antigravity,
             AppType::OpenCode,
             AppType::OpenClaw,
             AppType::Hermes,
@@ -455,6 +483,8 @@ mod tests {
         assert!(accepts_protocol(&AppType::OpenCode, "openai_chat"));
         assert!(accepts_protocol(&AppType::Gemini, "gemini_native"));
         assert!(!accepts_protocol(&AppType::Gemini, "openai_chat"));
+        assert!(accepts_protocol(&AppType::Antigravity, "gemini_native"));
+        assert!(!accepts_protocol(&AppType::Antigravity, "openai_chat"));
     }
 
     #[test]

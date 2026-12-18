@@ -12,8 +12,9 @@ use super::{
     error_mapper::{get_error_message, map_proxy_error_to_status},
     forwarder::{ActiveConnectionGuard, CodexUpstreamFormat},
     handler_config::{
-        claude_stream_usage_event_filter, codex_stream_usage_event_filter, CLAUDE_PARSER_CONFIG,
-        CODEX_PARSER_CONFIG, GEMINI_PARSER_CONFIG, OPENAI_PARSER_CONFIG,
+        claude_stream_usage_event_filter, codex_stream_usage_event_filter,
+        ANTIGRAVITY_PARSER_CONFIG, CLAUDE_PARSER_CONFIG, CODEX_PARSER_CONFIG, GEMINI_PARSER_CONFIG,
+        OPENAI_PARSER_CONFIG,
     },
     handler_context::RequestContext,
     hyper_client::MAX_RESPONSE_BODY_BYTES,
@@ -2909,6 +2910,49 @@ pub async fn handle_gemini(
     uri: axum::http::Uri,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
+    handle_gemini_for_app(
+        state,
+        uri,
+        request,
+        AppType::Gemini,
+        "Gemini",
+        "gemini",
+        Some("/gemini"),
+        &GEMINI_PARSER_CONFIG,
+    )
+    .await
+}
+
+/// 处理 Antigravity CLI（agy）请求：走 Gemini 原生协议，独立路由命名空间与记账。
+pub async fn handle_antigravity(
+    State(state): State<ProxyState>,
+    uri: axum::http::Uri,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_gemini_for_app(
+        state,
+        uri,
+        request,
+        AppType::Antigravity,
+        "Antigravity",
+        "antigravity",
+        Some("/antigravity"),
+        &ANTIGRAVITY_PARSER_CONFIG,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_gemini_for_app(
+    state: ProxyState,
+    uri: axum::http::Uri,
+    request: axum::extract::Request,
+    app_type: AppType,
+    tag: &'static str,
+    app_type_str: &'static str,
+    strip_prefix: Option<&'static str>,
+    parser_config: &'static super::handler_config::UsageParserConfig,
+) -> Result<axum::response::Response, ProxyError> {
     let (parts, req_body) = request.into_parts();
     let method = parts.method.clone();
     let headers = parts.headers;
@@ -2938,19 +2982,23 @@ pub async fn handle_gemini(
         &state,
         &routing_body,
         &headers,
-        AppType::Gemini,
-        "Gemini",
-        "gemini",
+        app_type.clone(),
+        tag,
+        app_type_str,
         None,
     )
     .await?
     .with_model_from_uri(&uri);
 
-    // 提取完整的路径和查询参数
-    let endpoint = uri
+    // 提取完整的路径和查询参数，并剥离本地命名空间前缀（如 `/antigravity` / `/gemini`），
+    // 让上游始终收到标准的 `/v1beta/...` 或 `/v1/...`。
+    let raw_endpoint = uri
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or(uri.path());
+    let endpoint = strip_prefix
+        .and_then(|prefix| raw_endpoint.strip_prefix(prefix))
+        .unwrap_or(raw_endpoint);
 
     let is_stream = body
         .get("stream")
@@ -2960,7 +3008,7 @@ pub async fn handle_gemini(
     let forwarder = ctx.create_forwarder(&state);
     let mut result = match forwarder
         .forward_with_retry(
-            &AppType::Gemini,
+            &app_type,
             method,
             endpoint,
             body,
@@ -2989,7 +3037,7 @@ pub async fn handle_gemini(
         response,
         &ctx,
         &state,
-        &GEMINI_PARSER_CONFIG,
+        parser_config,
         is_stream,
         connection_guard,
     )

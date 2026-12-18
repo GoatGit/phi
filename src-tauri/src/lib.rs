@@ -1,7 +1,10 @@
 mod access;
+mod antigravity_acp;
+mod antigravity_config;
 mod app_config;
 mod app_store;
 mod auto_launch;
+pub mod bots;
 mod claude_desktop_config;
 mod claude_mcp;
 mod claude_plugin;
@@ -1429,6 +1432,28 @@ pub fn run() {
             // 静默启动：根据设置决定是否显示主窗口
             let settings = crate::settings::get_settings();
             if let Some(window) = app.get_webview_window("main") {
+                // 液态玻璃原生窗口材质：macOS 使用 UnderWindowBackground，Windows 11 使用 Acrylic，Linux 保持纯色回退。
+                #[cfg(target_os = "macos")]
+                {
+                    use tauri::window::{Effect, EffectState, EffectsBuilder};
+                    if let Err(err) = window.set_effects(
+                        EffectsBuilder::new()
+                            .effect(Effect::UnderWindowBackground)
+                            .state(EffectState::Active)
+                            .build(),
+                    ) {
+                        log::warn!("应用 macOS 原生液态玻璃材质失败: {err}");
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    use tauri::window::{Effect, EffectsBuilder};
+                    if let Err(err) = window
+                        .set_effects(EffectsBuilder::new().effect(Effect::Acrylic).build())
+                    {
+                        log::warn!("应用 Windows Acrylic 材质失败: {err}");
+                    }
+                }
                 // 在窗口首次显示前同步装饰状态，避免前端加载后再切换导致标题栏闪烁
                 // Linux：由设置决定（解决 Wayland 下系统窗口按钮不可用的问题）
                 #[cfg(target_os = "linux")]
@@ -1548,6 +1573,21 @@ pub fn run() {
             super_agent::commands::task_open_worker,
             super_agent::control::control_task_audit,
             super_agent::commands::router_worker_state,
+            bots::commands::bots_list,
+            bots::commands::bots_save,
+            bots::commands::bots_delete,
+            bots::commands::bot_groups_list,
+            bots::commands::bot_groups_save,
+            bots::commands::bot_groups_delete,
+            bots::commands::bot_threads_list,
+            bots::commands::bot_threads_create,
+            bots::commands::bot_threads_delete,
+            bots::commands::bot_threads_mount_workspace,
+            bots::commands::bot_messages_list,
+            bots::commands::bot_send_message,
+            bots::commands::bot_arena_select_winner,
+            bots::commands::bot_memory_get,
+            bots::commands::bot_memory_save,
             commands::get_gateway_catalog,
             commands::gateway_subscription_action,
             commands::connect_gateway_subscription,
@@ -2049,6 +2089,8 @@ pub fn run() {
         // 这里，照上面 DeferToTauriRestart 的约定交还 Tauri 默认流程，不清理。
         if matches!(event, RunEvent::Exit) {
             terminal::shutdown_main_thread();
+            // 会话页起的 `agy acp` 子进程：退出时一并回收，别让它靠 stdin 断开才退
+            antigravity_acp::shutdown();
             if !RESTART_REQUESTED.load(Ordering::SeqCst) {
                 cleanup_before_system_exit(app_handle);
             }

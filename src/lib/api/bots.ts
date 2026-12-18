@@ -1,0 +1,241 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { RouterAgent } from "./superAgent";
+
+/**
+ * 与 `src-tauri/src/bots/model.rs` 一一对应的全局 Bots & 群组协作 DTO。
+ *
+ * Bot 实体复用 `RouterAgent`（单一事实来源 SSOT），避免侧栏与看板设置出现两张皮。
+ */
+
+export type GroupMode = "mention" | "arena" | "relay";
+
+export type ThreadTargetKind = "bot" | "group";
+
+export type MessageSenderKind = "user" | "bot" | "system";
+
+export type MessageStatus = "streaming" | "done" | "error" | "awaiting-user";
+
+export interface BotGroup {
+  id: string;
+  name: string;
+  description: string;
+  avatar: string;
+  mode: GroupMode;
+  memberBotIds: string[];
+  leadBotId: string | null;
+  maxHops: number;
+  defaultWorkspace: string | null;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BotThread {
+  id: string;
+  targetKind: ThreadTargetKind;
+  targetId: string;
+  title: string;
+  workspaceRoot: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ArenaCandidateReply {
+  botId: string;
+  botName: string;
+  botAvatar: string;
+  model: string;
+  content: string;
+  durationMs: number;
+  error: string | null;
+}
+
+export type BotAttachment =
+  | {
+      kind: "arena-compare";
+      candidates: ArenaCandidateReply[];
+      winnerBotId: string | null;
+      worktreeArenaTaskId: string | null;
+    }
+  | {
+      kind: "relay-handoff";
+      fromBotId: string;
+      toBotId: string | null;
+      hop: number;
+      maxHops: number;
+      note: string;
+      awaitingUser: boolean;
+    }
+  | {
+      kind: "routing-note";
+      note: string;
+    }
+  | {
+      kind: "terminal-link";
+      sessionId: string;
+      appId: string;
+      workspaceRoot: string;
+    };
+
+export interface BotMessage {
+  id: string;
+  threadId: string;
+  senderKind: MessageSenderKind;
+  senderBotId: string | null;
+  senderName: string;
+  content: string;
+  attachments: BotAttachment[];
+  status: MessageStatus;
+  hopIndex: number;
+  durationMs: number | null;
+  createdAt: number;
+}
+
+export interface SendMessageResult {
+  thread: BotThread;
+  userMessage: BotMessage | null;
+  replies: BotMessage[];
+  awaitingUser: boolean;
+}
+
+export interface BotDualMemory {
+  botId: string;
+  globalPersona: string;
+  globalMemory: string;
+  globalDir: string;
+  workspaceRoot: string | null;
+  workspacePersona: string;
+  workspaceMemory: string;
+  workspaceDir: string | null;
+}
+
+export const botsApi = {
+  listBots(): Promise<RouterAgent[]> {
+    return invoke("bots_list");
+  },
+  saveBot(bot: RouterAgent): Promise<RouterAgent> {
+    return invoke("bots_save", { bot });
+  },
+  deleteBot(id: string): Promise<void> {
+    return invoke("bots_delete", { id });
+  },
+  listGroups(): Promise<BotGroup[]> {
+    return invoke("bot_groups_list");
+  },
+  saveGroup(group: BotGroup): Promise<BotGroup> {
+    return invoke("bot_groups_save", { group });
+  },
+  deleteGroup(id: string): Promise<void> {
+    return invoke("bot_groups_delete", { id });
+  },
+  listThreads(
+    targetKind: ThreadTargetKind,
+    targetId: string,
+  ): Promise<BotThread[]> {
+    return invoke("bot_threads_list", { targetKind, targetId });
+  },
+  createThread(
+    targetKind: ThreadTargetKind,
+    targetId: string,
+    title?: string | null,
+    workspaceRoot?: string | null,
+  ): Promise<BotThread> {
+    return invoke("bot_threads_create", {
+      targetKind,
+      targetId,
+      title: title ?? null,
+      workspaceRoot: workspaceRoot ?? null,
+    });
+  },
+  deleteThread(threadId: string): Promise<void> {
+    return invoke("bot_threads_delete", { threadId });
+  },
+  mountWorkspace(
+    threadId: string,
+    workspaceRoot: string | null,
+  ): Promise<BotThread> {
+    return invoke("bot_threads_mount_workspace", { threadId, workspaceRoot });
+  },
+  listMessages(threadId: string): Promise<BotMessage[]> {
+    return invoke("bot_messages_list", { threadId });
+  },
+  sendMessage(
+    threadId: string,
+    content?: string | null,
+    continueRelay = false,
+  ): Promise<SendMessageResult> {
+    return invoke("bot_send_message", {
+      threadId,
+      content: content ?? null,
+      continueRelay,
+    });
+  },
+  selectArenaWinner(
+    messageId: string,
+    winnerBotId: string,
+  ): Promise<BotMessage> {
+    return invoke("bot_arena_select_winner", { messageId, winnerBotId });
+  },
+  getMemory(
+    botId: string,
+    workspaceRoot?: string | null,
+  ): Promise<BotDualMemory> {
+    return invoke("bot_memory_get", {
+      botId,
+      workspaceRoot: workspaceRoot ?? null,
+    });
+  },
+  saveMemory(
+    botId: string,
+    scope: "global" | "workspace",
+    workspaceRoot: string | null,
+    persona: string,
+    memory: string,
+  ): Promise<BotDualMemory> {
+    return invoke("bot_memory_save", {
+      botId,
+      scope,
+      workspaceRoot,
+      persona,
+      memory,
+    });
+  },
+};
+
+export function createEmptyBot(appId = "claude"): RouterAgent {
+  return {
+    id: "",
+    name: "",
+    avatar: "",
+    description: "",
+    appId,
+    prompt: "",
+    model: "",
+    arguments: [],
+    outcome: "",
+    boundary: "",
+    askUserWhen: [],
+    steps: [],
+    constraints: [],
+    completion: { result: "", evidence: [] },
+    pinned: true,
+    defaultWorkspace: null,
+  };
+}
+
+export function createEmptyGroup(memberBotIds: string[] = []): BotGroup {
+  return {
+    id: "",
+    name: "",
+    description: "",
+    avatar: "",
+    mode: "mention",
+    memberBotIds,
+    leadBotId: memberBotIds[0] ?? null,
+    maxHops: 2,
+    defaultWorkspace: null,
+    pinned: true,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+}

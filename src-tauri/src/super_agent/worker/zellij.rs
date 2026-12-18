@@ -227,6 +227,7 @@ impl WorkerRuntime for ZellijWorkers {
             spec.session.as_deref(),
             spec.memory.as_deref(),
         );
+        let extra_env = crate::terminal::antigravity_launch_env(&self.app, &spec.app_id);
         let launch = crate::terminal::prepare_worker(
             &spec.app_id,
             // pane 开在 worker 的工作树里（R-WT-2），不是用户工作区。
@@ -236,6 +237,7 @@ impl WorkerRuntime for ZellijWorkers {
                 terminal_id: &session_id,
                 journal: &journal,
             },
+            extra_env,
         )?;
 
         self.ensure_session()?;

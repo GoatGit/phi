@@ -1,0 +1,280 @@
+//! 全局 Bots 与群组协作 Tauri 命令层。
+//!
+//! Bot 实体与 `router_settings.agents` 共享同一份事实来源（SSOT），所有修改自动同步。
+
+use tauri::{AppHandle, State};
+
+use crate::bots::engine;
+use crate::bots::model::{
+    BotDualMemory, BotGroup, BotMessage, BotThread, SendMessageResult, ThreadTargetKind,
+};
+use crate::bots::store::{read_dual_memory, save_dual_memory};
+use crate::store::AppState;
+use crate::super_agent::model::RouterAgent;
+
+/// 列出全部全局 Bots（与 RouterAgent 共享单一事实来源）。
+#[tauri::command]
+pub async fn bots_list(state: State<'_, AppState>) -> Result<Vec<RouterAgent>, String> {
+    let settings = state
+        .db
+        .router_settings()
+        .map_err(|e| e.to_string())?;
+    Ok(settings.agents)
+}
+
+/// 新建或更新一个全局 Bot（自动归一 id、校验并写入 `router_settings.agents`）。
+#[tauri::command]
+pub async fn bots_save(
+    state: State<'_, AppState>,
+    mut bot: RouterAgent,
+) -> Result<RouterAgent, String> {
+    bot.name = bot.name.trim().to_string();
+    bot.description = bot.description.trim().to_string();
+    bot.model = bot.model.trim().to_string();
+    if bot.app_id.trim().is_empty() {
+        bot.app_id = "claude".to_string();
+    } else {
+        bot.app_id = bot.app_id.trim().to_string();
+    }
+    bot.default_workspace = bot.default_workspace.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
+
+    let mut settings = state
+        .db
+        .router_settings()
+        .map_err(|e| e.to_string())?;
+
+    let is_new = bot.id.trim().is_empty();
+    let target_index = if is_new {
+        settings.agents.push(bot);
+        settings.agents.len() - 1
+    } else {
+        let trimmed_id = bot.id.trim().to_string();
+        bot.id = trimmed_id.clone();
+        if let Some(idx) = settings.agents.iter().position(|a| a.id == trimmed_id) {
+            settings.agents[idx] = bot;
+            idx
+        } else {
+            settings.agents.push(bot);
+            settings.agents.len() - 1
+        }
+    };
+
+    let normalized = settings.normalize_agents();
+    normalized.validate_agents()?;
+    let saved = normalized
+        .agents
+        .get(target_index)
+        .cloned()
+        .ok_or_else(|| "bot-save-failed".to_string())?;
+
+    state
+        .db
+        .save_router_settings(&normalized)
+        .map_err(|e| e.to_string())?;
+    Ok(saved)
+}
+
+/// 删除一个全局 Bot，同时从所有群组成员列表中移除引用。
+#[tauri::command]
+pub async fn bots_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("bot-id-required".into());
+    }
+    let mut settings = state
+        .db
+        .router_settings()
+        .map_err(|e| e.to_string())?;
+    settings.agents.retain(|a| a.id != trimmed);
+    settings.worker_apps.retain(|w| w != trimmed);
+    state
+        .db
+        .save_router_settings(&settings)
+        .map_err(|e| e.to_string())?;
+
+    // 清理单 Bot 线程及群组成员引用
+    if let Ok(threads) = state.db.list_bot_threads(ThreadTargetKind::Bot, trimmed) {
+        for thread in threads {
+            let _ = state.db.delete_bot_thread(&thread.id);
+        }
+    }
+    if let Ok(groups) = state.db.list_bot_groups() {
+        for mut group in groups {
+            if group.member_bot_ids.iter().any(|m| m == trimmed) {
+                group.member_bot_ids.retain(|m| m != trimmed);
+                if group.lead_bot_id.as_deref() == Some(trimmed) {
+                    group.lead_bot_id = None;
+                }
+                if group.member_bot_ids.is_empty() {
+                    let _ = state.db.delete_bot_group(&group.id);
+                } else {
+                    // Arena 模式若删到只剩 1 人，自动降级为 mention 避免保存失败
+                    if group.mode == crate::bots::model::GroupMode::Arena
+                        && group.member_bot_ids.len() < 2
+                    {
+                        group.mode = crate::bots::model::GroupMode::Mention;
+                    }
+                    let _ = state.db.save_bot_group(group);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 列出全部 Bot 群组。
+#[tauri::command]
+pub async fn bot_groups_list(state: State<'_, AppState>) -> Result<Vec<BotGroup>, String> {
+    state.db.list_bot_groups().map_err(|e| e.to_string())
+}
+
+/// 新建或更新 Bot 群组。
+#[tauri::command]
+pub async fn bot_groups_save(
+    state: State<'_, AppState>,
+    group: BotGroup,
+) -> Result<BotGroup, String> {
+    state.db.save_bot_group(group).map_err(|e| e.to_string())
+}
+
+/// 删除 Bot 群组及其下属对话线程。
+#[tauri::command]
+pub async fn bot_groups_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state
+        .db
+        .delete_bot_group(id.trim())
+        .map_err(|e| e.to_string())
+}
+
+/// 列出某个 Bot 或群组的全部对话线程。
+#[tauri::command]
+pub async fn bot_threads_list(
+    state: State<'_, AppState>,
+    target_kind: ThreadTargetKind,
+    target_id: String,
+) -> Result<Vec<BotThread>, String> {
+    state
+        .db
+        .list_bot_threads(target_kind, target_id.trim())
+        .map_err(|e| e.to_string())
+}
+
+/// 新建对话线程（可不挂载工作区，或带初始工作区路径）。
+#[tauri::command]
+pub async fn bot_threads_create(
+    state: State<'_, AppState>,
+    target_kind: ThreadTargetKind,
+    target_id: String,
+    title: Option<String>,
+    workspace_root: Option<String>,
+) -> Result<BotThread, String> {
+    state
+        .db
+        .create_bot_thread(target_kind, target_id.trim(), title, workspace_root)
+        .map_err(|e| e.to_string())
+}
+
+/// 删除单个对话线程及其消息。
+#[tauri::command]
+pub async fn bot_threads_delete(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_bot_thread(thread_id.trim())
+        .map_err(|e| e.to_string())
+}
+
+/// 动态挂载或卸载线程的工作区上下文（`None` = 回到全局模式）。
+#[tauri::command]
+pub async fn bot_threads_mount_workspace(
+    state: State<'_, AppState>,
+    thread_id: String,
+    workspace_root: Option<String>,
+) -> Result<BotThread, String> {
+    state
+        .db
+        .mount_bot_thread_workspace(thread_id.trim(), workspace_root)
+        .map_err(|e| e.to_string())
+}
+
+/// 获取线程内的全部消息。
+#[tauri::command]
+pub async fn bot_messages_list(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<Vec<BotMessage>, String> {
+    state
+        .db
+        .list_bot_messages(thread_id.trim())
+        .map_err(|e| e.to_string())
+}
+
+/// 发送消息或继续接力调度。
+#[tauri::command]
+pub async fn bot_send_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread_id: String,
+    content: Option<String>,
+    continue_relay: Option<bool>,
+) -> Result<SendMessageResult, String> {
+    engine::send_message(
+        &app,
+        state.db.as_ref(),
+        thread_id.trim(),
+        content,
+        continue_relay.unwrap_or(false),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 在同题竞跑（Arena）对比卡片中采纳某个 Bot 的方案为主线。
+#[tauri::command]
+pub async fn bot_arena_select_winner(
+    state: State<'_, AppState>,
+    message_id: String,
+    winner_bot_id: String,
+) -> Result<BotMessage, String> {
+    state
+        .db
+        .select_arena_winner(message_id.trim(), winner_bot_id.trim())
+        .map_err(|e| e.to_string())
+}
+
+/// 读取 Bot 的双层记忆（全局层 + 当前挂载工作区叠加层）。
+#[tauri::command]
+pub async fn bot_memory_get(
+    bot_id: String,
+    workspace_root: Option<String>,
+) -> Result<BotDualMemory, String> {
+    Ok(read_dual_memory(bot_id.trim(), workspace_root.as_deref()))
+}
+
+/// 保存 Bot 的指定层记忆（`scope = "global" | "workspace"`）。
+#[tauri::command]
+pub async fn bot_memory_save(
+    bot_id: String,
+    scope: String,
+    workspace_root: Option<String>,
+    persona: String,
+    memory: String,
+) -> Result<BotDualMemory, String> {
+    save_dual_memory(
+        bot_id.trim(),
+        scope.trim(),
+        workspace_root.as_deref(),
+        &persona,
+        &memory,
+    )
+    .map_err(|e| e.to_string())
+}

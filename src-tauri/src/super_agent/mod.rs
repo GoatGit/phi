@@ -12,7 +12,7 @@
 //!
 //! 设计依据见 `docs/design/super-agent-router.md`。
 
-mod agents;
+pub(crate) mod agents;
 pub mod arena;
 pub(crate) mod commands;
 pub(crate) mod control;

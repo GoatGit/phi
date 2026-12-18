@@ -12,6 +12,7 @@ const STYLE_IDS: ReaderStyleId[] = [
   "claude",
   "codex",
   "gemini",
+  "antigravity",
   "opencode",
   "pi",
   "generic",

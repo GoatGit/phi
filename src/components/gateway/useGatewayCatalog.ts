@@ -68,6 +68,7 @@ export function protocolCompatibleWith(app: string, protocol: string): boolean {
     ],
     codex: ["anthropic", "openai_chat", "openai_responses"],
     gemini: ["gemini_native"],
+    antigravity: ["gemini_native"],
     grokbuild: ["anthropic", "openai_chat", "openai_responses"],
     // 累加式应用经本地 Chat 入口接入：Chat 直接送达，Responses / Anthropic
     // 由网关的 Responses 中转转换（Gemini 原生没有对应转换器）。
@@ -102,6 +103,7 @@ export function supplierDirectCompatible(
     codex: "openai_responses",
     grokbuild: "openai_responses",
     gemini: "gemini_native",
+    antigravity: "gemini_native",
     opencode: "openai_chat",
     openclaw: "openai_chat",
     hermes: "openai_chat",

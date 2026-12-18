@@ -7,9 +7,43 @@ use crate::session_manager;
 use crate::session_manager::cache::chunk_ranges;
 use crate::session_manager::content::{self, BlockContent};
 use crate::session_manager::model::{ContentRef, ImageRef, TranscriptChunk};
+use crate::store::AppState;
+
+/// ACP 的兜底登录用「当前供应商」的 API Key：登录态本身由 agy 的 keyring 提供，
+/// 这里只在它明确回 `Authentication required` 时才会用到。
+///
+/// 列表永远是读取的前一步，所以只在这里预热一次；子进程会活到下一次刷新，
+/// 后续 `session/load` 直接复用它。
+fn prime_antigravity_credentials(state: &AppState) {
+    let app_type = crate::app_config::AppType::Antigravity;
+    let key = crate::mode::current::provider_for(
+        state.db.as_ref(),
+        &app_type,
+        crate::mode::current::Purpose::InUse,
+    )
+    .ok()
+    .flatten()
+    .and_then(|id| {
+        state
+            .db
+            .get_provider_by_id(&id, "antigravity")
+            .ok()
+            .flatten()
+    })
+    .and_then(|provider| {
+        crate::antigravity_config::launch_env(&provider.settings_config)
+            .into_iter()
+            .find(|(name, _)| name == crate::antigravity_config::API_KEY_ENV)
+            .map(|(_, value)| value)
+    });
+    crate::antigravity_acp::set_api_key(key);
+}
 
 #[tauri::command]
-pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
+pub async fn list_sessions(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<session_manager::SessionMeta>, String> {
+    prime_antigravity_credentials(&state);
     let sessions = tauri::async_runtime::spawn_blocking(session_manager::scan_sessions)
         .await
         .map_err(|e| format!("Failed to scan sessions: {e}"))?;

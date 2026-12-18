@@ -12,10 +12,11 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
-const APPS: [&str; 17] = [
+const APPS: [&str; 18] = [
     "claude",
     "codex",
     "gemini",
+    "antigravity",
     "grokbuild",
     "claude-desktop",
     "opencode",
@@ -185,6 +186,8 @@ fn permitted(app: &str, path: &str) -> bool {
         "claude-desktop"
     } else if path.starts_with("/grokbuild/") {
         "grokbuild"
+    } else if path.starts_with("/antigravity/") {
+        "antigravity"
     } else if path.starts_with("/gemini/") || path.starts_with("/v1beta/") {
         "gemini"
     } else if path.starts_with("/opencode/") {
@@ -621,6 +624,12 @@ mod tests {
         assert!(!equal(token("claude"), token("codex")));
         assert!(!permitted("claude", "/v1/responses"));
         assert!(!permitted("codex", "/gemini/v1beta/models"));
+        assert!(permitted(
+            "antigravity",
+            "/antigravity/v1beta/models/gemini-2.5-pro:generateContent"
+        ));
+        assert!(!permitted("gemini", "/antigravity/v1beta/models"));
+        assert!(!permitted("antigravity", "/gemini/v1beta/models"));
         // System One 只有自己的决策入口，不能借道聊天路径。
         assert!(permitted("typesafe", "/typesafe/v1/systemone"));
         assert!(!permitted("typesafe", "/v1/responses"));

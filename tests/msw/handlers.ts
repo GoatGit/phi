@@ -110,6 +110,10 @@ export const handlers = [
     const body = await withJson<{ settings: unknown }>(request);
     return success(body.settings ?? defaultRouterSettings);
   }),
+  http.post(`${TAURI_ENDPOINT}/bots_list`, () =>
+    success(defaultRouterSettings.agents),
+  ),
+  http.post(`${TAURI_ENDPOINT}/bot_groups_list`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/router_plan`, () => success([])),
   // 指派默认成功；组件测试要验守卫时再按需覆盖。
   http.post(`${TAURI_ENDPOINT}/router_assign_task`, async ({ request }) => {

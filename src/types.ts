@@ -308,6 +308,7 @@ export interface VisibleApps {
   "claude-desktop": boolean;
   codex: boolean;
   gemini: boolean;
+  antigravity: boolean;
   grokbuild: boolean;
   opencode: boolean;
   openclaw: boolean;
@@ -690,6 +691,7 @@ export interface McpApps {
   "claude-desktop"?: boolean;
   codex: boolean;
   gemini: boolean;
+  antigravity?: boolean;
   grokbuild?: boolean;
   opencode: boolean;
   openclaw: boolean;

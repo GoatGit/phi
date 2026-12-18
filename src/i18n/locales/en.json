@@ -827,6 +827,7 @@
     "switchSuccess": "Switch successful!",
     "codexRestartRequired": "Switched successfully. Restart the client to apply changes.",
     "geminiRestartRequired": "Switched successfully. Restart Gemini CLI to apply changes.",
+    "antigravityRestartRequired": "Switched successfully. Restart Antigravity CLI to apply changes.",
     "grokBuildRestartRequired": "Switched successfully. Restart Grok Build to apply changes.",
     "claudeDesktopRestartRequired": "Switched successfully. Restart Claude Desktop to apply changes.",
     "claudeDesktopProxyRestartRequired": "Switched successfully. Keep PHI running and restart Claude Desktop to apply changes.",
@@ -1949,6 +1950,7 @@
         "claude": "Thinking…",
         "codex": "Reasoning",
         "gemini": "Thoughts",
+        "antigravity": "Thinking",
         "opencode": "Thought",
         "pi": "Thinking…",
         "generic": "Thinking"
@@ -2509,6 +2511,11 @@
     "keyFieldsHint": "The endpoint, key, model name and auth type follow the provider; the other environment variables and settings.json are Gemini CLI global settings and apply to every provider after saving.",
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to add it above; after saving it applies to every provider.",
     "addToGlobalSettings": "Add to global settings"
+  },
+  "antigravityConfig": {
+    "envFile": "Environment variables (injected at launch)",
+    "envFileHint": "phi injects these two variables into agy's process environment when launching it; no .env file is written, and agy accepts only these three.",
+    "keyFieldsHint": "Endpoint, key and model follow the provider; agy ignores any other environment variable, so only these three take effect and the rest is left untouched."
   },
   "opencode": {
     "npmPackage": "API Format",
@@ -3453,6 +3460,17 @@
     "clearSuccess": "Switched to no project"
   },
   "workspace": {
+    "tabBoard": "Agents / Board",
+    "tabReview": "Review",
+    "tabTerminal": "Terminal",
+    "tabSessions": "Sessions",
+    "newTerminal": "New terminal",
+    "terminalEmptyTitle": "Start a terminal in this workspace",
+    "terminalEmptyHint": "Pick a CLI to launch directly in {{name}}. You can run multiple tools side by side inside the same workspace.",
+    "terminalUnsupportedTitle": "Embedded terminal is not supported on this platform",
+    "terminalUnsupportedHint": "Background agent tasks automatically run with the cross-platform headless process worker, with logs saved in worker-logs.",
+    "missingTitle": "Workspace directory not found",
+    "missingHint": "This folder may have been moved or deleted. Removing it from the sidebar will not affect your files.",
     "title": "Workspace Files",
     "manage": "Workspace",
     "files": {
@@ -3492,17 +3510,6 @@
       "searchFailed": "Search failed",
       "matchCount": "{{count}} match(es)"
     },
-    "tabBoard": "Agents / Board",
-    "tabReview": "Review",
-    "tabTerminal": "Terminal",
-    "tabSessions": "Sessions",
-    "newTerminal": "New terminal",
-    "terminalEmptyTitle": "Start a terminal in this workspace",
-    "terminalEmptyHint": "Pick a CLI to launch directly in {{name}}. You can run multiple tools side by side inside the same workspace.",
-    "terminalUnsupportedTitle": "Embedded terminal is not supported on this platform",
-    "terminalUnsupportedHint": "Background agent tasks automatically run with the cross-platform headless process worker, with logs saved in worker-logs.",
-    "missingTitle": "Workspace directory not found",
-    "missingHint": "This folder may have been moved or deleted. Removing it from the sidebar will not affect your files.",
     "splitRight": "Split right"
   },
   "openclaw": {
@@ -4578,6 +4585,15 @@
     "expandSidebar": "Expand sidebar",
     "collapseSidebar": "Collapse sidebar",
     "appsGroup": "Apps",
+    "workspacesGroup": "Workspaces",
+    "addWorkspace": "Add workspace",
+    "workspacesEmptyHint": "Add a local project folder to manage agents, reviews, terminals, and sessions together.",
+    "workspaceMissing": "Directory missing",
+    "workspaceRunning": "{{count}} running",
+    "workspaceReview": "{{count}} to review",
+    "workspaceActions": "Actions for {{name}}",
+    "removeWorkspace": "Remove from sidebar",
+    "removeWorkspaceHint": "Removes from this list only; files on disk stay untouched",
     "emptyAppsHint": "No apps yet",
     "addApp": "Add app",
     "allAppsAdded": "Every app has been added",
@@ -4605,20 +4621,15 @@
     },
     "needsAttention": "Needs attention",
     "back": "Back",
-    "workspacesGroup": "Workspaces",
-    "addWorkspace": "Add workspace",
-    "workspacesEmptyHint": "Add a local project folder to manage agents, reviews, terminals, and sessions together.",
-    "workspaceMissing": "Directory missing",
-    "workspaceRunning": "{{count}} running",
-    "workspaceReview": "{{count}} to review",
-    "workspaceActions": "Actions for {{name}}",
-    "removeWorkspace": "Remove from sidebar",
-    "removeWorkspaceHint": "Removes from this list only; files on disk stay untouched",
     "expandWorkspace": "Expand {{name}}",
-    "collapseWorkspace": "Collapse {{name}}"
+    "collapseWorkspace": "Collapse {{name}}",
+    "botsGroup": "Bots & Groups",
+    "addBotOrGroup": "New Bot or Group",
+    "botsEmptyHint": "Create global Bots or Groups to chat and collaborate with or without a workspace."
   },
   "appsPage": {
     "showInSidebar": "Show {{name}} in the sidebar",
+    "openConfig": "Configure",
     "lastChecked": "Last checked {{time}}",
     "neverChecked": "Not checked for updates yet",
     "helpTitle": "Apps",
@@ -4658,9 +4669,9 @@
       "droid": "Installs with npm",
       "kimi": "Installs with npm (Node.js 22.19+)",
       "atomcode": "Installs with npm",
-      "omo": "Installs with npm"
-    },
-    "openConfig": "Configure"
+      "omo": "Installs with npm",
+      "agy": "Install it yourself from antigravity.google (phi cannot run an installer)"
+    }
   },
   "appPage": {
     "home": "Home",
@@ -6333,6 +6344,7 @@
       "agentArgumentSandboxReadOnly": "Read-only sandbox: reads and read-only commands work, writes do not",
       "agentArgumentBypassSandbox": "Neither asks nor sandboxes; only on machines already isolated",
       "agentArgumentGeminiSandbox": "Run inside Gemini's own sandbox",
+      "agentArgumentAntigravitySandbox": "Run inside Antigravity CLI's sandbox with terminal restrictions enabled",
       "agentArgumentSkipTrust": "Trust this workspace and skip the first-run trust prompt",
       "agentArgumentYolo": "Auto-approve every tool, i.e. no approval prompts",
       "agentArgumentPure": "Load no external plugins, built-in tools only",
@@ -6475,6 +6487,7 @@
         "backend_auto": "Auto (prefer zellij)",
         "backend_zellij": "zellij",
         "backend_terminal": "Managed terminal",
+        "backend_process": "Background process",
         "backendHint": "How the two backends differ: the managed terminal lives inside phi's window — closing the pane sends SIGHUP and quitting phi ends the run; a zellij worker lives in a session outside phi, keeps running after phi quits, and can be re-adopted on restart. Both record the exit code, and write \"unknown\" rather than 0 when they cannot get it.",
         "control": "Let agents drive phi back",
         "controlHint": "Listens on 127.0.0.1 only; without it agents cannot read run state or touch cards.",
@@ -6488,8 +6501,7 @@
         "mcpHint": "To attach MCP to another CLI use phi mcp (stdio proxy); identity comes from PHI_CALLER.",
         "memory": "Let agents remember this repo",
         "memoryHint": "Each agent keeps its persona and memory under .phi/agents/ in the repo, and gains one lesson per successful run.",
-        "memoryLimit": "Memory cap (chars)",
-        "backend_process": "Background process"
+        "memoryLimit": "Memory cap (chars)"
       },
       "events": {
         "title": "Event triggers",
@@ -6712,6 +6724,113 @@
       "memoryPlaceholder": "Empty clears this memory: the next dispatch carries no lessons.",
       "save": "Save",
       "saved": "Saved"
+    }
+  },
+  "bots": {
+    "newBot": "New Bot",
+    "newGroup": "New Group",
+    "showMore": "Show all ({{count}} more)",
+    "showLess": "Show less",
+    "moreActions": "More actions for {{name}}",
+    "deleted": "Bot deleted",
+    "groupDeleted": "Group deleted",
+    "notFound": "Bot not found. It may have been deleted.",
+    "groupNotFound": "Group not found. It may have been deleted.",
+    "workspaceUnmounted": "Global · No workspace mounted",
+    "workspaceUnmountedShort": "Global",
+    "workspaceMountLabel": "Switch mounted workspace for this thread",
+    "workspaceMountedToast": "Workspace context mounted for this thread",
+    "workspaceUnmountedToast": "Workspace unmounted; switched back to global mode",
+    "openTerminal": "Terminal",
+    "threads": "Threads",
+    "newThread": "New thread",
+    "untitledThread": "Untitled thread",
+    "groupMembersLabel": "Members (click to @mention):",
+    "emptyScopeGlobal": "Global mode (no workspace mounted): focused on analysis, planning, and drafts. Mount any workspace from the top bar whenever needed.",
+    "emptyScopeMounted": "Mounted to workspace \"{{workspace}}\". Replies automatically overlay workspace memory and can jump directly to its terminal.",
+    "emptyHintMention": "@Mention mode: use @bot or @all to invoke specific members. Without @mention, only the lead bot replies to save tokens.",
+    "emptyHintArena": "Arena mode: your prompt runs concurrently across all group members side by side so you can adopt the best answer.",
+    "emptyHintRelay": "Relay mode: starts with the lead bot and hands off automatically up to {{hops}} hops before pausing for your decision.",
+    "thinking": "Thinking…",
+    "mentionAllDesc": "Invoke all bots in this group",
+    "mentionSuggestions": "@Mention suggestions",
+    "composerPlaceholderBot": "Message {{name}}… (Enter to send, Shift+Enter for newline)",
+    "composerPlaceholderMention": "Type a message, use @ to mention a member or @all…",
+    "composerPlaceholderArena": "Enter one prompt for all group bots to compete side by side…",
+    "composerPlaceholderRelay": "Describe the goal for the lead bot to start the relay…",
+    "send": "Send",
+    "retry": "Retry",
+    "modes": {
+      "mention": "@Mention",
+      "mentionDesc": "Only @mentioned members reply",
+      "arena": "Arena",
+      "arenaDesc": "Parallel answers compared side by side",
+      "relay": "Relay",
+      "relayDesc": "Auto handoff with strict hop budget"
+    },
+    "arena": {
+      "adopt": "Adopt winner",
+      "adopted": "Adopted",
+      "winnerSelected": "Adopted as the main thread answer",
+      "worktreeHint": "Workspace mounted: launch isolated multi-worktree code Arena on any task card from the workspace board.",
+      "openWorkspaceBoard": "Open Board"
+    },
+    "relay": {
+      "continue": "Continue next hop"
+    },
+    "memory": {
+      "button": "Memory",
+      "title": "{{name}} · Dual-Layer Memory",
+      "subtitle": "Global memory persists across all chats; workspace overlay applies only while that workspace is mounted.",
+      "globalTab": "Global Memory",
+      "workspaceTab": "Workspace Overlay",
+      "workspaceNotMounted": "Mount a workspace in this thread to edit project overlay memory",
+      "personaLabel": "Persona & Style (persona.md)",
+      "personaPlaceholder": "Stable working style, tone, and boundaries…",
+      "memoryLabel": "Long-Term Memory (memory.md)",
+      "memoryPlaceholder": "Reusable lessons, conventions, and pitfalls…",
+      "saved": "Memory saved"
+    },
+    "editor": {
+      "newTitle": "New Global Bot",
+      "editTitle": "Edit Bot",
+      "subtitle": "Shared single source of truth with board agents — chat globally or mount any workspace on demand.",
+      "avatar": "Avatar",
+      "name": "Name",
+      "namePlaceholder": "e.g. Architect, Doc Researcher, Code Reviewer",
+      "nameRequired": "Bot name is required",
+      "engine": "Engine",
+      "description": "Role summary",
+      "descriptionPlaceholder": "What tasks this bot excels at",
+      "model": "Model override (optional)",
+      "modelPlaceholder": "Leave blank to use default router model",
+      "defaultWorkspace": "Default workspace (optional)",
+      "prompt": "System prompt",
+      "promptPlaceholder": "Define persona, output structure, and guidelines…",
+      "boundary": "Boundary (optional)",
+      "boundaryPlaceholder": "e.g. Never run destructive migrations without asking",
+      "pinnedInSidebar": "Pin in sidebar Bots section",
+      "created": "Bot created",
+      "updated": "Bot updated"
+    },
+    "groupEditor": {
+      "newTitle": "New Bot Group",
+      "editTitle": "Edit Bot Group",
+      "subtitle": "Combine multiple global bots into a collaboration group using @Mention, Arena, or Relay mode.",
+      "name": "Group name",
+      "namePlaceholder": "e.g. Design Review Panel, Spec-to-Code Relay",
+      "nameRequired": "Group name is required",
+      "description": "Description",
+      "descriptionPlaceholder": "What kinds of work this group handles",
+      "mode": "Collaboration mode",
+      "members": "Members",
+      "membersRequired": "Select at least 1 bot member",
+      "arenaNeedsTwo": "Arena mode requires at least 2 bot members",
+      "noBotsYet": "No global bots yet. Create a bot first.",
+      "leadBot": "Lead / First responder",
+      "maxHops": "Max auto-relay hops",
+      "created": "Group created",
+      "updated": "Group updated"
     }
   }
 }
