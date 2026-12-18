@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -60,6 +61,22 @@ import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import { cn } from "@/lib/utils";
 
+function normalizeWsPath(root: string | null | undefined): string | null {
+  if (!root) return null;
+  const trimmed = root.trim();
+  if (!trimmed) return null;
+  return trimmed.length > 1 ? trimmed.replace(/[\\/]+$/, "") : trimmed;
+}
+
+function sameWorkspaceRoot(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const na = normalizeWsPath(a);
+  const nb = normalizeWsPath(b);
+  return na !== null && nb !== null && na === nb;
+}
+
 interface BotChatPageProps {
   targetKind: ThreadTargetKind;
   bot: RouterAgent | null;
@@ -68,6 +85,12 @@ interface BotChatPageProps {
   workspaces: TaskWorkspace[];
   /** 从工作区双向直达或召唤时优先选中的线程 ID。 */
   preferredThreadId?: string | null;
+  /** 嵌入工作区「对话」页签时启用紧凑内联工具栏，不重复渲染 AppPageHeader。 */
+  embedded?: boolean;
+  /** 锁定当前对话归属的工作区（工作区入口页用）：仅列出/新建挂载到该工作区的线程。 */
+  lockedWorkspaceRoot?: string | null;
+  /** 嵌入态工具栏左侧插槽（例如工作区「找谁聊」Bot/群组选择器）。 */
+  toolbarLeading?: ReactNode;
   onEditBot: (bot: RouterAgent) => void;
   onEditGroup: (group: BotGroup) => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
@@ -88,6 +111,9 @@ export function BotChatPage({
   allBots,
   workspaces,
   preferredThreadId = null,
+  embedded = false,
+  lockedWorkspaceRoot = null,
+  toolbarLeading,
   onEditBot,
   onEditGroup,
   onOpenWorkspaceBoard,
@@ -102,9 +128,10 @@ export function BotChatPage({
       ? (bot?.description ?? "")
       : (group?.description ?? "");
   const defaultWorkspace =
-    targetKind === "bot"
+    lockedWorkspaceRoot ??
+    (targetKind === "bot"
       ? (bot?.defaultWorkspace ?? null)
-      : (group?.defaultWorkspace ?? null);
+      : (group?.defaultWorkspace ?? null));
 
   const [threads, setThreads] = useState<BotThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -170,8 +197,13 @@ export function BotChatPage({
 
     void botsApi
       .listThreads(targetKind, targetId)
-      .then(async (list) => {
+      .then(async (rawList) => {
         if (cancelled) return;
+        const list = lockedWorkspaceRoot
+          ? rawList.filter((item) =>
+              sameWorkspaceRoot(item.workspaceRoot, lockedWorkspaceRoot),
+            )
+          : rawList;
         if (list.length > 0) {
           setThreads(list);
           if (
@@ -205,7 +237,7 @@ export function BotChatPage({
     return () => {
       cancelled = true;
     };
-  }, [targetKind, targetId, defaultWorkspace]);
+  }, [targetKind, targetId, defaultWorkspace, lockedWorkspaceRoot]);
 
   // 仅在收到新的 preferredThreadId 时一次性选中，绝不劫持新建线程或手动切线程
   useEffect(() => {
@@ -251,7 +283,7 @@ export function BotChatPage({
         targetKind,
         targetId,
         "",
-        activeThread?.workspaceRoot ?? defaultWorkspace,
+        lockedWorkspaceRoot ?? activeThread?.workspaceRoot ?? defaultWorkspace,
       );
       setThreads((prev) => [created, ...prev]);
       setActiveThreadId(created.id);
@@ -259,7 +291,13 @@ export function BotChatPage({
     } catch (err) {
       toast.error(String(err));
     }
-  }, [targetId, targetKind, activeThread?.workspaceRoot, defaultWorkspace]);
+  }, [
+    targetId,
+    targetKind,
+    lockedWorkspaceRoot,
+    activeThread?.workspaceRoot,
+    defaultWorkspace,
+  ]);
 
   const handleDeleteThread = useCallback(
     async (threadId: string) => {
@@ -595,212 +633,225 @@ export function BotChatPage({
       </span>
     ) : null;
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <AppPageHeader
-        title={
-          <span className="flex items-center gap-2">
-            {targetKind === "bot" && bot ? (
-              <AgentAvatar
-                agentId={bot.id}
-                avatar={bot.avatar}
-                size={24}
-                className="rounded-full"
-              />
-            ) : (
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-fg-2">
-                <Users className="h-3.5 w-3.5" />
+  const headerActions = (
+    <div className="flex items-center gap-1.5">
+      {/* 工作区动态挂载切换器（工作区锁定嵌入态下隐藏，避免重复） */}
+      {!lockedWorkspaceRoot && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("bots.workspaceMountLabel")}
+              className={cn(
+                "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
+                activeThread?.workspaceRoot
+                  ? "border-action/40 bg-subtle text-fg-1"
+                  : "border-border bg-surface text-fg-2 hover:text-fg-1",
+              )}
+            >
+              {activeThread?.workspaceRoot ? (
+                <Folder className="h-3.5 w-3.5 text-action" />
+              ) : (
+                <Globe className="h-3.5 w-3.5 text-fg-3" />
+              )}
+              <span className="max-w-[140px] truncate">
+                {activeThread?.workspaceRoot
+                  ? (mountedWorkspace?.projectName ??
+                    mountedWorkspace?.name ??
+                    activeThread.workspaceRoot.split("/").pop())
+                  : t("bots.workspaceUnmountedShort")}
               </span>
-            )}
-            <span className="truncate">{pageTitle}</span>
-            {modeBadge}
-          </span>
-        }
-        actions={
-          <div className="flex items-center gap-1.5">
-            {/* 工作区动态挂载切换器 */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t("bots.workspaceMountLabel")}
-                  className={cn(
-                    "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
-                    activeThread?.workspaceRoot
-                      ? "border-action/40 bg-subtle text-fg-1"
-                      : "border-border bg-surface text-fg-2 hover:text-fg-1",
-                  )}
-                >
-                  {activeThread?.workspaceRoot ? (
-                    <Folder className="h-3.5 w-3.5 text-action" />
-                  ) : (
-                    <Globe className="h-3.5 w-3.5 text-fg-3" />
-                  )}
-                  <span className="max-w-[140px] truncate">
-                    {activeThread?.workspaceRoot
-                      ? (mountedWorkspace?.projectName ??
-                        mountedWorkspace?.name ??
-                        activeThread.workspaceRoot.split("/").pop())
-                      : t("bots.workspaceUnmountedShort")}
-                  </span>
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
-                <DropdownMenuItem onSelect={() => void handleMountWorkspace(null)}>
-                  <Globe className="h-3.5 w-3.5" />
-                  <span className="flex-1 truncate">
-                    {t("bots.workspaceUnmounted")}
-                  </span>
-                  {!activeThread?.workspaceRoot && (
-                    <Check className="h-3.5 w-3.5 text-action" />
-                  )}
-                </DropdownMenuItem>
-                {workspaces.length > 0 && <DropdownMenuSeparator />}
-                {workspaces.map((ws) => (
-                  <DropdownMenuItem
-                    key={ws.root}
-                    onSelect={() => void handleMountWorkspace(ws.root)}
-                  >
-                    <Folder className="h-3.5 w-3.5" />
-                    <span className="flex-1 truncate">
-                      {ws.projectName ?? ws.name}
-                    </span>
-                    {activeThread?.workspaceRoot === ws.root && (
-                      <Check className="h-3.5 w-3.5 text-action" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {/* 挂载工作区后，支持一键跳底层终端 */}
-            {activeThread?.workspaceRoot && onOpenWorkspaceTerminal && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1 px-2 text-caption"
-                onClick={() =>
-                  onOpenWorkspaceTerminal(
-                    activeThread.workspaceRoot!,
-                    bot?.appId,
-                  )
-                }
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuItem onSelect={() => void handleMountWorkspace(null)}>
+              <Globe className="h-3.5 w-3.5" />
+              <span className="flex-1 truncate">
+                {t("bots.workspaceUnmounted")}
+              </span>
+              {!activeThread?.workspaceRoot && (
+                <Check className="h-3.5 w-3.5 text-action" />
+              )}
+            </DropdownMenuItem>
+            {workspaces.length > 0 && <DropdownMenuSeparator />}
+            {workspaces.map((ws) => (
+              <DropdownMenuItem
+                key={ws.root}
+                onSelect={() => void handleMountWorkspace(ws.root)}
               >
-                <TerminalIcon className="h-3.5 w-3.5" />
-                <span>{t("bots.openTerminal")}</span>
-              </Button>
-            )}
+                <Folder className="h-3.5 w-3.5" />
+                <span className="flex-1 truncate">
+                  {ws.projectName ?? ws.name}
+                </span>
+                {activeThread?.workspaceRoot === ws.root && (
+                  <Check className="h-3.5 w-3.5 text-action" />
+                )}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
 
-            {/* 双层记忆按钮（单 Bot 直接开，群组选成员开） */}
-            {targetKind === "bot" && bot ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1 px-2 text-caption"
-                onClick={() => openMemoryFor(bot)}
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                <span>{t("bots.memory.button")}</span>
-              </Button>
-            ) : groupMembers.length > 0 ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1 px-2 text-caption"
-                  >
-                    <BookOpen className="h-3.5 w-3.5" />
-                    <span>{t("bots.memory.button")}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48">
-                  {groupMembers.map((member) => (
-                    <DropdownMenuItem
-                      key={member.id}
-                      onSelect={() => openMemoryFor(member)}
-                    >
-                      <AgentAvatar
-                        agentId={member.id}
-                        avatar={member.avatar}
-                        size={16}
-                        className="rounded-full"
-                      />
-                      <span className="truncate">{member.name}</span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
+      {/* 挂载工作区后，支持一键跳底层终端 */}
+      {activeThread?.workspaceRoot && onOpenWorkspaceTerminal && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 px-2 text-caption"
+          onClick={() =>
+            onOpenWorkspaceTerminal(
+              activeThread.workspaceRoot!,
+              bot?.appId,
+            )
+          }
+        >
+          <TerminalIcon className="h-3.5 w-3.5" />
+          <span>{t("bots.openTerminal")}</span>
+        </Button>
+      )}
 
-            {/* 线程切换 / 新建线程 */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 px-2 text-caption"
-                >
-                  <MessageSquarePlus className="h-3.5 w-3.5" />
-                  <span>{t("bots.threads")}</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
-                <DropdownMenuItem onSelect={() => void handleNewThread()}>
-                  <MessageSquarePlus className="h-3.5 w-3.5" />
-                  <span>{t("bots.newThread")}</span>
-                </DropdownMenuItem>
-                {threads.length > 0 && <DropdownMenuSeparator />}
-                {threads.map((th) => (
-                  <DropdownMenuItem
-                    key={th.id}
-                    onSelect={() => setActiveThreadId(th.id)}
-                    className="flex items-center gap-2"
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {th.title || t("bots.untitledThread")}
-                    </span>
-                    {th.id === activeThread?.id && (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                    )}
-                    {threads.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label={t("common.delete")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleDeleteThread(th.id);
-                        }}
-                        className="rounded p-0.5 text-fg-3 hover:text-danger-text"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
+      {/* 双层记忆按钮（单 Bot 直接开，群组选成员开） */}
+      {targetKind === "bot" && bot ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 px-2 text-caption"
+          onClick={() => openMemoryFor(bot)}
+        >
+          <BookOpen className="h-3.5 w-3.5" />
+          <span>{t("bots.memory.button")}</span>
+        </Button>
+      ) : groupMembers.length > 0 ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 w-7 p-0"
-              aria-label={t("common.edit")}
-              onClick={() => {
-                if (targetKind === "bot" && bot) onEditBot(bot);
-                else if (group) onEditGroup(group);
-              }}
+              className="h-7 gap-1 px-2 text-caption"
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>{t("bots.memory.button")}</span>
             </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            {groupMembers.map((member) => (
+              <DropdownMenuItem
+                key={member.id}
+                onSelect={() => openMemoryFor(member)}
+              >
+                <AgentAvatar
+                  agentId={member.id}
+                  avatar={member.avatar}
+                  size={16}
+                  className="rounded-full"
+                />
+                <span className="truncate">{member.name}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+
+      {/* 线程切换 / 新建线程 */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-2 text-caption"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            <span>{t("bots.threads")}</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuItem onSelect={() => void handleNewThread()}>
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            <span>{t("bots.newThread")}</span>
+          </DropdownMenuItem>
+          {threads.length > 0 && <DropdownMenuSeparator />}
+          {threads.map((th) => (
+            <DropdownMenuItem
+              key={th.id}
+              onSelect={() => setActiveThreadId(th.id)}
+              className="flex items-center gap-2"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                {th.title || t("bots.untitledThread")}
+              </span>
+              {th.id === activeThread?.id && (
+                <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+              )}
+              {threads.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={t("common.delete")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleDeleteThread(th.id);
+                  }}
+                  className="rounded p-0.5 text-fg-3 hover:text-danger-text"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 w-7 p-0"
+        aria-label={t("common.edit")}
+        onClick={() => {
+          if (targetKind === "bot" && bot) onEditBot(bot);
+          else if (group) onEditGroup(group);
+        }}
+      >
+        <Pencil className="h-3.5 w-3.5" />
+      </Button>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {embedded ? (
+        <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            {toolbarLeading}
           </div>
-        }
-      />
+          {headerActions}
+        </div>
+      ) : (
+        <AppPageHeader
+          title={
+            <span className="flex items-center gap-2">
+              {targetKind === "bot" && bot ? (
+                <AgentAvatar
+                  agentId={bot.id}
+                  avatar={bot.avatar}
+                  size={24}
+                  className="rounded-full"
+                />
+              ) : (
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-fg-2">
+                  <Users className="h-3.5 w-3.5" />
+                </span>
+              )}
+              <span className="truncate">{pageTitle}</span>
+              {modeBadge}
+            </span>
+          }
+          actions={headerActions}
+        />
+      )}
 
       {/* 群组成员条（仅群组模式显示） */}
       {targetKind === "group" && group && (

@@ -3460,7 +3460,7 @@
     "clearSuccess": "已切換為不使用專案"
   },
   "workspace": {
-    "tabBoard": "智能體 / 看板",
+    "tabBoard": "看板",
     "tabReview": "審閱",
     "tabTerminal": "終端",
     "tabSessions": "會話",
@@ -3516,6 +3516,15 @@
       "ariaLabel": "工作區關聯的 Bots 與群組",
       "mountedSection": "已掛載到本工作區的對話",
       "summonSection": "召喚全域 Bot / 群組到此工作區"
+    },
+    "tabChat": "對話",
+    "chat": {
+      "emptyTitle": "先建立一個全域 Bot 或群組",
+      "emptyHint": "工作區不綁死特定智能體。建立全域 Bot 或群組後，即可在這裡掛載目前專案隨時對話、競跑與接力。",
+      "targetLabel": "找誰聊",
+      "switchTarget": "切換本工作區目前對話的 Bot 或群組",
+      "groupsSection": "群組",
+      "botsSection": "全域 Bots"
     }
   },
   "openclaw": {

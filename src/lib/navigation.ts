@@ -71,6 +71,7 @@ export type PluginView = `${typeof PLUGIN_VIEW_PREFIX}${string}`;
 export const WORKSPACE_VIEW_PREFIX = "workspace:";
 
 export const WORKSPACE_TABS = [
+  "chat",
   "board",
   "review",
   "terminal",
@@ -81,8 +82,8 @@ export type WorkspaceTab = (typeof WORKSPACE_TABS)[number];
 
 export type WorkspaceView = `${typeof WORKSPACE_VIEW_PREFIX}${WorkspaceTab}`;
 
-/** 点击侧栏工作区默认落「智能体 / 看板」。 */
-export const DEFAULT_WORKSPACE_TAB: WorkspaceTab = "board";
+/** 点击侧栏工作区默认直接进入「对话」工作台，0 门槛开聊并自动挂载当前工作区。 */
+export const DEFAULT_WORKSPACE_TAB: WorkspaceTab = "chat";
 
 export function workspaceView(tab: WorkspaceTab): WorkspaceView {
   return `${WORKSPACE_VIEW_PREFIX}${tab}`;

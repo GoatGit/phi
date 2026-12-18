@@ -3460,7 +3460,7 @@
     "clearSuccess": "Switched to no project"
   },
   "workspace": {
-    "tabBoard": "Agents / Board",
+    "tabBoard": "Board",
     "tabReview": "Review",
     "tabTerminal": "Terminal",
     "tabSessions": "Sessions",
@@ -3516,6 +3516,15 @@
       "ariaLabel": "Workspace Bots and Groups",
       "mountedSection": "Threads mounted on this workspace",
       "summonSection": "Summon global Bot / Group here"
+    },
+    "tabChat": "Chat",
+    "chat": {
+      "emptyTitle": "Create a global Bot or Group first",
+      "emptyHint": "Workspaces are never locked to specific agents. Create a global Bot or Group to chat, run Arena comparisons, or relay tasks in this workspace.",
+      "targetLabel": "Chat with",
+      "switchTarget": "Switch active Bot or Group for this workspace",
+      "groupsSection": "Groups",
+      "botsSection": "Global Bots"
     }
   },
   "openclaw": {

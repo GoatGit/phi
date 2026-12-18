@@ -117,8 +117,12 @@ interface TaskBoardPageProps {
   controlledRoot?: string | null;
   /** 由外部工作区页签强制指定视图（例如工作区的「审阅」大页签）。 */
   controlledViewMode?: "board" | "agents" | "review";
-  /** 在工作区「智能体 / 看板」大页签下隐藏子切换里的「审阅」，避免双份入口。 */
+  /** 非受控时的初始视图（工作区「看板」页签默认落简洁列视图 "board"，插件中心保持 "agents"）。 */
+  defaultViewMode?: "board" | "agents";
+  /** 在工作区「看板」大页签下隐藏子切换里的「审阅」，避免双份入口。 */
   hideReviewInSwitch?: boolean;
+  /** 隐藏底部「这个插件做什么」说明条（嵌入工作区页面时避免旧插件痕迹干扰）。 */
+  hidePluginGuide?: boolean;
   /** 初始化或移除工作区后通知外层侧栏刷新列表。 */
   onWorkspacesChanged?: () => void;
 }
@@ -148,7 +152,9 @@ export function TaskBoardPage({
   liveSessionIds,
   controlledRoot,
   controlledViewMode,
+  defaultViewMode = "agents",
   hideReviewInSwitch = false,
+  hidePluginGuide = false,
   onWorkspacesChanged,
 }: TaskBoardPageProps) {
   const { t } = useTranslation();
@@ -183,7 +189,7 @@ export function TaskBoardPage({
    */
   const [internalViewMode, setViewMode] = useState<
     "board" | "agents" | "review"
-  >("agents");
+  >(defaultViewMode);
   const viewMode = controlledViewMode ?? internalViewMode;
   const [agentEditor, setAgentEditor] = useState<{
     agent: RouterAgent;
@@ -1232,17 +1238,19 @@ export function TaskBoardPage({
       )}
       {renderBody()}
 
-      <div className={embedded ? "shrink-0" : "shrink-0 px-4 pb-4"}>
-        {/* 说明块是给第一次用的人看的：看板本身要占满一屏，这里默认收成一行。 */}
-        <PluginGuide
-          pluginId="task-board"
-          collapsible
-          defaultCollapsed
-          what={t("tasks.about.what")}
-          steps={[1, 2, 3, 4, 5].map((step) => t(`tasks.about.step${step}`))}
-          notes={t("tasks.about.note")}
-        />
-      </div>
+      {!hidePluginGuide && (
+        <div className={embedded ? "shrink-0" : "shrink-0 px-4 pb-4"}>
+          {/* 说明块是给第一次用的人看的：看板本身要占满一屏，这里默认收成一行。 */}
+          <PluginGuide
+            pluginId="task-board"
+            collapsible
+            defaultCollapsed
+            what={t("tasks.about.what")}
+            steps={[1, 2, 3, 4, 5].map((step) => t(`tasks.about.step${step}`))}
+            notes={t("tasks.about.note")}
+          />
+        </div>
+      )}
 
       <TaskDetailSheet
         key={detail?.task.id ?? "closed"}

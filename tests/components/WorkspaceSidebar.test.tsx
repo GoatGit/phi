@@ -96,9 +96,11 @@ describe("Workspace-centric Sidebar & Navigation", () => {
     );
   });
 
-  it("工作区视图编码默认落智能体/看板且可往返解析", () => {
-    expect(DEFAULT_WORKSPACE_TAB).toBe("board");
+  it("工作区视图编码默认落对话且可往返解析", () => {
+    expect(DEFAULT_WORKSPACE_TAB).toBe("chat");
+    expect(workspaceView("chat")).toBe("workspace:chat");
     expect(workspaceView("board")).toBe("workspace:board");
+    expect(parseView("workspace:chat")).toBe("workspace:chat");
     expect(parseView("workspace:review")).toBe("workspace:review");
     expect(workspaceTabFromView("workspace:terminal")).toBe("terminal");
     expect(workspaceTabFromView("workspace")).toBeNull();

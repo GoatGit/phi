@@ -2237,8 +2237,25 @@ function App() {
             return shown;
           }}
           liveSessionIds={pluginPageProps.liveSessionIds}
+          allWorkspaces={workspaceStore.workspaces}
           bots={botsStore.bots}
           botGroups={botsStore.groups}
+          onEditBot={(b) => {
+            setEditingBot(b);
+            setBotEditorOpen(true);
+          }}
+          onEditGroup={(g) => {
+            setEditingGroup(g);
+            setGroupEditorOpen(true);
+          }}
+          onCreateBot={() => {
+            setEditingBot(null);
+            setBotEditorOpen(true);
+          }}
+          onCreateGroup={() => {
+            setEditingGroup(null);
+            setGroupEditorOpen(true);
+          }}
           onOpenMountedBotThread={handleOpenMountedBotThread}
           onSummonBotForWorkspace={handleSummonBotForWorkspace}
         />

@@ -3460,7 +3460,7 @@
     "clearSuccess": "プロジェクトを使用しない状態に切り替えました"
   },
   "workspace": {
-    "tabBoard": "エージェント / ボード",
+    "tabBoard": "ボード",
     "tabReview": "レビュー",
     "tabTerminal": "ターミナル",
     "tabSessions": "セッション",
@@ -3516,6 +3516,15 @@
       "ariaLabel": "このワークスペースの Bots とグループ",
       "mountedSection": "接続中のスレッド",
       "summonSection": "グローバル Bot / グループを呼び出す"
+    },
+    "tabChat": "チャット",
+    "chat": {
+      "emptyTitle": "まずグローバル Bot またはグループを作成",
+      "emptyHint": "ワークスペースは特定のエージェントに固定されません。グローバル Bot やグループを作成すると、このプロジェクトを接続してすぐ対話・比較・リレーできます。",
+      "targetLabel": "対話相手",
+      "switchTarget": "このワークスペースの対話相手を切り替え",
+      "groupsSection": "グループ",
+      "botsSection": "グローバル Bots"
     }
   },
   "openclaw": {

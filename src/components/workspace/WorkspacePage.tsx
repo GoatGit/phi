@@ -16,6 +16,7 @@ import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { WorkspaceTab } from "@/lib/navigation";
 import { WorkspaceBotsMenu } from "./WorkspaceBotsMenu";
+import { WorkspaceChatView } from "./WorkspaceChatView";
 import {
   cwdBelongsToWorkspace,
   type WorkspaceBadgeCounts,
@@ -73,9 +74,15 @@ export interface WorkspacePageProps {
   onOpenSession: (appId: string, sessionId: string) => Promise<boolean>;
   onOpenWorker: (root: string, taskId: string) => Promise<boolean>;
   liveSessionIds: string[];
-  /** 全局 Bots & 群组：支持从工作区双向查看已挂载对话或反向召唤。 */
+  /** 已登记的全部工作区（供嵌入对话视图引用）。 */
+  allWorkspaces?: TaskWorkspace[];
+  /** 全局 Bots & 群组：支持工作区「对话」入口页直接选人开聊，及双向查看/召唤。 */
   bots?: RouterAgent[];
   botGroups?: BotGroup[];
+  onEditBot?: (bot: RouterAgent) => void;
+  onEditGroup?: (group: BotGroup) => void;
+  onCreateBot?: () => void;
+  onCreateGroup?: () => void;
   onOpenMountedBotThread?: (
     targetKind: ThreadTargetKind,
     targetId: string,
@@ -110,8 +117,13 @@ export function WorkspacePage({
   onOpenSession,
   onOpenWorker,
   liveSessionIds,
+  allWorkspaces,
   bots = [],
   botGroups = [],
+  onEditBot,
+  onEditGroup,
+  onCreateBot,
+  onCreateGroup,
   onOpenMountedBotThread,
   onSummonBotForWorkspace,
 }: WorkspacePageProps) {
@@ -503,6 +515,7 @@ export function WorkspacePage({
             value={tab}
             onValueChange={(value) => onTabChange(value as WorkspaceTab)}
             items={[
+              { value: "chat", label: t("workspace.tabChat") },
               { value: "board", label: t("workspace.tabBoard") },
               {
                 value: "review",
@@ -524,6 +537,7 @@ export function WorkspacePage({
         }
         actions={
           !isMissing &&
+          tab !== "chat" &&
           onOpenMountedBotThread &&
           onSummonBotForWorkspace ? (
             <WorkspaceBotsMenu
@@ -545,11 +559,28 @@ export function WorkspacePage({
       >
         {isMissing ? (
           renderMissingNotice()
+        ) : tab === "chat" ? (
+          <WorkspaceChatView
+            workspace={workspace}
+            workspaces={allWorkspaces ?? [workspace]}
+            bots={bots}
+            groups={botGroups}
+            onEditBot={(b) => onEditBot?.(b)}
+            onEditGroup={(g) => onEditGroup?.(g)}
+            onCreateBot={onCreateBot}
+            onCreateGroup={onCreateGroup}
+            onOpenBoardTab={() => onTabChange("board")}
+            onOpenTerminal={(appId) => {
+              void onStartSession(workspace.root, appId || "claude", "");
+            }}
+          />
         ) : tab === "board" ? (
           <TaskBoardPage
             embedded
             controlledRoot={workspace.root}
+            defaultViewMode="board"
             hideReviewInSwitch
+            hidePluginGuide
             terminalApps={terminals.supportedApps}
             onStartSession={onStartSession}
             onOpenSession={onOpenSession}
@@ -562,6 +593,7 @@ export function WorkspacePage({
             embedded
             controlledRoot={workspace.root}
             controlledViewMode="review"
+            hidePluginGuide
             terminalApps={terminals.supportedApps}
             onStartSession={onStartSession}
             onOpenSession={onOpenSession}

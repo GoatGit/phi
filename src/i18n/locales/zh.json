@@ -3460,7 +3460,7 @@
     "clearSuccess": "已切换为不使用项目"
   },
   "workspace": {
-    "tabBoard": "智能体 / 看板",
+    "tabBoard": "看板",
     "tabReview": "审阅",
     "tabTerminal": "终端",
     "tabSessions": "会话",
@@ -3516,6 +3516,15 @@
       "ariaLabel": "工作区关联的 Bots 与群组",
       "mountedSection": "已挂载到本工作区的对话",
       "summonSection": "召唤全局 Bot / 群组到此工作区"
+    },
+    "tabChat": "对话",
+    "chat": {
+      "emptyTitle": "先创建一个全局 Bot 或群组",
+      "emptyHint": "工作区不绑死特定智能体。创建全局 Bot 或群组后，即可在这里挂载当前项目随时对话、竞跑与接力。",
+      "targetLabel": "找谁聊",
+      "switchTarget": "切换本工作区当前对话的 Bot 或群组",
+      "groupsSection": "群组",
+      "botsSection": "全局 Bots"
     }
   },
   "openclaw": {
