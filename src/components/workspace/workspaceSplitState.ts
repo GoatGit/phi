@@ -132,7 +132,7 @@ export function pruneWorkspaceSplitState(
       next = closeWorkspacePane(next, currentRoot, id);
       if (!next.trees[currentRoot]) {
         const surviving: string | undefined = paneIds(beforeTree).find(
-          (candidate) => candidate !== id && existingIds.has(candidate),
+          (candidate) => candidate !== id,
         );
         currentRoot = surviving && next.trees[surviving] ? surviving : null;
       }

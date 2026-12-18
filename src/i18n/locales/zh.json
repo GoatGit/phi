@@ -3503,7 +3503,7 @@
     "terminalUnsupportedHint": "后台智能体任务会自动使用跨平台无头子进程执行，日志保存在本机 worker-logs 目录。",
     "missingTitle": "找不到这个工作区目录",
     "missingHint": "目录可能已被移动或删除。从侧栏移除不会影响其他配置，重新添加新路径即可恢复。",
-    "splitRight": "分屏打开终端"
+    "splitRight": "向右分屏"
   },
   "openclaw": {
     "backupCreated": "已创建备份：{{path}}",

@@ -7,7 +7,6 @@ import {
   FolderOpen,
   FolderX,
   Plus,
-  Rows2,
   Terminal as TerminalIcon,
   X,
 } from "lucide-react";
@@ -117,11 +116,11 @@ export function WorkspacePage({
     [terminals.sessions, workspace.root],
   );
 
-  // 当会话真正退出或确认关闭后，再同步裁剪对应分屏树（取消关闭确认时绝不拆毁分屏树）。
+  // 当会话真正退出或确认关闭后，按全局会话集合裁剪分屏树（切换工作区不清空其他工作区的分屏布局）。
   useEffect(() => {
-    const ids = new Set(workspaceSessions.map((s) => s.id));
+    const ids = new Set(terminals.sessions.map((s) => s.id));
     setSplitState((prev) => pruneWorkspaceSplitState(prev, ids));
-  }, [workspaceSessions]);
+  }, [terminals.sessions]);
 
   // 标签栏只列各分屏树的根会话，子窗格归属到对应根的分屏视图中。
   const rootSessions = useMemo(
@@ -129,32 +128,20 @@ export function WorkspacePage({
     [workspaceSessions, splitState.trees],
   );
 
-  // 若侧栏点中了某个分屏子窗格，解析其归属的分屏树根并自动聚焦该子窗格。
+  // 若侧栏点中了某个分屏子窗格，解析其归属的分屏树根并单向同步聚焦该子窗格（不反向回弹）。
   const selectedSplitOwner = useMemo(
     () => findWorkspaceSplitOwner(splitState.trees, activeWorkspaceTerminalId),
     [splitState.trees, activeWorkspaceTerminalId],
   );
 
   useEffect(() => {
-    if (
-      selectedSplitOwner &&
-      activeWorkspaceTerminalId &&
-      splitState.activePaneByRoot[selectedSplitOwner] !==
-        activeWorkspaceTerminalId
-    ) {
-      setSplitState((prev) => ({
-        ...prev,
-        activePaneByRoot: {
-          ...prev.activePaneByRoot,
-          [selectedSplitOwner]: activeWorkspaceTerminalId,
-        },
-      }));
-    }
-  }, [
-    selectedSplitOwner,
-    activeWorkspaceTerminalId,
-    splitState.activePaneByRoot,
-  ]);
+    if (!selectedSplitOwner || !activeWorkspaceTerminalId) return;
+    setSplitState((prev) =>
+      prev.activePaneByRoot[selectedSplitOwner] === activeWorkspaceTerminalId
+        ? prev
+        : { ...prev, activePaneByRoot: { ...prev.activePaneByRoot, [selectedSplitOwner]: activeWorkspaceTerminalId } },
+    );
+  }, [selectedSplitOwner, activeWorkspaceTerminalId]);
 
   const activeTerminal = useMemo(() => {
     if (rootSessions.length === 0) return null;
@@ -212,6 +199,7 @@ export function WorkspacePage({
       setSplitState((prev) =>
         splitWorkspacePane(prev, activeTerminal.id, target, direction, created.id),
       );
+      onSelectWorkspaceTerminal(created.id);
     } catch (error) {
       toast.error(String(error));
     } finally {
@@ -288,7 +276,10 @@ export function WorkspacePage({
   );
 
   const renderTerminalTab = () => {
-    const canSpawn = terminals.supportedApps.length > 0;
+    const supportedApps =
+      terminals.supportedApps ??
+      Array.from(new Set(terminals.sessions.map((s) => s.appId)));
+    const canSpawn = supportedApps.length > 0;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border bg-surface px-3">
@@ -356,24 +347,13 @@ export function WorkspacePage({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[180px]">
-                {terminals.supportedApps.map((appId) => (
+                {supportedApps.map((appId) => (
                   <DropdownMenuItem
                     key={`right-${appId}`}
                     onSelect={() => void handleSplitCli(appId, "right")}
                     className="gap-2"
                   >
                     <Columns2 aria-hidden className="h-3.5 w-3.5 text-fg-3" />
-                    <AppGlyph app={appId} size={14} />
-                    <span>{getAppDisplayName(appId)}</span>
-                  </DropdownMenuItem>
-                ))}
-                {terminals.supportedApps.map((appId) => (
-                  <DropdownMenuItem
-                    key={`down-${appId}`}
-                    onSelect={() => void handleSplitCli(appId, "down")}
-                    className="gap-2"
-                  >
-                    <Rows2 aria-hidden className="h-3.5 w-3.5 text-fg-3" />
                     <AppGlyph app={appId} size={14} />
                     <span>{getAppDisplayName(appId)}</span>
                   </DropdownMenuItem>
@@ -396,7 +376,7 @@ export function WorkspacePage({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[180px]">
-                {terminals.supportedApps.map((appId) => (
+                {supportedApps.map((appId) => (
                   <DropdownMenuItem
                     key={appId}
                     onSelect={() => void handleLaunchCli(appId)}
@@ -419,15 +399,16 @@ export function WorkspacePage({
               tree={activeTree}
               sessions={workspaceSessions}
               activePaneId={focusedPaneId}
-              onFocusPane={(paneId) =>
+              onFocusPane={(paneId) => {
                 setSplitState((prev) => ({
                   ...prev,
                   activePaneByRoot: {
                     ...prev.activePaneByRoot,
                     [activeTerminal.id]: paneId,
                   },
-                }))
-              }
+                }));
+                onSelectWorkspaceTerminal(paneId);
+              }}
               onRatioChange={(path, ratio) =>
                 setSplitState((prev) =>
                   resizeWorkspaceDivider(prev, activeTerminal.id, path, ratio),
