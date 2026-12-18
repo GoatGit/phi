@@ -51,7 +51,7 @@ mod services;
 mod session_manager;
 mod settings;
 mod store;
-mod super_agent;
+pub mod super_agent;
 mod tasks;
 
 mod terminal;
@@ -1535,6 +1535,7 @@ pub fn run() {
             super_agent::commands::router_review_send,
             super_agent::commands::router_review_resolve,
             super_agent::commands::router_review_deliver,
+            super_agent::commands::router_review_draft_delivery,
             super_agent::commands::router_review_note_update,
             super_agent::commands::router_agent_memory,
             super_agent::commands::router_event_log,

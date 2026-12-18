@@ -20,10 +20,10 @@ pub(crate) mod episode;
 pub(crate) mod event;
 pub(crate) mod judge;
 pub(crate) mod memory;
-pub(crate) mod model;
+pub mod model;
 pub(crate) mod prefilter;
 pub(crate) mod proposals;
-pub(crate) mod review;
+pub mod review;
 pub(crate) mod runtime;
 pub(crate) mod sidecar;
 pub(crate) mod snapshot;
@@ -31,7 +31,7 @@ pub(crate) mod store;
 pub(crate) mod studio;
 pub(crate) mod tick;
 pub(crate) mod worker;
-pub(crate) mod worktree;
+pub mod worktree;
 
 #[cfg(test)]
 mod tests;

@@ -6682,6 +6682,14 @@
       "deliverMerge": "ブランチ統合",
       "deliverPr": "Push して PR 作成",
       "deliverDone": "配信完了：{{summary}}",
+      "draftDelivery": "コミット・PR 文案を作成",
+      "draftClose": "下書きを閉じる",
+      "draftCommitLabel": "コミットメッセージ",
+      "draftPrTitleLabel": "PR タイトル",
+      "draftPrBodyLabel": "PR 説明",
+      "deliverDraftSquash": "下書きでスカッシュ統合",
+      "deliverDraftMerge": "下書きでブランチ統合",
+      "deliverDraftPr": "下書きで PR 作成",
       "deliverUnavailable": "配信可能なワークツリーブランチがありません"
     },
     "audit": {

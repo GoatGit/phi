@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   Check,
   CircleSlash,
+  FilePenLine,
   GitMerge,
   GitPullRequest,
   RefreshCw,
@@ -48,6 +49,11 @@ export function ReviewQueue({
   const [selected, setSelected] = useState<string | null>(null);
   const [notes, setNotes] = useState<ReviewNote[]>([]);
   const [working, setWorking] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [draftCommit, setDraftCommit] = useState("");
+  const [draftPrTitle, setDraftPrTitle] = useState("");
+  const [draftPrBody, setDraftPrBody] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -79,6 +85,10 @@ export function ReviewQueue({
 
   // 选中项的批注：换卡就重取，别让上一张的意见挂在这一张下面。
   useEffect(() => {
+    setDraftOpen(false);
+    setDraftCommit("");
+    setDraftPrTitle("");
+    setDraftPrBody("");
     if (!current) {
       setNotes([]);
       return;
@@ -134,21 +144,48 @@ export function ReviewQueue({
     }, t("tasks.review.sendDone"));
   };
 
+  /** 自动起草提交说明与 PR 文案供人工微调后再交付。 */
+  const openDraft = async () => {
+    if (!current) return;
+    setDraftLoading(true);
+    try {
+      const draft = await superAgentApi.draftDelivery(
+        current.root,
+        current.taskId,
+      );
+      setDraftCommit(draft.commitMessage);
+      setDraftPrTitle(draft.prTitle);
+      setDraftPrBody(draft.prBody);
+      setDraftOpen(true);
+    } catch (reason: unknown) {
+      toast.error(String(reason));
+    } finally {
+      setDraftLoading(false);
+    }
+  };
+
   /** 直接交付工作树分支（压缩合入 / 合并分支 / 推送提 PR，G3）。 */
-  const deliver = async (mode: DeliverMode) => {
+  const deliver = async (mode: DeliverMode, useDraft = false) => {
     if (!current) return;
     setWorking(true);
     try {
-      const result = await superAgentApi.deliverReview(
-        current.root,
-        current.taskId,
-        mode,
-      );
+      const result = useDraft
+        ? await superAgentApi.deliverReview(
+            current.root,
+            current.taskId,
+            mode,
+            draftCommit,
+            undefined,
+            draftPrTitle,
+            draftPrBody,
+          )
+        : await superAgentApi.deliverReview(current.root, current.taskId, mode);
       const summary =
         result.prUrl ??
         (result.targetBranch && result.commit
           ? `${result.targetBranch} (${result.commit})`
           : result.branch);
+      setDraftOpen(false);
       setSelected(null);
       await load();
       toast.success(t("tasks.review.deliverDone", { summary }));
@@ -310,6 +347,19 @@ export function ReviewQueue({
                   <Button
                     variant="outline"
                     size="compact"
+                    disabled={working || busy || draftLoading}
+                    onClick={() => void openDraft()}
+                  >
+                    <FilePenLine
+                      data-icon
+                      className="h-3.5 w-3.5"
+                      strokeWidth={1.5}
+                    />
+                    {t("tasks.review.draftDelivery")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="compact"
                     disabled={working || busy}
                     onClick={() => void deliver("squash")}
                   >
@@ -427,6 +477,97 @@ export function ReviewQueue({
               </Button>
             </div>
           </div>
+
+          {draftOpen && current.branch ? (
+            <section
+              aria-label={t("tasks.review.draftDelivery")}
+              className="space-y-2 rounded-[8px] border border-border bg-subtle p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="m-0 text-body font-medium text-fg-1">
+                  {t("tasks.review.draftDelivery")}
+                </h3>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  disabled={working}
+                  onClick={() => setDraftOpen(false)}
+                >
+                  {t("tasks.review.draftClose")}
+                </Button>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="review-draft-commit"
+                  className="block text-caption text-fg-2"
+                >
+                  {t("tasks.review.draftCommitLabel")}
+                </label>
+                <textarea
+                  id="review-draft-commit"
+                  rows={3}
+                  value={draftCommit}
+                  onChange={(e) => setDraftCommit(e.target.value)}
+                  className="w-full rounded-[6px] border border-border bg-canvas px-2 py-1.5 font-mono text-caption text-fg-1"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="review-draft-pr-title"
+                  className="block text-caption text-fg-2"
+                >
+                  {t("tasks.review.draftPrTitleLabel")}
+                </label>
+                <input
+                  id="review-draft-pr-title"
+                  type="text"
+                  value={draftPrTitle}
+                  onChange={(e) => setDraftPrTitle(e.target.value)}
+                  className="w-full rounded-[6px] border border-border bg-canvas px-2 py-1.5 text-caption text-fg-1"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="review-draft-pr-body"
+                  className="block text-caption text-fg-2"
+                >
+                  {t("tasks.review.draftPrBodyLabel")}
+                </label>
+                <textarea
+                  id="review-draft-pr-body"
+                  rows={5}
+                  value={draftPrBody}
+                  onChange={(e) => setDraftPrBody(e.target.value)}
+                  className="w-full rounded-[6px] border border-border bg-canvas px-2 py-1.5 font-mono text-caption text-fg-1"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  size="compact"
+                  disabled={working || busy}
+                  onClick={() => void deliver("squash", true)}
+                >
+                  {t("tasks.review.deliverDraftSquash")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="compact"
+                  disabled={working || busy}
+                  onClick={() => void deliver("merge", true)}
+                >
+                  {t("tasks.review.deliverDraftMerge")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="compact"
+                  disabled={working || busy}
+                  onClick={() => void deliver("pr", true)}
+                >
+                  {t("tasks.review.deliverDraftPr")}
+                </Button>
+              </div>
+            </section>
+          ) : null}
 
           {current.detail ? (
             <p className="m-0 whitespace-pre-wrap break-words rounded-[6px] border border-border bg-subtle px-2 py-1.5 text-caption text-fg-2">

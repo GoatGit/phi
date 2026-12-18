@@ -70,6 +70,14 @@ const DEFAULT_FILE_VIEW_LINES: usize = 200;
 const MAX_FILE_VIEW_BYTES: usize = 1024 * 1024;
 /// 二进制文件探测窗口（字节）。
 const BINARY_PROBE_BYTES: usize = 8 * 1024;
+/// 自动起草提交主题最大字符数（Conventional Commits 推荐上限）。
+const MAX_COMMIT_SUBJECT_CHARS: usize = 72;
+/// 自动起草 PR 标题最大字符数。
+const MAX_PR_TITLE_CHARS: usize = 100;
+/// 自动起草中最多列出的改动文件路径数。
+const MAX_DRAFT_FILES: usize = 15;
+/// 自动起草 PR 正文里摘取的任务目标最大字符数。
+const MAX_GOAL_EXCERPT_CHARS: usize = 600;
 
 /// 工作树内单个文件的只读上下文视图（G4）。
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -130,6 +138,310 @@ pub struct DeliverInput<'a> {
     pub pr_body: &'a str,
     pub mode: DeliverMode,
     pub commit_message: Option<&'a str>,
+}
+
+/// 自动起草交付文案的入参：纯数据，由 `RunDiff`、卡片正文、验收项与验证记录组成。
+pub struct DeliveryDraftInput<'a> {
+    pub task_id: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub branch: Option<&'a str>,
+    pub acceptance: &'a [(String, bool)],
+    pub evidence: Option<&'a crate::super_agent::model::RunEvidence>,
+    pub diff: &'a RunDiff,
+}
+
+/// 审阅交付前自动生成的提交说明与 PR 描述草稿。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryDraft {
+    pub commit_message: String,
+    pub pr_title: String,
+    pub pr_body: String,
+    pub inferred_type: String,
+    pub files_changed: usize,
+    pub added: i64,
+    pub deleted: i64,
+}
+
+/// 基于 `RunDiff`、卡片目标、验收标准与验证证据确定性生成提交说明与 PR 描述。
+pub fn draft_delivery(input: &DeliveryDraftInput<'_>) -> DeliveryDraft {
+    let clean_title = strip_conventional_prefix(&sanitize_single_line(input.title));
+    let display_title = if clean_title.is_empty() {
+        "update changes".to_string()
+    } else {
+        clean_title
+    };
+    let inferred_type = infer_commit_type(input.title, &input.diff.files);
+    let scope = sanitize_scope(input.task_id);
+    let prefix = if scope.is_empty() {
+        format!("{inferred_type}: ")
+    } else {
+        format!("{inferred_type}({scope}): ")
+    };
+
+    let commit_subject = cap_chars_with_ellipsis(
+        &format!("{prefix}{display_title}"),
+        MAX_COMMIT_SUBJECT_CHARS,
+        "commit_subject",
+    );
+    let pr_title = cap_chars_with_ellipsis(
+        &format!("{prefix}{display_title}"),
+        MAX_PR_TITLE_CHARS,
+        "pr_title",
+    );
+
+    let files_changed = input.diff.files.len();
+    let mut commit_lines = vec![commit_subject];
+    if files_changed > 0 {
+        commit_lines.push(String::new());
+        commit_lines.push(format!(
+            "Files: {files_changed} (+{} / -{})",
+            input.diff.added, input.diff.deleted
+        ));
+        for file in input.diff.files.iter().take(MAX_DRAFT_FILES) {
+            let tag = if file.untracked { " (new)" } else { "" };
+            commit_lines.push(format!(
+                "- {} (+{} / -{}){tag}",
+                file.path, file.added, file.deleted
+            ));
+        }
+        if files_changed > MAX_DRAFT_FILES {
+            let omitted = files_changed - MAX_DRAFT_FILES;
+            log::info!(
+                "delivery draft truncated file list total={} limit={} omitted={}",
+                files_changed,
+                MAX_DRAFT_FILES,
+                omitted
+            );
+            commit_lines.push(format!("- ... and {omitted} more files"));
+        }
+    }
+    if let Some(evidence) = input.evidence.filter(|ev| ev.reported && !ev.commands.is_empty()) {
+        commit_lines.push(String::new());
+        commit_lines.push("Verification:".into());
+        for command in &evidence.commands {
+            let note = command.note.trim();
+            if note.is_empty() {
+                commit_lines.push(format!("- [{}] {}", command.status, command.command));
+            } else {
+                commit_lines.push(format!(
+                    "- [{}] {} ({note})",
+                    command.status, command.command
+                ));
+            }
+        }
+    }
+    let commit_message = commit_lines.join("\n");
+
+    let mut pr_sections = Vec::new();
+    let mut summary = String::from("## Summary\n");
+    summary.push_str(&format!("- Task: `{}` — {}\n", input.task_id.trim(), display_title));
+    if let Some(branch) = input.branch.map(str::trim).filter(|v| !v.is_empty()) {
+        summary.push_str(&format!("- Branch: `{branch}`\n"));
+    }
+    let goal_excerpt = extract_goal_excerpt(input.body);
+    if !goal_excerpt.is_empty() {
+        summary.push_str("\n");
+        summary.push_str(&goal_excerpt);
+        summary.push('\n');
+    }
+    pr_sections.push(summary.trim_end().to_string());
+
+    let mut changes = String::from("## Changes\n");
+    if files_changed > 0 {
+        changes.push_str(&format!(
+            "- {files_changed} files changed (+{} / -{})\n",
+            input.diff.added, input.diff.deleted
+        ));
+        for file in input.diff.files.iter().take(MAX_DRAFT_FILES) {
+            let tag = if file.untracked { " (new)" } else { "" };
+            changes.push_str(&format!(
+                "- `{}` (+{} / -{}){tag}\n",
+                file.path, file.added, file.deleted
+            ));
+        }
+        if files_changed > MAX_DRAFT_FILES {
+            let omitted = files_changed - MAX_DRAFT_FILES;
+            changes.push_str(&format!("- ... and {omitted} more files\n"));
+        }
+        if input.diff.truncated {
+            changes.push_str("\n> Note: diff patch was truncated due to size limit.\n");
+        }
+    } else if let Some(note) = input.diff.note.as_deref() {
+        changes.push_str(&format!("- No diff files available (`{note}`)\n"));
+    } else {
+        changes.push_str("- No file changes detected.\n");
+    }
+    pr_sections.push(changes.trim_end().to_string());
+
+    if !input.acceptance.is_empty() {
+        let mut acc = String::from("## Acceptance Criteria\n");
+        for (text, done) in input.acceptance {
+            let mark = if *done { "x" } else { " " };
+            acc.push_str(&format!("- [{mark}] {}\n", sanitize_single_line(text)));
+        }
+        pr_sections.push(acc.trim_end().to_string());
+    }
+
+    let mut verification = String::from("## Verification\n");
+    match input.evidence {
+        Some(ev) if ev.reported && !ev.commands.is_empty() => {
+            for cmd in &ev.commands {
+                let mark = match cmd.status.as_str() {
+                    "pass" => "✓",
+                    "fail" => "✗",
+                    _ => "?",
+                };
+                let note = cmd.note.trim();
+                if note.is_empty() {
+                    verification.push_str(&format!("- {mark} `{}`\n", cmd.command));
+                } else {
+                    verification.push_str(&format!("- {mark} `{}` — {note}\n", cmd.command));
+                }
+            }
+        }
+        _ => {
+            verification.push_str("- Not reported by worker.\n");
+        }
+    }
+    pr_sections.push(verification.trim_end().to_string());
+
+    DeliveryDraft {
+        commit_message,
+        pr_title,
+        pr_body: pr_sections.join("\n\n"),
+        inferred_type: inferred_type.to_string(),
+        files_changed,
+        added: input.diff.added,
+        deleted: input.diff.deleted,
+    }
+}
+
+fn sanitize_single_line(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn strip_conventional_prefix(title: &str) -> String {
+    let lower = title.to_ascii_lowercase();
+    const PREFIXES: &[&str] = &[
+        "feat", "fix", "docs", "refactor", "test", "chore", "perf", "style", "build", "ci",
+    ];
+    for prefix in PREFIXES {
+        if let Some(rest_lower) = lower.strip_prefix(prefix) {
+            let after_prefix = &title[prefix.len()..];
+            if rest_lower.starts_with(':') {
+                return after_prefix.trim_start_matches(':').trim().to_string();
+            }
+            if rest_lower.starts_with('(') {
+                if let Some(close) = after_prefix.find("):") {
+                    return after_prefix[close + 2..].trim().to_string();
+                }
+            }
+        }
+    }
+    title.to_string()
+}
+
+fn sanitize_scope(task_id: &str) -> String {
+    task_id
+        .trim()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
+fn infer_commit_type(title: &str, files: &[DiffFile]) -> &'static str {
+    let lower = title.to_ascii_lowercase();
+    if lower.starts_with("fix")
+        || lower.contains("bug")
+        || lower.contains("crash")
+        || lower.contains("hotfix")
+        || lower.contains("regression")
+        || title.contains("修复")
+        || title.contains("崩溃")
+        || title.contains("缺陷")
+    {
+        return "fix";
+    }
+    if lower.starts_with("refactor")
+        || lower.contains("cleanup")
+        || title.contains("重构")
+        || title.contains("整理")
+    {
+        return "refactor";
+    }
+    let all_docs = !files.is_empty()
+        && files.iter().all(|f| {
+            let p = f.path.to_ascii_lowercase();
+            p.ends_with(".md") || p.starts_with("docs/")
+        });
+    if all_docs || lower.starts_with("docs") || title.contains("文档") {
+        return "docs";
+    }
+    let all_tests = !files.is_empty()
+        && files.iter().all(|f| {
+            let p = f.path.to_ascii_lowercase();
+            p.starts_with("tests/")
+                || p.contains(".test.")
+                || p.contains(".spec.")
+                || p.contains("_test.")
+        });
+    if all_tests || lower.starts_with("test") {
+        return "test";
+    }
+    "feat"
+}
+
+fn cap_chars_with_ellipsis(text: &str, max_chars: usize, field: &str) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    log::warn!(
+        "delivery draft field={} truncated chars={} limit={}",
+        field,
+        count,
+        max_chars
+    );
+    let keep = max_chars.saturating_sub(3);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push_str("...");
+    out
+}
+
+fn extract_goal_excerpt(body: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if l.is_empty() {
+            if !out.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if l.starts_with("## ") && !out.is_empty() {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(l);
+        if out.chars().count() >= MAX_GOAL_EXCERPT_CHARS {
+            break;
+        }
+    }
+    cap_chars_with_ellipsis(&out, MAX_GOAL_EXCERPT_CHARS, "goal_excerpt")
 }
 
 /// 读取工作树内单个文件的只读文本上下文（G4）。

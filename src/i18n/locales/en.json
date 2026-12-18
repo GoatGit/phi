@@ -6682,6 +6682,14 @@
       "deliverMerge": "Merge branch",
       "deliverPr": "Push & PR",
       "deliverDone": "Delivered: {{summary}}",
+      "draftDelivery": "Draft commit & PR",
+      "draftClose": "Hide draft",
+      "draftCommitLabel": "Commit message",
+      "draftPrTitleLabel": "PR title",
+      "draftPrBodyLabel": "PR description",
+      "deliverDraftSquash": "Squash with draft",
+      "deliverDraftMerge": "Merge with draft",
+      "deliverDraftPr": "Create PR with draft",
       "deliverUnavailable": "No deliverable worktree branch"
     },
     "audit": {

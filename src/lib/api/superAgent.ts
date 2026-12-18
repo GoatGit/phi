@@ -287,6 +287,17 @@ export interface DeliverResult {
   worktreeCleaned: boolean;
 }
 
+/** 审阅交付前自动生成的提交说明与 PR 描述草稿。 */
+export interface DeliveryDraft {
+  commitMessage: string;
+  prTitle: string;
+  prBody: string;
+  inferredType: string;
+  filesChanged: number;
+  added: number;
+  deleted: number;
+}
+
 /** 一个智能体在这个仓库里的记忆（R-MEM）。 */
 export interface AgentMemory {
   persona: string;
@@ -599,6 +610,9 @@ export const superAgentApi = {
     taskId: string,
     action: "accept" | "reject" | "park",
   ) => invoke<void>("router_review_resolve", { root, taskId, action }),
+  /** 基于 RunDiff、卡片目标与验收标准自动起草提交说明与 PR 描述。 */
+  draftDelivery: (root: string, taskId: string) =>
+    invoke<DeliveryDraft>("router_review_draft_delivery", { root, taskId }),
   /** 在审阅队列里直接交付分支：本地合入 / 压缩合入 / 推送并建 PR（G3）。 */
   deliverReview: (
     root: string,
@@ -606,6 +620,8 @@ export const superAgentApi = {
     mode: DeliverMode,
     commitMessage?: string,
     cleanupWorktree?: boolean,
+    prTitle?: string,
+    prBody?: string,
   ) =>
     invoke<DeliverResult>("router_review_deliver", {
       root,
@@ -613,6 +629,8 @@ export const superAgentApi = {
       mode,
       commitMessage: commitMessage ?? null,
       cleanupWorktree: cleanupWorktree ?? null,
+      prTitle: prTitle ?? null,
+      prBody: prBody ?? null,
     }),
   /** 把未发出的批注写回卡片并让这张卡重新排一次（R-RV-4）。 */
   sendReview: (

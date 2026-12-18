@@ -623,6 +623,47 @@ pub(crate) fn resolve_review(
 /// 审阅队列交付闭环（G3）：把通过审阅的工作树分支本地合入 / Squash 或推送建 PR，
 /// 成功后收尾卡片（置 Done、记录交付结果、离开审阅队列，可选立即清理工作树）。
 #[tauri::command]
+pub fn router_review_draft_delivery(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+) -> Result<crate::super_agent::review::DeliveryDraft, String> {
+    draft_review_delivery(&state.db, &root, &task_id)
+}
+
+pub(crate) fn draft_review_delivery(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+) -> Result<crate::super_agent::review::DeliveryDraft, String> {
+    let workspace = crate::tasks::commands::open_in(db, root)?;
+    let detail = crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+    let diff = crate::super_agent::review::run_diff(
+        detail.task.worktree.as_deref(),
+        detail.task.base.as_deref(),
+        &detail.task.file,
+    );
+    let run = db.router_run(root, task_id).map_err(|e| e.to_string())?;
+    let evidence = run.as_ref().and_then(|r| r.evidence.as_ref());
+    let acceptance: Vec<(String, bool)> = detail
+        .acceptance
+        .iter()
+        .map(|item| (item.text.clone(), item.done))
+        .collect();
+    Ok(crate::super_agent::review::draft_delivery(
+        &crate::super_agent::review::DeliveryDraftInput {
+            task_id,
+            title: &detail.task.title,
+            body: &detail.body,
+            branch: detail.task.branch.as_deref(),
+            acceptance: &acceptance,
+            evidence,
+            diff: &diff,
+        },
+    ))
+}
+
+#[tauri::command]
 pub fn router_review_deliver(
     state: State<'_, AppState>,
     root: String,
@@ -630,6 +671,8 @@ pub fn router_review_deliver(
     mode: crate::super_agent::review::DeliverMode,
     commit_message: Option<String>,
     cleanup_worktree: Option<bool>,
+    pr_title: Option<String>,
+    pr_body: Option<String>,
 ) -> Result<crate::super_agent::review::DeliverResult, String> {
     deliver_review(
         &state.db,
@@ -638,9 +681,12 @@ pub fn router_review_deliver(
         mode,
         commit_message.as_deref(),
         cleanup_worktree,
+        pr_title.as_deref(),
+        pr_body.as_deref(),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn deliver_review(
     db: &crate::Database,
     root: &str,
@@ -648,6 +694,8 @@ pub(crate) fn deliver_review(
     mode: crate::super_agent::review::DeliverMode,
     commit_message: Option<&str>,
     cleanup_worktree: Option<bool>,
+    pr_title: Option<&str>,
+    pr_body: Option<&str>,
 ) -> Result<crate::super_agent::review::DeliverResult, String> {
     let workspace = crate::tasks::commands::open_in(db, root)?;
     let detail = crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
@@ -664,14 +712,19 @@ pub(crate) fn deliver_review(
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| "no-branch".to_string())?;
 
-    let mut pr_body = format!("任务卡片：`{task_id}`\n\n{}", detail.task.title);
-    if !detail.acceptance.is_empty() {
-        pr_body.push_str("\n\n## 验收标准\n");
-        for item in &detail.acceptance {
-            let mark = if item.done { "x" } else { " " };
-            pr_body.push_str(&format!("- [{mark}] {}\n", item.text));
-        }
-    }
+    let auto_draft = draft_review_delivery(db, root, task_id)?;
+    let effective_commit = commit_message
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(&auto_draft.commit_message);
+    let effective_pr_title = pr_title
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(&auto_draft.pr_title);
+    let effective_pr_body = pr_body
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(&auto_draft.pr_body);
 
     let mut result = crate::super_agent::review::deliver_worktree(
         &crate::super_agent::review::DeliverInput {
@@ -681,10 +734,10 @@ pub(crate) fn deliver_review(
             base: detail.task.base.as_deref(),
             card_file: &detail.task.file,
             task_id,
-            title: &detail.task.title,
-            pr_body: &pr_body,
+            title: effective_pr_title,
+            pr_body: effective_pr_body,
             mode,
-            commit_message,
+            commit_message: Some(effective_commit),
         },
     )?;
 
