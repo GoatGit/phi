@@ -307,7 +307,7 @@ export function WorkspacePage({
         ? ctx.workspaceSessions.find((s) => s.id === targetId)
         : ctx.activeTerminal;
       if (action === "new") {
-        const defaultApp = ctx.activeTerminal?.appId ?? ctx.supportedApps[0];
+        const defaultApp = ctx.activeTerminal?.appId ?? ctx.supportedApps?.[0];
         if (defaultApp) void ctx.handleLaunchCli(defaultApp);
         return true;
       }
@@ -317,7 +317,7 @@ export function WorkspacePage({
       }
       if (action.startsWith("split:")) {
         const dir = action.slice(6) as SplitDirection;
-        const splitApp = target?.appId ?? ctx.supportedApps[0];
+        const splitApp = target?.appId ?? ctx.supportedApps?.[0];
         if (splitApp && ctx.activeTerminal) void ctx.handleSplitCli(splitApp, dir);
         return true;
       }
