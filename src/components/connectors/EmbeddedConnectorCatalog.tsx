@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { listen } from "@tauri-apps/api/event";
 import { ExternalLink, RefreshCw, Search, ShieldCheck, Sparkles } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Input } from "@/components/ui/input";
@@ -79,6 +80,28 @@ export function EmbeddedConnectorCatalog() {
     }, 180);
     return () => clearTimeout(timer);
   }, [query, filter, offset]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen<{ service?: string }>("connector-oauth-completed", (event) => {
+      const svc = event.payload?.service;
+      toast.success(
+        zh
+          ? `${svc ? svc.toUpperCase() : "连接器"} 授权已完成，正在更新列表`
+          : `${svc ? svc.toUpperCase() : "Connector"} authorized, refreshing…`,
+      );
+      void loadCatalog({ q: query, f: filter, off: offset });
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // 忽略非 Tauri 单测环境
+      });
+    return () => {
+      unlisten?.();
+    };
+  }, [query, filter, offset, zh]);
 
   const totalPages = page
     ? Math.max(1, Math.ceil(page.filteredTotal / PAGE_SIZE))

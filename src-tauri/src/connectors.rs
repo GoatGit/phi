@@ -21,7 +21,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
 use crate::bots::engine;
@@ -1445,13 +1445,17 @@ async fn fetch_embedded_connected_services(port: u16, runtime_token: &str) -> Ha
 }
 
 #[tauri::command]
-pub async fn openconnector_ensure_embedded(app: AppHandle) -> Result<EmbeddedCatalogPage, String> {
-    openconnector_catalog(app, None, None, Some(0), Some(36)).await
+pub async fn openconnector_ensure_embedded(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<EmbeddedCatalogPage, String> {
+    openconnector_catalog(app, state, None, None, Some(0), Some(36)).await
 }
 
 #[tauri::command]
 pub async fn openconnector_catalog(
     app: AppHandle,
+    state: State<'_, AppState>,
     query: Option<String>,
     filter: Option<String>,
     offset: Option<usize>,
@@ -1462,7 +1466,9 @@ pub async fn openconnector_catalog(
     let mcp_url = format!("{origin}/mcp");
 
     let mut all_items = fetch_embedded_providers_cached(port, &secrets.admin_token).await?;
-    let connected_set = fetch_embedded_connected_services(port, &secrets.runtime_token).await;
+    let mut connected_set = fetch_embedded_connected_services(port, &secrets.runtime_token).await;
+    // 合并通过 PHI OAuth Broker 托管池（如 Composio）已授权完成的连接器
+    connected_set.extend(load_pool_connected_services(state.db.as_ref()));
 
     let mut connected_count = 0usize;
     for item in &mut all_items {
@@ -1535,6 +1541,30 @@ pub async fn openconnector_catalog(
 // ------------------------------------------------------------------ 免 Token 一键连接（gh CLI / OAuth Broker / DCR）
 
 const DEFAULT_OAUTH_BROKER_ORIGIN: &str = "https://phi-oauth.semibot.ai";
+const POOL_CONNECTED_SETTINGS_KEY: &str = "connector_pool_connected";
+
+fn load_pool_connected_services(db: &Database) -> HashSet<String> {
+    db.get_setting(POOL_CONNECTED_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .map(|list| list.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn record_pool_connected_service(db: &Database, service: &str) {
+    let mut set = load_pool_connected_services(db);
+    let clean = service.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        return;
+    }
+    set.insert(clean);
+    let mut list: Vec<String> = set.into_iter().collect();
+    list.sort();
+    if let Ok(raw) = serde_json::to_string(&list) {
+        let _ = db.set_setting(POOL_CONNECTED_SETTINGS_KEY, &raw);
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1764,6 +1794,7 @@ struct BrokerCallbackQuery {
 /// 发起一键浏览器授权。
 #[tauri::command]
 pub async fn connector_oauth_broker_start(
+    app: AppHandle,
     state: State<'_, AppState>,
     provider: String,
     broker_origin: Option<String>,
@@ -1862,6 +1893,7 @@ pub async fn connector_oauth_broker_start(
     let prov_for_cb = prov.clone();
     let expected_state_cb = expected_state.clone();
     let use_pool_cb = use_pool.clone();
+    let app_for_cb = app.clone();
 
     let router = Router::new().route(
         "/callback",
@@ -1871,6 +1903,7 @@ pub async fn connector_oauth_broker_start(
             let prov_name = prov_for_cb.clone();
             let exp_state = expected_state_cb.clone();
             let use_pool = use_pool_cb.clone();
+            let app_handle = app_for_cb.clone();
             let done_slot = done_slot.clone();
             async move {
                 if let Ok(mut guard) = done_slot.lock() {
@@ -1887,10 +1920,15 @@ pub async fn connector_oauth_broker_start(
                 }
                 let Some(token) = q.access_token.filter(|s| !s.trim().is_empty()) else {
                     if use_pool.is_some() {
+                        record_pool_connected_service(db.as_ref(), &prov_name);
+                        let _ = app_handle.emit(
+                            "connector-oauth-completed",
+                            json!({ "service": prov_name, "mode": "pool" }),
+                        );
                         return build_oauth_result_html(
                             true,
                             "授权完成",
-                            &format!("{prov_name} 已在托管 OAuth 池完成账号连接，可以返回 PHI 继续使用。"),
+                            &format!("{prov_name} 已在托管 OAuth 池完成账号连接，PHI 页面正在自动更新。"),
                         );
                     }
                     return build_oauth_result_html(false, "未收到 Token", "Broker 未返回 access_token。");
@@ -1931,6 +1969,11 @@ pub async fn connector_oauth_broker_start(
                         &format!("本地写入失败：{e}"),
                     );
                 }
+                record_pool_connected_service(db.as_ref(), &prov_name);
+                let _ = app_handle.emit(
+                    "connector-oauth-completed",
+                    json!({ "service": prov_name, "mode": "broker" }),
+                );
                 build_oauth_result_html(
                     true,
                     "授权成功",
