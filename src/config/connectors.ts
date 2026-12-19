@@ -92,7 +92,6 @@ export const CONNECTOR_CATEGORIES: readonly {
 }[] = [
   { id: "all", labelZh: "全部", labelEn: "All" },
   { id: "connected", labelZh: "已连接", labelEn: "Connected" },
-  { id: "hub", labelZh: "聚合网关", labelEn: "Gateways" },
   { id: "code", labelZh: "研发协作", labelEn: "Engineering" },
   { id: "messaging", labelZh: "消息通讯", labelEn: "Messaging" },
   { id: "docs", labelZh: "文档知识", labelEn: "Docs & Notes" },

@@ -13,7 +13,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Square,
   Trash2,
   Unplug,
@@ -232,10 +231,6 @@ export function ConnectorsPanel({
     });
   }, [category, query, servers]);
 
-  const hubConnectors = useMemo(
-    () => filteredConnectors.filter((c) => c.kind === "hub"),
-    [filteredConnectors],
-  );
   const directConnectors = useMemo(
     () => filteredConnectors.filter((c) => c.kind === "direct"),
     [filteredConnectors],
@@ -549,7 +544,7 @@ export function ConnectorsPanel({
             <div className="py-12 text-center text-[12.5px] text-fg-3">
               {t("common.loading")}
             </div>
-          ) : filteredConnectors.length === 0 ? (
+          ) : directConnectors.length === 0 ? (
             <div className="rounded-panel border border-dashed border-border bg-subtle px-4 py-12 text-center">
               <p className="text-[13px] font-medium text-fg-1">
                 {t("connectors.emptyTitle")}
@@ -559,35 +554,14 @@ export function ConnectorsPanel({
               </p>
             </div>
           ) : (
-            <>
-              {hubConnectors.length > 0 && (
-                <section className="space-y-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5 text-action" />
-                    <h2 className="text-[12.5px] font-semibold text-fg-1">
-                      {t("connectors.hubSectionTitle")}
-                    </h2>
-                    <span className="text-[11.5px] text-fg-3">
-                      {t("connectors.hubSectionDesc")}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {hubConnectors.map(renderCard)}
-                  </div>
-                </section>
-              )}
-
-              {directConnectors.length > 0 && (
-                <section className="space-y-2.5">
-                  <h2 className="text-[12.5px] font-semibold text-fg-1">
-                    {t("connectors.directSectionTitle")}
-                  </h2>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-                    {directConnectors.map(renderCard)}
-                  </div>
-                </section>
-              )}
-            </>
+            <section className="space-y-2.5">
+              <h2 className="text-[12.5px] font-semibold text-fg-1">
+                {t("connectors.directSectionTitle")}
+              </h2>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {directConnectors.map(renderCard)}
+              </div>
+            </section>
           )}
 
           {/* 双向入站消息路由（Telegram / 飞书 / GitHub → 指定 Bot / 群组） */}

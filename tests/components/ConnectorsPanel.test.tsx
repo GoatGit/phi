@@ -31,7 +31,7 @@ beforeEach(() => {
 });
 
 describe("ConnectorsPanel 工具箱连接器", () => {
-  it("展示全量聚合网关与高频精选连接器，并支持按分类与关键词筛选", async () => {
+  it("展示内嵌目录与高频精选连接器（已移除冗余聚合网关卡片），并支持关键词筛选", async () => {
     expect(CONNECTOR_CATALOG.length).toBeGreaterThanOrEqual(10);
     const ids = new Set<string>();
     for (const c of CONNECTOR_CATALOG) {
@@ -41,36 +41,31 @@ describe("ConnectorsPanel 工具箱连接器", () => {
 
     renderPanel();
 
-    expect(await screen.findByText("OpenConnector")).toBeTruthy();
-    expect(screen.getByText("Composio / Rube")).toBeTruthy();
-    expect(screen.getByText("Activepieces")).toBeTruthy();
-    expect(screen.getByText("GitHub")).toBeTruthy();
+    expect(await screen.findByText("GitHub")).toBeTruthy();
     expect(screen.getByText("飞书 / Lark")).toBeTruthy();
     expect(screen.getByText("Telegram")).toBeTruthy();
+    expect(screen.queryByText("全量聚合网关")).toBeNull();
+    expect(screen.queryByText("Composio / Rube")).toBeNull();
 
     const search = screen.getByPlaceholderText(/搜索连接器/);
     await userEvent.type(search, "飞书");
     expect(screen.getByText("飞书 / Lark")).toBeTruthy();
-    expect(screen.queryByText("OpenConnector")).toBeNull();
+    expect(screen.queryByText("GitHub")).toBeNull();
   });
 
-  it("点击连接 OpenConnector 并保存时，写入统一 MCP 配置并同步所选引擎", async () => {
+  it("点击连接 GitHub 并保存时，写入统一 MCP 配置并同步所选引擎", async () => {
     const upsertSpy = vi
       .spyOn(mcpApi, "upsertUnifiedServer")
       .mockResolvedValue(undefined);
 
     renderPanel();
-    await screen.findByText("OpenConnector");
+    await screen.findByText("GitHub");
 
     const connectButtons = screen.getAllByRole("button", { name: "连接" });
     await userEvent.click(connectButtons[0]);
 
-    const urlInput = screen.getByLabelText(/MCP Endpoint URL/) as HTMLInputElement;
-    await userEvent.clear(urlInput);
-    await userEvent.type(urlInput, "http://127.0.0.1:4100/mcp");
-
-    const tokenInput = screen.getByLabelText(/Access Token/);
-    await userEvent.type(tokenInput, "oc_secret_token");
+    const tokenInput = screen.getByLabelText(/Personal Access Token/);
+    await userEvent.type(tokenInput, "ghp_secret_token");
 
     await userEvent.click(screen.getByRole("button", { name: "保存并启用" }));
 
@@ -78,11 +73,10 @@ describe("ConnectorsPanel 工具箱连接器", () => {
       expect(upsertSpy).toHaveBeenCalledTimes(1);
     });
     const saved = upsertSpy.mock.calls[0][0];
-    expect(saved.id).toBe("connector-openconnector");
+    expect(saved.id).toBe("connector-github");
     expect(saved.source).toBe("connector");
-    expect(saved.server.type).toBe("http");
-    expect(saved.server.url).toBe("http://127.0.0.1:4100/mcp");
-    expect(saved.server.headers?.Authorization).toBe("Bearer oc_secret_token");
+    expect(saved.server.type).toBe("stdio");
+    expect(saved.server.env?.GITHUB_PERSONAL_ACCESS_TOKEN).toBe("ghp_secret_token");
     expect(saved.apps.claude).toBe(true);
     expect(saved.apps.codex).toBe(true);
   });
