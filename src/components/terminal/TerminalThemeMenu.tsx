@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Palette } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -50,11 +55,52 @@ export function useTerminalTheme() {
   ] as const;
 }
 
-export function TerminalThemeMenu() {
+function TerminalThemeRadioItems() {
   const { t } = useTranslation();
   const [value, onChange] = useTerminalTheme();
   const label = (id: string, name: string) =>
     t(`terminal.themes.${id}`, { defaultValue: name });
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>{t("terminal.themeAll")}</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+        <DropdownMenuRadioItem value="auto">
+          <span className="ps-5">{t("terminal.themeAuto")}</span>
+        </DropdownMenuRadioItem>
+        <DropdownMenuSeparator />
+        {themes.map((theme) => (
+          <DropdownMenuRadioItem key={theme.id} value={theme.id}>
+            <span className="flex min-w-0 flex-1 items-center justify-between gap-3 ps-5">
+              <span>{label(theme.id, theme.name)}</span>
+              <span
+                aria-hidden="true"
+                className="flex shrink-0 items-center gap-1 rounded-sm border border-border px-1.5 py-1"
+                style={{ backgroundColor: `#${theme.background}` }}
+              >
+                {[
+                  theme.foreground,
+                  theme.palette[1],
+                  theme.palette[2],
+                  theme.palette[4],
+                ].map((color, index) => (
+                  <span
+                    key={index}
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: `#${color}` }}
+                  />
+                ))}
+              </span>
+            </span>
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuGroup>
+  );
+}
+
+/** 用在已有 DropdownMenuContent 内部的子菜单（例如主应用页右上角 `...` 菜单）。 */
+export function TerminalThemeMenu() {
+  const { t } = useTranslation();
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
@@ -63,42 +109,32 @@ export function TerminalThemeMenu() {
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
         <DropdownMenuSubContent className="w-60">
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>{t("terminal.themeAll")}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-              <DropdownMenuRadioItem value="auto">
-                <span className="ps-5">{t("terminal.themeAuto")}</span>
-              </DropdownMenuRadioItem>
-              <DropdownMenuSeparator />
-              {themes.map((theme) => (
-                <DropdownMenuRadioItem key={theme.id} value={theme.id}>
-                  <span className="flex min-w-0 flex-1 items-center justify-between gap-3 ps-5">
-                    <span>{label(theme.id, theme.name)}</span>
-                    <span
-                      aria-hidden="true"
-                      className="flex shrink-0 items-center gap-1 rounded-sm border border-border px-1.5 py-1"
-                      style={{ backgroundColor: `#${theme.background}` }}
-                    >
-                      {[
-                        theme.foreground,
-                        theme.palette[1],
-                        theme.palette[2],
-                        theme.palette[4],
-                      ].map((color, index) => (
-                        <span
-                          key={index}
-                          className="size-2 rounded-full"
-                          style={{ backgroundColor: `#${color}` }}
-                        />
-                      ))}
-                    </span>
-                  </span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
+          <TerminalThemeRadioItems />
         </DropdownMenuSubContent>
       </DropdownMenuPortal>
     </DropdownMenuSub>
+  );
+}
+
+/** 独立按钮式终端配色菜单（自带 DropdownMenu 容器，可直接放在工作区终端工具栏中）。 */
+export function TerminalThemeButton() {
+  const { t } = useTranslation();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon-compact"
+          aria-label={t("terminal.theme")}
+          title={t("terminal.theme")}
+          className="h-7 w-7 shrink-0"
+        >
+          <Palette className="h-3.5 w-3.5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <TerminalThemeRadioItems />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -40,7 +40,7 @@ import {
 } from "@/components/terminal/useTerminalWorkspace";
 import { TerminalPane } from "@/components/terminal/TerminalPane";
 import { SplitTerminalArea } from "@/components/terminal/SplitTerminalArea";
-import { TerminalThemeMenu } from "@/components/terminal/TerminalThemeMenu";
+import { TerminalThemeButton } from "@/components/terminal/TerminalThemeMenu";
 import type { SplitDirection } from "@/components/terminal/splitTree";
 import {
   findWorkspaceSplitOwner,
@@ -423,7 +423,7 @@ export function WorkspacePage({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {activeTerminal && <TerminalThemeMenu />}
+          {activeTerminal && <TerminalThemeButton />}
         </div>
 
         {activeTerminal ? (
