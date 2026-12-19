@@ -6842,6 +6842,9 @@
       "subtitleSimple": "Configure avatar, name, engine, and prompt. Models automatically follow the selected engine.",
       "modelFollowsEngine": "Follows engine: {{model}}",
       "modelFollowsEngineDefault": "Model follows active engine config",
+      "templateLibrary": "Templates ({{count}})",
+      "templateSearchPlaceholder": "Search {{count}} bot roles or keywords…",
+      "templateEmpty": "No matching bot templates found",
       "templates": {
         "research": "Research",
         "researchPrompt": "You are a rigorous researcher. Gather and cross-check primary evidence, lead with clear conclusions, cite key trade-offs and open risks, and never fabricate unverified facts.",

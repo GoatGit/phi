@@ -1,6 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Cpu, Crown, Pencil, Sparkles } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Cpu,
+  Crown,
+  Pencil,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -21,6 +30,18 @@ import {
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
+import {
+  BOT_PROMPT_CATEGORIES,
+  BOT_PROMPT_TEMPLATES,
+  FEATURED_BOT_TEMPLATE_IDS,
+  filterBotPromptTemplates,
+  getCategoryLabel,
+  getTemplateName,
+  getTemplatePrompt,
+  getTemplateSummary,
+  type BotPromptCategoryId,
+  type BotPromptTemplate,
+} from "./botPromptTemplates";
 import { cn } from "@/lib/utils";
 
 export const BOT_ENGINE_OPTIONS = [
@@ -77,9 +98,13 @@ export function BotEditorDialog({
   onOpenChange,
   onSave,
 }: BotEditorDialogProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [draft, setDraft] = useState<RouterAgent>(() => createEmptyBot());
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false);
+  const [templateCategory, setTemplateCategory] =
+    useState<BotPromptCategoryId>("all");
+  const [templateQuery, setTemplateQuery] = useState("");
   const [engineModels, setEngineModels] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -87,6 +112,9 @@ export function BotEditorDialog({
   useEffect(() => {
     if (!open) {
       setAvatarPickerOpen(false);
+      setTemplateLibraryOpen(false);
+      setTemplateCategory("all");
+      setTemplateQuery("");
       return;
     }
     if (initialBot) {
@@ -148,28 +176,31 @@ export function BotEditorDialog({
 
   const isEditing = Boolean(initialBot?.id);
 
-  const promptTemplates = [
-    {
-      id: "research",
-      label: t("bots.editor.templates.research"),
-      text: t("bots.editor.templates.researchPrompt"),
-    },
-    {
-      id: "review",
-      label: t("bots.editor.templates.review"),
-      text: t("bots.editor.templates.reviewPrompt"),
-    },
-    {
-      id: "architect",
-      label: t("bots.editor.templates.architect"),
-      text: t("bots.editor.templates.architectPrompt"),
-    },
-    {
-      id: "writer",
-      label: t("bots.editor.templates.writer"),
-      text: t("bots.editor.templates.writerPrompt"),
-    },
-  ];
+  const featuredTemplates = useMemo(
+    () =>
+      FEATURED_BOT_TEMPLATE_IDS.map((id) =>
+        BOT_PROMPT_TEMPLATES.find((tpl) => tpl.id === id),
+      ).filter((tpl): tpl is BotPromptTemplate => Boolean(tpl)),
+    [],
+  );
+
+  const filteredTemplates = useMemo(
+    () => filterBotPromptTemplates(templateCategory, templateQuery),
+    [templateCategory, templateQuery],
+  );
+
+  const applyTemplate = (tpl: BotPromptTemplate) => {
+    const lang = i18n.language;
+    const nextPrompt = getTemplatePrompt(tpl, lang);
+    const nextName = getTemplateName(tpl, lang);
+    setDraft((prev) => ({
+      ...prev,
+      name: prev.name.trim() ? prev.name : nextName,
+      avatar: (prev.avatar ?? "").trim() ? prev.avatar : tpl.avatar,
+      prompt: nextPrompt,
+    }));
+    setTemplateLibraryOpen(false);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -373,7 +404,7 @@ export function BotEditorDialog({
             </div>
           </div>
 
-          {/* 3. 提示词（角色定位、分工与边界统一在此编写，提供一键起手模板） */}
+          {/* 3. 提示词（角色定位、分工与边界统一在此编写，内置 32 套结构化角色模版库） */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
@@ -383,30 +414,151 @@ export function BotEditorDialog({
                 {t("bots.editor.prompt")}
               </label>
               <div className="flex flex-wrap items-center gap-1">
-                <Sparkles className="h-3 w-3 text-fg-3" />
-                {promptTemplates.map((tpl) => (
+                {featuredTemplates.map((tpl) => (
                   <button
                     key={tpl.id}
                     type="button"
-                    onClick={() =>
-                      setDraft((prev) => ({ ...prev, prompt: tpl.text }))
-                    }
-                    className="rounded-full border border-border/70 bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
+                    onClick={() => applyTemplate(tpl)}
+                    className="rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
                   >
-                    {tpl.label}
+                    {getTemplateName(tpl, i18n.language)}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  aria-expanded={templateLibraryOpen}
+                  onClick={() => setTemplateLibraryOpen((prev) => !prev)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                    templateLibraryOpen
+                      ? "border-action bg-action-soft text-action"
+                      : "border-border bg-subtle text-fg-1 hover:border-action",
+                  )}
+                >
+                  <Sparkles className="h-3 w-3 text-action" />
+                  <span>
+                    {t("bots.editor.templateLibrary", {
+                      count: BOT_PROMPT_TEMPLATES.length,
+                    })}
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3 w-3 transition-transform",
+                      templateLibraryOpen && "rotate-180",
+                    )}
+                  />
+                </button>
               </div>
             </div>
+
+            {templateLibraryOpen && (
+              <div
+                role="region"
+                aria-label={t("bots.editor.templateLibrary", {
+                  count: BOT_PROMPT_TEMPLATES.length,
+                })}
+                className="space-y-2 rounded-xl border border-border bg-subtle p-2.5"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+                    <Input
+                      value={templateQuery}
+                      onChange={(e) => setTemplateQuery(e.target.value)}
+                      placeholder={t("bots.editor.templateSearchPlaceholder", {
+                        count: BOT_PROMPT_TEMPLATES.length,
+                      })}
+                      className="h-8 rounded-lg border-border bg-surface ps-8 text-[12px]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={t("common.close")}
+                    onClick={() => setTemplateLibraryOpen(false)}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-fg-3 transition-colors hover:bg-surface hover:text-fg-1"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {BOT_PROMPT_CATEGORIES.map((cat) => {
+                    const active = templateCategory === cat.id;
+                    const count =
+                      cat.id === "all"
+                        ? BOT_PROMPT_TEMPLATES.length
+                        : BOT_PROMPT_TEMPLATES.filter(
+                            (item) => item.category === cat.id,
+                          ).length;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setTemplateCategory(cat.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                          active
+                            ? "bg-action text-action-fg"
+                            : "bg-surface text-fg-2 hover:text-fg-1",
+                        )}
+                      >
+                        <span>{getCategoryLabel(cat, i18n.language)}</span>
+                        <span
+                          className={cn(
+                            "text-[10px] tabular-nums",
+                            active ? "opacity-85" : "text-fg-3",
+                          )}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {filteredTemplates.length === 0 ? (
+                  <p className="py-6 text-center text-[12px] text-fg-3">
+                    {t("bots.editor.templateEmpty")}
+                  </p>
+                ) : (
+                  <div className="grid max-h-[220px] grid-cols-1 gap-1.5 overflow-y-auto pe-0.5 sm:grid-cols-2">
+                    {filteredTemplates.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => applyTemplate(tpl)}
+                        className="flex items-start gap-2.5 rounded-lg border border-border bg-surface p-2 text-start transition-colors hover:border-action"
+                      >
+                        <img
+                          src={agentAvatarSource(tpl.avatar)}
+                          alt=""
+                          aria-hidden="true"
+                          className="mt-0.5 h-7 w-7 shrink-0 rounded-[24%] border border-border object-cover"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[12px] font-medium text-fg-1">
+                            {getTemplateName(tpl, i18n.language)}
+                          </span>
+                          <span className="mt-0.5 line-clamp-2 block text-[11px] leading-snug text-fg-3">
+                            {getTemplateSummary(tpl, i18n.language)}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <Textarea
               id="bot-prompt-input"
-              rows={6}
+              rows={7}
               value={draft.prompt}
               placeholder={t("bots.editor.promptPlaceholder")}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, prompt: e.target.value }))
               }
-              className="resize-none rounded-xl border-border/80 bg-subtle px-3.5 py-2.5 text-[13.5px] leading-relaxed focus:border-action"
+              className="resize-none rounded-xl border-border bg-subtle px-3.5 py-2.5 text-[13px] leading-relaxed focus:border-action"
             />
           </div>
 

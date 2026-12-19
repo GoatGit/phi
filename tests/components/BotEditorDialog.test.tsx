@@ -5,12 +5,14 @@ import i18n from "i18next";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import zh from "@/i18n/locales/zh.json";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
+import { BOT_PROMPT_TEMPLATES } from "@/components/bots/botPromptTemplates";
 import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { Sidebar } from "@/components/shell/Sidebar";
 import {
   agentAvatarKey,
   agentAvatarSource,
+  isAgentAvatarKey,
 } from "@/components/tasks/AgentAvatar";
 import { UpdateProvider } from "@/contexts/UpdateContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -388,5 +390,48 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     expect(saved.leadBotId).toBe(LEAD_BOT_ID);
     expect(saved.memberBotIds[0]).toBe(LEAD_BOT_ID);
     expect(saved.memberBotIds).toContain("doc");
+  });
+
+  it("内置至少 30 种结构化 Bot 提示词模版，支持分类筛选、关键词搜索与一键填充名称/头像/提示词", async () => {
+    expect(BOT_PROMPT_TEMPLATES.length).toBeGreaterThanOrEqual(30);
+    const ids = new Set<string>();
+    for (const tpl of BOT_PROMPT_TEMPLATES) {
+      expect(ids.has(tpl.id)).toBe(false);
+      ids.add(tpl.id);
+      expect(isAgentAvatarKey(tpl.avatar)).toBe(true);
+      expect(tpl.promptZh).toContain("【角色定位】");
+      expect(tpl.promptZh).toContain("【边界红线】");
+      expect(tpl.promptEn.trim().length).toBeGreaterThan(40);
+    }
+
+    render(
+      <BotEditorDialog
+        open
+        initialBot={null}
+        onOpenChange={vi.fn()}
+        onSave={vi.fn(async (b) => b)}
+      />,
+    );
+
+    const libraryBtn = screen.getByRole("button", {
+      name: new RegExp(`模版库 \\(${BOT_PROMPT_TEMPLATES.length}\\)`),
+    });
+    await userEvent.click(libraryBtn);
+
+    const searchInput = screen.getByPlaceholderText(
+      new RegExp(`搜索 ${BOT_PROMPT_TEMPLATES.length}`),
+    );
+    await userEvent.type(searchInput, "红军");
+
+    const criticBtn = await screen.findByRole("button", {
+      name: /红军对抗质疑官/,
+    });
+    await userEvent.click(criticBtn);
+
+    const nameInput = screen.getByLabelText("名称") as HTMLInputElement;
+    const promptBox = screen.getByLabelText("角色提示词") as HTMLTextAreaElement;
+    expect(nameInput.value).toBe("红军对抗质疑官");
+    expect(promptBox.value).toContain("【角色定位】");
+    expect(promptBox.value).toContain("事前验尸");
   });
 });

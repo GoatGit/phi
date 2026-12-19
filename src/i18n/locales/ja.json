@@ -6842,6 +6842,9 @@
       "subtitleSimple": "アバター・名前・エンジン・プロンプトのみを設定します。モデルは選択したエンジンに自動追従します。",
       "modelFollowsEngine": "エンジン追従モデル: {{model}}",
       "modelFollowsEngineDefault": "モデルはエンジンの既定設定に自動追従します",
+      "templateLibrary": "テンプレート ({{count}})",
+      "templateSearchPlaceholder": "{{count}} 種類の役割テンプレートやキーワードを検索…",
+      "templateEmpty": "一致する Bot テンプレートがありません",
       "templates": {
         "research": "リサーチ",
         "researchPrompt": "あなたは厳密なリサーチャーです。一次情報を確認し、明確な結論・根拠・比較・未確定リスクを簡潔に提示し、未検証の事実を推測で補わないでください。",

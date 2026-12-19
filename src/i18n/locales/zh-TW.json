@@ -6842,6 +6842,9 @@
       "subtitleSimple": "設定頭像、名稱、底層引擎與提示詞，模型自動跟隨引擎設定。",
       "modelFollowsEngine": "跟隨引擎模型：{{model}}",
       "modelFollowsEngineDefault": "模型自動跟隨引擎目前設定",
+      "templateLibrary": "範本庫 ({{count}})",
+      "templateSearchPlaceholder": "搜尋 {{count}} 種角色範本或關鍵字…",
+      "templateEmpty": "未找到符合的 Bot 範本",
       "templates": {
         "research": "資訊調研",
         "researchPrompt": "你是一名嚴謹的調研專家。圍繞使用者問題檢索並核實多方一手資訊，優先給出明確結論、關鍵依據、來源對比與待確認風險，不臆造未核實的事實。",

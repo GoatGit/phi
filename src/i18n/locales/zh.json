@@ -6842,6 +6842,9 @@
       "subtitleSimple": "设置头像、名称、底层引擎与提示词，模型自动跟随引擎配置。",
       "modelFollowsEngine": "跟随引擎模型：{{model}}",
       "modelFollowsEngineDefault": "模型自动跟随引擎当前配置",
+      "templateLibrary": "模版库 ({{count}})",
+      "templateSearchPlaceholder": "搜索 {{count}} 种角色模版或关键词…",
+      "templateEmpty": "未找到匹配的 Bot 模版",
       "templates": {
         "research": "信息调研",
         "researchPrompt": "你是一名严谨的调研专家。围绕用户问题检索并核实多方一手信息，优先给出明确结论、关键依据、来源对比与待确认风险，不臆造未核实的事实。",
