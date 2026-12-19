@@ -143,28 +143,32 @@ export function ConnectorLogo({
 
   const sizeClass =
     size === "sm"
-      ? "h-7 w-7 rounded-[24%] text-[11px]"
+      ? "h-9 w-9 rounded-[24%] text-[12px]"
       : "h-10 w-10 rounded-[24%] text-[13px]";
-  const imgPad = size === "sm" ? "p-1" : "p-1.5";
   const label = (monogram ?? name.trim().slice(0, 2)).toUpperCase();
   const bg = accentHex ?? stableFallbackColor(id || name);
 
   if (attempt < candidates.length) {
+    const src = candidates[attempt];
+    const isSimpleIconSvg = src.includes("cdn.simpleicons.org");
     return (
       <span
         className={cn(
           "flex shrink-0 items-center justify-center overflow-hidden border border-border bg-white",
           sizeClass,
-          imgPad,
+          isSimpleIconSvg ? "p-1.5" : "p-0",
           className,
         )}
       >
         <img
-          src={candidates[attempt]}
+          src={src}
           alt={`${name} logo`}
           loading="lazy"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-contain"
+          className={cn(
+            "h-full w-full",
+            isSimpleIconSvg ? "object-contain" : "object-cover",
+          )}
           onError={() => setAttempt((prev) => prev + 1)}
         />
       </span>
