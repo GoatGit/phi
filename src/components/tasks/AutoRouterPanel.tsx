@@ -306,8 +306,8 @@ export function AutoRouterPanel({
           </div>
           <p className="m-0 mt-1 text-caption leading-relaxed text-fg-3">
             {t("tasks.router.quota", {
-              dispatches: status?.today.dispatches ?? 0,
-              judge: status?.today.judgeCalls ?? 0,
+              dispatches: status?.today?.dispatches ?? 0,
+              judge: status?.today?.judgeCalls ?? 0,
             })}
           </p>
         </div>

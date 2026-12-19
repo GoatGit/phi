@@ -68,14 +68,22 @@ export function BotMemoryDialog({
       .getMemory(botId, workspaceRoot)
       .then((res) => {
         if (sessionSeqRef.current !== seq) return;
-        setData(res);
-        setGlobalPersona(res.globalPersona);
-        setGlobalMemory(res.globalMemory);
-        setWorkspacePersona(res.workspacePersona);
-        setWorkspaceMemory(res.workspaceMemory);
-        setShowPersona(
-          Boolean(res.globalPersona.trim() || res.workspacePersona.trim()),
-        );
+        const gp = res?.globalPersona ?? "";
+        const gm = res?.globalMemory ?? "";
+        const wp = res?.workspacePersona ?? "";
+        const wm = res?.workspaceMemory ?? "";
+        setData({
+          ...res,
+          globalPersona: gp,
+          globalMemory: gm,
+          workspacePersona: wp,
+          workspaceMemory: wm,
+        });
+        setGlobalPersona(gp);
+        setGlobalMemory(gm);
+        setWorkspacePersona(wp);
+        setWorkspaceMemory(wm);
+        setShowPersona(Boolean(gp.trim() || wp.trim()));
       })
       .catch((err) => {
         if (sessionSeqRef.current !== seq) return;
@@ -101,8 +109,8 @@ export function BotMemoryDialog({
       workspaceMemory !== data.workspaceMemory);
   const hasAnyDirty = globalDirty || workspaceDirty;
 
-  const activeMemory = scope === "global" ? globalMemory : workspaceMemory;
-  const activePersona = scope === "global" ? globalPersona : workspacePersona;
+  const activeMemory = (scope === "global" ? globalMemory : workspaceMemory) ?? "";
+  const activePersona = (scope === "global" ? globalPersona : workspacePersona) ?? "";
   const injectLimit = data?.injectLimit ?? DEFAULT_INJECT_LIMIT;
   const memoryCharCount = Array.from(activeMemory).length;
   const personaCharCount = Array.from(activePersona).length;

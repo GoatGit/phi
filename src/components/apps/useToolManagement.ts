@@ -459,7 +459,8 @@ export function useToolManagement() {
           toolNames,
           wslOverrides,
         );
-        const current = updated.filter(
+        const updatedList = Array.isArray(updated) ? updated : [];
+        const current = updatedList.filter(
           (tool) => latestToolVersionRequests.get(tool.name) === requestId,
         );
         if (current.length === 0) return [];
@@ -572,7 +573,7 @@ export function useToolManagement() {
           ...TOOL_NAMES,
         ]);
         const next: Partial<Record<ToolName, ToolInstallationReport>> = {};
-        for (const report of reports) {
+        for (const report of Array.isArray(reports) ? reports : []) {
           next[report.tool as ToolName] = report;
         }
         updateToolManagementState({ installReports: next });

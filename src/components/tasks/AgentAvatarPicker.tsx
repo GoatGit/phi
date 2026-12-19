@@ -56,13 +56,13 @@ export function AgentAvatarPicker({
           type="button"
           aria-label={t("tasks.agentView.avatarSet", { name: agentName })}
           title={t("tasks.agentView.avatarSet", { name: agentName })}
-          className="group relative shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-action"
+          className="group relative shrink-0 rounded-[28%] outline-none focus-visible:ring-2 focus-visible:ring-action"
         >
           <AgentAvatar agentId={agentId} avatar={avatar} size={size} />
           {/* 悬停/聚焦时才提示「这里能点」，常驻描边会把头像画成一张卡片。 */}
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-transparent transition-colors group-hover:ring-action group-focus-visible:ring-action"
+            className="pointer-events-none absolute inset-0 rounded-[28%] ring-1 ring-transparent transition-colors group-hover:ring-action group-focus-visible:ring-action"
           />
         </button>
       </PopoverTrigger>
@@ -79,7 +79,7 @@ export function AgentAvatarPicker({
               aria-label={t("tasks.agentView.avatarPick", { key })}
               onClick={() => choose(key)}
               className={cn(
-                "rounded-full p-0.5 outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-action",
+                "rounded-[28%] p-0.5 outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-action",
                 key === current
                   ? "ring-2 ring-action"
                   : "ring-1 ring-transparent hover:ring-border",
@@ -90,7 +90,7 @@ export function AgentAvatarPicker({
                 alt=""
                 aria-hidden="true"
                 draggable={false}
-                className="block size-11 rounded-full object-cover"
+                className="block size-11 rounded-[24%] object-cover"
               />
             </button>
           ))}

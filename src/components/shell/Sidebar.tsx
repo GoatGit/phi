@@ -637,7 +637,8 @@ function MainDirectory({
       </div>
 
       {/* ── 底部固定区：系统基础能力紧凑 Dock ───────────────────────── */}
-      <div className="shrink-0 border-t border-border/70 pb-2 pt-1.5">
+      <div className="mx-3 shrink-0 border-t border-border/60" />
+      <div className="shrink-0 pb-2 pt-1.5">
         {pinnedPluginEntries.length > 0 && (
           <div className="mb-1 flex flex-col gap-0.5">
             {pinnedPluginEntries.map((entry) => (

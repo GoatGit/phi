@@ -590,7 +590,7 @@
   },
   "firstRunNotice": {
     "title": "欢迎使用 PHI",
-    "lead": "一个地方管好 Claude Code、Codex、Gemini CLI 的供应商。",
+    "lead": "在一个工作台里统一编排全局 Bots、本地工作区与多引擎供应商。",
     "keepTitle": "原来的配置原样保留",
     "keepBody": "之前配过的话，那些设置会存成名为 default 的供应商，不会被覆盖。",
     "officialTitle": "想切回官方，点一下就行",
@@ -4602,7 +4602,7 @@
     "appsGroup": "应用",
     "workspacesGroup": "工作区",
     "addWorkspace": "添加工作区",
-    "workspacesEmptyHint": "添加本地项目目录，在这里集中管理智能体、审阅、终端与会话。",
+    "workspacesEmptyHint": "添加本地项目目录，在这里集中开展 Bot 对话、任务看板、审阅与终端协作。",
     "workspaceMissing": "目录不存在",
     "workspaceRunning": "{{count}} 个运行中",
     "workspaceReview": "{{count}} 条待审阅",
@@ -6761,7 +6761,7 @@
     "workspaceMountedToast": "已为当前对话挂载工作区上下文",
     "workspaceUnmountedToast": "已卸载工作区，回到全局对话模式",
     "openTerminal": "切到终端",
-    "threads": "对话",
+    "threads": "话题",
     "newThread": "新建对话线程",
     "untitledThread": "未命名对话",
     "groupMembersLabel": "群成员（点击插入 @）：",
@@ -6776,6 +6776,7 @@
     "composerPlaceholderBot": "给 {{name}} 发消息…",
     "composerPlaceholderMention": "输入消息，用 @ 点名指定成员或 @all…",
     "composerPlaceholderArena": "输入同一道题，让群内全部 Bot 并排竞跑…",
+    "composerPlaceholderArenaSelected": "输入同一道题，让已选 {{count}} 位 Bot 并排竞跑…",
     "composerPlaceholderRelay": "输入目标，由主持人拆解并自动接力协作…",
     "send": "发送",
     "retry": "重试",
@@ -6801,7 +6802,7 @@
       "steerPlaceholder": "补充纠偏说明（可选），点击继续下一跳将一并交给下棒 Bot…"
     },
     "memory": {
-      "button": "双层记忆",
+      "button": "记忆",
       "title": "{{name}} · 双层记忆",
       "subtitle": "全局记忆跨所有项目常驻；工作区叠加记忆仅在挂载对应项目时生效，切换即隔离。",
       "globalTab": "全局记忆（常驻）",

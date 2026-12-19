@@ -1713,11 +1713,11 @@ function TaskCardView({
             </time>
           )}
           {/* 一行里不把每个指派人都铺开：卡面要读的是任务，不是名单。 */}
-          {!compact && task.assignees.length > 0 ? (
+          {!compact && (task.assignees?.length ?? 0) > 0 ? (
             <span className="truncate">
-              {task.assignees[0]}
-              {task.assignees.length > 1
-                ? ` +${task.assignees.length - 1}`
+              {task.assignees?.[0]}
+              {(task.assignees?.length ?? 0) > 1
+                ? ` +${(task.assignees?.length ?? 0) - 1}`
                 : ""}
             </span>
           ) : null}

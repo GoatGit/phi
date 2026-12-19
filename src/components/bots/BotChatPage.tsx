@@ -964,10 +964,30 @@ export function BotChatPage({
 
   const modeBadge =
     targetKind === "group" && group ? (
-      <span className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-2">
-        <Users className="h-3 w-3" />
-        <span>{groupMembers.length}</span>
-      </span>
+      <button
+        type="button"
+        aria-label={t("bots.groupMembersLabel")}
+        title={t("bots.mentionPickerTitle")}
+        onClick={() => {
+          setMentionQuery(null);
+          setComposerMode("mention");
+          setModePickerOpen((prev) => (prev === "mention" ? null : "mention"));
+        }}
+        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border bg-subtle px-2 text-[11px] font-medium text-fg-2 transition-colors hover:border-action hover:text-fg-1"
+      >
+        <span className="flex items-center -space-x-1">
+          {groupMembers.slice(0, 3).map((member) => (
+            <AgentAvatar
+              key={member.id}
+              agentId={member.id}
+              avatar={member.avatar}
+              size={15}
+              className="ring-1 ring-surface"
+            />
+          ))}
+        </span>
+        <span className="tabular-nums">{groupMembers.length}</span>
+      </button>
     ) : null;
 
   const headerActions = (
@@ -1206,64 +1226,25 @@ export function BotChatPage({
                   agentId={bot.id}
                   avatar={bot.avatar}
                   size={24}
-                  className="rounded-full"
                 />
               ) : (
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-fg-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
                   <Users className="h-3.5 w-3.5" />
                 </span>
               )}
               <span className="truncate">{pageTitle}</span>
-              {modeBadge}
             </span>
+          }
+          titleExtra={
+            (modeBadge || liveStatusPills) && (
+              <div className="flex items-center gap-2">
+                {modeBadge}
+                {liveStatusPills}
+              </div>
+            )
           }
           actions={headerActions}
         />
-      )}
-
-      {/* 独立对话页挂载工作区时展示实时工程状态条（嵌入态已融进单行工具栏） */}
-      {!embedded && liveStatusPills && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/50 bg-subtle px-6 py-1.5">
-          {liveStatusPills}
-        </div>
-      )}
-
-      {/* 群组成员条（仅群组模式显示） */}
-      {targetKind === "group" && group && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 px-6 py-2">
-          <span className="text-[11px] text-fg-3">
-            {t("bots.groupMembersLabel")}
-          </span>
-          {groupMembers.map((member) => {
-            const handle = botMentionHandle(member);
-            return (
-              <button
-                key={member.id}
-                type="button"
-                onClick={() => {
-                  setDraft((prev) =>
-                    hasMentionToken(prev, handle)
-                      ? prev
-                      : `${prev ? `${prev} ` : ""}@${handle} `,
-                  );
-                  textareaRef.current?.focus();
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
-              >
-                <AgentAvatar
-                  agentId={member.id}
-                  avatar={member.avatar}
-                  size={14}
-                  className="rounded-full"
-                />
-                <span>{member.name}</span>
-                {(isLeadBot(member) || group.leadBotId === member.id) && (
-                  <Crown className="h-2.5 w-2.5 text-action" />
-                )}
-              </button>
-            );
-          })}
-        </div>
       )}
 
       {/* 消息流主体 */}
@@ -1732,7 +1713,11 @@ export function BotChatPage({
                 targetKind === "group" && composerMode === "mention"
                   ? t("bots.composerPlaceholderMention")
                   : targetKind === "group" && composerMode === "arena"
-                    ? t("bots.composerPlaceholderArena")
+                    ? isCustomArenaSelection
+                      ? t("bots.composerPlaceholderArenaSelected", {
+                          count: activeArenaContenders.length,
+                        })
+                      : t("bots.composerPlaceholderArena")
                     : targetKind === "group" && composerMode === "relay"
                       ? t("bots.composerPlaceholderRelay")
                       : t("bots.composerPlaceholderBot", { name: pageTitle })
@@ -2089,7 +2074,7 @@ function MessageBubble({
   };
 
   return (
-    <div className="flex items-start gap-2.5">
+    <div className="group/msg flex items-start gap-2.5">
       {bot ? (
         <AgentAvatar
           agentId={bot.id}
@@ -2201,7 +2186,7 @@ function MessageBubble({
         )}
 
         {showActionBar && (
-          <div className="flex flex-wrap items-center gap-1 text-[11px] text-fg-3">
+          <div className="flex flex-wrap items-center gap-1 text-[11px] text-fg-3 opacity-55 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100">
             <button
               type="button"
               onClick={handleCopyMessage}

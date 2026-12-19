@@ -244,12 +244,12 @@ export function BotEditorDialog({
                 aria-label={t("bots.editor.avatar")}
                 aria-expanded={avatarPickerOpen}
                 onClick={() => setAvatarPickerOpen((prev) => !prev)}
-                className="group relative flex h-14 w-14 items-center justify-center rounded-full border border-border-strong bg-subtle p-0.5 shadow-v7-xs transition-all hover:border-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
+                className="group relative flex h-14 w-14 items-center justify-center rounded-[28%] border border-border-strong bg-subtle p-0.5 shadow-v7-xs transition-all hover:border-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
               >
                 <img
                   src={agentAvatarSource(activeAvatarKey)}
                   alt=""
-                  className="h-full w-full rounded-full object-cover"
+                  className="h-full w-full rounded-[24%] object-cover"
                 />
                 <span className="absolute -bottom-0.5 -end-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-surface bg-action text-action-fg shadow-sm transition-transform group-hover:scale-105">
                   <Pencil className="h-2.5 w-2.5" />
@@ -277,7 +277,7 @@ export function BotEditorDialog({
                             setAvatarPickerOpen(false);
                           }}
                           className={cn(
-                            "relative flex h-11 w-11 items-center justify-center rounded-full p-0.5 transition-all",
+                            "relative flex h-11 w-11 items-center justify-center rounded-[28%] p-0.5 transition-all",
                             selected
                               ? "ring-2 ring-action ring-offset-2 ring-offset-surface"
                               : "opacity-85 hover:scale-105 hover:opacity-100",
@@ -286,7 +286,7 @@ export function BotEditorDialog({
                           <img
                             src={agentAvatarSource(key)}
                             alt=""
-                            className="h-full w-full rounded-full object-cover"
+                            className="h-full w-full rounded-[24%] object-cover"
                           />
                           {selected && (
                             <span className="absolute -bottom-0.5 -end-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-action text-action-fg shadow-sm">

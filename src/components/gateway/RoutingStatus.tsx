@@ -423,7 +423,7 @@ export function RoutingStatus({
       )}
       {query.isError ? (
         <Notice tone="danger" title={describeError(query.error)} />
-      ) : query.isPending ? (
+      ) : query.isPending || !query.data ? (
         <p role="status">{t("gateway.loading")}</p>
       ) : (
         <>
@@ -436,8 +436,8 @@ export function RoutingStatus({
             routeAppRequest={routeAppRequest}
             onRouteAppRequestHandled={onRouteAppRequestHandled}
           />
-          <RoutingSummary summary={query.data.summary} />
-          {!!query.data.active.length && (
+          {query.data.summary && <RoutingSummary summary={query.data.summary} />}
+          {!!query.data.active?.length && (
             <div className="flex flex-col gap-3">
               <h3 className="text-strong text-fg-1">
                 {t("gateway.routingStatus.active")}

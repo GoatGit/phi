@@ -739,7 +739,7 @@ function App() {
         if (activeApp === "mcode") return;
         const conflicts = await checkEnvConflicts(activeApp);
 
-        if (conflicts.length > 0) {
+        if (Array.isArray(conflicts) && conflicts.length > 0) {
           setEnvConflicts((prev) => {
             const existingKeys = new Set(
               prev.map((c) => `${c.varName}:${c.sourcePath}`),
