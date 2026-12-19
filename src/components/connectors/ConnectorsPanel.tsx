@@ -12,12 +12,10 @@ import {
   Plug,
   Plus,
   RefreshCw,
-  Search,
   Square,
   Trash2,
   Unplug,
   Webhook,
-  X,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
@@ -42,15 +40,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { MCP_APP_IDS, type McpAppId } from "@/config/appConfig";
 import {
   CONNECTOR_CATALOG,
-  CONNECTOR_CATEGORIES,
   buildDefaultConnectorApps,
   countEnabledApps,
   getConnectorBadge,
-  getConnectorCategoryLabel,
   getConnectorName,
   getConnectorSummary,
   isZhLocale,
-  type ConnectorCategoryId,
   type ConnectorDefinition,
 } from "@/config/connectors";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -98,7 +93,7 @@ export function ConnectorsPanel({
   const { t, i18n } = useTranslation();
   const zh = isZhLocale(i18n.language);
   const queryClient = useQueryClient();
-  const { data: servers = {}, isLoading } = useAllMcpServers();
+  const { data: servers = {} } = useAllMcpServers();
   const upsertMutation = useUpsertMcpServer();
   const deleteMutation = useDeleteMcpServer();
   const [ghAuth, setGhAuth] = useState<GhAuthStatus | null>(null);
@@ -166,8 +161,6 @@ export function ConnectorsPanel({
     }
   };
 
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<ConnectorCategoryId>("all");
   const [editing, setEditing] = useState<ConnectorDefinition | null>(null);
   const [disconnecting, setDisconnecting] =
     useState<ConnectorDefinition | null>(null);
@@ -276,33 +269,8 @@ export function ConnectorsPanel({
     [servers],
   );
 
-  const filteredConnectors = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return CONNECTOR_CATALOG.filter((item) => {
-      const isConnected = Boolean(servers[item.id]);
-      if (category === "connected" && !isConnected) return false;
-      if (
-        category !== "all" &&
-        category !== "connected" &&
-        item.category !== category
-      ) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        item.nameZh.toLowerCase().includes(q) ||
-        item.nameEn.toLowerCase().includes(q) ||
-        item.summaryZh.toLowerCase().includes(q) ||
-        item.summaryEn.toLowerCase().includes(q) ||
-        item.tags.some((tag) => tag.toLowerCase().includes(q))
-      );
-    });
-  }, [category, query, servers]);
-
-  const directConnectors = useMemo(
-    () => filteredConnectors.filter((c) => c.kind === "direct"),
-    [filteredConnectors],
-  );
+  // 旧的独立列表渲染已合并进 EmbeddedConnectorCatalog，这里保留声明供后续弹窗复用
+  void [countEnabledApps, getConnectorBadge, ocStatus, ocBusy, handleStartOpenConnector, handleStopOpenConnector, openRemoteTools, handleConnectGithubViaGh, handleOneClickOAuth, ghAuth, oauthBusyId];
 
   const handleConfirmDisconnect = async () => {
     if (!disconnecting) return;
@@ -563,6 +531,7 @@ export function ConnectorsPanel({
     );
   };
 
+  void renderCard;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <AppPageHeader
@@ -578,91 +547,8 @@ export function ConnectorsPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-5xl flex-col gap-5">
-          {/* 内嵌全量 OpenConnector 目录（免 Docker，自动拉起，开箱即看 1,500+ 连接器） */}
+          {/* 统一连接器列表（精选 24 款置顶 + 内嵌 1,788 个全量目录，统一走新方式一键授权） */}
           <EmbeddedConnectorCatalog />
-
-          {/* 顶部说明与搜索过滤 */}
-          <div className="flex flex-col gap-3">
-            <p className="text-[12.5px] leading-relaxed text-fg-2">
-              {t("connectors.subtitle")}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-                <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t("connectors.searchPlaceholder")}
-                  aria-label={t("connectors.searchPlaceholder")}
-                  className="h-8 rounded-control border-border bg-surface ps-8 pe-8 text-[12.5px]"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    aria-label={t("common.clear")}
-                    onClick={() => setQuery("")}
-                    className="absolute end-2 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                {CONNECTOR_CATEGORIES.map((cat) => {
-                  const active = category === cat.id;
-                  const label = getConnectorCategoryLabel(
-                    cat.id,
-                    i18n.language,
-                  );
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setCategory(cat.id)}
-                      className={cn(
-                        "rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors",
-                        active
-                          ? "bg-action text-action-fg"
-                          : "bg-subtle text-fg-2 hover:text-fg-1",
-                      )}
-                    >
-                      {label}
-                      {cat.id === "connected" && connectedCount > 0 && (
-                        <span className="ms-1 tabular-nums opacity-85">
-                          {connectedCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {isLoading ? (
-            <div className="py-12 text-center text-[12.5px] text-fg-3">
-              {t("common.loading")}
-            </div>
-          ) : directConnectors.length === 0 ? (
-            <div className="rounded-panel border border-dashed border-border bg-subtle px-4 py-12 text-center">
-              <p className="text-[13px] font-medium text-fg-1">
-                {t("connectors.emptyTitle")}
-              </p>
-              <p className="mt-1 text-[12px] text-fg-3">
-                {t("connectors.emptyHint")}
-              </p>
-            </div>
-          ) : (
-            <section className="space-y-2.5">
-              <h2 className="text-[12.5px] font-semibold text-fg-1">
-                {t("connectors.directSectionTitle")}
-              </h2>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-                {directConnectors.map(renderCard)}
-              </div>
-            </section>
-          )}
 
           {/* 双向入站消息路由（Telegram / 飞书 / GitHub → 指定 Bot / 群组） */}
           <InboundRoutingSection

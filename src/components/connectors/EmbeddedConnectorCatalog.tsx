@@ -9,12 +9,14 @@ import {
   connectorsApi,
   type EmbeddedCatalogItem,
   type EmbeddedCatalogPage,
+  type GhAuthStatus,
 } from "@/lib/api/connectors";
 import { cn } from "@/lib/utils";
 import { ConnectorLogo } from "./ConnectorLogo";
 
 const FILTERS = [
   { id: "all", labelZh: "全部", labelEn: "All" },
+  { id: "featured", labelZh: "精选", labelEn: "Featured" },
   { id: "connected", labelZh: "已激活", labelEn: "Active" },
   { id: "no_auth", labelZh: "免授权", labelEn: "No Auth" },
   { id: "api_key", labelZh: "API Key", labelEn: "API Key" },
@@ -35,6 +37,39 @@ export function EmbeddedConnectorCatalog() {
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<EmbeddedCatalogItem | null>(null);
   const [authorizing, setAuthorizing] = useState(false);
+  const [ghAuth, setGhAuth] = useState<GhAuthStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void connectorsApi
+      .detectGhAuth()
+      .then((res) => {
+        if (active) setGhAuth(res);
+      })
+      .catch(() => {
+        if (active) setGhAuth(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleConnectGithubViaGh = async () => {
+    setAuthorizing(true);
+    try {
+      const account = await connectorsApi.connectGithubViaGh();
+      toast.success(
+        zh
+          ? `已复用本机 gh 登录态（${account}）连接 GitHub`
+          : `Connected GitHub via local gh auth (${account})`,
+      );
+      void loadCatalog({ q: query, f: filter, off: offset });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAuthorizing(false);
+    }
+  };
 
   const handleAuthorizeViaBroker = async (service: string) => {
     setAuthorizing(true);
@@ -219,6 +254,10 @@ export function EmbeddedConnectorCatalog() {
                       <span className="shrink-0 rounded-full bg-success-soft px-1.5 py-px text-[10px] font-medium text-success-text">
                         {zh ? "已激活" : "Active"}
                       </span>
+                    ) : item.featured ? (
+                      <span className="shrink-0 rounded-full bg-action-soft px-1.5 py-px text-[10px] font-medium text-action">
+                        {zh ? "精选" : "Top"}
+                      </span>
                     ) : (
                       <span className="shrink-0 rounded-full bg-surface px-1.5 py-px text-[10px] text-fg-3">
                         {item.authTypes[0] || "custom"}
@@ -296,6 +335,21 @@ export function EmbeddedConnectorCatalog() {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              {selected.service.toLowerCase() === "github" &&
+                ghAuth?.loggedIn && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={authorizing}
+                    className="h-6 border-action px-2.5 text-[11px] text-action"
+                    onClick={() => void handleConnectGithubViaGh()}
+                  >
+                    {zh
+                      ? `复用 gh (${ghAuth.account ?? "已登录"})`
+                      : `Use gh (${ghAuth.account ?? "auth"})`}
+                  </Button>
+                )}
               {selected.authTypes.some((t) => t.includes("oauth")) && (
                 <Button
                   type="button"

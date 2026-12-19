@@ -1106,6 +1106,40 @@ pub struct EmbeddedCatalogAuthField {
     pub description: String,
 }
 
+const FEATURED_SERVICES: &[&str] = &[
+    "github",
+    "gmail",
+    "google_calendar",
+    "google_drive",
+    "google_docs",
+    "google_sheets",
+    "notion",
+    "slack",
+    "linear",
+    "figma",
+    "telegram",
+    "feishu",
+    "lark",
+    "dingtalk",
+    "discord",
+    "jira",
+    "confluence",
+    "airtable",
+    "hubspot",
+    "stripe",
+    "supabase",
+    "vercel",
+    "cloudflare",
+    "gitlab",
+    "postgresql",
+    "postgres",
+];
+
+fn featured_rank(service: &str) -> Option<usize> {
+    let lower = service.to_ascii_lowercase();
+    FEATURED_SERVICES.iter().position(|s| *s == lower)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddedCatalogItem {
@@ -1117,6 +1151,7 @@ pub struct EmbeddedCatalogItem {
     pub homepage_url: Option<String>,
     pub action_count: usize,
     pub connected: bool,
+    pub featured: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1398,6 +1433,7 @@ async fn fetch_embedded_providers_cached(
                 .and_then(Value::as_array)
                 .map(|a| a.len())
                 .unwrap_or(0);
+            let featured = featured_rank(&service).is_some();
             Some(EmbeddedCatalogItem {
                 service,
                 display_name,
@@ -1407,6 +1443,7 @@ async fn fetch_embedded_providers_cached(
                 homepage_url,
                 action_count,
                 connected: false,
+                featured,
             })
         })
         .collect();
@@ -1481,10 +1518,15 @@ pub async fn openconnector_catalog(
     let q = query.unwrap_or_default().trim().to_ascii_lowercase();
     let f = filter.unwrap_or_else(|| "all".into()).trim().to_ascii_lowercase();
 
-    let filtered: Vec<EmbeddedCatalogItem> = all_items
+    let mut filtered: Vec<EmbeddedCatalogItem> = all_items
         .iter()
         .filter(|item| {
             match f.as_str() {
+                "featured" => {
+                    if !item.featured {
+                        return false;
+                    }
+                }
                 "connected" => {
                     if !item.connected {
                         return false;
@@ -1519,6 +1561,17 @@ pub async fn openconnector_catalog(
         })
         .cloned()
         .collect();
+
+    // 高频精选连接器永远排在全量列表最前面（其余保持字母序）
+    filtered.sort_by(|a, b| match (featured_rank(&a.service), featured_rank(&b.service)) {
+        (Some(ra), Some(rb)) => ra.cmp(&rb),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a
+            .display_name
+            .to_ascii_lowercase()
+            .cmp(&b.display_name.to_ascii_lowercase()),
+    });
 
     let total_providers = all_items.len();
     let filtered_total = filtered.len();

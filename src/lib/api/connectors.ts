@@ -56,6 +56,7 @@ export interface EmbeddedCatalogItem {
   homepageUrl: string | null;
   actionCount: number;
   connected: boolean;
+  featured?: boolean;
 }
 
 export interface EmbeddedCatalogPage {

@@ -98,23 +98,51 @@ function extractHostname(rawUrl?: string | null): string | null {
   }
 }
 
+const KNOWN_OFFICIAL_DOMAINS: Record<string, string> = {
+  github: "github.com",
+  linear: "linear.app",
+  figma: "figma.com",
+  telegram: "telegram.org",
+  feishu: "feishu.cn",
+  lark: "larksuite.com",
+  dingtalk: "dingtalk.com",
+  slack: "slack.com",
+  notion: "notion.so",
+  google: "google.com",
+  gmail: "mail.google.com",
+  google_calendar: "calendar.google.com",
+  google_drive: "drive.google.com",
+  google_docs: "docs.google.com",
+  google_sheets: "sheets.google.com",
+  postgres: "postgresql.org",
+  postgresql: "postgresql.org",
+};
+
 function buildLogoCandidates(params: {
   id: string;
   homepageUrl?: string | null;
 }): string[] {
   const candidates: string[] = [];
   const key = params.id.trim().toLowerCase();
-  const slug =
-    KNOWN_SIMPLE_ICON_SLUGS[key] ??
-    KNOWN_SIMPLE_ICON_SLUGS[key.replace(/^connector-/, "")];
+  const baseKey = key.replace(/^connector-/, "");
+  const slug = KNOWN_SIMPLE_ICON_SLUGS[key] ?? KNOWN_SIMPLE_ICON_SLUGS[baseKey];
   if (slug) {
     candidates.push(`https://cdn.simpleicons.org/${encodeURIComponent(slug)}`);
   }
-  const host = extractHostname(params.homepageUrl);
-  if (host) {
+  const officialDomain = KNOWN_OFFICIAL_DOMAINS[baseKey];
+  if (officialDomain) {
     candidates.push(
-      `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`,
+      `https://www.google.com/s2/favicons?domain=${encodeURIComponent(officialDomain)}&sz=64`,
     );
+  }
+  const host = extractHostname(params.homepageUrl);
+  if (host && host !== officialDomain) {
+    // 非 GitHub 连接器绝不拿 github.com 文档地址当品牌 Logo
+    if (!(host.endsWith("github.com") && baseKey !== "github")) {
+      candidates.push(
+        `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`,
+      );
+    }
   }
   return candidates;
 }

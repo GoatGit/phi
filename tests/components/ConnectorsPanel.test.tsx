@@ -5,15 +5,30 @@ import i18n from "i18next";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import zh from "@/i18n/locales/zh.json";
 import { ConnectorsPanel } from "@/components/connectors/ConnectorsPanel";
-import { CONNECTOR_CATALOG } from "@/config/connectors";
+import { ConnectorLogo } from "@/components/connectors/ConnectorLogo";
+import { connectorsApi } from "@/lib/api/connectors";
 import { mcpApi } from "@/lib/api/mcp";
-import type { McpServersMap } from "@/types";
 
-function renderPanel(initialServers: McpServersMap = {}) {
+function renderPanel() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  vi.spyOn(mcpApi, "getAllServers").mockResolvedValue(initialServers);
+  vi.spyOn(mcpApi, "getAllServers").mockResolvedValue({});
+  vi.spyOn(connectorsApi, "detectGhAuth").mockResolvedValue({
+    installed: true,
+    loggedIn: true,
+    account: "GoatGit",
+  });
+  vi.spyOn(connectorsApi, "openConnectorStatus").mockResolvedValue({
+    installed: false,
+    binaryPath: null,
+    managedRunning: false,
+    managedPid: null,
+    endpointUrl: "http://127.0.0.1:38910/mcp",
+    reachable: true,
+    latencyMs: 5,
+    message: "ok",
+  });
   return render(
     <QueryClientProvider client={client}>
       <ConnectorsPanel />
@@ -30,92 +45,81 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ConnectorsPanel 工具箱连接器", () => {
-  it("展示内嵌目录与高频精选连接器（已移除冗余聚合网关卡片），并支持关键词筛选", async () => {
-    expect(CONNECTOR_CATALOG.length).toBeGreaterThanOrEqual(10);
-    const ids = new Set<string>();
-    for (const c of CONNECTOR_CATALOG) {
-      expect(ids.has(c.id)).toBe(false);
-      ids.add(c.id);
-    }
+describe("ConnectorsPanel 统一连接器市场", () => {
+  it("合并为单一列表，置顶展示精选连接器并统一使用新版一键授权/复用 gh", async () => {
+    const catalogSpy = vi
+      .spyOn(connectorsApi, "openConnectorCatalog")
+      .mockResolvedValue({
+        ready: true,
+        origin: "http://127.0.0.1:38910",
+        mcpUrl: "http://127.0.0.1:38910/mcp",
+        totalProviders: 1788,
+        filteredTotal: 2,
+        connectedCount: 1,
+        message: "ok",
+        items: [
+          {
+            service: "github",
+            displayName: "GitHub",
+            categories: ["Developer Tools"],
+            authTypes: ["oauth2"],
+            auth: [],
+            homepageUrl: "https://github.com",
+            actionCount: 50,
+            connected: false,
+            featured: true,
+          },
+          {
+            service: "gmail",
+            displayName: "Gmail",
+            categories: ["Productivity"],
+            authTypes: ["oauth2"],
+            auth: [],
+            homepageUrl: "https://mail.google.com",
+            actionCount: 47,
+            connected: true,
+            featured: true,
+          },
+        ],
+      });
+    const oauthSpy = vi
+      .spyOn(connectorsApi, "startBrokerOAuth")
+      .mockResolvedValue({
+        started: true,
+        authUrl: "https://connect.composio.dev/link/test",
+        callbackUrl: "http://127.0.0.1:9999/cb",
+        mode: "pool:composio",
+        message: "已打开浏览器",
+      });
 
     renderPanel();
 
     expect(await screen.findByText("GitHub")).toBeTruthy();
-    expect(screen.getByText("飞书 / Lark")).toBeTruthy();
-    expect(screen.getByText("Telegram")).toBeTruthy();
+    expect(screen.getByText("Gmail")).toBeTruthy();
+    expect(screen.queryByText("高频精选")).toBeNull();
     expect(screen.queryByText("全量聚合网关")).toBeNull();
-    expect(screen.queryByText("Composio / Rube")).toBeNull();
 
-    const search = screen.getByPlaceholderText(/搜索连接器/);
-    await userEvent.type(search, "飞书");
-    expect(screen.getByText("飞书 / Lark")).toBeTruthy();
-    expect(screen.queryByText("GitHub")).toBeNull();
-  });
-
-  it("点击连接 GitHub 并保存时，写入统一 MCP 配置并同步所选引擎", async () => {
-    const upsertSpy = vi
-      .spyOn(mcpApi, "upsertUnifiedServer")
-      .mockResolvedValue(undefined);
-
-    renderPanel();
-    await screen.findByText("GitHub");
-
-    const connectButtons = screen.getAllByRole("button", { name: "连接" });
-    await userEvent.click(connectButtons[0]);
-
-    const tokenInput = screen.getByLabelText(/Personal Access Token/);
-    await userEvent.type(tokenInput, "ghp_secret_token");
-
-    await userEvent.click(screen.getByRole("button", { name: "保存并启用" }));
+    // 点击 GitHub 展开后支持复用 gh 与新版一键浏览器授权
+    await userEvent.click(screen.getByText("GitHub"));
+    expect(await screen.findByRole("button", { name: /复用 gh \(GoatGit\)/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /一键浏览器授权/ }));
 
     await waitFor(() => {
-      expect(upsertSpy).toHaveBeenCalledTimes(1);
+      expect(oauthSpy).toHaveBeenCalledWith("github");
     });
-    const saved = upsertSpy.mock.calls[0][0];
-    expect(saved.id).toBe("connector-github");
-    expect(saved.source).toBe("connector");
-    expect(saved.server.type).toBe("stdio");
-    expect(saved.server.env?.GITHUB_PERSONAL_ACCESS_TOKEN).toBe("ghp_secret_token");
-    expect(saved.apps.claude).toBe(true);
-    expect(saved.apps.codex).toBe(true);
+    expect(catalogSpy).toHaveBeenCalled();
   });
 
-  it("已连接的连接器显示状态与配置/断开按钮，确认断开会删除对应 MCP 条目", async () => {
-    const deleteSpy = vi
-      .spyOn(mcpApi, "deleteUnifiedServer")
-      .mockResolvedValue(true);
-
-    renderPanel({
-      "connector-github": {
-        id: "connector-github",
-        name: "GitHub",
-        source: "connector",
-        server: {
-          type: "stdio",
-          command: "npx",
-          args: ["-y", "@modelcontextprotocol/server-github"],
-          env: { GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_test" },
-        },
-        apps: {
-          claude: true,
-          codex: true,
-          gemini: false,
-          opencode: false,
-          openclaw: false,
-          hermes: false,
-        },
-      },
-    });
-
-    expect(await screen.findByText("已同步至 2 个引擎")).toBeTruthy();
-
-    await userEvent.click(screen.getByRole("button", { name: "断开" }));
-    const confirmButtons = screen.getAllByRole("button", { name: "断开" });
-    await userEvent.click(confirmButtons[confirmButtons.length - 1]);
-
-    await waitFor(() => {
-      expect(deleteSpy).toHaveBeenCalledWith("connector-github");
-    });
+  it("非 GitHub 连接器（如飞书/Slack）即使 docsUrl 指向 github.com 也不会回退成 GitHub 图标", () => {
+    const { container } = render(
+      <ConnectorLogo
+        id="connector-feishu"
+        name="飞书 / Lark"
+        homepageUrl="https://github.com/larksuite/lark-openapi-mcp"
+      />,
+    );
+    const img = container.querySelector("img");
+    expect(img?.getAttribute("src")).toContain("lark");
+    expect(img?.getAttribute("src")).not.toContain("github.com");
   });
 });
