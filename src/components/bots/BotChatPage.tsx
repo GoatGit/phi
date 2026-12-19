@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { BotMarkdown } from "./BotMarkdown";
 import { BotMemoryDialog } from "./BotMemoryDialog";
+import { botEngineLabel } from "./BotEditorDialog";
 import {
   botsApi,
   type ArenaCandidateReply,
@@ -1328,10 +1329,10 @@ export function BotChatPage({
                 ) : (
                   bot && (
                     <div className="flex items-center gap-1.5 text-[11px] text-fg-3">
-                      <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/60 bg-subtle/45 px-2.5 font-mono text-[11px] text-fg-2">
+                      <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/60 bg-subtle/45 px-2.5 text-[11px] font-medium text-fg-2">
                         <span className="h-1.5 w-1.5 rounded-full bg-action/80" />
                         <span className="max-w-[200px] truncate">
-                          {bot.model || bot.appId}
+                          {botEngineLabel(bot.appId)}
                         </span>
                       </span>
                     </div>

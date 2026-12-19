@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Check, Cpu, Pencil, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -17,11 +18,11 @@ import {
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { createEmptyBot } from "@/lib/api/bots";
-import type { RouterAgent } from "@/lib/api/superAgent";
+import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import { cn } from "@/lib/utils";
 
-const ENGINE_OPTIONS = [
+export const BOT_ENGINE_OPTIONS = [
   { id: "claude", label: "Claude Code" },
   { id: "codex", label: "Codex" },
   { id: "gemini", label: "Gemini CLI" },
@@ -29,10 +30,42 @@ const ENGINE_OPTIONS = [
   { id: "opencode", label: "OpenCode" },
 ] as const;
 
+export function botEngineLabel(appId: string | null | undefined): string {
+  const matched = BOT_ENGINE_OPTIONS.find((opt) => opt.id === appId);
+  return matched?.label ?? (appId?.trim() || "Claude Code");
+}
+
+/** 将历史分散字段合并为统一的提示词初值，避免旧 Bot 在极简编辑器里看到空白提示词。 */
+function mergeLegacyPrompt(bot: RouterAgent): string {
+  const existing = bot.prompt.trim();
+  if (existing) return existing;
+
+  const sections: string[] = [];
+  if (bot.description.trim()) {
+    sections.push(bot.description.trim());
+  }
+  if (bot.outcome.trim()) {
+    sections.push(`目标：${bot.outcome.trim()}`);
+  }
+  if (bot.steps.length > 0) {
+    sections.push(
+      `步骤：\n${bot.steps.map((s, idx) => `${idx + 1}. ${s}`).join("\n")}`,
+    );
+  }
+  const boundaries = [
+    ...(bot.boundary.trim() ? [bot.boundary.trim()] : []),
+    ...bot.constraints.filter((c) => c.trim()),
+  ];
+  if (boundaries.length > 0) {
+    sections.push(`边界与约束：\n${boundaries.map((b) => `- ${b}`).join("\n")}`);
+  }
+  return sections.join("\n\n");
+}
+
 interface BotEditorDialogProps {
   open: boolean;
   initialBot: RouterAgent | null;
-  workspaces: TaskWorkspace[];
+  workspaces?: TaskWorkspace[];
   onOpenChange: (open: boolean) => void;
   onSave: (bot: RouterAgent) => Promise<RouterAgent>;
 }
@@ -40,31 +73,118 @@ interface BotEditorDialogProps {
 export function BotEditorDialog({
   open,
   initialBot,
-  workspaces,
   onOpenChange,
   onSave,
 }: BotEditorDialogProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<RouterAgent>(() => createEmptyBot());
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [engineModels, setEngineModels] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setDraft(initialBot ? { ...initialBot } : createEmptyBot());
+    if (!open) {
+      setAvatarPickerOpen(false);
+      return;
+    }
+    if (initialBot) {
+      setDraft({
+        ...initialBot,
+        appId: initialBot.appId?.trim() || "claude",
+        prompt: mergeLegacyPrompt(initialBot),
+      });
+    } else {
+      setDraft(createEmptyBot());
     }
   }, [open, initialBot]);
 
+  // 实时读取所选底层引擎当前生效的模型（只读展示，模型完全跟随引擎配置走）
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const engineId = draft.appId || "claude";
+    setEngineModels([]);
+    void superAgentApi
+      .agentModels(engineId)
+      .then((res) => {
+        if (!cancelled) {
+          setEngineModels(res.models.filter((m) => m.trim().length > 0));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setEngineModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, draft.appId]);
+
+  // 点击外部收起头像选择器
+  useEffect(() => {
+    if (!avatarPickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setAvatarPickerOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [avatarPickerOpen]);
+
   const isEditing = Boolean(initialBot?.id);
+
+  const promptTemplates = [
+    {
+      id: "research",
+      label: t("bots.editor.templates.research"),
+      text: t("bots.editor.templates.researchPrompt"),
+    },
+    {
+      id: "review",
+      label: t("bots.editor.templates.review"),
+      text: t("bots.editor.templates.reviewPrompt"),
+    },
+    {
+      id: "architect",
+      label: t("bots.editor.templates.architect"),
+      text: t("bots.editor.templates.architectPrompt"),
+    },
+    {
+      id: "writer",
+      label: t("bots.editor.templates.writer"),
+      text: t("bots.editor.templates.writerPrompt"),
+    },
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.name.trim()) {
+    const trimmedName = draft.name.trim();
+    if (!trimmedName) {
       toast.error(t("bots.editor.nameRequired"));
       return;
     }
+    const trimmedPrompt = draft.prompt.trim();
+    const derivedSummary =
+      trimmedPrompt
+        .split(/\r\n?|\n/)
+        .map((line) => line.trim().replace(/^#+\s*/, ""))
+        .find((line) => line.length > 0)
+        ?.slice(0, 120) ?? "";
+
     setSaving(true);
     try {
-      await onSave(draft);
+      // 模型严格跟随底层引擎，清空独立 model 覆盖；描述从提示词首行自动派生，减少重复填写
+      await onSave({
+        ...draft,
+        name: trimmedName,
+        appId: draft.appId || "claude",
+        model: "",
+        prompt: trimmedPrompt,
+        description: derivedSummary,
+        boundary: "",
+        pinned: true,
+      });
       toast.success(
         isEditing ? t("bots.editor.updated") : t("bots.editor.created"),
       );
@@ -76,50 +196,88 @@ export function BotEditorDialog({
     }
   };
 
+  const activeAvatarKey = draft.avatar || AGENT_AVATAR_KEYS[0];
+  const resolvedEngineModel = engineModels[0] ?? null;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>
+      <DialogContent className="phi-glass-popover max-w-[500px] gap-5 rounded-[20px] p-6">
+        <DialogHeader className="space-y-1">
+          <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
             {isEditing ? t("bots.editor.editTitle") : t("bots.editor.newTitle")}
           </DialogTitle>
-          <DialogDescription>{t("bots.editor.subtitle")}</DialogDescription>
+          <DialogDescription className="text-caption text-fg-3">
+            {t("bots.editor.subtitleSimple")}
+          </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-caption font-medium text-fg-2">
-              {t("bots.editor.avatar")}
-            </label>
-            <div className="grid grid-cols-8 gap-1.5">
-              {AGENT_AVATAR_KEYS.map((key) => {
-                const selected = draft.avatar === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setDraft((prev) => ({ ...prev, avatar: key }))}
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full border p-0.5 transition-all",
-                      selected
-                        ? "border-action ring-2 ring-action/30 scale-105"
-                        : "border-transparent hover:border-border",
-                    )}
-                    aria-label={key}
-                  >
-                    <img
-                      src={agentAvatarSource(key)}
-                      alt=""
-                      className="h-full w-full rounded-full object-cover"
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* 1. 身份头：大头像（点击弹选） + 名称 */}
+          <div className="flex items-center gap-4">
+            <div ref={pickerRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-label={t("bots.editor.avatar")}
+                aria-expanded={avatarPickerOpen}
+                onClick={() => setAvatarPickerOpen((prev) => !prev)}
+                className="group relative flex h-14 w-14 items-center justify-center rounded-full border border-border-strong/70 bg-subtle p-0.5 shadow-v7-xs transition-all hover:border-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action/40"
+              >
+                <img
+                  src={agentAvatarSource(activeAvatarKey)}
+                  alt=""
+                  className="h-full w-full rounded-full object-cover"
+                />
+                <span className="absolute -bottom-0.5 -end-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-surface bg-action text-action-fg shadow-sm transition-transform group-hover:scale-105">
+                  <Pencil className="h-2.5 w-2.5" />
+                </span>
+              </button>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
+              {avatarPickerOpen && (
+                <div
+                  role="listbox"
+                  aria-label={t("bots.editor.avatar")}
+                  className="phi-glass-popover absolute start-0 top-full z-30 mt-2 w-[236px] rounded-[16px] p-2.5"
+                >
+                  <div className="grid grid-cols-4 gap-2">
+                    {AGENT_AVATAR_KEYS.map((key) => {
+                      const selected = activeAvatarKey === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          aria-label={key}
+                          onClick={() => {
+                            setDraft((prev) => ({ ...prev, avatar: key }));
+                            setAvatarPickerOpen(false);
+                          }}
+                          className={cn(
+                            "relative flex h-11 w-11 items-center justify-center rounded-full p-0.5 transition-all",
+                            selected
+                              ? "ring-2 ring-action ring-offset-2 ring-offset-surface"
+                              : "opacity-85 hover:scale-105 hover:opacity-100",
+                          )}
+                        >
+                          <img
+                            src={agentAvatarSource(key)}
+                            alt=""
+                            className="h-full w-full rounded-full object-cover"
+                          />
+                          {selected && (
+                            <span className="absolute -bottom-0.5 -end-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-action text-action-fg shadow-sm">
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1 space-y-1.5">
               <label
                 htmlFor="bot-name-input"
                 className="text-caption font-medium text-fg-2"
@@ -128,159 +286,120 @@ export function BotEditorDialog({
               </label>
               <Input
                 id="bot-name-input"
+                autoFocus
                 value={draft.name}
                 maxLength={160}
                 placeholder={t("bots.editor.namePlaceholder")}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, name: e.target.value }))
                 }
+                className="h-10 rounded-xl border-border/80 bg-subtle/50 px-3.5 text-[14px] focus:border-action"
               />
             </div>
+          </div>
 
-            <div className="space-y-1">
-              <label
-                htmlFor="bot-engine-select"
-                className="text-caption font-medium text-fg-2"
-              >
+          {/* 2. 底层引擎（模型自动跟随引擎走，不再单独暴露模型输入框） */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-caption font-medium text-fg-2">
                 {t("bots.editor.engine")}
-              </label>
-              <select
-                id="bot-engine-select"
-                value={draft.appId || "claude"}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, appId: e.target.value }))
-                }
-                className="h-9 w-full rounded-control border border-border bg-surface px-2.5 text-body text-fg-1 focus:border-action focus:outline-none"
-              >
-                {ENGINE_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              </span>
+              <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-fg-3">
+                <Cpu className="h-3 w-3 shrink-0 text-action/80" />
+                <span className="truncate">
+                  {resolvedEngineModel
+                    ? t("bots.editor.modelFollowsEngine", {
+                        model: resolvedEngineModel,
+                      })
+                    : t("bots.editor.modelFollowsEngineDefault")}
+                </span>
+              </span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label={t("bots.editor.engine")}
+              className="phi-glass-track grid grid-cols-3 gap-1 rounded-[14px] p-1 sm:grid-cols-5"
+            >
+              {BOT_ENGINE_OPTIONS.map((opt) => {
+                const active = (draft.appId || "claude") === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        appId: opt.id,
+                        model: "",
+                      }))
+                    }
+                    className={cn(
+                      "flex h-8 items-center justify-center rounded-[10px] px-2 text-[11.5px] font-medium transition-all",
+                      active
+                        ? "phi-glass-pill text-fg-1 ring-1 ring-action/45"
+                        : "text-fg-2 hover:text-fg-1",
+                    )}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="space-y-1">
-            <label
-              htmlFor="bot-desc-input"
-              className="text-caption font-medium text-fg-2"
-            >
-              {t("bots.editor.description")}
-            </label>
-            <Input
-              id="bot-desc-input"
-              value={draft.description}
-              maxLength={400}
-              placeholder={t("bots.editor.descriptionPlaceholder")}
-              onChange={(e) =>
-                setDraft((prev) => ({ ...prev, description: e.target.value }))
-              }
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
+          {/* 3. 提示词（角色定位、分工与边界统一在此编写，提供一键起手模板） */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label
-                htmlFor="bot-model-input"
+                htmlFor="bot-prompt-input"
                 className="text-caption font-medium text-fg-2"
               >
-                {t("bots.editor.model")}
+                {t("bots.editor.prompt")}
               </label>
-              <Input
-                id="bot-model-input"
-                value={draft.model}
-                placeholder={t("bots.editor.modelPlaceholder")}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, model: e.target.value }))
-                }
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="bot-default-ws"
-                className="text-caption font-medium text-fg-2"
-              >
-                {t("bots.editor.defaultWorkspace")}
-              </label>
-              <select
-                id="bot-default-ws"
-                value={draft.defaultWorkspace ?? ""}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    defaultWorkspace: e.target.value || null,
-                  }))
-                }
-                className="h-9 w-full rounded-control border border-border bg-surface px-2.5 text-body text-fg-1 focus:border-action focus:outline-none"
-              >
-                <option value="">{t("bots.workspaceUnmounted")}</option>
-                {workspaces.map((ws) => (
-                  <option key={ws.root} value={ws.root}>
-                    {ws.projectName ?? ws.name}
-                  </option>
+              <div className="flex flex-wrap items-center gap-1">
+                <Sparkles className="h-3 w-3 text-fg-3" />
+                {promptTemplates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({ ...prev, prompt: tpl.text }))
+                    }
+                    className="rounded-full border border-border/70 bg-subtle/50 px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action/50 hover:text-fg-1"
+                  >
+                    {tpl.label}
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
-          </div>
-
-          <div className="space-y-1">
-            <label
-              htmlFor="bot-prompt-input"
-              className="text-caption font-medium text-fg-2"
-            >
-              {t("bots.editor.prompt")}
-            </label>
             <Textarea
               id="bot-prompt-input"
-              rows={4}
+              rows={6}
               value={draft.prompt}
               placeholder={t("bots.editor.promptPlaceholder")}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, prompt: e.target.value }))
               }
+              className="resize-none rounded-xl border-border/80 bg-subtle/50 px-3.5 py-2.5 text-[13.5px] leading-relaxed focus:border-action"
             />
           </div>
 
-          <div className="space-y-1">
-            <label
-              htmlFor="bot-boundary-input"
-              className="text-caption font-medium text-fg-2"
-            >
-              {t("bots.editor.boundary")}
-            </label>
-            <Input
-              id="bot-boundary-input"
-              value={draft.boundary}
-              placeholder={t("bots.editor.boundaryPlaceholder")}
-              onChange={(e) =>
-                setDraft((prev) => ({ ...prev, boundary: e.target.value }))
-              }
-            />
-          </div>
-
-          <label className="flex items-center gap-2 text-caption text-fg-2">
-            <input
-              type="checkbox"
-              checked={draft.pinned !== false}
-              onChange={(e) =>
-                setDraft((prev) => ({ ...prev, pinned: e.target.checked }))
-              }
-              className="rounded border-border"
-            />
-            <span>{t("bots.editor.pinnedInSidebar")}</span>
-          </label>
-
-          <DialogFooter>
+          <DialogFooter className="gap-2 pt-1">
             <Button
               type="button"
               variant="ghost"
               onClick={() => onOpenChange(false)}
+              className="rounded-full px-4"
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={saving}>
+            <Button
+              type="submit"
+              disabled={saving || !draft.name.trim()}
+              className="phi-glass-btn-solid rounded-full px-5"
+            >
               {saving ? t("common.saving") : t("common.save")}
             </Button>
           </DialogFooter>

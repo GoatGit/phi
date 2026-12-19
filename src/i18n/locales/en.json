@@ -6830,7 +6830,20 @@
       "boundaryPlaceholder": "e.g. Never run destructive migrations without asking",
       "pinnedInSidebar": "Pin in sidebar Bots section",
       "created": "Bot created",
-      "updated": "Bot updated"
+      "updated": "Bot updated",
+      "subtitleSimple": "Configure avatar, name, engine, and prompt. Models automatically follow the selected engine.",
+      "modelFollowsEngine": "Follows engine: {{model}}",
+      "modelFollowsEngineDefault": "Model follows active engine config",
+      "templates": {
+        "research": "Research",
+        "researchPrompt": "You are a rigorous researcher. Gather and cross-check primary evidence, lead with clear conclusions, cite key trade-offs and open risks, and never fabricate unverified facts.",
+        "review": "Code Review",
+        "reviewPrompt": "You are a senior code reviewer. Prioritize security boundaries, concurrency races, state consistency, and performance cliffs. Report P0/P1/P2 findings with exact file paths, triggers, and minimal fixes.",
+        "architect": "Architect",
+        "architectPrompt": "You are a pragmatic systems architect. Clarify goals and non-goals first, compare two concrete design options with trade-offs and migration risks, then propose a clean module and contract layout.",
+        "writer": "Writing",
+        "writerPrompt": "You are a clear, concise product and technical writer. Lead with the point, keep structure scannable, and strip filler or promotional phrasing."
+      }
     },
     "groupEditor": {
       "newTitle": "New Bot Group",

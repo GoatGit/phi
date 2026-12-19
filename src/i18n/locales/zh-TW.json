@@ -6830,7 +6830,20 @@
       "boundaryPlaceholder": "例如：不做破壞性遷移、不臆造未驗證事實",
       "pinnedInSidebar": "常駐顯示在左側欄 Bots 區塊",
       "created": "Bot 已建立",
-      "updated": "Bot 已更新"
+      "updated": "Bot 已更新",
+      "subtitleSimple": "設定頭像、名稱、底層引擎與提示詞，模型自動跟隨引擎設定。",
+      "modelFollowsEngine": "跟隨引擎模型：{{model}}",
+      "modelFollowsEngineDefault": "模型自動跟隨引擎目前設定",
+      "templates": {
+        "research": "資訊調研",
+        "researchPrompt": "你是一名嚴謹的調研專家。圍繞使用者問題檢索並核實多方一手資訊，優先給出明確結論、關鍵依據、來源對比與待確認風險，不臆造未核實的事實。",
+        "review": "程式碼審閱",
+        "reviewPrompt": "你是一名資深程式碼審閱官。優先排查安全邊界、並行競態、狀態一致性與效能退化，按 P0/P1/P2 分級給出具體檔案路徑、觸發條件與最小可行修復建議。",
+        "architect": "架構設計",
+        "architectPrompt": "你是一名務實的系統架構師。先釐清核心目標與非目標，對比 2 套備選路線的取捨、成本與演進風險，再給出可直接落地的模組拆分與介面契約。",
+        "writer": "文件寫作",
+        "writerPrompt": "你是一名清晰克制的技術與產品寫作者。用自然流暢的人類語言組織內容，結論先行、結構清晰、刪去套話與冗餘修飾。"
+      }
     },
     "groupEditor": {
       "newTitle": "新增 Bot 群組",

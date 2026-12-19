@@ -6830,7 +6830,20 @@
       "boundaryPlaceholder": "例如：不做破坏性迁移、不臆造未验证事实",
       "pinnedInSidebar": "常驻显示在左侧栏 Bots 区块",
       "created": "Bot 已创建",
-      "updated": "Bot 已更新"
+      "updated": "Bot 已更新",
+      "subtitleSimple": "设置头像、名称、底层引擎与提示词，模型自动跟随引擎配置。",
+      "modelFollowsEngine": "跟随引擎模型：{{model}}",
+      "modelFollowsEngineDefault": "模型自动跟随引擎当前配置",
+      "templates": {
+        "research": "信息调研",
+        "researchPrompt": "你是一名严谨的调研专家。围绕用户问题检索并核实多方一手信息，优先给出明确结论、关键依据、来源对比与待确认风险，不臆造未核实的事实。",
+        "review": "代码审阅",
+        "reviewPrompt": "你是一名资深代码审阅官。优先排查安全边界、并发竞态、状态一致性与性能退化，按 P0/P1/P2 分级给出具体文件路径、触发条件与最小可行修复建议。",
+        "architect": "架构设计",
+        "architectPrompt": "你是一名务实的系统架构师。先澄清核心目标与非目标，对比 2 套备选路线的取舍、成本与演进风险，再给出可直接落地的模块拆分与接口契约。",
+        "writer": "文档写作",
+        "writerPrompt": "你是一名清晰克制的技术与产品写作者。用自然流畅的人类语言组织内容，结论先行、结构清晰、删去套话与冗余修饰。"
+      }
     },
     "groupEditor": {
       "newTitle": "新建 Bot 群组",

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use tauri::Manager;
 use tokio::task::JoinSet;
 
 use crate::bots::model::{
@@ -584,8 +585,19 @@ fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String
     if !explicit.is_empty() {
         return Ok(explicit.to_string());
     }
-    crate::super_agent::runtime::episode_model(app)
-        .ok_or_else(|| "bot-model-missing: 请先在 Bot 设置中指定模型，或在智能体设置中配置默认路由模型".to_string())
+    // 模型优先跟随 Bot 所选底层引擎（app_id）当前生效的路由/模型配置
+    if let Ok(engine_app) = bot.app_id.trim().parse::<crate::app_config::AppType>() {
+        if let Some(state) = app.try_state::<crate::store::AppState>() {
+            if let Ok(models) = crate::mode::stack::worker_models(&state.db, &engine_app) {
+                if let Some(first) = models.into_iter().find(|m| !m.trim().is_empty()) {
+                    return Ok(first);
+                }
+            }
+        }
+    }
+    crate::super_agent::runtime::episode_model(app).ok_or_else(|| {
+        "bot-model-missing: 当前底层引擎尚未配置可用模型，请先为该引擎配置模型或在路由设置中指定默认模型".to_string()
+    })
 }
 
 async fn invoke_bot_chat(
