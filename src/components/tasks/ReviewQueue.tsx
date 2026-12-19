@@ -244,8 +244,19 @@ export function ReviewQueue({
 
   if (error) {
     return (
-      <div className="p-6 text-caption text-warning-text">
-        {t("tasks.review.loadFailed", { error })}
+      <div className="flex flex-col items-start gap-3 p-6 text-caption text-warning-text">
+        <span>{t("tasks.review.loadFailed", { error })}</span>
+        <Button
+          variant="outline"
+          size="compact"
+          onClick={() => {
+            setError(null);
+            void load();
+          }}
+        >
+          <RefreshCw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+          {t("common.retry")}
+        </Button>
       </div>
     );
   }
@@ -722,32 +733,47 @@ export function ReviewQueue({
             fingerprint={`${current.updatedAt}`}
             notes={notes}
             onAddNote={async (target, text) => {
-              await superAgentApi.addReviewNote(
-                current.root,
-                current.taskId,
-                target.path,
-                target.line,
-                target.side,
-                text,
-              );
-              await reloadItem();
+              try {
+                await superAgentApi.addReviewNote(
+                  current.root,
+                  current.taskId,
+                  target.path,
+                  target.line,
+                  target.side,
+                  text,
+                );
+                await reloadItem();
+              } catch (reason: unknown) {
+                toast.error(String(reason));
+                throw reason;
+              }
             }}
             onEditNote={async (id, text) => {
-              await superAgentApi.updateReviewNote(
-                current.root,
-                current.taskId,
-                id,
-                text,
-              );
-              await reloadItem();
+              try {
+                await superAgentApi.updateReviewNote(
+                  current.root,
+                  current.taskId,
+                  id,
+                  text,
+                );
+                await reloadItem();
+              } catch (reason: unknown) {
+                toast.error(String(reason));
+                throw reason;
+              }
             }}
             onDeleteNote={async (id) => {
-              await superAgentApi.deleteReviewNote(
-                current.root,
-                current.taskId,
-                id,
-              );
-              await reloadItem();
+              try {
+                await superAgentApi.deleteReviewNote(
+                  current.root,
+                  current.taskId,
+                  id,
+                );
+                await reloadItem();
+              } catch (reason: unknown) {
+                toast.error(String(reason));
+                throw reason;
+              }
             }}
           />
         </div>

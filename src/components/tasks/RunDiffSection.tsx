@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 
@@ -61,15 +61,23 @@ export function RunDiffSection({
   const [fileView, setFileView] = useState<WorktreeFileView | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
+  const fileReqSeqRef = useRef(0);
 
-  useEffect(() => {
+  const clearFilePreview = () => {
+    fileReqSeqRef.current += 1;
     setSelectedFile(null);
     setFileView(null);
     setFileError(null);
+    setFileLoading(false);
+  };
+
+  useEffect(() => {
+    clearFilePreview();
   }, [root, taskId, fingerprint]);
 
   const openFileContext = async (path: string, append = false) => {
     if (!root) return;
+    const reqSeq = ++fileReqSeqRef.current;
     const nextStart =
       append && fileView && fileView.path === path
         ? fileView.startLine + fileView.lines.length
@@ -85,6 +93,7 @@ export function RunDiffSection({
         nextStart,
         FILE_VIEW_PAGE_SIZE,
       );
+      if (fileReqSeqRef.current !== reqSeq) return;
       setFileView((prev) =>
         append && prev && prev.path === path
           ? {
@@ -95,15 +104,19 @@ export function RunDiffSection({
           : chunk,
       );
     } catch (reason: unknown) {
+      if (fileReqSeqRef.current !== reqSeq) return;
       setFileError(String(reason));
     } finally {
-      setFileLoading(false);
+      if (fileReqSeqRef.current === reqSeq) {
+        setFileLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (!root) return;
     let alive = true;
+    setDiff(null);
     setError(null);
     superAgentApi
       .runDiff(root, taskId)
@@ -143,9 +156,13 @@ export function RunDiffSection({
 
   const submit = async () => {
     if (!pending || !onAddNote || draft.trim() === "") return;
-    await onAddNote(pending, draft.trim());
-    setDraft("");
-    setPending(null);
+    try {
+      await onAddNote(pending, draft.trim());
+      setDraft("");
+      setPending(null);
+    } catch {
+      // 保存失败时保留输入草稿，由上层提示错误原因。
+    }
   };
 
   return (
@@ -185,9 +202,7 @@ export function RunDiffSection({
                     type="button"
                     onClick={() => {
                       if (isSelected) {
-                        setSelectedFile(null);
-                        setFileView(null);
-                        setFileError(null);
+                        clearFilePreview();
                       } else {
                         void openFileContext(file.path, false);
                       }
@@ -235,9 +250,7 @@ export function RunDiffSection({
                   type="button"
                   aria-label={t("tasks.diff.fileClose")}
                   onClick={() => {
-                    setSelectedFile(null);
-                    setFileView(null);
-                    setFileError(null);
+                    clearFilePreview();
                   }}
                   className="rounded p-1 text-fg-3 hover:text-fg-1"
                 >
@@ -426,9 +439,12 @@ export function RunDiffSection({
                             disabled={editing.text.trim() === ""}
                             onClick={() => {
                               const text = editing.text.trim();
-                              void Promise.resolve(
-                                onEditNote?.(item.id, text),
-                              ).then(() => setEditing(null));
+                              void Promise.resolve()
+                                .then(() => onEditNote?.(item.id, text))
+                                .then(() => setEditing(null))
+                                .catch(() => {
+                                  // 保存失败时保留编辑框与草稿内容。
+                                });
                             }}
                           >
                             {t("tasks.review.noteSave")}
@@ -469,7 +485,13 @@ export function RunDiffSection({
                       <button
                         type="button"
                         aria-label={t("tasks.review.noteDelete")}
-                        onClick={() => void onDeleteNote(item.id)}
+                        onClick={() => {
+                          void Promise.resolve()
+                            .then(() => onDeleteNote(item.id))
+                            .catch(() => {
+                              // 删除失败由上层提示，避免未处理 Promise 拒绝。
+                            });
+                        }}
                         className="rounded p-1 text-fg-3 hover:text-danger-text"
                       >
                         <Trash2
