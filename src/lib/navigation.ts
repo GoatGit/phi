@@ -26,7 +26,13 @@ export type AppPage = "home" | "providers" | "workspace" | "hermesMemory";
  */
 export const TOOLBOX_VIEW_PREFIX = "toolbox:";
 
-export const TOOLBOX_TABS = ["mcp", "skills", "prompts", "sessions"] as const;
+export const TOOLBOX_TABS = [
+  "mcp",
+  "connectors",
+  "skills",
+  "prompts",
+  "sessions",
+] as const;
 
 export type ToolboxTab = (typeof TOOLBOX_TABS)[number];
 
@@ -229,8 +235,9 @@ const LEGACY_VIEWS: Record<string, View> = {
   reportCard: pluginView("report-card"),
   // 任务看板同理：旧链接与上次停留的 "tasks" 落到插件中心的任务看板页签。
   tasks: pluginView("task-board"),
-  // 工具箱的四个子菜单收进了同一个页面：旧视图名落到对应的页签。
+  // 工具箱的五个子页收进了同一个页面：旧视图名落到对应的页签。
   mcp: toolboxView("mcp"),
+  connectors: toolboxView("connectors"),
   skills: toolboxView("skills"),
   // 「发现」是 Skills 页签里的二级页签，旧链接只能落到 Skills 页签。
   skillsDiscovery: toolboxView("skills"),
