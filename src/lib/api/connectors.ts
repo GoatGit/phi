@@ -40,6 +40,13 @@ export interface OAuthStartResult {
   message: string;
 }
 
+export interface EmbeddedCatalogAction {
+  id: string;
+  name: string;
+  description: string;
+  operationType: string;
+}
+
 export interface EmbeddedCatalogAuthField {
   type: string;
   label: string;
@@ -149,6 +156,12 @@ export const connectorsApi = {
       offset: params.offset ?? 0,
       limit: params.limit ?? 36,
     });
+  },
+
+  async openConnectorProviderActions(
+    service: string,
+  ): Promise<EmbeddedCatalogAction[]> {
+    return await invoke("openconnector_provider_actions", { service });
   },
 
   async openConnectorStatus(endpointUrl?: string): Promise<OpenConnectorStatus> {

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   connectorsApi,
+  type EmbeddedCatalogAction,
   type EmbeddedCatalogItem,
   type EmbeddedCatalogPage,
   type GhAuthStatus,
@@ -38,6 +39,34 @@ export function EmbeddedConnectorCatalog() {
   const [selected, setSelected] = useState<EmbeddedCatalogItem | null>(null);
   const [authorizing, setAuthorizing] = useState(false);
   const [ghAuth, setGhAuth] = useState<GhAuthStatus | null>(null);
+  const [actions, setActions] = useState<EmbeddedCatalogAction[]>([]);
+  const [actionsLoading, setActionsLoading] = useState(false);
+  const [actionQuery, setActionQuery] = useState("");
+
+  useEffect(() => {
+    if (!selected) {
+      setActions([]);
+      setActionQuery("");
+      return;
+    }
+    let active = true;
+    setActionsLoading(true);
+    setActionQuery("");
+    void connectorsApi
+      .openConnectorProviderActions(selected.service)
+      .then((list) => {
+        if (active) setActions(list);
+      })
+      .catch(() => {
+        if (active) setActions([]);
+      })
+      .finally(() => {
+        if (active) setActionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selected]);
 
   useEffect(() => {
     let active = true;
@@ -354,12 +383,19 @@ export function EmbeddedConnectorCatalog() {
                 <Button
                   type="button"
                   size="sm"
+                  variant={selected.connected ? "outline" : "default"}
                   disabled={authorizing}
                   className="h-6 px-2.5 text-[11px]"
                   onClick={() => void handleAuthorizeViaBroker(selected.service)}
                 >
                   <ShieldCheck className="me-1 h-3 w-3" />
-                  {zh ? "一键浏览器授权" : "Connect via OAuth"}
+                  {selected.connected
+                    ? zh
+                      ? "重新授权"
+                      : "Re-authorize"
+                    : zh
+                      ? "一键浏览器授权"
+                      : "Connect via OAuth"}
                 </Button>
               )}
               {selected.homepageUrl && (
@@ -404,6 +440,79 @@ export function EmbeddedConnectorCatalog() {
               ))}
             </div>
           )}
+
+          {/* 内置动作清单（按需从 Rust 缓存秒级拉取，支持关键词过滤） */}
+          <div className="mt-3 space-y-2 border-t border-border pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold text-fg-1">
+                {zh
+                  ? `内置动作 (${actions.length || selected.actionCount})`
+                  : `Built-in Actions (${actions.length || selected.actionCount})`}
+              </span>
+              {actions.length > 6 && (
+                <div className="relative w-48">
+                  <Search className="pointer-events-none absolute start-2 top-1/2 h-3 w-3 -translate-y-1/2 text-fg-3" />
+                  <Input
+                    value={actionQuery}
+                    onChange={(e) => setActionQuery(e.target.value)}
+                    placeholder={zh ? "筛选动作…" : "Filter actions…"}
+                    className="h-6 bg-surface ps-6 text-[11px]"
+                  />
+                </div>
+              )}
+            </div>
+            {actionsLoading ? (
+              <p className="py-2 text-[11px] text-fg-3">
+                {zh ? "正在加载动作列表…" : "Loading actions…"}
+              </p>
+            ) : actions.length === 0 ? (
+              <p className="py-2 text-[11px] text-fg-3">
+                {zh ? "暂无可展示的动作定义" : "No actions listed."}
+              </p>
+            ) : (
+              <div className="grid max-h-60 grid-cols-1 gap-1.5 overflow-y-auto pe-1 sm:grid-cols-2">
+                {actions
+                  .filter((act) => {
+                    const q = actionQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      act.name.toLowerCase().includes(q) ||
+                      act.id.toLowerCase().includes(q) ||
+                      act.description.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((act) => (
+                    <div
+                      key={act.id}
+                      className="rounded-md border border-border bg-surface px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-mono text-[11px] font-medium text-fg-1">
+                          {act.name}
+                        </span>
+                        {act.operationType && (
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-full px-1.5 py-px text-[9.5px] font-medium",
+                              act.operationType === "read"
+                                ? "bg-success-soft text-success-text"
+                                : "bg-subtle text-fg-3",
+                            )}
+                          >
+                            {act.operationType}
+                          </span>
+                        )}
+                      </div>
+                      {act.description && (
+                        <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-fg-3">
+                          {act.description}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </section>

@@ -1142,6 +1142,15 @@ fn featured_rank(service: &str) -> Option<usize> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EmbeddedCatalogAction {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub operation_type: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EmbeddedCatalogItem {
     pub service: String,
     pub display_name: String,
@@ -1178,6 +1187,7 @@ struct EmbeddedOpenConnectorRuntime {
     data_dir: Option<PathBuf>,
     secrets: Option<EmbeddedSecrets>,
     catalog_cache: Option<Vec<EmbeddedCatalogItem>>,
+    actions_cache: std::collections::HashMap<String, Vec<EmbeddedCatalogAction>>,
 }
 
 fn embedded_slot() -> &'static Mutex<EmbeddedOpenConnectorRuntime> {
@@ -1189,6 +1199,7 @@ fn embedded_slot() -> &'static Mutex<EmbeddedOpenConnectorRuntime> {
             data_dir: None,
             secrets: None,
             catalog_cache: None,
+            actions_cache: std::collections::HashMap::new(),
         })
     })
 }
@@ -1362,6 +1373,8 @@ async fn fetch_embedded_providers_cached(
         .await
         .map_err(|e| format!("解析连接器目录 JSON 失败：{e}"))?;
 
+    let mut actions_map: std::collections::HashMap<String, Vec<EmbeddedCatalogAction>> =
+        std::collections::HashMap::new();
     let items: Vec<EmbeddedCatalogItem> = raw_list
         .into_iter()
         .filter_map(|v| {
@@ -1428,11 +1441,44 @@ async fn fetch_embedded_providers_cached(
                 .get("homepageUrl")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            let action_count = v
+            let action_list: Vec<EmbeddedCatalogAction> = v
                 .get("actions")
                 .and_then(Value::as_array)
-                .map(|a| a.len())
-                .unwrap_or(0);
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|a| {
+                            let id = a.get("id").and_then(Value::as_str)?.trim().to_string();
+                            if id.is_empty() {
+                                return None;
+                            }
+                            let name = a
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or(&id)
+                                .to_string();
+                            let description = a
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            let operation_type = a
+                                .get("operationType")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            Some(EmbeddedCatalogAction {
+                                id,
+                                name,
+                                description,
+                                operation_type,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let action_count = action_list.len();
+            actions_map.insert(service.to_ascii_lowercase(), action_list);
             let featured = featured_rank(&service).is_some();
             Some(EmbeddedCatalogItem {
                 service,
@@ -1450,6 +1496,7 @@ async fn fetch_embedded_providers_cached(
 
     if let Ok(mut slot) = embedded_slot().lock() {
         slot.catalog_cache = Some(items.clone());
+        slot.actions_cache = actions_map;
     }
     Ok(items)
 }
@@ -1482,6 +1529,30 @@ async fn fetch_embedded_connected_services(port: u16, runtime_token: &str) -> Ha
 }
 
 #[tauri::command]
+pub async fn openconnector_provider_actions(
+    app: AppHandle,
+    service: String,
+) -> Result<Vec<EmbeddedCatalogAction>, String> {
+    let key = service.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Ok(slot) = embedded_slot().lock() {
+        if let Some(list) = slot.actions_cache.get(&key) {
+            return Ok(list.clone());
+        }
+    }
+    let (port, secrets) = ensure_embedded_runtime(&app).await?;
+    let _ = fetch_embedded_providers_cached(port, &secrets.admin_token).await?;
+    let actions = embedded_slot()
+        .lock()
+        .ok()
+        .and_then(|slot| slot.actions_cache.get(&key).cloned())
+        .unwrap_or_default();
+    Ok(actions)
+}
+
+#[tauri::command]
 pub async fn openconnector_ensure_embedded(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1506,6 +1577,16 @@ pub async fn openconnector_catalog(
     let mut connected_set = fetch_embedded_connected_services(port, &secrets.runtime_token).await;
     // 合并通过 PHI OAuth Broker 托管池（如 Composio）已授权完成的连接器
     connected_set.extend(load_pool_connected_services(state.db.as_ref()));
+    // 合并通过本机 gh / 手动 MCP 已连接的 connector-* 条目（如 GitHub 复用 gh）
+    if let Ok(mcp_map) = state.db.get_all_mcp_servers() {
+        for id in mcp_map.keys() {
+            if let Some(svc) = id.strip_prefix("connector-") {
+                if !svc.trim().is_empty() {
+                    connected_set.insert(svc.trim().to_ascii_lowercase());
+                }
+            }
+        }
+    }
 
     let mut connected_count = 0usize;
     for item in &mut all_items {
@@ -1820,6 +1901,7 @@ pub async fn connector_connect_github_via_gh(
     };
 
     McpService::upsert_server(&state, server).map_err(|e| e.to_string())?;
+    record_pool_connected_service(state.db.as_ref(), "github");
     Ok(account)
 }
 
