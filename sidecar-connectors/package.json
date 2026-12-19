@@ -1,0 +1,10 @@
+{
+  "name": "phi-open-connector-sidecar",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "^1.14.0",
+    "@oomol-lab/open-connector": "^1.12.1"
+  }
+}

@@ -68,6 +68,7 @@ import type { RouterAgent } from "@/lib/api/superAgent";
 import { copyText } from "@/lib/clipboard";
 import type { McpApps, McpServer } from "@/types";
 import { cn } from "@/lib/utils";
+import { EmbeddedConnectorCatalog } from "./EmbeddedConnectorCatalog";
 
 const QUICK_ENABLE_APPS: readonly McpAppId[] = [
   "claude",
@@ -482,6 +483,9 @@ export function ConnectorsPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-5xl flex-col gap-5">
+          {/* 内嵌全量 OpenConnector 目录（免 Docker，自动拉起，开箱即看 1,500+ 连接器） */}
+          <EmbeddedConnectorCatalog />
+
           {/* 顶部说明与搜索过滤 */}
           <div className="flex flex-col gap-3">
             <p className="text-[12.5px] leading-relaxed text-fg-2">

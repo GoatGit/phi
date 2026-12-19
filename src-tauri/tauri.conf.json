@@ -43,7 +43,10 @@
     "active": true,
     "externalBin": ["binaries/phi-subscriptions", "binaries/phi-node"],
     "resources": {
-      "../sidecar/dist/router-episode.mjs": "sidecar/router-episode.mjs"
+      "../sidecar/dist/router-episode.mjs": "sidecar/router-episode.mjs",
+      "../sidecar-connectors/src/server.mjs": "sidecar-connectors/src/server.mjs",
+      "../sidecar-connectors/package.json": "sidecar-connectors/package.json",
+      "../sidecar-connectors/node_modules": "sidecar-connectors/node_modules"
     },
     "targets": "all",
     "createUpdaterArtifacts": true,

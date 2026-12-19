@@ -1,0 +1,287 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ExternalLink, RefreshCw, Search, Sparkles } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import {
+  connectorsApi,
+  type EmbeddedCatalogItem,
+  type EmbeddedCatalogPage,
+} from "@/lib/api/connectors";
+import { cn } from "@/lib/utils";
+
+const FILTERS = [
+  { id: "all", labelZh: "全部", labelEn: "All" },
+  { id: "connected", labelZh: "已激活", labelEn: "Active" },
+  { id: "no_auth", labelZh: "免授权", labelEn: "No Auth" },
+  { id: "api_key", labelZh: "API Key", labelEn: "API Key" },
+  { id: "oauth", labelZh: "OAuth", labelEn: "OAuth" },
+] as const;
+
+const PAGE_SIZE = 30;
+
+export function EmbeddedConnectorCatalog() {
+  const { i18n } = useTranslation();
+  const zh = (i18n.language ?? "zh").toLowerCase().startsWith("zh");
+
+  const [page, setPage] = useState<EmbeddedCatalogPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<string>("all");
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState<EmbeddedCatalogItem | null>(null);
+
+  const loadCatalog = async (opts: {
+    q: string;
+    f: string;
+    off: number;
+  }) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await connectorsApi.openConnectorCatalog({
+        query: opts.q,
+        filter: opts.f,
+        offset: opts.off,
+        limit: PAGE_SIZE,
+      });
+      setPage(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadCatalog({ q: query, f: filter, off: offset });
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [query, filter, offset]);
+
+  const totalPages = page
+    ? Math.max(1, Math.ceil(page.filteredTotal / PAGE_SIZE))
+    : 1;
+  const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
+
+  return (
+    <section className="space-y-3 rounded-panel border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Sparkles className="h-4 w-4 text-action" />
+          <h2 className="text-[13.5px] font-semibold text-fg-1">
+            {zh ? "内嵌全量连接器（免 Docker）" : "Built-in Connector Catalog"}
+          </h2>
+          {page?.ready ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success-text">
+              <span className="h-1.5 w-1.5 rounded-full bg-success" />
+              {zh
+                ? `已自动启动 · ${page.totalProviders} 个可用 / ${page.connectedCount} 个已激活`
+                : `Running · ${page.totalProviders} available / ${page.connectedCount} active`}
+            </span>
+          ) : loading ? (
+            <span className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] text-fg-3">
+              {zh ? "正在自动拉起内嵌运行时…" : "Starting built-in runtime…"}
+            </span>
+          ) : null}
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={loading}
+          className="h-7 px-2.5 text-[11.5px]"
+          onClick={() => void loadCatalog({ q: query, f: filter, off: offset })}
+        >
+          <RefreshCw className={cn("me-1 h-3 w-3", loading && "animate-spin")} />
+          {zh ? "刷新目录" : "Refresh"}
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+          <Input
+            value={query}
+            onChange={(e) => {
+              setOffset(0);
+              setQuery(e.target.value);
+            }}
+            placeholder={
+              zh
+                ? "搜索 1,500+ 应用，如 github、gmail、notion、slack…"
+                : "Search 1,500+ apps (github, gmail, notion…)"
+            }
+            className="h-8 bg-subtle ps-8 text-[12px]"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => {
+                setOffset(0);
+                setFilter(f.id);
+              }}
+              className={cn(
+                "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                filter === f.id
+                  ? "bg-action text-action-fg"
+                  : "bg-subtle text-fg-2 hover:text-fg-1",
+              )}
+            >
+              {zh ? f.labelZh : f.labelEn}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error ? (
+        <div className="rounded-lg border border-warning bg-warning-soft px-3 py-2.5 text-[12px] text-warning-text">
+          {error}
+        </div>
+      ) : loading && !page ? (
+        <div className="py-10 text-center text-[12px] text-fg-3">
+          {zh
+            ? "正在通过内置 phi-node 启动 OpenConnector 并加载连接器目录…"
+            : "Starting embedded OpenConnector via phi-node…"}
+        </div>
+      ) : page && page.items.length > 0 ? (
+        <>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {page.items.map((item) => (
+              <button
+                key={item.service}
+                type="button"
+                onClick={() => setSelected(item)}
+                className={cn(
+                  "flex flex-col gap-1.5 rounded-lg border bg-subtle p-2.5 text-start transition-colors hover:border-action",
+                  item.connected ? "border-success" : "border-border",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[12.5px] font-semibold text-fg-1">
+                    {item.displayName}
+                  </span>
+                  {item.connected ? (
+                    <span className="shrink-0 rounded-full bg-success-soft px-1.5 py-px text-[10px] font-medium text-success-text">
+                      {zh ? "已激活" : "Active"}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-full bg-surface px-1.5 py-px text-[10px] text-fg-3">
+                      {item.authTypes[0] || "custom"}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-fg-3">
+                  <span className="truncate">
+                    {item.categories.slice(0, 2).join(" · ") || item.service}
+                  </span>
+                  <span className="shrink-0 tabular-nums">
+                    {item.actionCount} {zh ? "动作" : "actions"}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-1 text-[11.5px] text-fg-3">
+              <span>
+                {zh
+                  ? `共 ${page.filteredTotal} 项 · 第 ${currentPage} / ${totalPages} 页`
+                  : `${page.filteredTotal} items · Page ${currentPage} / ${totalPages}`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={offset === 0 || loading}
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+                >
+                  {zh ? "上一页" : "Prev"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={offset + PAGE_SIZE >= page.filteredTotal || loading}
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => setOffset(offset + PAGE_SIZE)}
+                >
+                  {zh ? "下一页" : "Next"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="py-6 text-center text-[12px] text-fg-3">
+          {zh ? "没有匹配的连接器" : "No matching connectors"}
+        </p>
+      )}
+
+      {selected && (
+        <div className="rounded-lg border border-action bg-subtle p-3 text-[12px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold text-fg-1">
+                {selected.displayName}
+              </span>
+              <span className="ms-2 font-mono text-[11px] text-fg-3">
+                {selected.service}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {selected.homepageUrl && (
+                <a
+                  href={selected.homepageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] text-action hover:underline"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  {zh ? "官网" : "Homepage"}
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="text-[11px] text-fg-3 hover:text-fg-1"
+              >
+                {zh ? "收起" : "Close"}
+              </button>
+            </div>
+          </div>
+          <p className="mt-1 text-[11.5px] text-fg-2">
+            {zh
+              ? `支持认证方式：${selected.authTypes.join(" / ") || "无"} · 内置 ${selected.actionCount} 个动作`
+              : `Auth: ${selected.authTypes.join(" / ") || "none"} · ${selected.actionCount} actions`}
+          </p>
+          {selected.auth.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {selected.auth.map((a, idx) => (
+                <div
+                  key={`${a.type}-${idx}`}
+                  className="rounded border border-border bg-surface px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="font-medium text-fg-1">
+                    {a.label || a.type}
+                  </span>
+                  {a.description && (
+                    <p className="mt-0.5 text-fg-3">{a.description}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

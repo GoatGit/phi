@@ -4,7 +4,7 @@
 //! 2. Telegram / 飞书 / GitHub 双向入站消息路由（配置持久化、安全验签、
 //!    本地 `127.0.0.1` Webhook 服务、自动派发给指定 Bot / 群组及脱敏事件日志）。
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -21,7 +21,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::oneshot;
 
 use crate::bots::engine;
@@ -1091,6 +1091,444 @@ pub async fn connector_inbound_save(
         stop_inbound_server_inner();
     }
     Ok(build_inbound_status(state.db.as_ref()))
+}
+
+const EMBEDDED_OPENCONNECTOR_PORT: u16 = 38910;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedCatalogAuthField {
+    #[serde(rename = "type")]
+    pub auth_type: String,
+    pub label: String,
+    pub placeholder: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedCatalogItem {
+    pub service: String,
+    pub display_name: String,
+    pub categories: Vec<String>,
+    pub auth_types: Vec<String>,
+    pub auth: Vec<EmbeddedCatalogAuthField>,
+    pub homepage_url: Option<String>,
+    pub action_count: usize,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedCatalogPage {
+    pub ready: bool,
+    pub origin: String,
+    pub mcp_url: String,
+    pub total_providers: usize,
+    pub filtered_total: usize,
+    pub connected_count: usize,
+    pub items: Vec<EmbeddedCatalogItem>,
+    pub message: String,
+}
+
+struct EmbeddedSecrets {
+    admin_token: String,
+    runtime_token: String,
+}
+
+struct EmbeddedOpenConnectorRuntime {
+    child: Option<Child>,
+    port: u16,
+    data_dir: Option<PathBuf>,
+    secrets: Option<EmbeddedSecrets>,
+    catalog_cache: Option<Vec<EmbeddedCatalogItem>>,
+}
+
+fn embedded_slot() -> &'static Mutex<EmbeddedOpenConnectorRuntime> {
+    static SLOT: OnceLock<Mutex<EmbeddedOpenConnectorRuntime>> = OnceLock::new();
+    SLOT.get_or_init(|| {
+        Mutex::new(EmbeddedOpenConnectorRuntime {
+            child: None,
+            port: EMBEDDED_OPENCONNECTOR_PORT,
+            data_dir: None,
+            secrets: None,
+            catalog_cache: None,
+        })
+    })
+}
+
+fn resolve_phi_node_binary(app: &AppHandle) -> Option<PathBuf> {
+    let exe_name = if cfg!(target_os = "windows") {
+        "phi-node.exe"
+    } else {
+        "phi-node"
+    };
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let triple = if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "aarch64-apple-darwin"
+        } else {
+            "x86_64-apple-darwin"
+        }
+    } else if cfg!(target_os = "windows") {
+        "x86_64-pc-windows-msvc.exe"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    };
+    let dev_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("binaries")
+        .join(format!("phi-node-{triple}"));
+    if dev_bin.is_file() {
+        return Some(dev_bin);
+    }
+    let _ = app;
+    None
+}
+
+fn resolve_embedded_sidecar_script(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let bundled = res_dir
+            .join("sidecar-connectors")
+            .join("src")
+            .join("server.mjs");
+        if bundled.is_file() {
+            return Some(bundled);
+        }
+    }
+    let dev_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()?
+        .join("sidecar-connectors")
+        .join("src")
+        .join("server.mjs");
+    if dev_script.is_file() {
+        return Some(dev_script);
+    }
+    None
+}
+
+fn read_embedded_secrets(data_dir: &PathBuf) -> Option<EmbeddedSecrets> {
+    let path = data_dir.join(".phi-secrets.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let val = serde_json::from_str::<Value>(&raw).ok()?;
+    Some(EmbeddedSecrets {
+        admin_token: val.get("adminToken")?.as_str()?.to_string(),
+        runtime_token: val.get("runtimeToken")?.as_str()?.to_string(),
+    })
+}
+
+async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecrets), String> {
+    let data_dir = dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".phi")
+        .join("open-connector");
+    let port = EMBEDDED_OPENCONNECTOR_PORT;
+    let health_url = format!("http://127.0.0.1:{port}/health");
+
+    // 1. 若已在运行且健康，直接复用
+    let already_alive = probe_http_url(&health_url).await.reachable;
+    if already_alive {
+        if let Some(secrets) = read_embedded_secrets(&data_dir) {
+            if let Ok(mut slot) = embedded_slot().lock() {
+                slot.data_dir = Some(data_dir);
+                slot.secrets = Some(EmbeddedSecrets {
+                    admin_token: secrets.admin_token.clone(),
+                    runtime_token: secrets.runtime_token.clone(),
+                });
+            }
+            return Ok((port, secrets));
+        }
+    }
+
+    let node_bin = resolve_phi_node_binary(app)
+        .ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
+    let script = resolve_embedded_sidecar_script(app)
+        .ok_or_else(|| "未找到内嵌 sidecar-connectors/src/server.mjs".to_string())?;
+
+    let _ = std::fs::create_dir_all(&data_dir);
+
+    let need_spawn = {
+        let Ok(mut slot) = embedded_slot().lock() else {
+            return Err("内嵌 OpenConnector 状态锁异常".into());
+        };
+        match slot.child.as_mut() {
+            Some(c) => !matches!(c.try_wait(), Ok(None)),
+            None => true,
+        }
+    };
+
+    if need_spawn {
+        let child = Command::new(&node_bin)
+            .arg(&script)
+            .env("PHI_OC_DATA_DIR", &data_dir)
+            .env("PHI_OC_PORT", port.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("拉起内嵌 OpenConnector 失败：{e}"))?;
+        if let Ok(mut slot) = embedded_slot().lock() {
+            slot.child = Some(child);
+            slot.port = port;
+            slot.data_dir = Some(data_dir.clone());
+        }
+    }
+
+    // 最多等待 ~6 秒直到健康检查通过
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if probe_http_url(&health_url).await.reachable {
+            if let Some(secrets) = read_embedded_secrets(&data_dir) {
+                if let Ok(mut slot) = embedded_slot().lock() {
+                    slot.secrets = Some(EmbeddedSecrets {
+                        admin_token: secrets.admin_token.clone(),
+                        runtime_token: secrets.runtime_token.clone(),
+                    });
+                }
+                return Ok((port, secrets));
+            }
+        }
+    }
+
+    Err("内嵌 OpenConnector 启动超时，请重试".into())
+}
+
+async fn fetch_embedded_providers_cached(
+    port: u16,
+    admin_token: &str,
+) -> Result<Vec<EmbeddedCatalogItem>, String> {
+    if let Ok(slot) = embedded_slot().lock() {
+        if let Some(ref cached) = slot.catalog_cache {
+            return Ok(cached.clone());
+        }
+    }
+
+    let url = format!("http://127.0.0.1:{port}/api/providers");
+    let client = build_connector_http_client(&url, Duration::from_secs(10))
+        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+    let resp = client
+        .get(&url)
+        .header("Authorization", format!("Bearer {admin_token}"))
+        .send()
+        .await
+        .map_err(|e| format!("读取连接器目录失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("读取连接器目录返回 HTTP {}", resp.status().as_u16()));
+    }
+    let raw_list: Vec<Value> = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析连接器目录 JSON 失败：{e}"))?;
+
+    let items: Vec<EmbeddedCatalogItem> = raw_list
+        .into_iter()
+        .filter_map(|v| {
+            let service = v.get("service")?.as_str()?.trim().to_string();
+            if service.is_empty() {
+                return None;
+            }
+            let display_name = v
+                .get("displayName")
+                .and_then(Value::as_str)
+                .unwrap_or(&service)
+                .to_string();
+            let categories = v
+                .get("categories")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let auth_types = v
+                .get("authTypes")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let auth = v
+                .get("auth")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .map(|a| EmbeddedCatalogAuthField {
+                            auth_type: a
+                                .get("type")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                            label: a
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                            placeholder: a
+                                .get("placeholder")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                            description: a
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let homepage_url = v
+                .get("homepageUrl")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let action_count = v
+                .get("actions")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0);
+            Some(EmbeddedCatalogItem {
+                service,
+                display_name,
+                categories,
+                auth_types,
+                auth,
+                homepage_url,
+                action_count,
+                connected: false,
+            })
+        })
+        .collect();
+
+    if let Ok(mut slot) = embedded_slot().lock() {
+        slot.catalog_cache = Some(items.clone());
+    }
+    Ok(items)
+}
+
+async fn fetch_embedded_connected_services(port: u16, runtime_token: &str) -> HashSet<String> {
+    let url = format!("http://127.0.0.1:{port}/v1/apps?limit=500");
+    let Ok(client) = build_connector_http_client(&url, Duration::from_secs(5)) else {
+        return HashSet::new();
+    };
+    let Ok(resp) = client
+        .get(&url)
+        .header("Authorization", format!("Bearer {runtime_token}"))
+        .send()
+        .await
+    else {
+        return HashSet::new();
+    };
+    let Ok(val) = resp.json::<Value>().await else {
+        return HashSet::new();
+    };
+    let mut set = HashSet::new();
+    if let Some(arr) = val.get("data").and_then(Value::as_array) {
+        for entry in arr {
+            if let Some(svc) = entry.get("service").and_then(Value::as_str) {
+                set.insert(svc.to_string());
+            }
+        }
+    }
+    set
+}
+
+#[tauri::command]
+pub async fn openconnector_ensure_embedded(app: AppHandle) -> Result<EmbeddedCatalogPage, String> {
+    openconnector_catalog(app, None, None, Some(0), Some(36)).await
+}
+
+#[tauri::command]
+pub async fn openconnector_catalog(
+    app: AppHandle,
+    query: Option<String>,
+    filter: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<EmbeddedCatalogPage, String> {
+    let (port, secrets) = ensure_embedded_runtime(&app).await?;
+    let origin = format!("http://127.0.0.1:{port}");
+    let mcp_url = format!("{origin}/mcp");
+
+    let mut all_items = fetch_embedded_providers_cached(port, &secrets.admin_token).await?;
+    let connected_set = fetch_embedded_connected_services(port, &secrets.runtime_token).await;
+
+    let mut connected_count = 0usize;
+    for item in &mut all_items {
+        item.connected = connected_set.contains(&item.service);
+        if item.connected {
+            connected_count += 1;
+        }
+    }
+
+    let q = query.unwrap_or_default().trim().to_ascii_lowercase();
+    let f = filter.unwrap_or_else(|| "all".into()).trim().to_ascii_lowercase();
+
+    let filtered: Vec<EmbeddedCatalogItem> = all_items
+        .iter()
+        .filter(|item| {
+            match f.as_str() {
+                "connected" => {
+                    if !item.connected {
+                        return false;
+                    }
+                }
+                "no_auth" => {
+                    if !item.auth_types.iter().any(|t| t == "no_auth") {
+                        return false;
+                    }
+                }
+                "api_key" => {
+                    if !item.auth_types.iter().any(|t| t == "api_key") {
+                        return false;
+                    }
+                }
+                "oauth2" | "oauth" => {
+                    if !item.auth_types.iter().any(|t| t.contains("oauth")) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            if q.is_empty() {
+                return true;
+            }
+            item.service.to_ascii_lowercase().contains(&q)
+                || item.display_name.to_ascii_lowercase().contains(&q)
+                || item
+                    .categories
+                    .iter()
+                    .any(|c| c.to_ascii_lowercase().contains(&q))
+        })
+        .cloned()
+        .collect();
+
+    let total_providers = all_items.len();
+    let filtered_total = filtered.len();
+    let start = offset.unwrap_or(0).min(filtered_total);
+    let page_size = limit.unwrap_or(36).clamp(1, 120);
+    let page_items = filtered.into_iter().skip(start).take(page_size).collect();
+
+    Ok(EmbeddedCatalogPage {
+        ready: true,
+        origin,
+        mcp_url,
+        total_providers,
+        filtered_total,
+        connected_count,
+        items: page_items,
+        message: format!("内嵌 OpenConnector 运行中 · 共 {total_providers} 个连接器"),
+    })
 }
 
 #[cfg(test)]

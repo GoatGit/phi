@@ -26,6 +26,35 @@ export interface RemoteToolsResult {
   detail: string;
 }
 
+export interface EmbeddedCatalogAuthField {
+  type: string;
+  label: string;
+  placeholder: string;
+  description: string;
+}
+
+export interface EmbeddedCatalogItem {
+  service: string;
+  displayName: string;
+  categories: string[];
+  authTypes: string[];
+  auth: EmbeddedCatalogAuthField[];
+  homepageUrl: string | null;
+  actionCount: number;
+  connected: boolean;
+}
+
+export interface EmbeddedCatalogPage {
+  ready: boolean;
+  origin: string;
+  mcpUrl: string;
+  totalProviders: number;
+  filteredTotal: number;
+  connectedCount: number;
+  items: EmbeddedCatalogItem[];
+  message: string;
+}
+
 export interface OpenConnectorStatus {
   installed: boolean;
   binaryPath: string | null;
@@ -86,6 +115,24 @@ export const connectorsApi = {
     return await invoke("connector_list_remote_tools", {
       url,
       token: token ?? null,
+    });
+  },
+
+  async openConnectorEnsureEmbedded(): Promise<EmbeddedCatalogPage> {
+    return await invoke("openconnector_ensure_embedded");
+  },
+
+  async openConnectorCatalog(params: {
+    query?: string;
+    filter?: string;
+    offset?: number;
+    limit?: number;
+  }): Promise<EmbeddedCatalogPage> {
+    return await invoke("openconnector_catalog", {
+      query: params.query ?? null,
+      filter: params.filter ?? null,
+      offset: params.offset ?? 0,
+      limit: params.limit ?? 36,
     });
   },
 
