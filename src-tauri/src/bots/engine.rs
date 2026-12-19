@@ -754,6 +754,65 @@ fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String
     })
 }
 
+fn resolve_authorized_mcp_servers(app: &tauri::AppHandle, bot: &RouterAgent) -> Vec<serde_json::Value> {
+    let Some(state) = app.try_state::<crate::store::AppState>() else {
+        return Vec::new();
+    };
+    let Ok(all_servers) = state.db.get_all_mcp_servers() else {
+        return Vec::new();
+    };
+    let allow_filter: Option<std::collections::HashSet<String>> =
+        bot.allowed_connector_ids.as_ref().map(|ids| {
+            ids.iter()
+                .map(|s| s.trim().trim_start_matches("connector-").to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        });
+
+    let mut out = Vec::new();
+    for srv in all_servers.values() {
+        let is_connector =
+            srv.id.starts_with("connector-") || srv.tags.iter().any(|t| t == "connector");
+        if !is_connector {
+            continue;
+        }
+        // 跳过未启动的旧版占坑 OpenConnector 地址，避免无谓超时
+        if srv.id == "connector-openconnector" {
+            continue;
+        }
+        let slug = srv
+            .id
+            .strip_prefix("connector-")
+            .unwrap_or(&srv.id)
+            .to_ascii_lowercase();
+        if let Some(ref allowed) = allow_filter {
+            if !allowed.contains(&slug) && !allowed.contains(&srv.id.to_ascii_lowercase()) {
+                continue;
+            }
+        }
+        let url = srv
+            .server
+            .get("url")
+            .or_else(|| srv.server.get("serverUrl"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+        let Some(url) = url else {
+            continue;
+        };
+        let mut entry = serde_json::json!({
+            "id": srv.id,
+            "name": srv.name,
+            "url": url,
+        });
+        if let Some(headers) = srv.server.get("headers").filter(|v| v.is_object()) {
+            entry["headers"] = headers.clone();
+        }
+        out.push(entry);
+    }
+    out
+}
+
 async fn invoke_bot_chat(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
@@ -761,9 +820,11 @@ async fn invoke_bot_chat(
     prompt: &str,
 ) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
+    let mcp_servers = resolve_authorized_mcp_servers(app, bot);
     let sidecar = SidecarEpisode::bundled(app)
         .ok_or_else(|| "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string())?
         .with_model(model.clone())
+        .with_mcp_servers(mcp_servers)
         .with_deadline(BOT_REPLY_DEADLINE);
     let started = Instant::now();
     let text = sidecar.chat(system, prompt).await?;

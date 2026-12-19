@@ -179,23 +179,148 @@ function lastAssistantText(messages) {
 }
 
 /**
- * 讨论：没有工具表的一次补全。
- *
- * 「讨论阶段不动手」在这里是能力上的不可能：工具表是空的，它既改不了文件，
- * 也提名不了 worker。系统提示词只负责说清讨论该产出什么，不负责防守。
+ * 从授权的 HTTP MCP 连接器（Streamable HTTP JSON-RPC 2.0）拉取工具列表，
+ * 并包装成 pi-agent-core 可直接执行的工具对象。
+ * 任一连接器不可达时优雅跳过，不影响对话主流程。
+ */
+async function loadMcpTools(mcpServers) {
+  if (!Array.isArray(mcpServers) || mcpServers.length === 0) return [];
+  const MAX_TOOLS_PER_SERVER = 30;
+  const tools = [];
+  const seenNames = new Set();
+
+  const pickPriority = (tool) => {
+    const name = String(tool?.name ?? "").toUpperCase();
+    if (/(LIST|FETCH|GET|SEARCH|READ|FIND|QUERY)/.test(name)) return 0;
+    return 1;
+  };
+
+  await Promise.all(
+    mcpServers.map(async (srv) => {
+      const url = typeof srv?.url === "string" ? srv.url.trim() : "";
+      if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+        return;
+      }
+      const headers = {
+        "Content-Type": "application/json",
+        ...(srv.headers && typeof srv.headers === "object" ? srv.headers : {}),
+      };
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const resp = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/list",
+            params: {},
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) return;
+        const data = await resp.json().catch(() => null);
+        const rawTools = Array.isArray(data?.result?.tools)
+          ? data.result.tools
+          : [];
+        const sorted = [...rawTools].sort(
+          (a, b) => pickPriority(a) - pickPriority(b),
+        );
+        for (const item of sorted.slice(0, MAX_TOOLS_PER_SERVER)) {
+          const name = typeof item?.name === "string" ? item.name.trim() : "";
+          if (!name || seenNames.has(name)) continue;
+          seenNames.add(name);
+          tools.push({
+            name,
+            label: name,
+            description:
+              typeof item.description === "string" && item.description.trim()
+                ? item.description.trim()
+                : name,
+            parameters:
+              item.inputSchema && typeof item.inputSchema === "object"
+                ? item.inputSchema
+                : { type: "object", properties: {} },
+            execute: async (_toolCallId, params) => {
+              const callCtrl = new AbortController();
+              const callTimer = setTimeout(() => callCtrl.abort(), 25000);
+              try {
+                const execResp = await fetch(url, {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: Date.now(),
+                    method: "tools/call",
+                    params: {
+                      name,
+                      arguments: params && typeof params === "object" ? params : {},
+                    },
+                  }),
+                  signal: callCtrl.signal,
+                });
+                const execData = await execResp.json().catch(() => ({}));
+                if (execData?.error) {
+                  return textResult(
+                    `工具调用失败：${execData.error.message ?? JSON.stringify(execData.error)}`,
+                  );
+                }
+                const content = execData?.result?.content;
+                if (Array.isArray(content)) {
+                  const joined = content
+                    .map((c) => (typeof c?.text === "string" ? c.text : JSON.stringify(c)))
+                    .join("\n");
+                  return textResult(joined || JSON.stringify(execData.result));
+                }
+                return textResult(JSON.stringify(execData?.result ?? execData));
+              } catch (err) {
+                return textResult(
+                  `工具调用异常：${err instanceof Error ? err.message : String(err)}`,
+                );
+              } finally {
+                clearTimeout(callTimer);
+              }
+            },
+          });
+        }
+      } catch (err) {
+        process.stderr.write(
+          `mcp tools/list skipped for ${srv?.id ?? url}: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+      }
+    }),
+  );
+
+  return tools;
+}
+
+/**
+ * 讨论 / Bot 对话：当请求携带授权的 mcpServers 时挂载真实连接器工具；
+ * 未携带时工具表为空（保持 Router「讨论不动手」的硬边界）。
  */
 async function replyDiscussion(request) {
   const channel = request.model;
-  const [{ Agent }, { streamSimple }] = await Promise.all([
+  const [{ Agent }, { streamSimple }, mcpTools] = await Promise.all([
     import("@mariozechner/pi-agent-core"),
     import("@mariozechner/pi-ai"),
+    loadMcpTools(request.mcpServers),
   ]);
+
+  const extraHint =
+    mcpTools.length > 0
+      ? `\n\n[已挂载外部连接器工具]\n你当前已直接挂载 ${mcpTools.length} 个外部连接器工具（如 ${mcpTools
+          .slice(0, 8)
+          .map((t) => t.name)
+          .join(", ")}${mcpTools.length > 8 ? " 等" : ""}）。涉及邮件、文档、消息或仓库查询时，请直接调用对应工具获取真实结果后再回复，不要再声称没有权限。`
+      : "";
 
   const agent = new Agent({
     initialState: {
-      systemPrompt: request.system ?? "",
+      systemPrompt: `${request.system ?? ""}${extraHint}`,
       model: channelModel(channel),
-      tools: [],
+      tools: mcpTools,
     },
     streamFn: streamSimple,
     getApiKey: () => channel.apiKey,

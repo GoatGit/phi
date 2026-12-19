@@ -213,6 +213,8 @@ pub(crate) struct SidecarEpisode {
     deadline: Duration,
     /// 交给模型的名字。没有它就用确定性策略——网关没起来时也走这条。
     model: Option<String>,
+    /// Bot 对话时允许挂载的 HTTP MCP 连接器列表。为空则保持纯文本讨论（无工具）。
+    mcp_servers: Vec<Value>,
     /// 测试用：不真的起进程。
     factory: Option<Factory>,
 }
@@ -224,8 +226,15 @@ impl SidecarEpisode {
             args,
             deadline,
             model: None,
+            mcp_servers: Vec::new(),
             factory: None,
         }
+    }
+
+    /// 挂载 Bot 授权的 HTTP MCP 连接器工具列表。
+    pub(crate) fn with_mcp_servers(mut self, servers: Vec<Value>) -> Self {
+        self.mcp_servers = servers;
+        self
     }
 
     /// 指定模型名。真正能不能问成，还要看 phi 的网关是否在监听。
@@ -329,7 +338,7 @@ impl SidecarEpisode {
             .ok_or_else(|| "router-gateway-unavailable".to_string())?;
         let mut channel = self.open().await?;
         let deadline = tokio::time::Instant::now() + self.deadline;
-        let request = json!({
+        let mut request = json!({
             "type": "discussion.request",
             "id": uuid::Uuid::new_v4().to_string(),
             "system": system,
@@ -337,6 +346,9 @@ impl SidecarEpisode {
             "model": model,
             "deadlineMs": self.deadline.as_millis() as u64,
         });
+        if !self.mcp_servers.is_empty() {
+            request["mcpServers"] = Value::Array(self.mcp_servers.clone());
+        }
         if let Err(reason) = send_within(&mut *channel, &request, deadline).await {
             channel.kill();
             return Err(reason);
