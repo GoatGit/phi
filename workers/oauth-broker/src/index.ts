@@ -231,22 +231,69 @@ export default {
           }
         }
 
-        const linkBody: Record<string, unknown> = authConfigId
-          ? {
-              auth_config_id: authConfigId,
-              user_id: entityId,
-              callback_url: callbackUrl,
-            }
-          : {
-              toolkit_slug: appSlug,
-              user_id: entityId,
-              callback_url: callbackUrl,
-            };
+        // 2. 若当前项目尚未为该 toolkit 创建过 auth_config，自动用 Composio 托管凭证创建一个
+        if (!authConfigId) {
+          const createCfgResp = await fetch(
+            "https://backend.composio.dev/api/v3/auth_configs",
+            {
+              method: "POST",
+              headers: composioHeaders,
+              body: JSON.stringify({
+                toolkit: { slug: appSlug },
+                auth_config: {
+                  type: "use_composio_managed_auth",
+                  name: `phi-${appSlug}`,
+                },
+              }),
+            },
+          );
+          const createCfgData = (await createCfgResp.json().catch(() => ({}))) as {
+            auth_config?: { id?: string };
+            id?: string;
+            error?: unknown;
+            message?: string;
+          };
+          if (createCfgResp.ok) {
+            authConfigId =
+              createCfgData.auth_config?.id ??
+              (typeof createCfgData.id === "string" ? createCfgData.id : null);
+          } else {
+            return jsonResponse(
+              {
+                ok: false,
+                error: "upstream_composio_auth_config_error",
+                status: createCfgResp.status,
+                detail:
+                  typeof createCfgData.error === "string"
+                    ? createCfgData.error
+                    : typeof createCfgData.message === "string"
+                      ? createCfgData.message
+                      : JSON.stringify(createCfgData).slice(0, 300),
+              },
+              502,
+            );
+          }
+        }
+
+        if (!authConfigId) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: "upstream_composio_missing_auth_config_id",
+              detail: `No auth_config_id returned for toolkit "${appSlug}".`,
+            },
+            502,
+          );
+        }
 
         const resp = await fetch("https://backend.composio.dev/api/v3/connected_accounts/link", {
           method: "POST",
           headers: composioHeaders,
-          body: JSON.stringify(linkBody),
+          body: JSON.stringify({
+            auth_config_id: authConfigId,
+            user_id: entityId,
+            callback_url: callbackUrl,
+          }),
         });
         const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
         const redirectUrl =
