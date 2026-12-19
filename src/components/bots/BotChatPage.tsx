@@ -74,6 +74,23 @@ import {
 } from "@/hooks/useWorkspaces";
 import { cn } from "@/lib/utils";
 
+// 模块级运行中会话注册表：跨页面切换/组件卸载保持「正在思考」状态与完成后的自动刷新
+interface InFlightThreadState {
+  mode: GroupMode | null;
+  startedAt: number;
+}
+const inFlightThreads = new Map<string, InFlightThreadState>();
+const inFlightListeners = new Set<() => void>();
+const completedThreadListeners = new Set<(threadId: string) => void>();
+
+function notifyInFlightChange() {
+  for (const fn of inFlightListeners) fn();
+}
+
+function notifyThreadCompleted(threadId: string) {
+  for (const fn of completedThreadListeners) fn(threadId);
+}
+
 function normalizeWsPath(root: string | null | undefined): string | null {
   const norm = normalizeWorkspacePath(root?.trim());
   return norm || null;
@@ -185,10 +202,27 @@ export function BotChatPage({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<BotMessage[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
-  const [sendingThreadId, setSendingThreadId] = useState<string | null>(null);
-  const sendingThreadIdRef = useRef<string | null>(null);
-  sendingThreadIdRef.current = sendingThreadId;
-  const [sendingMode, setSendingMode] = useState<GroupMode | null>(null);
+  const [, setInFlightTick] = useState(0);
+  useEffect(() => {
+    const onInFlight = () => setInFlightTick((n) => n + 1);
+    const onCompleted = (completedId: string) => {
+      if (activeThreadIdRef.current !== completedId) return;
+      void botsApi
+        .listMessages(completedId)
+        .then((rows) => {
+          if (activeThreadIdRef.current === completedId) {
+            setMessages(rows);
+          }
+        })
+        .catch(() => {});
+    };
+    inFlightListeners.add(onInFlight);
+    completedThreadListeners.add(onCompleted);
+    return () => {
+      inFlightListeners.delete(onInFlight);
+      completedThreadListeners.delete(onCompleted);
+    };
+  }, []);
   const [draft, setDraft] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
@@ -444,7 +478,11 @@ export function BotChatPage({
     [threads, activeThreadId],
   );
   activeThreadIdRef.current = activeThread?.id ?? null;
-  const sending = Boolean(activeThread && sendingThreadId === activeThread.id);
+  const activeInFlight = activeThread
+    ? inFlightThreads.get(activeThread.id)
+    : undefined;
+  const sending = Boolean(activeInFlight);
+  const sendingMode: GroupMode | null = activeInFlight?.mode ?? null;
 
   const mountedWorkspace = useMemo(() => {
     if (!activeThread?.workspaceRoot) return null;
@@ -651,7 +689,7 @@ export function BotChatPage({
 
   const handleSend = useCallback(
     async (overrideText?: string, continueRelay = false) => {
-      if (!activeThread || sendingThreadId === activeThread.id) return;
+      if (!activeThread || inFlightThreads.has(activeThread.id)) return;
       const text = (overrideText ?? draft).trim();
       if (!continueRelay && !text) return;
 
@@ -661,8 +699,11 @@ export function BotChatPage({
         : composerMode === "arena" && groupMembers.length < 2
           ? "mention"
           : composerMode;
-      setSendingThreadId(sentThreadId);
-      setSendingMode(targetKind === "group" ? effectiveMode : null);
+      inFlightThreads.set(sentThreadId, {
+        mode: targetKind === "group" ? effectiveMode : null,
+        startedAt: Date.now(),
+      });
+      notifyInFlightChange();
       if (!overrideText && !continueRelay) {
         setDraft("");
       }
@@ -697,33 +738,34 @@ export function BotChatPage({
         setThreads((prev) =>
           prev.map((th) => (th.id === res.thread.id ? res.thread : th)),
         );
-        // 防止发送期间切换线程/Bot 后把旧回复串写到当前视图
-        if (activeThreadIdRef.current !== sentThreadId) return;
-        setMessages((prev) => {
-          const shouldClearAwaiting =
-            res.replies.length > 0 &&
-            (continueRelay ||
-              (targetKind === "group" && effectiveMode === "relay"));
-          const clearedPrev = shouldClearAwaiting
-            ? prev.map((m) =>
-                m.status === "awaiting-user"
-                  ? {
-                      ...m,
-                      status: "done" as const,
-                      attachments: m.attachments.map((att) =>
-                        att.kind === "relay-handoff"
-                          ? { ...att, awaitingUser: false }
-                          : att,
-                      ),
-                    }
-                  : m,
-              )
-            : prev;
-          const additions: BotMessage[] = [];
-          if (res.userMessage) additions.push(res.userMessage);
-          additions.push(...res.replies);
-          return [...clearedPrev, ...additions];
-        });
+        // 即使组件在等待期间被卸载再切回，也通过 completedThreadListeners 通知当前视图拉取最新消息
+        if (activeThreadIdRef.current === sentThreadId) {
+          setMessages((prev) => {
+            const shouldClearAwaiting =
+              res.replies.length > 0 &&
+              (continueRelay ||
+                (targetKind === "group" && effectiveMode === "relay"));
+            const clearedPrev = shouldClearAwaiting
+              ? prev.map((m) =>
+                  m.status === "awaiting-user"
+                    ? {
+                        ...m,
+                        status: "done" as const,
+                        attachments: m.attachments.map((att) =>
+                          att.kind === "relay-handoff"
+                            ? { ...att, awaitingUser: false }
+                            : att,
+                        ),
+                      }
+                    : m,
+                )
+              : prev;
+            const additions: BotMessage[] = [];
+            if (res.userMessage) additions.push(res.userMessage);
+            additions.push(...res.replies);
+            return [...clearedPrev, ...additions];
+          });
+        }
         if (res.thread.workspaceRoot) {
           refreshLiveStatus(res.thread.workspaceRoot, false);
         }
@@ -737,15 +779,13 @@ export function BotChatPage({
           setDraft(text);
         }
       } finally {
-        if (sendingThreadIdRef.current === sentThreadId) {
-          setSendingThreadId(null);
-          setSendingMode(null);
-        }
+        inFlightThreads.delete(sentThreadId);
+        notifyInFlightChange();
+        notifyThreadCompleted(sentThreadId);
       }
     },
     [
       activeThread,
-      sendingThreadId,
       draft,
       targetKind,
       composerMode,
