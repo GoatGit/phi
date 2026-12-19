@@ -365,6 +365,9 @@ export function RoutingStatus({
         })
       : null,
   ].filter(Boolean) as string[];
+  const handleRetry = () => {
+    void query.refetch();
+  };
   return (
     <section
       className="flex flex-col gap-4"
@@ -423,8 +426,20 @@ export function RoutingStatus({
       )}
       {query.isError ? (
         <Notice tone="danger" title={describeError(query.error)} />
-      ) : query.isPending || !query.data ? (
+      ) : query.isPending ? (
         <p role="status">{t("gateway.loading")}</p>
+      ) : !query.data ? (
+        <div className="flex items-center justify-between gap-3 rounded-panel border border-border bg-subtle px-3.5 py-2.5 text-caption text-fg-2">
+          <span>{t("gateway.trace.empty")}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleRetry}
+          >
+            {t("common.retry")}
+          </Button>
+        </div>
       ) : (
         <>
           <RoutingFlow

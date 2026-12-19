@@ -667,7 +667,10 @@ function App() {
     const checkEnvOnStartup = async () => {
       try {
         const allConflicts = await checkAllEnvConflicts();
-        const flatConflicts = Object.values(allConflicts).flat();
+        const flatConflicts =
+          allConflicts && typeof allConflicts === "object"
+            ? Object.values(allConflicts).flat()
+            : [];
 
         if (flatConflicts.length > 0) {
           setEnvConflicts(flatConflicts);

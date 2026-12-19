@@ -348,7 +348,8 @@ export async function checkToolUpdatesInBackground(): Promise<void> {
   TOOL_NAMES.forEach((name) => latestToolVersionRequests.set(name, requestId));
   try {
     const results = await settingsApi.getToolVersions([...TOOL_NAMES]);
-    const current = results.filter(
+    const list = Array.isArray(results) ? results : [];
+    const current = list.filter(
       (tool) => latestToolVersionRequests.get(tool.name) === requestId,
     );
     if (current.length === 0) return;

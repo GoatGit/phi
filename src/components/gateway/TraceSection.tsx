@@ -64,9 +64,9 @@ export function TraceSection({
   const [selected, setSelected] = useState<GatewayRequestTrace | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const statuses = new Map(
-    data.members.map((m) => [`${m.supplierId}\0${m.model}`, m]),
+    (data.members ?? []).map((m) => [`${m.supplierId}\0${m.model}`, m]),
   );
-  const visibleTraces = data.traces;
+  const visibleTraces = data.traces ?? [];
   return (
     <section
       className="flex flex-col gap-3"

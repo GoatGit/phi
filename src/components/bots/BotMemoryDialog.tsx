@@ -136,17 +136,18 @@ export function BotMemoryDialog({
           globalMemory,
         );
         if (sessionSeqRef.current !== seq) return;
-        // 增量同步已落盘的全局层（使用后端规范化值），局部失败时不丢状态
-        setGlobalPersona(saved.globalPersona);
-        setGlobalMemory(saved.globalMemory);
+        const gp = saved?.globalPersona ?? "";
+        const gm = saved?.globalMemory ?? "";
+        setGlobalPersona(gp);
+        setGlobalMemory(gm);
         setData((prev) =>
           prev
             ? {
                 ...prev,
-                globalPersona: saved.globalPersona,
-                globalMemory: saved.globalMemory,
+                globalPersona: gp,
+                globalMemory: gm,
               }
-            : saved,
+            : { ...saved, globalPersona: gp, globalMemory: gm },
         );
       }
       if (saveWorkspace) {
@@ -158,16 +159,18 @@ export function BotMemoryDialog({
           workspaceMemory,
         );
         if (sessionSeqRef.current !== seq) return;
-        setWorkspacePersona(saved.workspacePersona);
-        setWorkspaceMemory(saved.workspaceMemory);
+        const wp = saved?.workspacePersona ?? "";
+        const wm = saved?.workspaceMemory ?? "";
+        setWorkspacePersona(wp);
+        setWorkspaceMemory(wm);
         setData((prev) =>
           prev
             ? {
                 ...prev,
-                workspacePersona: saved.workspacePersona,
-                workspaceMemory: saved.workspaceMemory,
+                workspacePersona: wp,
+                workspaceMemory: wm,
               }
-            : saved,
+            : { ...saved, workspacePersona: wp, workspaceMemory: wm },
         );
       }
       if (sessionSeqRef.current === seq) {

@@ -967,13 +967,20 @@ export function BotChatPage({
       <button
         type="button"
         aria-label={t("bots.groupMembersLabel")}
+        aria-haspopup="dialog"
+        aria-expanded={modePickerOpen === "mention"}
         title={t("bots.mentionPickerTitle")}
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={() => {
           setMentionQuery(null);
-          setComposerMode("mention");
-          setModePickerOpen((prev) => (prev === "mention" ? null : "mention"));
+          if (modePickerOpen === "mention") {
+            setModePickerOpen(null);
+          } else {
+            setComposerMode("mention");
+            setModePickerOpen("mention");
+          }
         }}
-        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border bg-subtle px-2 text-[11px] font-medium text-fg-2 transition-colors hover:border-action hover:text-fg-1"
+        className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border bg-subtle px-2 text-[11px] font-medium text-fg-2 transition-colors hover:border-action hover:text-fg-1"
       >
         <span className="flex items-center -space-x-1">
           {groupMembers.slice(0, 3).map((member) => (
@@ -1182,15 +1189,18 @@ export function BotChatPage({
     activeThread?.workspaceRoot &&
     liveStatus &&
     (liveStatus.branch || liveStatus.openTasks > 0 || liveStatus.dirtyCount > 0) ? (
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-2">
+      <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-[11px] text-fg-2">
         {liveStatus.branch && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1">
-            <GitBranch className="h-3 w-3 text-fg-3" />
-            <span>{liveStatus.branch}</span>
+          <span
+            title={liveStatus.branch}
+            className="inline-flex max-w-[116px] shrink items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1"
+          >
+            <GitBranch className="h-3 w-3 shrink-0 text-fg-3" />
+            <span className="truncate">{liveStatus.branch}</span>
           </span>
         )}
         {liveStatus.dirtyCount > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-warning-text">
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-warning-soft px-2 py-0.5 text-warning-text">
             {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
           </span>
         )}
@@ -1198,9 +1208,9 @@ export function BotChatPage({
           <button
             type="button"
             onClick={() => onOpenWorkspaceBoard?.(activeThread.workspaceRoot!)}
-            className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 text-fg-2 transition-colors hover:border-action hover:text-fg-1"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border bg-surface px-2 py-0.5 text-fg-2 transition-colors hover:border-action hover:text-fg-1"
           >
-            <ListChecks className="h-3 w-3 text-action" />
+            <ListChecks className="h-3 w-3 shrink-0 text-action" />
             {t("bots.liveStatus.openTasks", { count: liveStatus.openTasks })}
           </button>
         )}
@@ -1213,14 +1223,16 @@ export function BotChatPage({
         <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {toolbarLeading}
+            {modeBadge}
             {liveStatusPills}
           </div>
           {headerActions}
         </div>
       ) : (
         <AppPageHeader
+          truncateTitle
           title={
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               {targetKind === "bot" && bot ? (
                 <AgentAvatar
                   agentId={bot.id}
@@ -1228,7 +1240,7 @@ export function BotChatPage({
                   size={24}
                 />
               ) : (
-                <span className="flex h-6 w-6 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
                   <Users className="h-3.5 w-3.5" />
                 </span>
               )}
@@ -1237,9 +1249,11 @@ export function BotChatPage({
           }
           titleExtra={
             (modeBadge || liveStatusPills) && (
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden">
                 {modeBadge}
-                {liveStatusPills}
+                {liveStatusPills && (
+                  <div className="hidden min-w-0 xl:flex">{liveStatusPills}</div>
+                )}
               </div>
             )
           }
@@ -1265,7 +1279,7 @@ export function BotChatPage({
                   className="rounded-full"
                 />
               ) : (
-                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-subtle text-fg-2">
+                <span className="flex h-12 w-12 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
                   <Users className="h-6 w-6" />
                 </span>
               )}
@@ -2083,7 +2097,7 @@ function MessageBubble({
           className="mt-0.5 shrink-0 rounded-full"
         />
       ) : (
-        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
           <Swords className="h-3.5 w-3.5" />
         </span>
       )}
