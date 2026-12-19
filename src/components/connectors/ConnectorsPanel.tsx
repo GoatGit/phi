@@ -949,7 +949,7 @@ function InboundRoutingSection({
   const { i18n } = useTranslation();
   const zh = isZhLocale(i18n.language);
   const [status, setStatus] = useState<InboundRouterStatus | null>(null);
-  const [draft, setDraft] = useState<InboundRouteConfig>({
+  const [config, setConfig] = useState<InboundRouteConfig>({
     enabled: false,
     port: 18765,
     secretToken: "",
@@ -958,6 +958,7 @@ function InboundRoutingSection({
   const [bots, setBots] = useState<RouterAgent[]>([]);
   const [groups, setGroups] = useState<BotGroup[]>([]);
   const [saving, setSaving] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
 
   const loadAll = async () => {
@@ -968,7 +969,7 @@ function InboundRoutingSection({
         botsApi.listGroups().catch(() => []),
       ]);
       setStatus(st);
-      setDraft(st.config);
+      setConfig(st.config);
       setBots(bList);
       setGroups(gList);
     } catch {
@@ -977,26 +978,37 @@ function InboundRoutingSection({
   };
 
   useEffect(() => {
-    if (open) {
-      void loadAll();
-    }
-  }, [open]);
+    void loadAll();
+  }, []);
 
-  const handleSave = async (nextConfig: InboundRouteConfig) => {
+  const persistConfig = async (
+    nextConfig: InboundRouteConfig,
+    silent = false,
+  ) => {
     setSaving(true);
     try {
-      const next = await connectorsApi.inboundSave(nextConfig);
+      const normalized: InboundRouteConfig = {
+        ...nextConfig,
+        secretToken:
+          nextConfig.enabled && nextConfig.secretToken.trim().length < 8
+            ? randomSecretToken()
+            : nextConfig.secretToken,
+      };
+      setConfig(normalized);
+      const next = await connectorsApi.inboundSave(normalized);
       setStatus(next);
-      setDraft(next.config);
-      toast.success(
-        next.running
-          ? zh
-            ? `入站路由已启动（${next.listenAddr}）`
-            : `Inbound router running (${next.listenAddr})`
-          : zh
-            ? "入站路由配置已保存"
-            : "Inbound routing saved",
-      );
+      setConfig(next.config);
+      if (!silent) {
+        toast.success(
+          next.running
+            ? zh
+              ? `入站路由已开启（127.0.0.1:${next.config.port}）`
+              : `Inbound router active (127.0.0.1:${next.config.port})`
+            : zh
+              ? "入站路由已关闭"
+              : "Inbound router paused",
+        );
+      }
     } catch (error) {
       toast.error(extractErrorMessage(error));
     } finally {
@@ -1004,271 +1016,179 @@ function InboundRoutingSection({
     }
   };
 
-  const addRule = () => {
+  const toggleEnabled = () => {
+    void persistConfig({ ...config, enabled: !config.enabled }, false);
+  };
+
+  const addQuickRule = (channel: InboundChannel) => {
     const defaultBotId = bots[0]?.id ?? "lead";
     const rule: InboundRouteRule = {
-      id: `rule-${Date.now()}`,
-      channel: "telegram",
+      id: `rule-${Date.now()}-${channel}`,
+      channel,
       targetKind: "bot",
       targetId: defaultBotId,
       workspaceRoot: null,
       enabled: true,
     };
-    setDraft((prev) => ({ ...prev, routes: [...prev.routes, rule] }));
+    void persistConfig(
+      { ...config, routes: [...config.routes, rule] },
+      true,
+    );
   };
 
   const updateRule = (id: string, patch: Partial<InboundRouteRule>) => {
-    setDraft((prev) => ({
-      ...prev,
-      routes: prev.routes.map((r) => (r.id === id ? { ...r, ...patch } : r)),
-    }));
+    const routes = config.routes.map((r) =>
+      r.id === id ? { ...r, ...patch } : r,
+    );
+    void persistConfig({ ...config, routes }, true);
   };
 
   const removeRule = (id: string) => {
-    setDraft((prev) => ({
-      ...prev,
-      routes: prev.routes.filter((r) => r.id !== id),
-    }));
+    const routes = config.routes.filter((r) => r.id !== id);
+    void persistConfig({ ...config, routes }, true);
   };
 
   return (
     <section className="rounded-panel border border-border bg-surface">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-subtle"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex items-center justify-between gap-3 px-4 py-3">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-start"
+        >
           <Webhook className="h-4 w-4 shrink-0 text-action" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-[13px] font-semibold text-fg-1">
                 {zh ? "双向入站消息路由" : "Inbound Webhook Router"}
               </span>
-              <span
-                className={cn(
-                  "rounded-full px-2 py-0.5 text-[10.5px] font-medium",
-                  status?.running
-                    ? "bg-success-soft text-success-text"
-                    : "bg-subtle text-fg-3",
-                )}
-              >
-                {status?.running
-                  ? zh
-                    ? "监听中"
-                    : "Listening"
-                  : zh
-                    ? "默认关闭"
-                    : "Disabled"}
-              </span>
+              {status?.running && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success-text">
+                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                  {zh ? "监听中" : "Live"}
+                </span>
+              )}
             </div>
-            <p className="mt-0.5 text-[11.5px] text-fg-3">
+            <p className="mt-0.5 truncate text-[11.5px] text-fg-3">
               {zh
-                ? "把 Telegram / 飞书 / GitHub 的外部消息安全转发给指定 Bot 或群组（仅绑定 127.0.0.1，需密钥验签）"
-                : "Route Telegram / Feishu / GitHub webhooks to a Bot or Group (127.0.0.1 only, signed)"}
+                ? "把 Telegram / 飞书 / GitHub 外部消息转发给指定 Bot 或群组"
+                : "Forward Telegram / Feishu / GitHub messages to a Bot or Group"}
             </p>
           </div>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-2.5">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={config.enabled}
+            aria-label={zh ? "开启或关闭双向入站消息路由" : "Toggle inbound router"}
+            disabled={saving}
+            onClick={toggleEnabled}
+            className={cn(
+              "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:opacity-50",
+              config.enabled
+                ? "border-action bg-action"
+                : "border-border bg-subtle",
+            )}
+          >
+            <span
+              className={cn(
+                "pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform",
+                config.enabled ? "translate-x-[18px]" : "translate-x-0.5",
+              )}
+            />
+          </button>
+          <button
+            type="button"
+            aria-label={open ? (zh ? "收起" : "Collapse") : (zh ? "展开" : "Expand")}
+            onClick={onToggle}
+            className="rounded p-1 text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+          >
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 transition-transform",
+                open && "rotate-180",
+              )}
+            />
+          </button>
         </div>
-        <ChevronDown
-          className={cn(
-            "h-4 w-4 shrink-0 text-fg-3 transition-transform",
-            open && "rotate-180",
-          )}
-        />
-      </button>
+      </div>
 
       {open && (
         <div className="space-y-4 border-t border-border px-4 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              aria-pressed={draft.enabled}
-              onClick={() =>
-                setDraft((prev) => ({
-                  ...prev,
-                  enabled: !prev.enabled,
-                  secretToken:
-                    !prev.enabled && !prev.secretToken.trim()
-                      ? randomSecretToken()
-                      : prev.secretToken,
-                }))
-              }
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
-                draft.enabled
-                  ? "border-action bg-action-soft text-action"
-                  : "border-border bg-subtle text-fg-2",
-              )}
-            >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  draft.enabled ? "bg-action" : "bg-fg-3",
-                )}
-              />
-              {draft.enabled
-                ? zh
-                  ? "已开启入站监听"
-                  : "Inbound listener enabled"
-                : zh
-                  ? "点击开启入站监听"
-                  : "Enable inbound listener"}
-            </button>
-
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 px-2.5 text-[11.5px]"
-                onClick={() => void loadAll()}
-              >
-                <RefreshCw className="me-1 h-3 w-3" />
-                {zh ? "刷新" : "Refresh"}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving}
-                className="h-7 px-3 text-[11.5px]"
-                onClick={() => void handleSave(draft)}
-              >
-                {saving
-                  ? zh
-                    ? "保存中…"
-                    : "Saving…"
-                  : zh
-                    ? "保存并应用"
-                    : "Save & Apply"}
-              </Button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="space-y-1">
-              <label className="text-[11.5px] font-medium text-fg-2">
-                {zh ? "本地端口（127.0.0.1）" : "Local Port (127.0.0.1)"}
-              </label>
-              <Input
-                type="number"
-                min={1024}
-                max={65535}
-                value={String(draft.port)}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    port: Number(e.target.value) || 18765,
-                  }))
-                }
-                className="h-8 text-[12px]"
-              />
-            </div>
-            <div className="space-y-1 sm:col-span-2">
-              <div className="flex items-center justify-between">
-                <label className="text-[11.5px] font-medium text-fg-2">
-                  {zh ? "Webhook 验签密钥（≥ 8 位）" : "Webhook Secret (≥ 8 chars)"}
-                </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      secretToken: randomSecretToken(),
-                    }))
-                  }
-                  className="text-[11px] text-action hover:underline"
-                >
-                  {zh ? "生成随机密钥" : "Generate"}
-                </button>
-              </div>
-              <div className="relative">
-                <Input
-                  type={showSecret ? "text" : "password"}
-                  value={draft.secretToken}
-                  placeholder={zh ? "用于校验 Telegram / 飞书 / GitHub 请求签名" : "Verify incoming signatures"}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      secretToken: e.target.value,
-                    }))
-                  }
-                  className="h-8 pe-16 font-mono text-[12px]"
-                />
-                <span className="absolute end-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+          {/* 1. 一行三列等宽 Webhook 入口 */}
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {INBOUND_CHANNELS.map((ch) => {
+                const endpoint = `http://127.0.0.1:${config.port}/webhooks/${ch.id}`;
+                return (
                   <button
+                    key={ch.id}
                     type="button"
-                    aria-label={zh ? "显隐密钥" : "Toggle secret"}
-                    onClick={() => setShowSecret((v) => !v)}
-                    className="p-1 text-fg-3 hover:text-fg-1"
-                  >
-                    {showSecret ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={zh ? "复制密钥" : "Copy secret"}
                     onClick={() => {
-                      if (!draft.secretToken) return;
-                      void copyText(draft.secretToken);
-                      toast.success(zh ? "密钥已复制" : "Secret copied");
+                      void copyText(endpoint);
+                      toast.success(
+                        zh ? `已复制 ${ch.label} 回调地址` : `Copied ${ch.label} URL`,
+                      );
                     }}
-                    className="p-1 text-fg-3 hover:text-fg-1"
+                    className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-3 py-2 text-start transition-colors hover:border-action"
                   >
-                    <Copy className="h-3.5 w-3.5" />
+                    <span className="min-w-0">
+                      <span className="block text-[12px] font-medium text-fg-1">
+                        {ch.label}
+                      </span>
+                      <span className="block truncate font-mono text-[10.5px] text-fg-3">
+                        /webhooks/{ch.id}
+                      </span>
+                    </span>
+                    <Copy className="h-3.5 w-3.5 shrink-0 text-fg-3" />
                   </button>
-                </span>
-              </div>
+                );
+              })}
             </div>
+            <p className="text-[11px] text-fg-3">
+              {zh
+                ? `当前仅监听本机 127.0.0.1:${config.port}；公网平台回调需配合 Cloudflare Tunnel / ngrok 映射到 HTTPS 地址。`
+                : `Listens on 127.0.0.1:${config.port} only. Use Cloudflare Tunnel or ngrok for public HTTPS callbacks.`}
+            </p>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {INBOUND_CHANNELS.map((ch) => {
-              const endpoint = `http://127.0.0.1:${draft.port}/webhooks/${ch.id}`;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => {
-                    void copyText(endpoint);
-                    toast.success(zh ? `已复制 ${ch.label} 地址` : `Copied ${ch.label} URL`);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-subtle px-2 py-1 text-[11px] text-fg-2 hover:text-fg-1"
-                >
-                  <Copy className="h-3 w-3 text-fg-3" />
-                  <span className="font-medium text-fg-1">{ch.label}</span>
-                  <span className="font-mono text-fg-3">{endpoint}</span>
-                </button>
-              );
-            })}
-          </div>
-
+          {/* 2. 路由规则（主操作区，空态提供一键快捷添加） */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-fg-2">
-                {zh ? `路由规则 (${draft.routes.length})` : `Routing Rules (${draft.routes.length})`}
+                {zh
+                  ? `路由规则 (${config.routes.length})`
+                  : `Routing Rules (${config.routes.length})`}
               </span>
               <button
                 type="button"
-                onClick={addRule}
+                onClick={() => addQuickRule("telegram")}
                 className="inline-flex items-center gap-1 rounded-md border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-1 hover:border-action"
               >
                 <Plus className="h-3 w-3" />
                 {zh ? "添加规则" : "Add Rule"}
               </button>
             </div>
-            {draft.routes.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-[11.5px] text-fg-3">
-                {zh
-                  ? "暂未配置路由规则。添加后，外部消息将自动创建线程并派发给指定 Bot 或群组。"
-                  : "No routing rules yet."}
-              </p>
+            {config.routes.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-dashed border-border px-3 py-3.5">
+                {INBOUND_CHANNELS.map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => addQuickRule(ch.id)}
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-3 py-1 text-[11.5px] font-medium text-fg-2 transition-colors hover:border-action hover:text-action"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>{ch.label} → {bots[0]?.name ?? "Lead"}</span>
+                  </button>
+                ))}
+              </div>
             ) : (
               <div className="space-y-1.5">
-                {draft.routes.map((rule) => (
+                {config.routes.map((rule) => (
                   <div
                     key={rule.id}
                     className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-subtle px-2.5 py-2"
@@ -1343,6 +1263,103 @@ function InboundRoutingSection({
                     </button>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+
+          {/* 3. 高级设置（端口与验签密钥默认折叠） */}
+          <div className="border-t border-border pt-2.5">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-fg-3 transition-colors hover:text-fg-1"
+            >
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  advancedOpen && "rotate-180",
+                )}
+              />
+              <span>{zh ? "高级设置（端口与验签密钥）" : "Advanced (Port & Secret)"}</span>
+            </button>
+            {advancedOpen && (
+              <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-fg-2">
+                    {zh ? "本地端口" : "Local Port"}
+                  </label>
+                  <Input
+                    inputMode="numeric"
+                    value={String(config.port)}
+                    onChange={(e) => {
+                      const nextPort = Number(e.target.value.replace(/\D/g, "")) || 18765;
+                      setConfig((prev) => ({ ...prev, port: nextPort }));
+                    }}
+                    onBlur={() => void persistConfig(config, true)}
+                    className="h-8 font-mono text-[12px]"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-medium text-fg-2">
+                      {zh ? "Webhook 验签密钥（≥ 8 位）" : "Webhook Secret (≥ 8 chars)"}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void persistConfig(
+                          { ...config, secretToken: randomSecretToken() },
+                          false,
+                        )
+                      }
+                      className="text-[11px] text-action hover:underline"
+                    >
+                      {zh ? "重新生成" : "Regenerate"}
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Input
+                      type={showSecret ? "text" : "password"}
+                      value={config.secretToken}
+                      placeholder={zh ? "用于校验请求签名" : "Used to verify signatures"}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          secretToken: e.target.value,
+                        }))
+                      }
+                      onBlur={() => void persistConfig(config, true)}
+                      className="h-8 pe-16 font-mono text-[12px]"
+                    />
+                    <span className="absolute end-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={zh ? "显隐密钥" : "Toggle secret"}
+                        onClick={() => setShowSecret((v) => !v)}
+                        className="p-1 text-fg-3 hover:text-fg-1"
+                      >
+                        {showSecret ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={zh ? "复制密钥" : "Copy secret"}
+                        onClick={() => {
+                          if (!config.secretToken) return;
+                          void copyText(config.secretToken);
+                          toast.success(zh ? "密钥已复制" : "Secret copied");
+                        }}
+                        className="p-1 text-fg-3 hover:text-fg-1"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  </div>
+                </div>
               </div>
             )}
           </div>
