@@ -147,13 +147,22 @@ export function ConnectorsPanel({
     }
   };
 
-  const refreshOpenConnector = async (url?: string) => {
+  const refreshOpenConnector = async (url?: string, notify = false) => {
     setOcBusy(true);
     try {
       const next = await connectorsApi.openConnectorStatus(url ?? ocConfiguredUrl);
       setOcStatus(next);
-    } catch {
-      // 探测失败不打断列表渲染（如单测或无后端环境）
+      if (notify) {
+        if (next.reachable) {
+          toast.success(next.message);
+        } else {
+          toast.error(next.message);
+        }
+      }
+    } catch (error) {
+      if (notify) {
+        toast.error(extractErrorMessage(error));
+      }
     } finally {
       setOcBusy(false);
     }
@@ -344,7 +353,7 @@ export function ConnectorsPanel({
               <button
                 type="button"
                 disabled={ocBusy}
-                onClick={() => void refreshOpenConnector()}
+                onClick={() => void refreshOpenConnector(undefined, true)}
                 className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1 disabled:opacity-50"
               >
                 <RefreshCw className={cn("h-3 w-3", ocBusy && "animate-spin")} />

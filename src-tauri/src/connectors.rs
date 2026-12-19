@@ -275,6 +275,30 @@ fn refresh_managed_child() -> (bool, Option<u32>, u16) {
     (false, None, slot.port)
 }
 
+fn is_loopback_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("http://")
+        .or_else(|| lower.strip_prefix("https://"))
+        .unwrap_or(&lower);
+    let host = rest.split('/').next().unwrap_or(rest);
+    let host_only = if let Some(after_open) = host.strip_prefix('[') {
+        after_open.split(']').next().unwrap_or(host)
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    matches!(host_only, "127.0.0.1" | "localhost" | "::1")
+}
+
+fn build_connector_http_client(url: &str, timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    let mut builder = reqwest::Client::builder().timeout(timeout);
+    if is_loopback_url(url) {
+        // 本机 loopback 服务（如 Docker 运行的 OpenConnector）绝不走系统 HTTP 代理
+        builder = builder.no_proxy();
+    }
+    builder.build()
+}
+
 async fn probe_http_url(url: &str) -> ConnectorProbeResult {
     let checked = match validate_http_url(url) {
         Ok(u) => u,
@@ -289,7 +313,7 @@ async fn probe_http_url(url: &str) -> ConnectorProbeResult {
         }
     };
 
-    let client = match reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() {
+    let client = match build_connector_http_client(&checked, PROBE_TIMEOUT) {
         Ok(c) => c,
         Err(e) => {
             return ConnectorProbeResult {
@@ -351,8 +375,10 @@ async fn inspect_openconnector(endpoint_url: Option<String>) -> OpenConnectorSta
     } else if binary.is_some() {
         "已检测到本机 open-connector，点击「一键启动」即可在本地拉起".to_string()
     } else {
-        "未检测到本机 open-connector 可执行文件；可先安装后再一键启动，或直接填写远程地址"
-            .to_string()
+        format!(
+            "探测 {url} 未连通（{}）；若使用 Docker 启动，请确认端口映射为 3000:3000",
+            probe.detail
+        )
     };
 
     OpenConnectorStatus {
@@ -411,10 +437,7 @@ pub async fn connector_list_remote_tools(
         }
     };
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .build()
-    {
+    let client = match build_connector_http_client(&checked, Duration::from_secs(6)) {
         Ok(c) => c,
         Err(e) => {
             return Ok(RemoteToolsResult {
@@ -1171,6 +1194,14 @@ mod tests {
             routes: vec![],
         };
         assert!(save_inbound_config_to_db(&db, &bad).is_err());
+    }
+
+    #[test]
+    fn detects_loopback_urls_to_bypass_system_proxy() {
+        assert!(is_loopback_url("http://127.0.0.1:3000/mcp"));
+        assert!(is_loopback_url("http://localhost:3000/mcp/tools"));
+        assert!(is_loopback_url("http://[::1]:3000/mcp"));
+        assert!(!is_loopback_url("https://composio.dev/mcp"));
     }
 
     #[test]
