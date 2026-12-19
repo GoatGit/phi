@@ -723,11 +723,11 @@ export function BotChatPage({
           sendOptions.contenderBotIds = activeArenaContenders.map((b) => b.id);
         }
         const res =
-          targetKind === "group" && !continueRelay
+          targetKind === "group"
             ? await botsApi.sendMessage(
                 sentThreadId,
                 text || null,
-                false,
+                continueRelay,
                 sendOptions,
               )
             : await botsApi.sendMessage(
@@ -742,7 +742,7 @@ export function BotChatPage({
         if (activeThreadIdRef.current === sentThreadId) {
           setMessages((prev) => {
             const shouldClearAwaiting =
-              res.replies.length > 0 &&
+              res.replies.some((r) => r.status !== "error") &&
               (continueRelay ||
                 (targetKind === "group" && effectiveMode === "relay"));
             const clearedPrev = shouldClearAwaiting
@@ -760,9 +760,18 @@ export function BotChatPage({
                     : m,
                 )
               : prev;
+            const seenIds = new Set(clearedPrev.map((m) => m.id));
             const additions: BotMessage[] = [];
-            if (res.userMessage) additions.push(res.userMessage);
-            additions.push(...res.replies);
+            if (res.userMessage && !seenIds.has(res.userMessage.id)) {
+              seenIds.add(res.userMessage.id);
+              additions.push(res.userMessage);
+            }
+            for (const reply of res.replies) {
+              if (!seenIds.has(reply.id)) {
+                seenIds.add(reply.id);
+                additions.push(reply);
+              }
+            }
             return [...clearedPrev, ...additions];
           });
         }
@@ -1366,7 +1375,7 @@ export function BotChatPage({
               </div>
             </div>
           ) : (
-            messages.map((msg) => (
+            messages.map((msg, msgIdx) => (
               <MessageBubble
                 key={msg.id}
                 message={msg}
@@ -1398,10 +1407,16 @@ export function BotChatPage({
                   requestAnimationFrame(() => textareaRef.current?.focus());
                 }}
                 onRetry={() => {
-                  const lastUser = [...messages]
+                  const prevUser = [...messages.slice(0, msgIdx)]
                     .reverse()
                     .find((m) => m.senderKind === "user");
-                  if (lastUser) void handleSend(lastUser.content, false);
+                  const isRelayRetry =
+                    targetKind === "group" && msg.hopIndex > 0;
+                  if (isRelayRetry) {
+                    void handleSend(undefined, true);
+                  } else if (prevUser) {
+                    void handleSend(prevUser.content, false);
+                  }
                 }}
                 onOpenWorkspaceBoard={onOpenWorkspaceBoard}
               />
