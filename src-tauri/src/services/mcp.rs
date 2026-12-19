@@ -125,7 +125,9 @@ impl McpService {
                 delete_with_pi()?;
             }
             if let Some(svc) = id.strip_prefix("connector-") {
-                crate::connectors::remove_pool_connected_service(state.db.as_ref(), svc);
+                if server.tags.iter().any(|t| t == "pool") {
+                    crate::connectors::remove_pool_connected_service(state.db.as_ref(), svc);
+                }
             }
             if !server.apps.pi {
                 // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）

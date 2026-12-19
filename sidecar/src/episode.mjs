@@ -179,27 +179,36 @@ function lastAssistantText(messages) {
 }
 
 /**
- * 解析 Streamable HTTP MCP 响应：兼容标准 application/json 与 text/event-stream (SSE)。
+ * 解析 Streamable HTTP MCP 响应：兼容标准 application/json 与多行 text/event-stream (SSE)。
+ * SSE 场景按事件块拼接多行 data:，并优先返回包含 JSON-RPC result / error 的响应帧。
  */
 async function parseMcpHttpResponse(resp) {
   const contentType = (resp.headers.get("content-type") || "").toLowerCase();
   const raw = await resp.text();
   if (!raw.trim()) return null;
   if (contentType.includes("text/event-stream") || raw.trimStart().startsWith("data:")) {
-    const lines = raw.split(/\r?\n/);
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i].trim();
-      if (line.startsWith("data:")) {
-        const jsonPart = line.slice(5).trim();
-        if (!jsonPart || jsonPart === "[DONE]") continue;
-        try {
-          return JSON.parse(jsonPart);
-        } catch {
-          // continue searching earlier data frames
+    const blocks = raw.split(/\r?\n\r?\n/);
+    let fallback = null;
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const dataLines = blocks[i]
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim());
+      if (dataLines.length === 0) continue;
+      const payload = dataLines.join("\n").trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload);
+        if (parsed && (Object.hasOwn(parsed, "result") || Object.hasOwn(parsed, "error"))) {
+          return parsed;
         }
+        if (!fallback) fallback = parsed;
+      } catch {
+        // continue checking earlier event blocks
       }
     }
-    return null;
+    return fallback;
   }
   try {
     return JSON.parse(raw);

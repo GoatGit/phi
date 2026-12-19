@@ -805,8 +805,23 @@ fn resolve_authorized_mcp_servers(app: &tauri::AppHandle, bot: &RouterAgent) -> 
             "name": srv.name,
             "url": url,
         });
-        if let Some(headers) = srv.server.get("headers").filter(|v| v.is_object()) {
-            entry["headers"] = headers.clone();
+        let mut headers = srv
+            .server
+            .get("headers")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        // 内嵌 OpenConnector 的 Bearer Token 仅在内存注入给 sidecar，避免落盘泄漏到 SQLite 或外部 CLI 配置
+        let is_embedded = srv.tags.iter().any(|t| t == "embedded");
+        if is_embedded && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")) {
+            if let Some(tok) = crate::connectors::embedded_runtime_token() {
+                headers
+                    .entry("Authorization".to_string())
+                    .or_insert_with(|| serde_json::Value::String(format!("Bearer {tok}")));
+            }
+        }
+        if !headers.is_empty() {
+            entry["headers"] = serde_json::Value::Object(headers);
         }
         out.push(entry);
     }

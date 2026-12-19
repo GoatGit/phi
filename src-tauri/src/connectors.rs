@@ -1691,15 +1691,15 @@ pub async fn openconnector_connect_credential(
             .unwrap_or("凭证校验未通过");
         return Err(format!("{msg} (HTTP {})", status.as_u16()));
     }
+    // 仅记录不含明文 Token 的本机 loopback MCP 地址；runtime_token 由 bots/engine.rs 在内存中临时注入，绝不落盘到 SQLite 或外部 CLI 配置。
     let server = McpServer {
         id: format!("connector-{svc}"),
         name: svc.to_uppercase(),
         server: json!({
             "type": "http",
             "url": format!("http://127.0.0.1:{port}/mcp"),
-            "headers": { "Authorization": format!("Bearer {}", secrets.runtime_token) },
         }),
-        apps: default_mcp_apps(),
+        apps: McpApps::default(),
         description: Some("内嵌 OpenConnector 加密凭证".into()),
         homepage: Some(format!("http://127.0.0.1:{port}")),
         docs: None,
@@ -1873,6 +1873,12 @@ fn record_pool_connected_service(db: &Database, service: &str) {
     if let Ok(raw) = serde_json::to_string(&list) {
         let _ = db.set_setting(POOL_CONNECTED_SETTINGS_KEY, &raw);
     }
+}
+
+/// 仅在内存中读取当前内嵌 OpenConnector 的 loopback runtime_token，绝不序列化到磁盘配置。
+pub(crate) fn embedded_runtime_token() -> Option<String> {
+    let slot = embedded_slot().lock().ok()?;
+    slot.secrets.as_ref().map(|s| s.runtime_token.clone())
 }
 
 pub(crate) fn remove_pool_connected_service(db: &Database, service: &str) {
