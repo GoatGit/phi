@@ -21,6 +21,11 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   FIGMA_CLIENT_ID?: string;
   FIGMA_CLIENT_SECRET?: string;
+  /** 可选：上游托管 OAuth 池（用于免维护长尾 1,500+ 连接器） */
+  COMPOSIO_API_KEY?: string;
+  PIPEDREAM_CLIENT_ID?: string;
+  PIPEDREAM_CLIENT_SECRET?: string;
+  PIPEDREAM_PROJECT_ID?: string;
 }
 
 interface ProviderConfig {
@@ -146,12 +151,129 @@ export default {
       const configured = Object.entries(PROVIDERS)
         .filter(([, cfg]) => Boolean(cfg.clientId(env) && cfg.clientSecret(env)))
         .map(([name]) => name);
+      const configuredPools: string[] = [];
+      if (env.COMPOSIO_API_KEY) configuredPools.push("composio");
+      if (
+        env.PIPEDREAM_CLIENT_ID &&
+        env.PIPEDREAM_CLIENT_SECRET &&
+        env.PIPEDREAM_PROJECT_ID
+      ) {
+        configuredPools.push("pipedream");
+      }
       return jsonResponse({
         ok: true,
         service: "phi-oauth-broker",
         configuredProviders: configured,
         supportedProviders: Object.keys(PROVIDERS),
+        configuredPools,
+        supportedPools: ["composio", "pipedream"],
       });
+    }
+
+    // 上游托管 OAuth 池：1 个后端 Key 覆盖长尾 1,500+ 连接器（无状态转发，不落库）
+    const poolMatch = path.match(/^\/pool\/(composio|pipedream)\/start$/);
+    if (poolMatch) {
+      const pool = poolMatch[1];
+      const appSlug = (url.searchParams.get("app") ?? "").trim().toLowerCase();
+      const redirect = url.searchParams.get("redirect") ?? "";
+      const clientState = url.searchParams.get("state") ?? "";
+      const entityId = (url.searchParams.get("entity_id") ?? "phi-desktop").trim();
+      if (!appSlug || !isAllowedLoopbackRedirect(redirect) || clientState.length < 8) {
+        return jsonResponse(
+          { ok: false, error: "invalid_app_redirect_or_state" },
+          400,
+        );
+      }
+
+      if (pool === "composio") {
+        if (!env.COMPOSIO_API_KEY) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: "pool_not_configured",
+              message: "Configure COMPOSIO_API_KEY via wrangler secret put.",
+            },
+            503,
+          );
+        }
+        const resp = await fetch("https://backend.composio.dev/api/v3/connected_accounts/link", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": env.COMPOSIO_API_KEY,
+          },
+          body: JSON.stringify({
+            toolkit_slug: appSlug,
+            user_id: entityId,
+            callback_url: `${redirect}?state=${encodeURIComponent(clientState)}`,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        const redirectUrl =
+          typeof data.redirect_url === "string" ? data.redirect_url : "";
+        if (!resp.ok || !redirectUrl) {
+          return jsonResponse(
+            { ok: false, error: "upstream_composio_error", status: resp.status },
+            502,
+          );
+        }
+        return Response.redirect(redirectUrl, 302);
+      }
+
+      if (
+        !env.PIPEDREAM_CLIENT_ID ||
+        !env.PIPEDREAM_CLIENT_SECRET ||
+        !env.PIPEDREAM_PROJECT_ID
+      ) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: "pool_not_configured",
+            message:
+              "Configure PIPEDREAM_CLIENT_ID, PIPEDREAM_CLIENT_SECRET, and PIPEDREAM_PROJECT_ID via wrangler secret put.",
+          },
+          503,
+        );
+      }
+
+      const tokenResp = await fetch("https://api.pipedream.com/v1/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          grant_type: "client_credentials",
+          client_id: env.PIPEDREAM_CLIENT_ID,
+          client_secret: env.PIPEDREAM_CLIENT_SECRET,
+        }),
+      });
+      const tokenJson = (await tokenResp.json().catch(() => ({}))) as {
+        access_token?: string;
+      };
+      if (!tokenResp.ok || !tokenJson.access_token) {
+        return jsonResponse({ ok: false, error: "upstream_pipedream_auth_error" }, 502);
+      }
+      const linkResp = await fetch(
+        `https://api.pipedream.com/v1/connect/${encodeURIComponent(env.PIPEDREAM_PROJECT_ID)}/tokens`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tokenJson.access_token}`,
+          },
+          body: JSON.stringify({
+            external_user_id: entityId,
+            success_redirect_uri: `${redirect}?state=${encodeURIComponent(clientState)}`,
+          }),
+        },
+      );
+      const linkJson = (await linkResp.json().catch(() => ({}))) as {
+        connect_link_url?: string;
+      };
+      if (!linkResp.ok || !linkJson.connect_link_url) {
+        return jsonResponse({ ok: false, error: "upstream_pipedream_link_error" }, 502);
+      }
+      const connectUrl = new URL(linkJson.connect_link_url);
+      connectUrl.searchParams.set("app", appSlug);
+      return Response.redirect(connectUrl.toString(), 302);
     }
 
     const startMatch = path.match(/^\/oauth\/([a-z0-9_-]+)\/start$/);
