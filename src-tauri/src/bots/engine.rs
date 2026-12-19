@@ -637,23 +637,94 @@ fn compose_user_prompt(history: &[BotMessage], current_input: &str) -> String {
 
 // ------------------------------------------------------------------ 运行时调用
 
+fn is_model_routable_in_gateway(db: &Database, model: &str) -> bool {
+    let Ok(catalog) = db.gateway_catalog() else {
+        return true;
+    };
+    if catalog.suppliers.is_empty() && catalog.groups.is_empty() {
+        return true;
+    }
+    if let Some(group_name) = model.strip_prefix("group/") {
+        return catalog
+            .groups
+            .iter()
+            .any(|g| g.enabled && g.name == group_name);
+    }
+    catalog
+        .suppliers
+        .iter()
+        .any(|s| s.models.iter().any(|m| m == model))
+        || catalog
+            .groups
+            .iter()
+            .any(|g| g.enabled && g.members.iter().any(|m| m.enabled && m.model == model))
+}
+
 /// 严格按 Bot 所选底层引擎（`app_id`）解析当前生效模型（SSOT）：
 /// 忽略历史陈旧的 `bot.model` 字段，避免界面展示模型与实际执行模型分裂。
+/// 若引擎配置的是原生账号模型且未接入本地 `/pi/v1` 网关目录，则在存在全局路由默认模型时安全回退，避免网关 404。
 pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<String, String> {
+    let episode_fallback = db
+        .router_settings()
+        .ok()
+        .map(|s| s.episode_model.trim().to_string())
+        .filter(|m| !m.is_empty());
+
     if let Ok(engine_app) = bot.app_id.trim().parse::<crate::app_config::AppType>() {
-        if let Ok(models) = crate::mode::stack::worker_models(db, &engine_app) {
-            if let Some(first) = models.into_iter().find(|m| !m.trim().is_empty()) {
+        let models = crate::bots::domain::engine_models_in_db(db, &engine_app);
+        if let Some(routable) = models
+            .iter()
+            .find(|m| is_model_routable_in_gateway(db, m))
+            .cloned()
+        {
+            return Ok(routable);
+        }
+        if let Some(first) = models.into_iter().next() {
+            if episode_fallback.is_none() {
                 return Ok(first);
             }
         }
     }
-    db.router_settings()
-        .ok()
-        .map(|s| s.episode_model.trim().to_string())
-        .filter(|m| !m.is_empty())
-        .ok_or_else(|| {
-            "bot-model-missing: 当前底层引擎尚未配置可用模型，请先为该引擎配置模型或在路由设置中指定默认模型".to_string()
-        })
+    episode_fallback.ok_or_else(|| {
+        "bot-model-missing: 当前底层引擎尚未配置可用模型，请先为该引擎配置模型或在路由设置中指定默认模型".to_string()
+    })
+}
+
+/// 为同题竞跑（Arena）筛选参战 Bot 列表：
+/// - 若调用方显式指定了 `requested_ids`（非空），仅保留属于该群组且被勾选的成员（保持群成员顺序并上限 `MAX_ARENA_MEMBERS`）；
+/// - 否则默认取前 `MAX_ARENA_MEMBERS` 位群成员；
+/// - 有效参战 Bot 不足 2 位时拒绝执行。
+pub fn select_arena_contenders(
+    members: &[RouterAgent],
+    requested_ids: Option<&[String]>,
+) -> Result<Vec<RouterAgent>, AppError> {
+    let contenders: Vec<RouterAgent> = match requested_ids {
+        Some(ids) if !ids.is_empty() => {
+            let wanted: HashSet<&str> = ids
+                .iter()
+                .map(|id| id.trim())
+                .filter(|id| !id.is_empty())
+                .collect();
+            if wanted.is_empty() {
+                members.iter().take(MAX_ARENA_MEMBERS).cloned().collect()
+            } else {
+                members
+                    .iter()
+                    .filter(|m| wanted.contains(m.id.as_str()))
+                    .take(MAX_ARENA_MEMBERS)
+                    .cloned()
+                    .collect()
+            }
+        }
+        _ => members.iter().take(MAX_ARENA_MEMBERS).cloned().collect(),
+    };
+
+    if contenders.len() < 2 {
+        return Err(AppError::InvalidInput(
+            "arena-group-requires-two-bots".into(),
+        ));
+    }
+    Ok(contenders)
 }
 
 fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String, String> {
@@ -695,6 +766,7 @@ pub async fn send_message(
     continue_relay: bool,
     mode_override: Option<GroupMode>,
     max_hops_override: Option<u32>,
+    contender_bot_ids: Option<&[String]>,
 ) -> Result<SendMessageResult, AppError> {
     let thread = db
         .get_bot_thread(thread_id)?
@@ -930,14 +1002,8 @@ pub async fn send_message(
                     (saved_replies, false)
                 }
                 GroupMode::Arena => {
-                    if members.len() < 2 {
-                        return Err(AppError::InvalidInput(
-                            "arena-group-requires-two-bots".into(),
-                        ));
-                    }
+                    let contenders = select_arena_contenders(&members, contender_bot_ids)?;
                     let prompt = compose_user_prompt(&history_before, &user_text);
-                    let contenders: Vec<RouterAgent> =
-                        members.iter().take(MAX_ARENA_MEMBERS).cloned().collect();
 
                     let mut set = JoinSet::new();
                     for (idx, bot) in contenders.into_iter().enumerate() {

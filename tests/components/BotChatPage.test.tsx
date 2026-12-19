@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "i18next";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -415,5 +415,116 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
       mode: "relay",
       maxHops: 3,
     });
+  });
+
+  it("点击「@点名」直接弹出成员选择框，点击「同题竞跑」弹出多选 Bot 框并透传 contenderBotIds", async () => {
+    const threeBots: RouterAgent[] = [
+      ...sampleBots,
+      {
+        ...sampleBots[1],
+        id: "agent-uwyfe5",
+        name: "文档调研员",
+        avatar: "avatar-07",
+        appId: "antigravity",
+      },
+    ];
+    const threeGroup: BotGroup = {
+      ...sampleGroup,
+      id: "grp-three",
+      memberBotIds: ["pm", "eng", "agent-uwyfe5"],
+      leadBotId: "pm",
+    };
+    const thread: BotThread = {
+      id: "thr-pickers",
+      targetKind: "group",
+      targetId: "grp-three",
+      title: "选人弹层测试",
+      workspaceRoot: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
+    vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    const sendSpy = vi.spyOn(botsApi, "sendMessage").mockResolvedValue({
+      thread,
+      userMessage: null,
+      replies: [],
+      awaitingUser: false,
+    });
+
+    renderWithProviders(
+      <BotChatPage
+        targetKind="group"
+        bot={null}
+        group={threeGroup}
+        allBots={threeBots}
+        workspaces={sampleWorkspaces}
+        onEditBot={vi.fn()}
+        onEditGroup={vi.fn()}
+      />,
+    );
+
+    // 1. 点击「@点名」直接弹出成员选择框；旧随机 id（agent-uwyfe5）对外展示并插入可读名称 @文档调研员
+    const mentionRadio = await screen.findByRole("radio", {
+      name: zh.bots.modes.mention,
+    });
+    await userEvent.click(mentionRadio);
+    const mentionDialog = await screen.findByRole("dialog", {
+      name: zh.bots.mentionPickerTitle,
+    });
+    expect(mentionDialog).toBeTruthy();
+    expect(within(mentionDialog).queryByText("@agent-uwyfe5")).toBeNull();
+    expect(within(mentionDialog).getByText("@文档调研员")).toBeTruthy();
+
+    const qaBtn = within(mentionDialog).getByRole("button", {
+      name: /文档调研员/,
+    });
+    await userEvent.click(qaBtn);
+    const composer = screen.getByPlaceholderText(
+      zh.bots.composerPlaceholderMention,
+    ) as HTMLTextAreaElement;
+    expect(composer.value).toContain("@文档调研员 ");
+
+    // 2. 点击「同题竞跑」直接弹出多选 Bot 框，取消勾选「工程师」仅让 pm + agent-uwyfe5 竞跑
+    const arenaRadio = screen.getByRole("radio", {
+      name: zh.bots.modes.arena,
+    });
+    await userEvent.click(arenaRadio);
+    const arenaDialog = await screen.findByRole("dialog", {
+      name: zh.bots.arenaPickerTitle,
+    });
+    expect(arenaDialog).toBeTruthy();
+
+    const engCheckbox = screen.getByRole("checkbox", { name: /工程师/ });
+    expect(engCheckbox.getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(engCheckbox);
+    expect(engCheckbox.getAttribute("aria-checked")).toBe("false");
+
+    // 剩余 2 位时受最小 2 人保护（不可继续取消勾选）
+    const pmCheckbox = screen.getByRole("checkbox", { name: /产品经理/ });
+    expect((pmCheckbox as HTMLButtonElement).disabled).toBe(true);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: zh.bots.arenaPickerDone }),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: zh.bots.arenaPickerTitle }),
+    ).toBeNull();
+
+    // 发送时应携带自定义 contenderBotIds: ["pm", "agent-uwyfe5"]
+    await userEvent.clear(composer);
+    await userEvent.type(composer, "对比架构方案");
+    await userEvent.click(screen.getByRole("button", { name: zh.bots.send }));
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      "thr-pickers",
+      "对比架构方案",
+      false,
+      {
+        mode: "arena",
+        maxHops: undefined,
+        contenderBotIds: ["pm", "agent-uwyfe5"],
+      },
+    );
   });
 });

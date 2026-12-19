@@ -291,7 +291,7 @@ pub async fn bot_messages_list(
         .map_err(|e| e.to_string())
 }
 
-/// 发送消息或继续接力调度（支持按单次发送动态指定群组协作模式与接力跳数上限）。
+/// 发送消息或继续接力调度（支持按单次发送动态指定群组协作模式、接力跳数上限与同题竞跑参战 Bot）。
 #[tauri::command]
 pub async fn bot_send_message(
     app: AppHandle,
@@ -301,6 +301,7 @@ pub async fn bot_send_message(
     continue_relay: Option<bool>,
     mode: Option<GroupMode>,
     max_hops: Option<u32>,
+    contender_bot_ids: Option<Vec<String>>,
 ) -> Result<SendMessageResult, String> {
     engine::send_message(
         &app,
@@ -310,6 +311,7 @@ pub async fn bot_send_message(
         continue_relay.unwrap_or(false),
         mode,
         max_hops,
+        contender_bot_ids.as_deref(),
     )
     .await
     .map_err(|e| e.to_string())

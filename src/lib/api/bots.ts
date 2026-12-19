@@ -205,7 +205,11 @@ export const botsApi = {
     threadId: string,
     content?: string | null,
     continueRelay = false,
-    options?: { mode?: GroupMode; maxHops?: number },
+    options?: {
+      mode?: GroupMode;
+      maxHops?: number;
+      contenderBotIds?: string[];
+    },
   ): Promise<SendMessageResult> {
     return invoke("bot_send_message", {
       threadId,
@@ -213,6 +217,7 @@ export const botsApi = {
       continueRelay,
       mode: options?.mode ?? null,
       maxHops: options?.maxHops ?? null,
+      contenderBotIds: options?.contenderBotIds ?? null,
     });
   },
   selectArenaWinner(

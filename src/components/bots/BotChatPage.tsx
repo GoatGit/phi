@@ -109,6 +109,39 @@ interface BotChatPageProps {
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
 }
 
+const MAX_ARENA_BOTS = 4;
+const OPAQUE_AGENT_ID_RE = /^agent-[a-z0-9]{4,}$/i;
+
+function botMentionHandle(member: RouterAgent): string {
+  const id = member.id.trim();
+  const name = member.name.trim();
+  if (id && !OPAQUE_AGENT_ID_RE.test(id)) {
+    return id;
+  }
+  if (name && !/\s/.test(name)) {
+    return name;
+  }
+  return id || name;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasMentionToken(text: string, id: string): boolean {
+  const re = new RegExp(`(?:^|\\s)@${escapeRegExp(id)}(?=\\s|$)`);
+  return re.test(text);
+}
+
+function toggleMentionToken(text: string, id: string): string {
+  if (hasMentionToken(text, id)) {
+    const re = new RegExp(`(^|\\s)@${escapeRegExp(id)}(?=\\s|$)`, "g");
+    return text.replace(re, "$1").replace(/\s{2,}/g, " ").trimStart();
+  }
+  const trimmedEnd = text.replace(/\s+$/, "");
+  return trimmedEnd ? `${trimmedEnd} @${id} ` : `@${id} `;
+}
+
 interface MentionCandidate {
   id: string;
   label: string;
@@ -160,18 +193,49 @@ export function BotChatPage({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
-  // 群聊每次发送任务的协作模式与接力跳数（在输入框中按次切换，不再焊死在群组定义上）
+  // 群聊每次发送任务的协作模式、接力跳数、点击弹出的选人浮层与同题竞跑参战 Bot
   const [composerMode, setComposerMode] = useState<GroupMode>(
     () => group?.mode ?? "mention",
   );
   const [composerMaxHops, setComposerMaxHops] = useState<number>(
     () => group?.maxHops ?? 2,
   );
+  const [modePickerOpen, setModePickerOpen] = useState<
+    "mention" | "arena" | null
+  >(null);
+  const [arenaBotIds, setArenaBotIds] = useState<string[]>([]);
+  const composerDockRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setComposerMode(group?.mode ?? "mention");
     setComposerMaxHops(group?.maxHops ?? 2);
+    setModePickerOpen(null);
+    setArenaBotIds([]);
   }, [group?.id]);
+
+  // 点击输入框区域外部或按 Escape 收起 @点名 / 同题竞跑选人弹层
+  useEffect(() => {
+    if (!modePickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        composerDockRef.current &&
+        !composerDockRef.current.contains(e.target as Node)
+      ) {
+        setModePickerOpen(null);
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setModePickerOpen(null);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modePickerOpen]);
 
   // 自动随草稿内容平滑撑开输入框高度（上限 192px，清空后自动回弹）
   useEffect(() => {
@@ -197,6 +261,48 @@ export function BotChatPage({
       .map((id) => allBots.find((b) => b.id === id))
       .filter((b): b is RouterAgent => Boolean(b));
   }, [targetKind, group, allBots]);
+
+  const defaultArenaBotIds = useMemo(
+    () => groupMembers.slice(0, MAX_ARENA_BOTS).map((m) => m.id),
+    [groupMembers],
+  );
+
+  const activeArenaContenders = useMemo(() => {
+    if (groupMembers.length < 2) return [];
+    const selectedSet = new Set(arenaBotIds);
+    const valid = groupMembers
+      .filter((m) => selectedSet.has(m.id))
+      .slice(0, MAX_ARENA_BOTS);
+    if (valid.length >= 2) return valid;
+    return groupMembers.slice(0, MAX_ARENA_BOTS);
+  }, [groupMembers, arenaBotIds]);
+
+  const isCustomArenaSelection = useMemo(() => {
+    const activeIds = activeArenaContenders.map((b) => b.id);
+    if (activeIds.length !== defaultArenaBotIds.length) return true;
+    return activeIds.some((id, idx) => id !== defaultArenaBotIds[idx]);
+  }, [activeArenaContenders, defaultArenaBotIds]);
+
+  const toggleArenaBot = useCallback(
+    (botId: string) => {
+      const currentIds = activeArenaContenders.map((b) => b.id);
+      const exists = currentIds.includes(botId);
+      if (exists) {
+        if (currentIds.length <= 2) return;
+        setArenaBotIds(currentIds.filter((id) => id !== botId));
+        return;
+      }
+      if (currentIds.length >= MAX_ARENA_BOTS) return;
+      const nextSet = new Set([...currentIds, botId]);
+      setArenaBotIds(
+        groupMembers
+          .filter((m) => nextSet.has(m.id))
+          .slice(0, MAX_ARENA_BOTS)
+          .map((m) => m.id),
+      );
+    },
+    [activeArenaContenders, groupMembers],
+  );
 
   // 输入框底层引擎选择器作用对象：单聊为当前 Bot；群组/工作区未显式指定时为群主 Lead Bot
   const activeEngineBot = useMemo(() => {
@@ -561,15 +667,28 @@ export function BotChatPage({
         setDraft("");
       }
       setMentionQuery(null);
+      setModePickerOpen(null);
 
       try {
+        const sendOptions: {
+          mode?: GroupMode;
+          maxHops?: number;
+          contenderBotIds?: string[];
+        } = {
+          mode: effectiveMode,
+          maxHops: effectiveMode === "relay" ? composerMaxHops : undefined,
+        };
+        if (effectiveMode === "arena" && isCustomArenaSelection) {
+          sendOptions.contenderBotIds = activeArenaContenders.map((b) => b.id);
+        }
         const res =
           targetKind === "group" && !continueRelay
-            ? await botsApi.sendMessage(sentThreadId, text || null, false, {
-                mode: effectiveMode,
-                maxHops:
-                  effectiveMode === "relay" ? composerMaxHops : undefined,
-              })
+            ? await botsApi.sendMessage(
+                sentThreadId,
+                text || null,
+                false,
+                sendOptions,
+              )
             : await botsApi.sendMessage(
                 sentThreadId,
                 text || null,
@@ -632,6 +751,8 @@ export function BotChatPage({
       composerMode,
       composerMaxHops,
       groupMembers.length,
+      isCustomArenaSelection,
+      activeArenaContenders,
       refreshLiveStatus,
     ],
   );
@@ -736,12 +857,15 @@ export function BotChatPage({
         label: "@all",
         sublabel: t("bots.mentionAllDesc"),
       },
-      ...groupMembers.map((m) => ({
-        id: m.id,
-        label: m.name,
-        sublabel: `@${m.id}`,
-        avatar: m.avatar,
-      })),
+      ...groupMembers.map((m) => {
+        const handle = botMentionHandle(m);
+        return {
+          id: handle,
+          label: m.name,
+          sublabel: `@${handle}`,
+          avatar: m.avatar,
+        };
+      }),
     ];
     if (!q) return list;
     return list.filter(
@@ -753,6 +877,9 @@ export function BotChatPage({
 
   const handleDraftChange = (value: string) => {
     setDraft(value);
+    if (modePickerOpen) {
+      setModePickerOpen(null);
+    }
     if (targetKind !== "group") {
       setMentionQuery(null);
       return;
@@ -1107,32 +1234,35 @@ export function BotChatPage({
           <span className="text-[11px] text-fg-3">
             {t("bots.groupMembersLabel")}
           </span>
-          {groupMembers.map((member) => (
-            <button
-              key={member.id}
-              type="button"
-              onClick={() => {
-                setDraft((prev) =>
-                  prev.includes(`@${member.id}`)
-                    ? prev
-                    : `${prev ? `${prev} ` : ""}@${member.id} `,
-                );
-                textareaRef.current?.focus();
-              }}
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
-            >
-              <AgentAvatar
-                agentId={member.id}
-                avatar={member.avatar}
-                size={14}
-                className="rounded-full"
-              />
-              <span>{member.name}</span>
-              {(isLeadBot(member) || group.leadBotId === member.id) && (
-                <Crown className="h-2.5 w-2.5 text-action" />
-              )}
-            </button>
-          ))}
+          {groupMembers.map((member) => {
+            const handle = botMentionHandle(member);
+            return (
+              <button
+                key={member.id}
+                type="button"
+                onClick={() => {
+                  setDraft((prev) =>
+                    hasMentionToken(prev, handle)
+                      ? prev
+                      : `${prev ? `${prev} ` : ""}@${handle} `,
+                  );
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
+              >
+                <AgentAvatar
+                  agentId={member.id}
+                  avatar={member.avatar}
+                  size={14}
+                  className="rounded-full"
+                />
+                <span>{member.name}</span>
+                {(isLeadBot(member) || group.leadBotId === member.id) && (
+                  <Crown className="h-2.5 w-2.5 text-action" />
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -1246,10 +1376,10 @@ export function BotChatPage({
             <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
               {targetKind === "group" &&
               sendingMode === "arena" &&
-              groupMembers.length >= 2 ? (
+              activeArenaContenders.length >= 2 ? (
                 <>
                   <span className="flex shrink-0 items-center -space-x-1.5">
-                    {groupMembers.slice(0, 4).map((m) => (
+                    {activeArenaContenders.map((m) => (
                       <AgentAvatar
                         key={m.id}
                         agentId={m.id}
@@ -1262,7 +1392,7 @@ export function BotChatPage({
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
                   <span>
                     {t("bots.thinkingArena", {
-                      count: Math.min(groupMembers.length, 4),
+                      count: activeArenaContenders.length,
                     })}
                   </span>
                 </>
@@ -1294,9 +1424,9 @@ export function BotChatPage({
         </div>
       </div>
 
-      {/* 底部悬浮液态玻璃输入坞（支持 @点名自动补全与按次切换协作模式） */}
+      {/* 底部悬浮液态玻璃输入坞（支持 @点名直选、同题竞跑选人与按次切换协作模式） */}
       <div className="shrink-0 px-5 pb-5 pt-2">
-        <div className="relative mx-auto max-w-3xl">
+        <div ref={composerDockRef} className="relative mx-auto max-w-3xl">
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div
               role="listbox"
@@ -1340,6 +1470,255 @@ export function BotChatPage({
               ))}
             </div>
           )}
+
+          {/* 点击「@点名」直接弹出的成员选择框 */}
+          {targetKind === "group" &&
+            group &&
+            modePickerOpen === "mention" &&
+            mentionQuery === null && (
+              <div
+                role="dialog"
+                aria-label={t("bots.mentionPickerTitle")}
+                className="phi-glass-popover absolute bottom-full start-0 z-20 mb-2 w-72 overflow-hidden rounded-card p-2"
+              >
+                <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
+                  <span className="text-[11px] font-medium text-fg-2">
+                    {t("bots.mentionPickerTitle")}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={t("common.close")}
+                    onClick={() => setModePickerOpen(null)}
+                    className="rounded-control p-0.5 text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+                  {(() => {
+                    const allSelected = hasMentionToken(draft, "all");
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraft((prev) => toggleMentionToken(prev, "all"));
+                          setModePickerOpen(null);
+                          requestAnimationFrame(() =>
+                            textareaRef.current?.focus(),
+                          );
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-start text-caption transition-colors",
+                          allSelected
+                            ? "bg-action-soft text-fg-1"
+                            : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                        )}
+                      >
+                        <Users className="h-4 w-4 shrink-0 text-action" />
+                        <span className="min-w-0 flex-1 truncate font-medium">
+                          @all
+                        </span>
+                        <span className="shrink-0 text-[11px] text-fg-3">
+                          {t("bots.mentionAllDesc")}
+                        </span>
+                        {allSelected && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                        )}
+                      </button>
+                    );
+                  })()}
+
+                  {groupMembers.map((member) => {
+                    const handle = botMentionHandle(member);
+                    const mentioned =
+                      hasMentionToken(draft, handle) ||
+                      hasMentionToken(draft, member.id);
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        onClick={() => {
+                          setDraft((prev) => {
+                            if (
+                              handle !== member.id &&
+                              hasMentionToken(prev, member.id)
+                            ) {
+                              return toggleMentionToken(prev, member.id);
+                            }
+                            return toggleMentionToken(prev, handle);
+                          });
+                          requestAnimationFrame(() =>
+                            textareaRef.current?.focus(),
+                          );
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-start text-caption transition-colors",
+                          mentioned
+                            ? "bg-action-soft text-fg-1"
+                            : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                        )}
+                      >
+                        <AgentAvatar
+                          agentId={member.id}
+                          avatar={member.avatar}
+                          size={18}
+                          className="shrink-0 rounded-full"
+                        />
+                        <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-medium">
+                          <span className="truncate">{member.name}</span>
+                          {(isLeadBot(member) ||
+                            group.leadBotId === member.id) && (
+                            <Crown className="h-3 w-3 shrink-0 text-action" />
+                          )}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10.5px] text-fg-3">
+                          @{handle}
+                        </span>
+                        {mentioned && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-end border-t border-border px-1 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModePickerOpen(null);
+                      requestAnimationFrame(() => textareaRef.current?.focus());
+                    }}
+                    className="rounded-full bg-action px-2.5 py-0.5 text-[11px] font-medium text-action-fg transition-colors hover:bg-action-hover"
+                  >
+                    {t("bots.arenaPickerDone")}
+                  </button>
+                </div>
+              </div>
+            )}
+
+          {/* 点击「同题竞跑」直接弹出的参战 Bot 多选框 */}
+          {targetKind === "group" &&
+            group &&
+            modePickerOpen === "arena" &&
+            groupMembers.length >= 2 && (
+              <div
+                role="dialog"
+                aria-label={t("bots.arenaPickerTitle")}
+                className="phi-glass-popover absolute bottom-full start-0 z-20 mb-2 w-72 overflow-hidden rounded-card p-2"
+              >
+                <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-0.5">
+                  <span className="text-[11px] font-medium text-fg-1">
+                    {t("bots.arenaPickerTitle")}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-full bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-fg-2">
+                      {t("bots.arenaPickerCount", {
+                        selected: activeArenaContenders.length,
+                        max: Math.min(groupMembers.length, MAX_ARENA_BOTS),
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={t("common.close")}
+                      onClick={() => setModePickerOpen(null)}
+                      className="rounded-control p-0.5 text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <p className="px-2 pb-1.5 text-[10.5px] text-fg-3">
+                  {t("bots.arenaPickerHint")}
+                </p>
+
+                <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+                  {groupMembers.map((member) => {
+                    const checked = activeArenaContenders.some(
+                      (b) => b.id === member.id,
+                    );
+                    const lockedMin =
+                      checked && activeArenaContenders.length <= 2;
+                    const lockedMax =
+                      !checked &&
+                      activeArenaContenders.length >= MAX_ARENA_BOTS;
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
+                        disabled={lockedMin || lockedMax}
+                        onClick={() => toggleArenaBot(member.id)}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-start text-caption transition-colors",
+                          checked
+                            ? "bg-action-soft text-fg-1"
+                            : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                          (lockedMin || lockedMax) &&
+                            "cursor-not-allowed opacity-60",
+                        )}
+                      >
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
+                            checked
+                              ? "border-action bg-action text-action-fg"
+                              : "border-border bg-surface",
+                          )}
+                        >
+                          {checked && <Check className="h-3 w-3" />}
+                        </span>
+                        <AgentAvatar
+                          agentId={member.id}
+                          avatar={member.avatar}
+                          size={18}
+                          className="shrink-0 rounded-full"
+                        />
+                        <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-medium">
+                          <span className="truncate">{member.name}</span>
+                          {(isLeadBot(member) ||
+                            group.leadBotId === member.id) && (
+                            <Crown className="h-3 w-3 shrink-0 text-action" />
+                          )}
+                        </span>
+                        <span className="shrink-0 text-[10.5px] text-fg-3">
+                          {botEngineLabel(member.appId)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-between border-t border-border px-1 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setArenaBotIds(
+                        groupMembers
+                          .slice(0, MAX_ARENA_BOTS)
+                          .map((m) => m.id),
+                      )
+                    }
+                    className="rounded-control px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                  >
+                    {t("bots.arenaSelectAll")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModePickerOpen(null);
+                      requestAnimationFrame(() => textareaRef.current?.focus());
+                    }}
+                    className="rounded-full bg-action px-2.5 py-0.5 text-[11px] font-medium text-action-fg transition-colors hover:bg-action-hover"
+                  >
+                    {t("bots.arenaPickerDone")}
+                  </button>
+                </div>
+              </div>
+            )}
 
           <div className="phi-composer flex flex-col rounded-[20px]">
             <textarea
@@ -1406,10 +1785,31 @@ export function BotChatPage({
                               key={mode}
                               type="button"
                               role="radio"
+                              aria-label={label}
                               aria-checked={active}
+                              aria-expanded={
+                                mode === "mention" || mode === "arena"
+                                  ? modePickerOpen === mode
+                                  : undefined
+                              }
                               disabled={disabled || sending}
                               title={title}
-                              onClick={() => setComposerMode(mode)}
+                              onClick={() => {
+                                setMentionQuery(null);
+                                if (mode === "mention" || mode === "arena") {
+                                  if (composerMode === mode) {
+                                    setModePickerOpen((prev) =>
+                                      prev === mode ? null : mode,
+                                    );
+                                  } else {
+                                    setComposerMode(mode);
+                                    setModePickerOpen(mode);
+                                  }
+                                } else {
+                                  setComposerMode(mode);
+                                  setModePickerOpen(null);
+                                }
+                              }}
                               className={cn(
                                 "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-all",
                                 active
@@ -1425,6 +1825,16 @@ export function BotChatPage({
                                 )}
                               />
                               <span>{label}</span>
+                              {mode === "arena" &&
+                                active &&
+                                activeArenaContenders.length >= 2 && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="ms-0.5 rounded-full bg-subtle px-1.5 text-[10px] font-semibold text-action"
+                                  >
+                                    {activeArenaContenders.length}
+                                  </span>
+                                )}
                             </button>
                           );
                         },
@@ -1473,7 +1883,7 @@ export function BotChatPage({
                           {botEngineLabel(activeEngineId)}
                         </span>
                         {resolvedEngineModel && (
-                          <span className="hidden max-w-[120px] truncate font-mono text-[10px] text-fg-3 sm:inline">
+                          <span className="hidden max-w-[160px] truncate font-mono text-[10px] text-fg-3 sm:inline">
                             · {resolvedEngineModel}
                           </span>
                         )}
@@ -1530,7 +1940,7 @@ export function BotChatPage({
                             </span>
                             <span className="flex min-w-0 items-center gap-1.5">
                               {entry && (
-                                <span className="max-w-[120px] truncate font-mono text-[10.5px] text-fg-3">
+                                <span className="max-w-[165px] truncate font-mono text-[10.5px] text-fg-3">
                                   {entry.activeModel ??
                                     t("bots.engineUnconfigured")}
                                 </span>

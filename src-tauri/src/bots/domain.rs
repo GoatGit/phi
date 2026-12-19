@@ -339,6 +339,110 @@ pub fn normalize_router_settings_for_bots(settings: &mut RouterSettings) {
     }
 }
 
+fn non_empty_json_str(value: Option<&serde_json::Value>) -> Option<String> {
+    value
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// 从当前启用供应商的原生 `settings_config` 中提取该引擎真实配置的模型列表。
+///
+/// 仅反映该引擎自身配置，绝不借用全局 `router_settings.episode_model` 冒充未配置引擎。
+pub fn extract_provider_models(
+    app: &AppType,
+    provider: &crate::provider::Provider,
+) -> Vec<String> {
+    let cfg = &provider.settings_config;
+    let mut out = Vec::new();
+    let mut push_unique = |candidate: Option<String>| {
+        if let Some(model) = candidate {
+            if !out.iter().any(|existing| existing == &model) {
+                out.push(model);
+            }
+        }
+    };
+
+    match app {
+        AppType::Antigravity => {
+            let api_key_mode = cfg
+                .get(crate::antigravity_config::PROVIDER_KEY)
+                .and_then(|v| v.as_str())
+                == Some(crate::antigravity_config::PROVIDER_GEMINI);
+            if api_key_mode {
+                push_unique(non_empty_json_str(cfg.pointer("/env/GEMINI_MODEL")));
+                push_unique(non_empty_json_str(cfg.get("model")));
+            } else {
+                push_unique(non_empty_json_str(cfg.get("model")));
+                push_unique(non_empty_json_str(cfg.pointer("/env/GEMINI_MODEL")));
+            }
+        }
+        AppType::Gemini => {
+            push_unique(non_empty_json_str(cfg.pointer("/env/GEMINI_MODEL")));
+            push_unique(non_empty_json_str(cfg.pointer("/config/model")));
+            push_unique(non_empty_json_str(cfg.get("model")));
+        }
+        AppType::OpenCode => {
+            push_unique(non_empty_json_str(cfg.get("model")));
+            if let Some(map) = cfg.get("models").and_then(|v| v.as_object()) {
+                for key in map.keys() {
+                    let trimmed = key.trim();
+                    if !trimmed.is_empty() {
+                        push_unique(Some(trimmed.to_string()));
+                    }
+                }
+            }
+        }
+        AppType::Claude => {
+            push_unique(non_empty_json_str(cfg.get("model")));
+            push_unique(non_empty_json_str(cfg.pointer("/env/ANTHROPIC_MODEL")));
+        }
+        AppType::Codex => {
+            push_unique(non_empty_json_str(cfg.get("model")));
+        }
+        _ => {
+            push_unique(non_empty_json_str(cfg.get("model")));
+        }
+    }
+
+    out
+}
+
+/// 只读查找某引擎当前启用的供应商行（绝不产生修改本地 settings.json 的副作用）。
+fn current_provider_readonly(db: &Database, app: &AppType) -> Option<crate::provider::Provider> {
+    if let Some(local_id) = crate::settings::get_current_provider(app) {
+        if let Ok(Some(provider)) = db.get_provider_by_id(&local_id, app.as_str()) {
+            return Some(provider);
+        }
+    }
+    let db_id = db.get_current_provider(app.as_str()).ok()??;
+    db.get_provider_by_id(&db_id, app.as_str()).ok().flatten()
+}
+
+/// 采集单个底层引擎在当前数据库中的真实已配置模型（SSOT）：
+/// 1. 优先读取 `worker_models`（覆盖 Claude / Codex 网关栈与直连发布模型）；
+/// 2. 补充读取该引擎当前启用供应商的原生配置模型（覆盖 Antigravity / Gemini CLI / OpenCode 等）；
+/// 3. 若均为空，返回空列表（由前端显示「未配置」，绝不用全局路由默认模型冒充）。
+pub fn engine_models_in_db(db: &Database, app: &AppType) -> Vec<String> {
+    let mut models = crate::mode::stack::worker_models(db, app)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect::<Vec<_>>();
+
+    if let Some(provider) = current_provider_readonly(db, app) {
+        for model in extract_provider_models(app, &provider) {
+            if !models.iter().any(|existing| existing == &model) {
+                models.push(model);
+            }
+        }
+    }
+
+    models
+}
+
 /// 采集本机全部 5 个底层引擎的实时模型与就绪状态目录（SSOT）。
 pub fn list_engine_catalog(db: &Database) -> Result<Vec<EngineCatalogEntry>, AppError> {
     list_engine_catalog_in(&get_app_config_dir(), db)
@@ -349,24 +453,16 @@ pub fn list_engine_catalog_in(
     db: &Database,
 ) -> Result<Vec<EngineCatalogEntry>, AppError> {
     let node = load_or_create_node_identity_in(config_root)?;
-    let fallback_episode = db
-        .router_settings()
-        .ok()
-        .map(|s| s.episode_model.trim().to_string())
-        .filter(|m| !m.is_empty());
 
     let mut entries = Vec::with_capacity(CANONICAL_ENGINES.len());
     for (id, label) in CANONICAL_ENGINES {
         let models = id
             .parse::<AppType>()
             .ok()
-            .and_then(|app| crate::mode::stack::worker_models(db, &app).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|m| !m.trim().is_empty())
-            .collect::<Vec<_>>();
+            .map(|app| engine_models_in_db(db, &app))
+            .unwrap_or_default();
 
-        let active_model = models.first().cloned().or_else(|| fallback_episode.clone());
+        let active_model = models.first().cloned();
         let configured = active_model.is_some();
 
         entries.push(EngineCatalogEntry {
