@@ -26,7 +26,6 @@ import {
   Play,
   Plus,
   Route,
-  Search,
   Settings,
   Terminal as TerminalIcon,
   ToolCase,
@@ -397,7 +396,6 @@ function MainDirectory({
   onCreateGroup,
   onEditGroup,
   onDeleteGroup,
-  onOpenCommandPalette,
   workspaces,
   activeWorkspaceRoot,
   workspaceBadges = EMPTY_BADGES,
@@ -468,43 +466,6 @@ function MainDirectory({
 
   return (
     <>
-      {/* 快捷命令面板触发条（⌘K） */}
-      {onOpenCommandPalette && (
-        <div className="mb-1.5 shrink-0">
-          {collapsed ? (
-            <HoverTip
-              content={`${t("nav.commandPaletteTrigger")} (${isMac() ? "⌘K" : "Ctrl+K"})`}
-              side="right"
-              disableHoverableContent
-            >
-              <button
-                type="button"
-                onClick={onOpenCommandPalette}
-                aria-label={t("nav.commandPaletteTrigger")}
-                className="phi-glass-nav-item mx-auto flex h-8 w-10 items-center justify-center rounded-control text-fg-3 transition-colors hover:text-fg-1"
-              >
-                <Search aria-hidden className="h-4 w-4" />
-              </button>
-            </HoverTip>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              aria-label={t("nav.commandPaletteTrigger")}
-              className="phi-glass-nav-item mx-2 flex h-7 w-[184px] items-center gap-2 rounded-control border border-border/70 px-2 text-start text-caption text-fg-3 transition-colors hover:text-fg-1"
-            >
-              <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">
-                {t("nav.commandPaletteTrigger")}
-              </span>
-              <kbd className="shrink-0 rounded bg-subtle px-1 py-px font-mono text-[10px] text-fg-3">
-                {isMac() ? "⌘K" : "Ctrl+K"}
-              </kbd>
-            </button>
-          )}
-        </div>
-      )}
-
       {/* 侧栏主体滚动区：上段 Bots & 群组 + 下段工作区目录 */}
       <div
         className={cn(

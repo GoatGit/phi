@@ -149,7 +149,7 @@ describe("RSI Polish R01: 全局 Cmd+K 命令面板与侧栏叠放群头像", ()
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("Sidebar 展示 ⌘K 快捷搜索入口，并为群组渲染成员叠放头像栈", async () => {
+  it("Sidebar 不再在顶部显示冗余搜索框，并为群组渲染成员叠放头像栈", async () => {
     const onOpenPalette = vi.fn();
 
     const { container } = renderWithProviders(
@@ -167,10 +167,8 @@ describe("RSI Polish R01: 全局 Cmd+K 命令面板与侧栏叠放群头像", ()
       />,
     );
 
-    // 点击侧栏 ⌘K 触发按钮
-    const searchBtn = screen.getByRole("button", { name: /搜索|快捷跳转/ });
-    await userEvent.click(searchBtn);
-    expect(onOpenPalette).toHaveBeenCalledTimes(1);
+    // 侧栏顶部不再渲染搜索框（全局 ⌘K 仍保留快捷键）
+    expect(screen.queryByRole("button", { name: /搜索|快捷跳转/ })).toBeNull();
 
     // 群组行渲染叠放的成员头像
     const groupRow = screen.getByText("方案评审团").closest("button");

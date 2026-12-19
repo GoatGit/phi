@@ -20,7 +20,6 @@ import {
 } from "@/hooks/usePluginCatalog";
 import { commandErrorMessage } from "@/lib/api/plugins";
 import { cn } from "@/lib/utils";
-import { TaskBoardPage } from "@/components/tasks/TaskBoardPage";
 import { LessonsPanel } from "./LessonsPanel";
 import { McpRouterPanel } from "./McpRouterPanel";
 import { PluginDetailPage } from "./PluginDetailPage";
@@ -72,11 +71,6 @@ export function PluginCenterPage({
   onSelectPlugin,
   pinnedPluginIds,
   onTogglePin,
-  terminalApps,
-  onStartSession,
-  onOpenSession,
-  onOpenWorker,
-  liveSessionIds,
 }: PluginCenterPageProps) {
   const { t } = useTranslation();
   const entries = usePluginCenterEntries();
@@ -99,9 +93,7 @@ export function PluginCenterPage({
   const pinned = activePluginId
     ? pinnedPluginIds.includes(activePluginId)
     : false;
-  // 任务看板是一个要铺满一屏的看板：列内部滚动，页面本身不滚。
-  // 其它插件页是普通文档流，继续交给外层滚动。
-  const fullHeightPage = activePluginId === "task-board";
+  const fullHeightPage = false;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -156,14 +148,7 @@ export function PluginCenterPage({
           className={cn(fullHeightPage && "flex min-h-0 flex-1 flex-col")}
         >
           {activePluginId ? (
-            <PluginPage
-              entry={activeEntry}
-              terminalApps={terminalApps}
-              onStartSession={onStartSession}
-              onOpenSession={onOpenSession}
-              onOpenWorker={onOpenWorker}
-              liveSessionIds={liveSessionIds}
-            />
+            <PluginPage entry={activeEntry} />
           ) : (
             <PluginHomePage
               entries={entries}
@@ -178,25 +163,7 @@ export function PluginCenterPage({
 }
 
 /** 插件主页：按 id 分派到具体面板；未知插件给一句可恢复的提示。 */
-function PluginPage({
-  entry,
-  terminalApps,
-  onStartSession,
-  onOpenSession,
-  onOpenWorker,
-  liveSessionIds,
-}: {
-  entry: PluginCenterEntry | null;
-  terminalApps: string[];
-  onStartSession: (
-    root: string,
-    appId: string,
-    argumentsText?: string,
-  ) => Promise<string>;
-  onOpenSession: (appId: string, sessionId: string) => Promise<boolean>;
-  onOpenWorker: (root: string, taskId: string) => Promise<boolean>;
-  liveSessionIds: string[];
-}) {
+function PluginPage({ entry }: { entry: PluginCenterEntry | null }) {
   const { t } = useTranslation();
   if (!entry) {
     return (
@@ -213,18 +180,6 @@ function PluginPage({
   }
   if (entry.kind === "panel" && entry.id === "report-card") {
     return <ReportCardPage embedded />;
-  }
-  if (entry.kind === "panel" && entry.id === "task-board") {
-    return (
-      <TaskBoardPage
-        embedded
-        terminalApps={terminalApps}
-        onStartSession={onStartSession}
-        onOpenSession={onOpenSession}
-        onOpenWorker={onOpenWorker}
-        liveSessionIds={liveSessionIds}
-      />
-    );
   }
   return <PluginDetailPage entry={entry} />;
 }

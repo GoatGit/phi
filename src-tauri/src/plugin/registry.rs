@@ -352,11 +352,8 @@ pub(super) fn session_exit_hook_for_plugin(
 /// 它们不是用户安装的：清单写在代码里，但启用状态仍读 `plugins-state.json`，
 /// 所以「停用」与磁盘插件走同一条路，不需要另一套开关。
 fn builtin_plugins() -> Vec<LoadedPlugin> {
-    [
-        ("report-card", "Report card", "report-card", 10),
-        ("task-board", "Super Agent", "task-board", 15),
-    ]
-    .into_iter()
+    [("report-card", "Report card", "report-card", 10)]
+        .into_iter()
     .map(|(id, name, panel, order)| LoadedPlugin {
         manifest: PluginManifest {
             id: id.to_string(),
@@ -682,19 +679,13 @@ mod tests {
                     .map(|panel| panel.entry.as_str())
             })
             .collect();
-        assert_eq!(panels, ["report-card", "task-board"]);
+        assert_eq!(panels, ["report-card"]);
         // 功能插件不会进入请求管线
         assert!(registry.active_request_plugins().next().is_none());
 
-        // 停用只影响自己那一个面板，另一张照常挂上
+        // 停用后不再挂出面板，但清单仍在以便插件中心重新启用
         let mut disabled = PluginOverrides::default();
         disabled.set("report-card", false);
-        let registry =
-            PluginRegistry::discover(root.path(), &disabled).with_builtin_plugins(&disabled);
-        assert_eq!(registry.active_panels().count(), 1);
-        assert!(registry.get("task-board").is_some());
-
-        disabled.set("task-board", false);
         let registry =
             PluginRegistry::discover(root.path(), &disabled).with_builtin_plugins(&disabled);
         assert_eq!(registry.active_panels().count(), 0);
@@ -720,7 +711,7 @@ mod tests {
         let plugin = registry.get("report-card").expect("loaded");
         assert!(!plugin.builtin);
         assert_eq!(plugin.manifest.name, "Custom report card");
-        // 自定义的那一张顶掉内置的同 id 面板，另一张内置面板（任务看板）还在
-        assert_eq!(registry.active_panels().count(), 2);
+        // 自定义的那一张顶掉内置的同 id 面板（独立 task-board 已下线，仅保留 report-card）
+        assert_eq!(registry.active_panels().count(), 1);
     }
 }

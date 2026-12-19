@@ -23,12 +23,16 @@ export const DEFAULT_PINNED_PLUGINS: readonly string[] = [];
 /** 后端插件 id 的字符集；顺手挡住被手改成路径/空白之类的东西。 */
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
+/** 已退役的独立插件 ID：读取旧本地偏好时自动过滤，不再占侧栏位置。 */
+const RETIRED_PLUGIN_IDS = new Set(["task-board"]);
+
 function normalize(ids: unknown): string[] {
   if (!Array.isArray(ids)) return [];
   const seen = new Set<string>();
   const normalized: string[] = [];
   for (const id of ids) {
     if (typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)) continue;
+    if (RETIRED_PLUGIN_IDS.has(id)) continue;
     if (seen.has(id)) continue;
     seen.add(id);
     normalized.push(id);

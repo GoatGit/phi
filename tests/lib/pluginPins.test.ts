@@ -18,10 +18,15 @@ describe("pluginPins", () => {
     expect(DEFAULT_PINNED_PLUGINS).toEqual([]);
   });
 
-  it("手动钉住后可以取消钉住并持久化空列表", () => {
-    const pinned = togglePinnedPlugin(readPinnedPlugins(), "task-board");
-    expect(pinned).toEqual(["task-board"]);
-    storePinnedPlugins(togglePinnedPlugin(pinned, "task-board"));
+  it("自动过滤已退役的 Super Agent (task-board) 旧钉住记录，并支持手动钉住与取消其他插件", () => {
+    localStorage.setItem(
+      PINNED_PLUGINS_STORAGE_KEY,
+      JSON.stringify(["task-board", "report-card"]),
+    );
+    expect(readPinnedPlugins()).toEqual(["report-card"]);
+
+    const unpinned = togglePinnedPlugin(readPinnedPlugins(), "report-card");
+    storePinnedPlugins(unpinned);
     expect(readPinnedPlugins()).toEqual([]);
   });
 
