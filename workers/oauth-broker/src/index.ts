@@ -1,0 +1,289 @@
+/**
+ * PHI 极简无状态 OAuth Broker (Cloudflare Worker)
+ *
+ * 职责边界（安全红线）：
+ * 1. 只负责保管各平台的 OAuth client_secret 并完成 code -> token 换取；
+ * 2. 绝不存储任何用户 Token、邮件、消息或个人数据（无 KV / D1 / R2）；
+ * 3. callback 跳转目标严格限制为 http://127.0.0.1 / http://localhost（防 Open Redirect）。
+ */
+
+export interface Env {
+  BROKER_ORIGIN: string;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+  SLACK_CLIENT_ID?: string;
+  SLACK_CLIENT_SECRET?: string;
+  NOTION_CLIENT_ID?: string;
+  NOTION_CLIENT_SECRET?: string;
+  LINEAR_CLIENT_ID?: string;
+  LINEAR_CLIENT_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  FIGMA_CLIENT_ID?: string;
+  FIGMA_CLIENT_SECRET?: string;
+}
+
+interface ProviderConfig {
+  authUrl: string;
+  tokenUrl: string;
+  scopes: string[];
+  clientId: (env: Env) => string | undefined;
+  clientSecret: (env: Env) => string | undefined;
+  tokenAuthStyle?: "body" | "basic";
+}
+
+const PROVIDERS: Record<string, ProviderConfig> = {
+  github: {
+    authUrl: "https://github.com/login/oauth/authorize",
+    tokenUrl: "https://github.com/login/oauth/access_token",
+    scopes: ["repo", "read:org", "read:user"],
+    clientId: (e) => e.GITHUB_CLIENT_ID,
+    clientSecret: (e) => e.GITHUB_CLIENT_SECRET,
+  },
+  linear: {
+    authUrl: "https://linear.app/oauth/authorize",
+    tokenUrl: "https://api.linear.app/oauth/token",
+    scopes: ["read", "write", "issues:create"],
+    clientId: (e) => e.LINEAR_CLIENT_ID,
+    clientSecret: (e) => e.LINEAR_CLIENT_SECRET,
+  },
+  notion: {
+    authUrl: "https://api.notion.com/v1/oauth/authorize",
+    tokenUrl: "https://api.notion.com/v1/oauth/token",
+    scopes: [],
+    clientId: (e) => e.NOTION_CLIENT_ID,
+    clientSecret: (e) => e.NOTION_CLIENT_SECRET,
+    tokenAuthStyle: "basic",
+  },
+  slack: {
+    authUrl: "https://slack.com/oauth/v2/authorize",
+    tokenUrl: "https://slack.com/api/oauth.v2.access",
+    scopes: ["channels:history", "channels:read", "chat:write", "users:read"],
+    clientId: (e) => e.SLACK_CLIENT_ID,
+    clientSecret: (e) => e.SLACK_CLIENT_SECRET,
+  },
+  google: {
+    authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: "https://oauth2.googleapis.com/token",
+    scopes: [
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/calendar.readonly",
+      "https://www.googleapis.com/auth/drive.readonly",
+    ],
+    clientId: (e) => e.GOOGLE_CLIENT_ID,
+    clientSecret: (e) => e.GOOGLE_CLIENT_SECRET,
+  },
+  figma: {
+    authUrl: "https://www.figma.com/oauth",
+    tokenUrl: "https://www.figma.com/api/oauth/token",
+    scopes: ["file_read"],
+    clientId: (e) => e.FIGMA_CLIENT_ID,
+    clientSecret: (e) => e.FIGMA_CLIENT_SECRET,
+  },
+};
+
+function isAllowedLoopbackRedirect(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function encodeBrokerState(payload: {
+  redirect: string;
+  clientState: string;
+}): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBrokerState(
+  raw: string,
+): { redirect: string; clientState: string } | null {
+  try {
+    const padded = raw.replace(/-/g, "+").replace(/_/g, "/");
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const binary = atob(padded + "=".repeat(padLen));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+      redirect?: string;
+      clientState?: string;
+    };
+    if (
+      typeof parsed.redirect === "string" &&
+      typeof parsed.clientState === "string" &&
+      isAllowedLoopbackRedirect(parsed.redirect)
+    ) {
+      return { redirect: parsed.redirect, clientState: parsed.clientState };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === "/health") {
+      const configured = Object.entries(PROVIDERS)
+        .filter(([, cfg]) => Boolean(cfg.clientId(env) && cfg.clientSecret(env)))
+        .map(([name]) => name);
+      return jsonResponse({
+        ok: true,
+        service: "phi-oauth-broker",
+        configuredProviders: configured,
+        supportedProviders: Object.keys(PROVIDERS),
+      });
+    }
+
+    const startMatch = path.match(/^\/oauth\/([a-z0-9_-]+)\/start$/);
+    if (startMatch) {
+      const provider = startMatch[1];
+      const cfg = PROVIDERS[provider];
+      if (!cfg) {
+        return jsonResponse({ ok: false, error: "unsupported_provider" }, 404);
+      }
+      const clientId = cfg.clientId(env);
+      const clientSecret = cfg.clientSecret(env);
+      if (!clientId || !clientSecret) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: "provider_not_configured",
+            message: `Broker has not configured OAuth credentials for ${provider} yet.`,
+          },
+          503,
+        );
+      }
+      const redirect = url.searchParams.get("redirect") ?? "";
+      const clientState = url.searchParams.get("state") ?? "";
+      if (!isAllowedLoopbackRedirect(redirect) || clientState.length < 8) {
+        return jsonResponse(
+          { ok: false, error: "invalid_redirect_or_state" },
+          400,
+        );
+      }
+      const brokerCallback = `${env.BROKER_ORIGIN.replace(/\/$/, "")}/oauth/${provider}/callback`;
+      const target = new URL(cfg.authUrl);
+      target.searchParams.set("client_id", clientId);
+      target.searchParams.set("redirect_uri", brokerCallback);
+      target.searchParams.set("response_type", "code");
+      target.searchParams.set(
+        "state",
+        encodeBrokerState({ redirect, clientState }),
+      );
+      if (cfg.scopes.length > 0) {
+        target.searchParams.set("scope", cfg.scopes.join(" "));
+      }
+      if (provider === "notion") {
+        target.searchParams.set("owner", "user");
+      }
+      if (provider === "google") {
+        target.searchParams.set("access_type", "offline");
+        target.searchParams.set("prompt", "consent");
+      }
+      return Response.redirect(target.toString(), 302);
+    }
+
+    const cbMatch = path.match(/^\/oauth\/([a-z0-9_-]+)\/callback$/);
+    if (cbMatch) {
+      const provider = cbMatch[1];
+      const cfg = PROVIDERS[provider];
+      if (!cfg) {
+        return jsonResponse({ ok: false, error: "unsupported_provider" }, 404);
+      }
+      const stateRaw = url.searchParams.get("state") ?? "";
+      const decoded = decodeBrokerState(stateRaw);
+      if (!decoded) {
+        return jsonResponse({ ok: false, error: "invalid_state" }, 400);
+      }
+      const code = url.searchParams.get("code");
+      const errParam = url.searchParams.get("error");
+      const back = new URL(decoded.redirect);
+      back.searchParams.set("state", decoded.clientState);
+      if (errParam || !code) {
+        back.searchParams.set("error", errParam ?? "missing_code");
+        return Response.redirect(back.toString(), 302);
+      }
+
+      const clientId = cfg.clientId(env) ?? "";
+      const clientSecret = cfg.clientSecret(env) ?? "";
+      const brokerCallback = `${env.BROKER_ORIGIN.replace(/\/$/, "")}/oauth/${provider}/callback`;
+
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+      };
+      let body: string;
+      if (cfg.tokenAuthStyle === "basic") {
+        headers["Authorization"] = `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: brokerCallback,
+        });
+      } else {
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+        const form = new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+          redirect_uri: brokerCallback,
+          grant_type: "authorization_code",
+        });
+        body = form.toString();
+      }
+
+      const tokenResp = await fetch(cfg.tokenUrl, {
+        method: "POST",
+        headers,
+        body,
+      });
+      const tokenData = (await tokenResp.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      const accessToken =
+        typeof tokenData.access_token === "string"
+          ? tokenData.access_token
+          : typeof tokenData.authed_user === "object" &&
+              tokenData.authed_user !== null &&
+              typeof (tokenData.authed_user as Record<string, unknown>)
+                .access_token === "string"
+            ? ((tokenData.authed_user as Record<string, unknown>)
+                .access_token as string)
+            : "";
+
+      if (!accessToken) {
+        back.searchParams.set("error", "token_exchange_failed");
+        return Response.redirect(back.toString(), 302);
+      }
+      // 仅一次性回传给本机 127.0.0.1 回调，Broker 不持久化任何 Token
+      back.searchParams.set("access_token", accessToken);
+      if (typeof tokenData.refresh_token === "string") {
+        back.searchParams.set("refresh_token", tokenData.refresh_token);
+      }
+      return Response.redirect(back.toString(), 302);
+    }
+
+    return jsonResponse({ ok: false, error: "not_found" }, 404);
+  },
+};

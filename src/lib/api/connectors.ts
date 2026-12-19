@@ -26,6 +26,20 @@ export interface RemoteToolsResult {
   detail: string;
 }
 
+export interface GhAuthStatus {
+  installed: boolean;
+  loggedIn: boolean;
+  account: string | null;
+}
+
+export interface OAuthStartResult {
+  started: boolean;
+  authUrl: string | null;
+  callbackUrl: string | null;
+  mode: string;
+  message: string;
+}
+
 export interface EmbeddedCatalogAuthField {
   type: string;
   label: string;
@@ -156,5 +170,35 @@ export const connectorsApi = {
 
   async inboundSave(config: InboundRouteConfig): Promise<InboundRouterStatus> {
     return await invoke("connector_inbound_save", { config });
+  },
+
+  async detectGhAuth(): Promise<GhAuthStatus> {
+    return await invoke("connector_detect_gh_auth");
+  },
+
+  async connectGithubViaGh(): Promise<string> {
+    return await invoke("connector_connect_github_via_gh", { apps: null });
+  },
+
+  async startBrokerOAuth(
+    provider: string,
+    brokerOrigin?: string,
+  ): Promise<OAuthStartResult> {
+    return await invoke("connector_oauth_broker_start", {
+      provider,
+      brokerOrigin: brokerOrigin ?? null,
+      apps: null,
+    });
+  },
+
+  async startMcpDcrOAuth(
+    connectorId: string,
+    mcpUrl: string,
+  ): Promise<OAuthStartResult> {
+    return await invoke("connector_mcp_dcr_oauth_start", {
+      connectorId,
+      mcpUrl,
+      apps: null,
+    });
   },
 };

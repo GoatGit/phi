@@ -38,6 +38,7 @@ import {
   useDeleteMcpServer,
   useUpsertMcpServer,
 } from "@/hooks/useMcp";
+import { useQueryClient } from "@tanstack/react-query";
 import { MCP_APP_IDS, type McpAppId } from "@/config/appConfig";
 import {
   CONNECTOR_CATALOG,
@@ -55,6 +56,7 @@ import {
 import { extractErrorMessage } from "@/utils/errorUtils";
 import {
   connectorsApi,
+  type GhAuthStatus,
   type InboundChannel,
   type InboundRouteConfig,
   type InboundRouteRule,
@@ -94,9 +96,74 @@ export function ConnectorsPanel({
 }: ConnectorsPanelProps) {
   const { t, i18n } = useTranslation();
   const zh = isZhLocale(i18n.language);
+  const queryClient = useQueryClient();
   const { data: servers = {}, isLoading } = useAllMcpServers();
   const upsertMutation = useUpsertMcpServer();
   const deleteMutation = useDeleteMcpServer();
+  const [ghAuth, setGhAuth] = useState<GhAuthStatus | null>(null);
+  const [oauthBusyId, setOauthBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void connectorsApi
+      .detectGhAuth()
+      .then((res) => {
+        if (active) setGhAuth(res);
+      })
+      .catch(() => {
+        if (active) setGhAuth(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleConnectGithubViaGh = async () => {
+    setOauthBusyId("connector-github");
+    try {
+      const account = await connectorsApi.connectGithubViaGh();
+      await queryClient.invalidateQueries({ queryKey: ["mcp", "all"] });
+      toast.success(
+        zh
+          ? `已自动复用本机 gh 登录态（${account}）连接 GitHub`
+          : `Connected GitHub via local gh auth (${account})`,
+      );
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    } finally {
+      setOauthBusyId(null);
+    }
+  };
+
+  const handleOneClickOAuth = async (connector: ConnectorDefinition) => {
+    setOauthBusyId(connector.id);
+    try {
+      const dcrUrl =
+        connector.id === "connector-linear"
+          ? "https://mcp.linear.app/mcp"
+          : connector.id === "connector-notion"
+            ? "https://mcp.notion.com/mcp"
+            : null;
+      if (dcrUrl) {
+        const res = await connectorsApi.startMcpDcrOAuth(connector.id, dcrUrl);
+        if (res.started) {
+          toast.success(res.message);
+          return;
+        }
+      }
+      const provider = connector.id.replace("connector-", "");
+      const brokerRes = await connectorsApi.startBrokerOAuth(provider);
+      if (brokerRes.started) {
+        toast.success(brokerRes.message);
+      } else {
+        toast.info(brokerRes.message);
+      }
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    } finally {
+      setOauthBusyId(null);
+    }
+  };
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<ConnectorCategoryId>("all");
@@ -447,15 +514,47 @@ export function ConnectorsPanel({
                 </Button>
               </>
             ) : (
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 px-3 text-[12px]"
-                onClick={() => setEditing(connector)}
-              >
-                <Plug className="me-1 h-3.5 w-3.5" />
-                {t("connectors.connect")}
-              </Button>
+              <>
+                {connector.id === "connector-github" && ghAuth?.loggedIn && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={oauthBusyId === connector.id}
+                    className="h-7 px-2.5 text-[11.5px] border-action text-action"
+                    onClick={() => void handleConnectGithubViaGh()}
+                  >
+                    {zh
+                      ? `复用 gh (${ghAuth.account ?? "已登录"})`
+                      : `Use gh (${ghAuth.account ?? "auth"})`}
+                  </Button>
+                )}
+                {(connector.id === "connector-linear" ||
+                  connector.id === "connector-notion" ||
+                  connector.id === "connector-figma" ||
+                  connector.id === "connector-slack" ||
+                  connector.id === "connector-google") && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={oauthBusyId === connector.id}
+                    className="h-7 px-2.5 text-[11.5px] border-action text-action"
+                    onClick={() => void handleOneClickOAuth(connector)}
+                  >
+                    {zh ? "浏览器授权" : "Sign In"}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-3 text-[12px]"
+                  onClick={() => setEditing(connector)}
+                >
+                  <Plug className="me-1 h-3.5 w-3.5" />
+                  {t("connectors.connect")}
+                </Button>
+              </>
             )}
           </div>
         </div>

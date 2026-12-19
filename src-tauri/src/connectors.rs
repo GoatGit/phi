@@ -12,23 +12,24 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{Path as AxumPath, State as AxumState};
+use axum::extract::{Path as AxumPath, Query as AxumQuery, State as AxumState};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::oneshot;
 
 use crate::bots::engine;
 use crate::bots::model::ThreadTargetKind;
+use crate::services::McpService;
 use crate::store::AppState;
 use crate::super_agent::store::now_ms;
-use crate::Database;
+use crate::{Database, McpApps, McpServer};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -1531,6 +1532,628 @@ pub async fn openconnector_catalog(
     })
 }
 
+// ------------------------------------------------------------------ 免 Token 一键连接（gh CLI / OAuth Broker / DCR）
+
+const DEFAULT_OAUTH_BROKER_ORIGIN: &str = "https://phi-oauth.semibot.ai";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GhAuthStatus {
+    pub installed: bool,
+    pub logged_in: bool,
+    pub account: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthStartResult {
+    pub started: bool,
+    pub auth_url: Option<String>,
+    pub callback_url: Option<String>,
+    pub mode: String,
+    pub message: String,
+}
+
+fn find_gh_binary() -> Option<PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            for name in ["gh", "gh.exe"] {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    for abs in ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"] {
+        let p = PathBuf::from(abs);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn read_gh_account(gh_bin: &PathBuf) -> Option<String> {
+    let output = Command::new(gh_bin)
+        .args(["api", "user", "--jq", ".login"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let login = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!login.is_empty()).then_some(login)
+}
+
+fn read_gh_token(gh_bin: &PathBuf) -> Result<String, String> {
+    let output = Command::new(gh_bin)
+        .args(["auth", "token"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("执行 gh auth token 失败：{e}"))?;
+    if !output.status.success() {
+        return Err("本机 gh 尚未登录，请先在终端运行 `gh auth login`".into());
+    }
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if token.is_empty() {
+        return Err("未能从 gh 读取到有效 Token".into());
+    }
+    Ok(token)
+}
+
+fn open_system_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败：{e}"))?;
+        Ok(())
+    }
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut out = String::with_capacity(bytes * 2);
+    while out.len() < bytes * 2 {
+        out.push_str(&uuid::Uuid::new_v4().simple().to_string());
+    }
+    out.truncate(bytes * 2);
+    out
+}
+
+pub fn base64_url_encode(input: &[u8]) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    URL_SAFE_NO_PAD.encode(input)
+}
+
+pub fn build_pkce_pair() -> (String, String) {
+    let verifier = random_hex(32);
+    let mut hasher = Sha256::new();
+    hasher.update(verifier.as_bytes());
+    let challenge = base64_url_encode(&hasher.finalize());
+    (verifier, challenge)
+}
+
+fn percent_encode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn default_mcp_apps() -> McpApps {
+    McpApps {
+        claude: true,
+        codex: true,
+        gemini: true,
+        antigravity: true,
+        ..Default::default()
+    }
+}
+
+#[tauri::command]
+pub async fn connector_detect_gh_auth() -> Result<GhAuthStatus, String> {
+    let Some(gh_bin) = find_gh_binary() else {
+        return Ok(GhAuthStatus {
+            installed: false,
+            logged_in: false,
+            account: None,
+        });
+    };
+    let token_ok = read_gh_token(&gh_bin).is_ok();
+    let account = if token_ok {
+        read_gh_account(&gh_bin)
+    } else {
+        None
+    };
+    Ok(GhAuthStatus {
+        installed: true,
+        logged_in: token_ok,
+        account,
+    })
+}
+
+/// 一键复用本机 `gh auth token` 连接 GitHub MCP，Token 绝不返回给前端。
+#[tauri::command]
+pub async fn connector_connect_github_via_gh(
+    state: State<'_, AppState>,
+    apps: Option<McpApps>,
+) -> Result<String, String> {
+    let gh_bin = find_gh_binary()
+        .ok_or_else(|| "未检测到本机 gh（GitHub CLI），请先安装或手动填写 Token".to_string())?;
+    let token = read_gh_token(&gh_bin)?;
+    let account = read_gh_account(&gh_bin).unwrap_or_else(|| "GitHub".to_string());
+
+    let server_spec = if cfg!(target_os = "windows") {
+        json!({
+            "type": "stdio",
+            "command": "cmd",
+            "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-github"],
+            "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": token }
+        })
+    } else {
+        json!({
+            "type": "stdio",
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-github"],
+            "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": token }
+        })
+    };
+
+    let server = McpServer {
+        id: "connector-github".to_string(),
+        name: "GitHub".to_string(),
+        server: server_spec,
+        apps: apps.unwrap_or_else(default_mcp_apps),
+        description: Some(format!("已复用本机 gh 登录态（{account}）")),
+        homepage: Some("https://github.com/github/github-mcp-server".to_string()),
+        docs: Some("https://github.com/github/github-mcp-server".to_string()),
+        tags: vec!["connector".into(), "github".into(), "gh-cli".into()],
+    };
+
+    McpService::upsert_server(&state, server).map_err(|e| e.to_string())?;
+    Ok(account)
+}
+
+fn build_oauth_result_html(ok: bool, title: &str, detail: &str) -> Html<String> {
+    let color = if ok { "#16a34a" } else { "#dc2626" };
+    Html(format!(
+        "<!doctype html><html lang='zh'><meta charset='utf-8'><title>{title}</title>\
+         <body style='font-family:-apple-system,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'>\
+         <div style='max-width:420px;text-align:center;padding:32px;border:1px solid #333;border-radius:16px;background:#1a1a1d'>\
+         <h2 style='margin:0 0 12px;color:{color}'>{title}</h2>\
+         <p style='margin:0;color:#bbb;line-height:1.6'>{detail}</p>\
+         <p style='margin:18px 0 0;font-size:12px;color:#777'>可以安全关闭此页面并返回 PHI。</p>\
+         </div></body></html>"
+    ))
+}
+
+#[derive(Deserialize)]
+struct BrokerCallbackQuery {
+    state: Option<String>,
+    access_token: Option<String>,
+    error: Option<String>,
+}
+
+/// 通过 PHI Cloudflare Worker OAuth Broker（默认 `https://oauth.phi.semibot.ai`）
+/// 发起一键浏览器授权。
+#[tauri::command]
+pub async fn connector_oauth_broker_start(
+    state: State<'_, AppState>,
+    provider: String,
+    broker_origin: Option<String>,
+    apps: Option<McpApps>,
+) -> Result<OAuthStartResult, String> {
+    let prov = provider.trim().to_ascii_lowercase();
+    let origin = broker_origin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_OAUTH_BROKER_ORIGIN)
+        .trim_end_matches('/')
+        .to_string();
+    validate_http_url(&origin)?;
+
+    // 检查 Broker 是否已在线且配置了该 provider
+    let health_url = format!("{origin}/health");
+    if let Ok(client) = build_connector_http_client(&health_url, PROBE_TIMEOUT) {
+        if let Ok(resp) = client.get(&health_url).send().await {
+            if let Ok(val) = resp.json::<Value>().await {
+                let configured = val
+                    .get("configuredProviders")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().any(|v| v.as_str() == Some(prov.as_str())))
+                    .unwrap_or(false);
+                if !configured {
+                    return Ok(OAuthStartResult {
+                        started: false,
+                        auth_url: None,
+                        callback_url: None,
+                        mode: "broker".into(),
+                        message: format!(
+                            "OAuth Broker ({origin}) 在线，但尚未为 {prov} 配置 Client Secret；请在 Cloudflare 中执行 `wrangler secret put` 后重试。"
+                        ),
+                    });
+                }
+            }
+        } else {
+            return Ok(OAuthStartResult {
+                started: false,
+                auth_url: None,
+                callback_url: None,
+                mode: "broker".into(),
+                message: format!("无法连接 OAuth Broker（{origin}），请确认 Worker 已部署并绑定域名。"),
+            });
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .map_err(|e| format!("创建本地 OAuth 回调端口失败：{e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("读取本地端口失败：{e}"))?
+        .port();
+    let expected_state = random_hex(16);
+    let callback_url = format!("http://127.0.0.1:{port}/callback");
+    let auth_url = format!(
+        "{origin}/oauth/{}/start?redirect={}&state={}",
+        percent_encode(&prov),
+        percent_encode(&callback_url),
+        percent_encode(&expected_state)
+    );
+
+    let (done_tx, done_rx) = oneshot::channel::<()>();
+    let done_slot = Arc::new(Mutex::new(Some(done_tx)));
+    let app_state_db = state.db.clone();
+    let chosen_apps = apps.unwrap_or_else(default_mcp_apps);
+    let prov_for_cb = prov.clone();
+    let expected_state_cb = expected_state.clone();
+
+    let router = Router::new().route(
+        "/callback",
+        get(move |AxumQuery(q): AxumQuery<BrokerCallbackQuery>| {
+            let db = app_state_db.clone();
+            let chosen_apps = chosen_apps.clone();
+            let prov_name = prov_for_cb.clone();
+            let exp_state = expected_state_cb.clone();
+            let done_slot = done_slot.clone();
+            async move {
+                if let Ok(mut guard) = done_slot.lock() {
+                    if let Some(tx) = guard.take() {
+                        let _ = tx.send(());
+                    }
+                }
+                let got_state = q.state.unwrap_or_default();
+                if !constant_time_eq(got_state.as_bytes(), exp_state.as_bytes()) {
+                    return build_oauth_result_html(false, "授权校验失败", "state 不匹配，已拦截本次回调。");
+                }
+                if let Some(err) = q.error {
+                    return build_oauth_result_html(false, "授权未完成", &format!("上游返回：{err}"));
+                }
+                let Some(token) = q.access_token.filter(|s| !s.trim().is_empty()) else {
+                    return build_oauth_result_html(false, "未收到 Token", "Broker 未返回 access_token。");
+                };
+                let server_id = format!("connector-{prov_name}");
+                let server_spec = match prov_name.as_str() {
+                    "github" => json!({
+                        "type": "stdio",
+                        "command": "npx",
+                        "args": ["-y", "@modelcontextprotocol/server-github"],
+                        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": token }
+                    }),
+                    "linear" => json!({
+                        "type": "http",
+                        "url": "https://mcp.linear.app/mcp",
+                        "headers": { "Authorization": format!("Bearer {token}") }
+                    }),
+                    _ => json!({
+                        "type": "http",
+                        "url": format!("https://phi-oauth.semibot.ai/oauth/{prov_name}/mcp"),
+                        "headers": { "Authorization": format!("Bearer {token}") }
+                    }),
+                };
+                let server = McpServer {
+                    id: server_id,
+                    name: prov_name.to_uppercase(),
+                    server: server_spec,
+                    apps: chosen_apps,
+                    description: Some("已通过 PHI OAuth Broker 浏览器授权连接".into()),
+                    homepage: Some(origin.clone()),
+                    docs: None,
+                    tags: vec!["connector".into(), "oauth".into()],
+                };
+                if let Err(e) = db.save_mcp_server(&server) {
+                    return build_oauth_result_html(
+                        false,
+                        "保存连接器失败",
+                        &format!("本地写入失败：{e}"),
+                    );
+                }
+                build_oauth_result_html(
+                    true,
+                    "授权成功",
+                    &format!("已将 {prov_name} 加密保存到本机 PHI，请回到连接器页面刷新查看。"),
+                )
+            }
+        }),
+    );
+
+    tokio::spawn(async move {
+        let srv = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(180), done_rx).await;
+        });
+        let _ = srv.await;
+    });
+
+    open_system_browser(&auth_url)?;
+    Ok(OAuthStartResult {
+        started: true,
+        auth_url: Some(auth_url),
+        callback_url: Some(callback_url),
+        mode: "broker".into(),
+        message: format!("已打开浏览器进行 {prov} 授权，完成后自动回传到本机 PHI。"),
+    })
+}
+
+/// 标准 Remote MCP OAuth 2.1（Dynamic Client Registration + PKCE S256）浏览器直登。
+/// 无需云端中转、无需用户申请 Client ID。
+#[tauri::command]
+pub async fn connector_mcp_dcr_oauth_start(
+    state: State<'_, AppState>,
+    connector_id: String,
+    mcp_url: String,
+    apps: Option<McpApps>,
+) -> Result<OAuthStartResult, String> {
+    let checked = validate_http_url(&mcp_url)?;
+    let origin = checked
+        .find("://")
+        .and_then(|idx| {
+            let rest = &checked[idx + 3..];
+            let end = rest.find('/').unwrap_or(rest.len());
+            Some(format!("{}{}", &checked[..idx + 3], &rest[..end]))
+        })
+        .ok_or_else(|| "无法解析 MCP URL 域名".to_string())?;
+
+    let client = build_connector_http_client(&checked, Duration::from_secs(6))
+        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+
+    // 探测 /.well-known/oauth-authorization-server
+    let meta_url = format!("{origin}/.well-known/oauth-authorization-server");
+    let meta_resp = client
+        .get(&meta_url)
+        .send()
+        .await
+        .map_err(|e| format!("探测 OAuth 元数据失败：{e}"))?;
+    if !meta_resp.status().is_success() {
+        return Ok(OAuthStartResult {
+            started: false,
+            auth_url: None,
+            callback_url: None,
+            mode: "dcr".into(),
+            message: format!(
+                "{origin} 未暴露 /.well-known/oauth-authorization-server（HTTP {}），请改用 API Key 或 OAuth Broker。",
+                meta_resp.status().as_u16()
+            ),
+        });
+    }
+    let meta: Value = meta_resp
+        .json()
+        .await
+        .map_err(|e| format!("解析 OAuth 元数据失败：{e}"))?;
+    let Some(auth_endpoint) = meta.get("authorization_endpoint").and_then(Value::as_str) else {
+        return Ok(OAuthStartResult {
+            started: false,
+            auth_url: None,
+            callback_url: None,
+            mode: "dcr".into(),
+            message: "该 MCP 服务未提供 authorization_endpoint".into(),
+        });
+    };
+    let Some(token_endpoint) = meta.get("token_endpoint").and_then(Value::as_str) else {
+        return Ok(OAuthStartResult {
+            started: false,
+            auth_url: None,
+            callback_url: None,
+            mode: "dcr".into(),
+            message: "该 MCP 服务未提供 token_endpoint".into(),
+        });
+    };
+    let Some(reg_endpoint) = meta.get("registration_endpoint").and_then(Value::as_str) else {
+        return Ok(OAuthStartResult {
+            started: false,
+            auth_url: None,
+            callback_url: None,
+            mode: "dcr".into(),
+            message: "该 MCP 服务不支持免注册 DCR（缺少 registration_endpoint）".into(),
+        });
+    };
+
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .map_err(|e| format!("创建本地 OAuth 回调端口失败：{e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("读取本地端口失败：{e}"))?
+        .port();
+    let callback_url = format!("http://127.0.0.1:{port}/callback");
+
+    // 动态注册客户端（DCR）
+    let reg_resp = client
+        .post(reg_endpoint)
+        .json(&json!({
+            "client_name": "PHI Desktop",
+            "redirect_uris": [callback_url],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none"
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("DCR 注册客户端失败：{e}"))?;
+    if !reg_resp.status().is_success() {
+        return Ok(OAuthStartResult {
+            started: false,
+            auth_url: None,
+            callback_url: None,
+            mode: "dcr".into(),
+            message: format!("DCR 注册返回 HTTP {}", reg_resp.status().as_u16()),
+        });
+    }
+    let reg_val: Value = reg_resp
+        .json()
+        .await
+        .map_err(|e| format!("解析 DCR 响应失败：{e}"))?;
+    let Some(client_id) = reg_val.get("client_id").and_then(Value::as_str) else {
+        return Ok(OAuthStartResult {
+            started: false,
+            auth_url: None,
+            callback_url: None,
+            mode: "dcr".into(),
+            message: "DCR 响应缺少 client_id".into(),
+        });
+    };
+
+    let (verifier, challenge) = build_pkce_pair();
+    let expected_state = random_hex(16);
+    let auth_url = format!(
+        "{auth_endpoint}?response_type=code&client_id={}&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256",
+        percent_encode(client_id),
+        percent_encode(&callback_url),
+        percent_encode(&expected_state),
+        percent_encode(&challenge),
+    );
+
+    #[derive(Deserialize)]
+    struct DcrCallbackQuery {
+        code: Option<String>,
+        state: Option<String>,
+        error: Option<String>,
+    }
+
+    let (done_tx, done_rx) = oneshot::channel::<()>();
+    let done_slot = Arc::new(Mutex::new(Some(done_tx)));
+    let db = state.db.clone();
+    let chosen_apps = apps.unwrap_or_else(default_mcp_apps);
+    let token_ep = token_endpoint.to_string();
+    let client_id_owned = client_id.to_string();
+    let cb_url_owned = callback_url.clone();
+    let cid_owned = connector_id.clone();
+    let mcp_url_owned = checked.clone();
+    let exp_state = expected_state.clone();
+
+    let router = Router::new().route(
+        "/callback",
+        get(move |AxumQuery(q): AxumQuery<DcrCallbackQuery>| {
+            let db = db.clone();
+            let chosen_apps = chosen_apps.clone();
+            let token_ep = token_ep.clone();
+            let client_id_owned = client_id_owned.clone();
+            let cb_url_owned = cb_url_owned.clone();
+            let verifier = verifier.clone();
+            let cid_owned = cid_owned.clone();
+            let mcp_url_owned = mcp_url_owned.clone();
+            let exp_state = exp_state.clone();
+            let done_slot = done_slot.clone();
+            async move {
+                if let Ok(mut guard) = done_slot.lock() {
+                    if let Some(tx) = guard.take() {
+                        let _ = tx.send(());
+                    }
+                }
+                if !constant_time_eq(q.state.unwrap_or_default().as_bytes(), exp_state.as_bytes()) {
+                    return build_oauth_result_html(false, "授权校验失败", "state 不匹配。");
+                }
+                if let Some(err) = q.error {
+                    return build_oauth_result_html(false, "授权取消或失败", &err);
+                }
+                let Some(code) = q.code else {
+                    return build_oauth_result_html(false, "缺少授权码", "未收到 code 参数。");
+                };
+                let Ok(http) = build_connector_http_client(&token_ep, Duration::from_secs(10))
+                else {
+                    return build_oauth_result_html(false, "网络初始化失败", "无法创建 HTTP 客户端。");
+                };
+                let form = [
+                    ("grant_type", "authorization_code"),
+                    ("code", code.as_str()),
+                    ("redirect_uri", cb_url_owned.as_str()),
+                    ("client_id", client_id_owned.as_str()),
+                    ("code_verifier", verifier.as_str()),
+                ];
+                let Ok(resp) = http.post(&token_ep).form(&form).send().await else {
+                    return build_oauth_result_html(false, "换取 Token 失败", "请求 token_endpoint 失败。");
+                };
+                let Ok(val) = resp.json::<Value>().await else {
+                    return build_oauth_result_html(false, "解析 Token 失败", "上游返回非 JSON 响应。");
+                };
+                let Some(token) = val.get("access_token").and_then(Value::as_str) else {
+                    return build_oauth_result_html(false, "未拿到 Token", "上游未返回 access_token。");
+                };
+                let server = McpServer {
+                    id: cid_owned.clone(),
+                    name: cid_owned.replace("connector-", "").to_uppercase(),
+                    server: json!({
+                        "type": "http",
+                        "url": mcp_url_owned,
+                        "headers": { "Authorization": format!("Bearer {token}") }
+                    }),
+                    apps: chosen_apps,
+                    description: Some("已通过 OAuth 2.1 (DCR + PKCE) 浏览器直登连接".into()),
+                    homepage: Some(mcp_url_owned),
+                    docs: None,
+                    tags: vec!["connector".into(), "oauth".into(), "dcr".into()],
+                };
+                if let Err(e) = db.save_mcp_server(&server) {
+                    return build_oauth_result_html(false, "保存失败", &format!("{e}"));
+                }
+                build_oauth_result_html(true, "授权成功", "连接器已加密保存到本机 PHI，请回到应用刷新。")
+            }
+        }),
+    );
+
+    tokio::spawn(async move {
+        let srv = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(180), done_rx).await;
+        });
+        let _ = srv.await;
+    });
+
+    open_system_browser(&auth_url)?;
+    Ok(OAuthStartResult {
+        started: true,
+        auth_url: Some(auth_url),
+        callback_url: Some(callback_url),
+        mode: "dcr".into(),
+        message: "已打开浏览器进行 OAuth 2.1 (PKCE) 直登授权。".into(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1640,6 +2263,16 @@ mod tests {
         assert!(is_loopback_url("http://localhost:3000/mcp/tools"));
         assert!(is_loopback_url("http://[::1]:3000/mcp"));
         assert!(!is_loopback_url("https://composio.dev/mcp"));
+    }
+
+    #[test]
+    fn builds_valid_pkce_s256_pair() {
+        let (verifier, challenge) = build_pkce_pair();
+        assert!(verifier.len() >= 43);
+        assert!(!challenge.contains('='));
+        assert!(!challenge.contains('+'));
+        assert!(!challenge.contains('/'));
+        assert_ne!(verifier, challenge);
     }
 
     #[test]
