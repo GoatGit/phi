@@ -264,9 +264,14 @@ export function ConnectorsPanel({
     }
   };
 
+  const [embeddedConnectedCount, setEmbeddedConnectedCount] = useState<
+    number | null
+  >(null);
   const connectedCount = useMemo(
-    () => CONNECTOR_CATALOG.filter((item) => Boolean(servers[item.id])).length,
-    [servers],
+    () =>
+      embeddedConnectedCount ??
+      CONNECTOR_CATALOG.filter((item) => Boolean(servers[item.id])).length,
+    [embeddedConnectedCount, servers],
   );
 
   // 旧的独立列表渲染已合并进 EmbeddedConnectorCatalog，这里保留声明供后续弹窗复用
@@ -548,7 +553,9 @@ export function ConnectorsPanel({
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-5xl flex-col gap-5">
           {/* 统一连接器列表（精选 24 款置顶 + 内嵌 1,788 个全量目录，统一走新方式一键授权） */}
-          <EmbeddedConnectorCatalog />
+          <EmbeddedConnectorCatalog
+            onConnectedCountChange={setEmbeddedConnectedCount}
+          />
 
           {/* 双向入站消息路由（Telegram / 飞书 / GitHub → 指定 Bot / 群组） */}
           <InboundRoutingSection

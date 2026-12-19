@@ -313,6 +313,7 @@ impl SidecarEpisode {
             args: Vec::new(),
             deadline,
             model: None,
+            mcp_servers: Vec::new(),
             factory: Some(factory),
         }
     }

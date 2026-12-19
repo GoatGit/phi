@@ -1619,6 +1619,7 @@ pub async fn openconnector_provider_actions(
 #[tauri::command]
 pub async fn openconnector_connect_credential(
     app: AppHandle,
+    state: State<'_, AppState>,
     service: String,
     auth_type: String,
     values: std::collections::HashMap<String, String>,
@@ -1690,7 +1691,23 @@ pub async fn openconnector_connect_credential(
             .unwrap_or("凭证校验未通过");
         return Err(format!("{msg} (HTTP {})", status.as_u16()));
     }
-    Ok(format!("已连接 {svc}，凭证已加密保存在本机 OpenConnector"))
+    let server = McpServer {
+        id: format!("connector-{svc}"),
+        name: svc.to_uppercase(),
+        server: json!({
+            "type": "http",
+            "url": format!("http://127.0.0.1:{port}/mcp"),
+            "headers": { "Authorization": format!("Bearer {}", secrets.runtime_token) },
+        }),
+        apps: default_mcp_apps(),
+        description: Some("内嵌 OpenConnector 加密凭证".into()),
+        homepage: Some(format!("http://127.0.0.1:{port}")),
+        docs: None,
+        tags: vec!["connector".into(), "embedded".into()],
+    };
+    crate::services::McpService::upsert_server(state.inner(), server)
+        .map_err(|e| format!("凭证已保存，但挂载 MCP 失败：{e}"))?;
+    Ok(format!("已连接 {svc}，凭证已加密保存并自动挂载到 Bot MCP"))
 }
 
 #[tauri::command]
@@ -1851,6 +1868,19 @@ fn record_pool_connected_service(db: &Database, service: &str) {
         return;
     }
     set.insert(clean);
+    let mut list: Vec<String> = set.into_iter().collect();
+    list.sort();
+    if let Ok(raw) = serde_json::to_string(&list) {
+        let _ = db.set_setting(POOL_CONNECTED_SETTINGS_KEY, &raw);
+    }
+}
+
+pub(crate) fn remove_pool_connected_service(db: &Database, service: &str) {
+    let mut set = load_pool_connected_services(db);
+    let clean = service.trim().to_ascii_lowercase();
+    if !set.remove(&clean) {
+        return;
+    }
     let mut list: Vec<String> = set.into_iter().collect();
     list.sort();
     if let Ok(raw) = serde_json::to_string(&list) {

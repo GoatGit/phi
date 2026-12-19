@@ -179,6 +179,36 @@ function lastAssistantText(messages) {
 }
 
 /**
+ * 解析 Streamable HTTP MCP 响应：兼容标准 application/json 与 text/event-stream (SSE)。
+ */
+async function parseMcpHttpResponse(resp) {
+  const contentType = (resp.headers.get("content-type") || "").toLowerCase();
+  const raw = await resp.text();
+  if (!raw.trim()) return null;
+  if (contentType.includes("text/event-stream") || raw.trimStart().startsWith("data:")) {
+    const lines = raw.split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i].trim();
+      if (line.startsWith("data:")) {
+        const jsonPart = line.slice(5).trim();
+        if (!jsonPart || jsonPart === "[DONE]") continue;
+        try {
+          return JSON.parse(jsonPart);
+        } catch {
+          // continue searching earlier data frames
+        }
+      }
+    }
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 从授权的 HTTP MCP 连接器（Streamable HTTP JSON-RPC 2.0）拉取工具列表，
  * 并包装成 pi-agent-core 可直接执行的工具对象。
  * 任一连接器不可达时优雅跳过，不影响对话主流程。
@@ -188,6 +218,7 @@ async function loadMcpTools(mcpServers) {
   const MAX_TOOLS_PER_SERVER = 30;
   const tools = [];
   const seenNames = new Set();
+  let rpcId = 0;
 
   const pickPriority = (tool) => {
     const name = String(tool?.name ?? "").toUpperCase();
@@ -203,25 +234,25 @@ async function loadMcpTools(mcpServers) {
       }
       const headers = {
         "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
         ...(srv.headers && typeof srv.headers === "object" ? srv.headers : {}),
       };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
         const resp = await fetch(url, {
           method: "POST",
           headers,
           body: JSON.stringify({
             jsonrpc: "2.0",
-            id: 1,
+            id: ++rpcId,
             method: "tools/list",
             params: {},
           }),
           signal: controller.signal,
         });
-        clearTimeout(timer);
         if (!resp.ok) return;
-        const data = await resp.json().catch(() => null);
+        const data = await parseMcpHttpResponse(resp);
         const rawTools = Array.isArray(data?.result?.tools)
           ? data.result.tools
           : [];
@@ -252,7 +283,7 @@ async function loadMcpTools(mcpServers) {
                   headers,
                   body: JSON.stringify({
                     jsonrpc: "2.0",
-                    id: Date.now(),
+                    id: ++rpcId,
                     method: "tools/call",
                     params: {
                       name,
@@ -261,20 +292,31 @@ async function loadMcpTools(mcpServers) {
                   }),
                   signal: callCtrl.signal,
                 });
-                const execData = await execResp.json().catch(() => ({}));
+                if (!execResp.ok) {
+                  const errBody = await execResp.text().catch(() => "");
+                  return textResult(
+                    `工具调用失败 (HTTP ${execResp.status}): ${errBody.slice(0, 400)}`,
+                  );
+                }
+                const execData = await parseMcpHttpResponse(execResp);
+                if (!execData) {
+                  return textResult("工具调用失败：服务端返回了无法解析的响应");
+                }
                 if (execData?.error) {
                   return textResult(
                     `工具调用失败：${execData.error.message ?? JSON.stringify(execData.error)}`,
                   );
                 }
+                const isErr = execData?.result?.isError === true;
                 const content = execData?.result?.content;
+                let text = "";
                 if (Array.isArray(content)) {
-                  const joined = content
+                  text = content
                     .map((c) => (typeof c?.text === "string" ? c.text : JSON.stringify(c)))
                     .join("\n");
-                  return textResult(joined || JSON.stringify(execData.result));
                 }
-                return textResult(JSON.stringify(execData?.result ?? execData));
+                const finalText = text || JSON.stringify(execData?.result ?? execData);
+                return textResult(isErr ? `工具执行返回错误：${finalText}` : finalText);
               } catch (err) {
                 return textResult(
                   `工具调用异常：${err instanceof Error ? err.message : String(err)}`,
@@ -289,6 +331,8 @@ async function loadMcpTools(mcpServers) {
         process.stderr.write(
           `mcp tools/list skipped for ${srv?.id ?? url}: ${err instanceof Error ? err.message : String(err)}\n`,
         );
+      } finally {
+        clearTimeout(timer);
       }
     }),
   );

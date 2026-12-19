@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -35,7 +35,11 @@ const FILTERS = [
 
 const PAGE_SIZE = 30;
 
-export function EmbeddedConnectorCatalog() {
+export function EmbeddedConnectorCatalog({
+  onConnectedCountChange,
+}: {
+  onConnectedCountChange?: (count: number) => void;
+} = {}) {
   const { i18n } = useTranslation();
   const zh = (i18n.language ?? "zh").toLowerCase().startsWith("zh");
 
@@ -157,11 +161,14 @@ export function EmbeddedConnectorCatalog() {
     }
   };
 
+  const loadSeqRef = useRef(0);
+
   const loadCatalog = async (opts: {
     q: string;
     f: string;
     off: number;
   }) => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -171,11 +178,16 @@ export function EmbeddedConnectorCatalog() {
         offset: opts.off,
         limit: PAGE_SIZE,
       });
+      if (seq !== loadSeqRef.current) return;
       setPage(res);
+      onConnectedCountChange?.(res.connectedCount);
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -190,6 +202,14 @@ export function EmbeddedConnectorCatalog() {
     let unlisten: (() => void) | undefined;
     void listen<{ service?: string }>("connector-oauth-completed", (event) => {
       const svc = event.payload?.service;
+      if (svc) {
+        const lower = svc.toLowerCase();
+        setSelected((prev) =>
+          prev && prev.service.toLowerCase() === lower
+            ? { ...prev, connected: true }
+            : prev,
+        );
+      }
       toast.success(
         zh
           ? `${svc ? svc.toUpperCase() : "连接器"} 授权已完成，正在更新列表`
