@@ -197,6 +197,12 @@ export default {
             503,
           );
         }
+        const SLUG_ALIASES: Record<string, string> = {
+          feishu: "lark",
+          postgres: "postgresql",
+          google: "gmail",
+        };
+        const toolkitSlug = SLUG_ALIASES[appSlug] ?? appSlug;
         const composioHeaders = {
           "Content-Type": "application/json",
           "x-api-key": apiKey,
@@ -206,7 +212,7 @@ export default {
         // 1. 查询该 toolkit 是否已有现成的 auth_config_id（Composio v3 标准要求）
         let authConfigId: string | null = null;
         const cfgResp = await fetch(
-          `https://backend.composio.dev/api/v3/auth_configs?toolkit_slug=${encodeURIComponent(appSlug)}`,
+          `https://backend.composio.dev/api/v3/auth_configs?toolkit_slug=${encodeURIComponent(toolkitSlug)}`,
           { headers: composioHeaders },
         );
         if (cfgResp.status === 401 || cfgResp.status === 403) {
@@ -239,10 +245,10 @@ export default {
               method: "POST",
               headers: composioHeaders,
               body: JSON.stringify({
-                toolkit: { slug: appSlug },
+                toolkit: { slug: toolkitSlug },
                 auth_config: {
                   type: "use_composio_managed_auth",
-                  name: `phi-${appSlug}`,
+                  name: `phi-${toolkitSlug}`,
                 },
               }),
             },
@@ -258,17 +264,33 @@ export default {
               createCfgData.auth_config?.id ??
               (typeof createCfgData.id === "string" ? createCfgData.id : null);
           } else {
+            const detailStr =
+              typeof createCfgData.error === "string"
+                ? createCfgData.error
+                : typeof createCfgData.message === "string"
+                  ? createCfgData.message
+                  : JSON.stringify(createCfgData);
+            if (createCfgResp.status === 404) {
+              return new Response(
+                `<!doctype html><html lang="zh"><meta charset="utf-8"><title>暂不支持托管一键授权</title>` +
+                  `<body style="font-family:-apple-system,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">` +
+                  `<div style="max-width:460px;text-align:center;padding:32px;border:1px solid #333;border-radius:16px;background:#1a1a1d">` +
+                  `<h2 style="margin:0 0 12px;color:#f59e0b">${toolkitSlug} 暂不支持托管一键授权</h2>` +
+                  `<p style="margin:0;color:#bbb;line-height:1.6">上游托管 OAuth 池尚未为该应用提供官方默认凭证。请返回 PHI，使用该应用自己的 App ID / App Secret 或 API Key 进行连接。</p>` +
+                  `<p style="margin:18px 0 0;font-size:12px;color:#777">提示：飞书 / 钉钉等国内应用建议通过开放平台自建应用接入。</p>` +
+                  `</div></body></html>`,
+                {
+                  status: 404,
+                  headers: { "Content-Type": "text/html; charset=utf-8" },
+                },
+              );
+            }
             return jsonResponse(
               {
                 ok: false,
                 error: "upstream_composio_auth_config_error",
                 status: createCfgResp.status,
-                detail:
-                  typeof createCfgData.error === "string"
-                    ? createCfgData.error
-                    : typeof createCfgData.message === "string"
-                      ? createCfgData.message
-                      : JSON.stringify(createCfgData).slice(0, 300),
+                detail: detailStr.slice(0, 300),
               },
               502,
             );
