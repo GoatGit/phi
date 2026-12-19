@@ -13,6 +13,19 @@ export interface ConnectorProbeResult {
   detail: string;
 }
 
+export interface RemoteConnectorTool {
+  name: string;
+  description: string;
+}
+
+export interface RemoteToolsResult {
+  url: string;
+  ok: boolean;
+  total: number;
+  tools: RemoteConnectorTool[];
+  detail: string;
+}
+
 export interface OpenConnectorStatus {
   installed: boolean;
   binaryPath: string | null;
@@ -64,6 +77,16 @@ export interface InboundRouterStatus {
 export const connectorsApi = {
   async probeEndpoint(url: string): Promise<ConnectorProbeResult> {
     return await invoke("connector_probe_endpoint", { url });
+  },
+
+  async listRemoteTools(
+    url: string,
+    token?: string,
+  ): Promise<RemoteToolsResult> {
+    return await invoke("connector_list_remote_tools", {
+      url,
+      token: token ?? null,
+    });
   },
 
   async openConnectorStatus(endpointUrl?: string): Promise<OpenConnectorStatus> {

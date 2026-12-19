@@ -1597,6 +1597,7 @@ pub fn run() {
             bots::commands::bot_node_identity,
             bots::commands::bot_engine_catalog,
             connectors::connector_probe_endpoint,
+            connectors::connector_list_remote_tools,
             connectors::openconnector_status,
             connectors::openconnector_start,
             connectors::openconnector_stop,

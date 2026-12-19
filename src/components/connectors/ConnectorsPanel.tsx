@@ -61,6 +61,7 @@ import {
   type InboundRouteRule,
   type InboundRouterStatus,
   type OpenConnectorStatus,
+  type RemoteToolsResult,
 } from "@/lib/api/connectors";
 import { botsApi, type BotGroup } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
@@ -105,11 +106,46 @@ export function ConnectorsPanel({
   const [ocStatus, setOcStatus] = useState<OpenConnectorStatus | null>(null);
   const [ocBusy, setOcBusy] = useState(false);
   const [inboundOpen, setInboundOpen] = useState(false);
+  const [toolsPreview, setToolsPreview] = useState<{
+    connector: ConnectorDefinition;
+    loading: boolean;
+    result: RemoteToolsResult | null;
+  } | null>(null);
 
   const ocConfiguredUrl =
     typeof servers["connector-openconnector"]?.server?.url === "string"
       ? servers["connector-openconnector"].server.url
       : undefined;
+
+  const openRemoteTools = async (connector: ConnectorDefinition) => {
+    const existing = servers[connector.id];
+    const url =
+      typeof existing?.server?.url === "string"
+        ? existing.server.url
+        : ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp";
+    const rawAuth = existing?.server?.headers?.Authorization;
+    const token =
+      typeof rawAuth === "string"
+        ? rawAuth.replace(/^Bearer\s+/i, "").trim()
+        : undefined;
+    setToolsPreview({ connector, loading: true, result: null });
+    try {
+      const result = await connectorsApi.listRemoteTools(url, token);
+      setToolsPreview({ connector, loading: false, result });
+    } catch (error) {
+      setToolsPreview({
+        connector,
+        loading: false,
+        result: {
+          url,
+          ok: false,
+          total: 0,
+          tools: [],
+          detail: extractErrorMessage(error),
+        },
+      });
+    }
+  };
 
   const refreshOpenConnector = async (url?: string) => {
     setOcBusy(true);
@@ -224,12 +260,26 @@ export function ConnectorsPanel({
     const enabledCount = countEnabledApps(existing?.apps);
     const badge = getConnectorBadge(connector, i18n.language);
 
+    const isOc = connector.id === "connector-openconnector";
+    const ocOffline = isOc && connected && ocStatus !== null && !ocStatus.reachable;
+    const ocOnline = isOc && connected && ocStatus?.reachable === true;
+    const ocConsoleUrl = (ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp").replace(
+      /\/mcp\/?$/i,
+      "/",
+    );
+    const dockerCmd =
+      'docker run -d --name open-connector -p 127.0.0.1:3000:3000 -v open-connector-data:/app/data -e OOMOL_CONNECT_ADMIN_TOKEN="change-me-admin" -e OOMOL_CONNECT_ENCRYPTION_KEY="change-me-32-chars-minimum-key!!" ghcr.io/oomol-lab/open-connector:latest';
+
     return (
       <div
         key={connector.id}
         className={cn(
           "flex flex-col gap-3 rounded-panel border bg-surface p-3.5 transition-colors",
-          connected ? "border-action" : "border-border hover:border-fg-3",
+          ocOffline
+            ? "border-warning"
+            : connected
+              ? "border-action"
+              : "border-border hover:border-fg-3",
         )}
       >
         <div className="flex items-start gap-3">
@@ -246,10 +296,21 @@ export function ConnectorsPanel({
                 {getConnectorName(connector, i18n.language)}
               </span>
               {connected ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success-text">
-                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                  {t("connectors.statusConnected")}
-                </span>
+                ocOffline ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[10.5px] font-medium text-warning-text">
+                    <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                    {zh ? "已配置 · 未在线" : "Configured · Offline"}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success-text">
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    {ocOnline
+                      ? zh
+                        ? "在线 · 已连接"
+                        : "Online · Connected"
+                      : t("connectors.statusConnected")}
+                  </span>
+                )
               ) : (
                 badge && (
                   <span className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] font-medium text-fg-2">
@@ -264,7 +325,7 @@ export function ConnectorsPanel({
           </div>
         </div>
 
-        {connector.id === "connector-openconnector" && ocStatus && (
+        {isOc && ocStatus && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-2.5 py-1.5 text-[11px]">
             <span className="flex min-w-0 items-center gap-1.5 text-fg-2">
               <span
@@ -279,7 +340,7 @@ export function ConnectorsPanel({
               />
               <span className="truncate">{ocStatus.message}</span>
             </span>
-            <span className="flex shrink-0 items-center gap-1">
+            <span className="flex shrink-0 flex-wrap items-center gap-1">
               <button
                 type="button"
                 disabled={ocBusy}
@@ -289,7 +350,26 @@ export function ConnectorsPanel({
                 <RefreshCw className={cn("h-3 w-3", ocBusy && "animate-spin")} />
                 {zh ? "探测" : "Probe"}
               </button>
-              {ocStatus.managedRunning ? (
+              {ocStatus.reachable ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void openRemoteTools(connector)}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-action bg-action-soft px-2 text-[11px] font-medium text-action"
+                  >
+                    {zh ? "浏览工具" : "Browse Tools"}
+                  </button>
+                  <a
+                    href={ocConsoleUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    {zh ? "控制台" : "Console"}
+                  </a>
+                </>
+              ) : ocStatus.managedRunning ? (
                 <button
                   type="button"
                   disabled={ocBusy}
@@ -299,7 +379,7 @@ export function ConnectorsPanel({
                   <Square className="h-2.5 w-2.5" />
                   {zh ? "停止" : "Stop"}
                 </button>
-              ) : (
+              ) : ocStatus.installed ? (
                 <button
                   type="button"
                   disabled={ocBusy}
@@ -308,6 +388,22 @@ export function ConnectorsPanel({
                 >
                   <Play className="h-2.5 w-2.5" />
                   {zh ? "一键启动" : "Start"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyText(dockerCmd);
+                    toast.success(
+                      zh
+                        ? "已复制 Docker 启动命令，在终端运行后再点「探测」"
+                        : "Docker command copied. Run it, then click Probe.",
+                    );
+                  }}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-action bg-action-soft px-2 text-[11px] font-medium text-action"
+                >
+                  <Copy className="h-3 w-3" />
+                  {zh ? "复制 Docker 启动命令" : "Copy Docker Command"}
                 </button>
               )}
             </span>
@@ -523,6 +619,66 @@ export function ConnectorsPanel({
           }}
         />
       )}
+
+      <Dialog
+        open={Boolean(toolsPreview)}
+        onOpenChange={(open) => {
+          if (!open) setToolsPreview(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>
+              {toolsPreview
+                ? `${getConnectorName(toolsPreview.connector, i18n.language)} · ${zh ? "已暴露工具" : "Available Tools"}`
+                : ""}
+            </DialogTitle>
+            <DialogDescription>
+              {toolsPreview?.loading
+                ? zh
+                  ? "正在从远端网关拉取工具列表…"
+                  : "Fetching tools from remote gateway…"
+                : toolsPreview?.result?.detail ?? ""}
+            </DialogDescription>
+          </DialogHeader>
+          {toolsPreview && !toolsPreview.loading && (
+            <div className="max-h-80 space-y-1.5 overflow-y-auto">
+              {toolsPreview.result?.tools.length ? (
+                toolsPreview.result.tools.map((tool) => (
+                  <div
+                    key={tool.name}
+                    className="rounded-lg border border-border bg-subtle px-3 py-2"
+                  >
+                    <div className="font-mono text-[12px] font-medium text-fg-1">
+                      {tool.name}
+                    </div>
+                    {tool.description && (
+                      <p className="mt-0.5 line-clamp-2 text-[11.5px] text-fg-3">
+                        {tool.description}
+                      </p>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p className="rounded-lg border border-dashed border-border py-6 text-center text-[12px] text-fg-3">
+                  {zh
+                    ? "暂无可展示的工具。请先在 OpenConnector 控制台授权应用，再回来点击「探测 / 浏览工具」。"
+                    : "No tools returned yet. Authorize apps in the OpenConnector console first."}
+                </p>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setToolsPreview(null)}
+            >
+              {t("common.close")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(disconnecting)}

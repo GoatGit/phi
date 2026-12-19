@@ -367,9 +367,202 @@ async fn inspect_openconnector(endpoint_url: Option<String>) -> OpenConnectorSta
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteConnectorTool {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteToolsResult {
+    pub url: String,
+    pub ok: bool,
+    pub total: usize,
+    pub tools: Vec<RemoteConnectorTool>,
+    pub detail: String,
+}
+
 #[tauri::command]
 pub async fn connector_probe_endpoint(url: String) -> Result<ConnectorProbeResult, String> {
     Ok(probe_http_url(&url).await)
+}
+
+/// 从远端 OpenConnector 或标准 HTTP MCP 网关拉取已暴露的工具/连接器清单。
+///
+/// 优先尝试 OpenConnector 的 `GET <origin>/mcp/tools`，失败时回退到标准 MCP
+/// JSON-RPC `POST <url>`（`tools/list`）。
+#[tauri::command]
+pub async fn connector_list_remote_tools(
+    url: String,
+    token: Option<String>,
+) -> Result<RemoteToolsResult, String> {
+    let checked = match validate_http_url(&url) {
+        Ok(u) => u,
+        Err(detail) => {
+            return Ok(RemoteToolsResult {
+                url: url.trim().to_string(),
+                ok: false,
+                total: 0,
+                tools: Vec::new(),
+                detail,
+            });
+        }
+    };
+
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok(RemoteToolsResult {
+                url: checked,
+                ok: false,
+                total: 0,
+                tools: Vec::new(),
+                detail: format!("创建请求客户端失败：{e}"),
+            });
+        }
+    };
+
+    let auth_header = token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("Bearer {s}"));
+
+    // 1. 尝试 OpenConnector 原生 GET /mcp/tools
+    let tools_url = if checked.ends_with("/mcp") {
+        format!("{checked}/tools")
+    } else if checked.ends_with("/mcp/") {
+        format!("{checked}tools")
+    } else {
+        format!("{}/mcp/tools", checked.trim_end_matches('/'))
+    };
+
+    let mut get_req = client.get(&tools_url);
+    if let Some(ref auth) = auth_header {
+        get_req = get_req.header("Authorization", auth);
+    }
+    if let Ok(resp) = get_req.send().await {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.json::<Value>().await {
+                let tools = parse_remote_tools_payload(&body);
+                if !tools.is_empty() {
+                    let total = tools.len();
+                    return Ok(RemoteToolsResult {
+                        url: tools_url,
+                        ok: true,
+                        total,
+                        tools,
+                        detail: format!("已拉取 {total} 个工具"),
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. 回退到标准 MCP JSON-RPC POST tools/list
+    let mut post_req = client
+        .post(&checked)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        }));
+    if let Some(ref auth) = auth_header {
+        post_req = post_req.header("Authorization", auth);
+    }
+    match post_req.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            if !status.is_success() {
+                return Ok(RemoteToolsResult {
+                    url: checked,
+                    ok: false,
+                    total: 0,
+                    tools: Vec::new(),
+                    detail: format!("远端网关返回 HTTP {}，请确认服务已启动且 Token 正确", status.as_u16()),
+                });
+            }
+            let text = resp.text().await.unwrap_or_default();
+            let parsed_json = serde_json::from_str::<Value>(&text).ok().or_else(|| {
+                text.lines()
+                    .find_map(|line| line.strip_prefix("data:").map(str::trim))
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            });
+            let Some(val) = parsed_json else {
+                return Ok(RemoteToolsResult {
+                    url: checked,
+                    ok: false,
+                    total: 0,
+                    tools: Vec::new(),
+                    detail: "远端响应不是有效的 MCP JSON 格式".into(),
+                });
+            };
+            let tools = parse_remote_tools_payload(&val);
+            let total = tools.len();
+            Ok(RemoteToolsResult {
+                url: checked,
+                ok: true,
+                total,
+                tools,
+                detail: if total > 0 {
+                    format!("已拉取 {total} 个工具")
+                } else {
+                    "已连通，但网关当前暂无已授权/启用的工具".into()
+                },
+            })
+        }
+        Err(e) => Ok(RemoteToolsResult {
+            url: checked,
+            ok: false,
+            total: 0,
+            tools: Vec::new(),
+            detail: format!("连接失败（服务未启动或地址不可达）：{e}"),
+        }),
+    }
+}
+
+pub fn parse_remote_tools_payload(body: &Value) -> Vec<RemoteConnectorTool> {
+    let arr = body
+        .get("result")
+        .and_then(|r| r.get("tools"))
+        .or_else(|| body.get("tools"))
+        .or_else(|| body.get("data"))
+        .and_then(Value::as_array)
+        .or_else(|| body.as_array());
+    let Some(items) = arr else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item
+                .get("name")
+                .or_else(|| item.get("id"))
+                .and_then(Value::as_str)?
+                .trim();
+            if name.is_empty() {
+                return None;
+            }
+            let description = item
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            Some(RemoteConnectorTool {
+                name: name.to_string(),
+                description,
+            })
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -978,5 +1171,29 @@ mod tests {
             routes: vec![],
         };
         assert!(save_inbound_config_to_db(&db, &bad).is_err());
+    }
+
+    #[test]
+    fn parses_openconnector_and_mcp_tools_payload() {
+        let rpc = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "tools": [
+                    { "name": "github_list_issues", "description": "List repository issues" },
+                    { "name": "slack_post_message", "description": "Post message to channel" }
+                ]
+            }
+        });
+        let parsed = parse_remote_tools_payload(&rpc);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].name, "github_list_issues");
+
+        let rest = json!({
+            "tools": [
+                { "name": "search_connectors", "description": "Search 1500+ SaaS providers" }
+            ]
+        });
+        assert_eq!(parse_remote_tools_payload(&rest).len(), 1);
     }
 }
