@@ -1,14 +1,23 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Activity,
   Check,
+  ChevronDown,
+  Copy,
   ExternalLink,
   Eye,
   EyeOff,
+  Play,
   Plug,
+  Plus,
+  RefreshCw,
   Search,
   Sparkles,
+  Square,
+  Trash2,
   Unplug,
+  Webhook,
   X,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
@@ -45,6 +54,17 @@ import {
   type ConnectorDefinition,
 } from "@/config/connectors";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  connectorsApi,
+  type InboundChannel,
+  type InboundRouteConfig,
+  type InboundRouteRule,
+  type InboundRouterStatus,
+  type OpenConnectorStatus,
+} from "@/lib/api/connectors";
+import { botsApi, type BotGroup } from "@/lib/api/bots";
+import type { RouterAgent } from "@/lib/api/superAgent";
+import { copyText } from "@/lib/clipboard";
 import type { McpApps, McpServer } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -82,6 +102,61 @@ export function ConnectorsPanel({
   const [editing, setEditing] = useState<ConnectorDefinition | null>(null);
   const [disconnecting, setDisconnecting] =
     useState<ConnectorDefinition | null>(null);
+  const [ocStatus, setOcStatus] = useState<OpenConnectorStatus | null>(null);
+  const [ocBusy, setOcBusy] = useState(false);
+  const [inboundOpen, setInboundOpen] = useState(false);
+
+  const ocConfiguredUrl =
+    typeof servers["connector-openconnector"]?.server?.url === "string"
+      ? servers["connector-openconnector"].server.url
+      : undefined;
+
+  const refreshOpenConnector = async (url?: string) => {
+    setOcBusy(true);
+    try {
+      const next = await connectorsApi.openConnectorStatus(url ?? ocConfiguredUrl);
+      setOcStatus(next);
+    } catch {
+      // 探测失败不打断列表渲染（如单测或无后端环境）
+    } finally {
+      setOcBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshOpenConnector(ocConfiguredUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ocConfiguredUrl]);
+
+  const handleStartOpenConnector = async () => {
+    setOcBusy(true);
+    try {
+      const next = await connectorsApi.openConnectorStart(3000);
+      setOcStatus(next);
+      if (next.reachable || next.managedRunning) {
+        toast.success(next.message);
+      } else {
+        toast.info(next.message);
+      }
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    } finally {
+      setOcBusy(false);
+    }
+  };
+
+  const handleStopOpenConnector = async () => {
+    setOcBusy(true);
+    try {
+      const next = await connectorsApi.openConnectorStop();
+      setOcStatus(next);
+      toast.success(zh ? "已停止托管的 OpenConnector" : "Stopped managed OpenConnector");
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    } finally {
+      setOcBusy(false);
+    }
+  };
 
   const connectedCount = useMemo(
     () => CONNECTOR_CATALOG.filter((item) => Boolean(servers[item.id])).length,
@@ -188,6 +263,56 @@ export function ConnectorsPanel({
             </p>
           </div>
         </div>
+
+        {connector.id === "connector-openconnector" && ocStatus && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-2.5 py-1.5 text-[11px]">
+            <span className="flex min-w-0 items-center gap-1.5 text-fg-2">
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                  ocStatus.reachable
+                    ? "bg-success"
+                    : ocStatus.managedRunning
+                      ? "bg-warning"
+                      : "bg-fg-3",
+                )}
+              />
+              <span className="truncate">{ocStatus.message}</span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={ocBusy}
+                onClick={() => void refreshOpenConnector()}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1 disabled:opacity-50"
+              >
+                <RefreshCw className={cn("h-3 w-3", ocBusy && "animate-spin")} />
+                {zh ? "探测" : "Probe"}
+              </button>
+              {ocStatus.managedRunning ? (
+                <button
+                  type="button"
+                  disabled={ocBusy}
+                  onClick={() => void handleStopOpenConnector()}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-danger-text hover:bg-danger-soft disabled:opacity-50"
+                >
+                  <Square className="h-2.5 w-2.5" />
+                  {zh ? "停止" : "Stop"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={ocBusy}
+                  onClick={() => void handleStartOpenConnector()}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-action bg-action-soft px-2 text-[11px] font-medium text-action disabled:opacity-50"
+                >
+                  <Play className="h-2.5 w-2.5" />
+                  {zh ? "一键启动" : "Start"}
+                </button>
+              )}
+            </span>
+          </div>
+        )}
 
         <div className="mt-auto flex items-center justify-between gap-2 pt-1">
           <span className="truncate text-[11px] text-fg-3">
@@ -355,6 +480,12 @@ export function ConnectorsPanel({
               )}
             </>
           )}
+
+          {/* 双向入站消息路由（Telegram / 飞书 / GitHub → 指定 Bot / 群组） */}
+          <InboundRoutingSection
+            open={inboundOpen}
+            onToggle={() => setInboundOpen((v) => !v)}
+          />
 
           <p className="pb-2 text-[11.5px] leading-relaxed text-fg-3">
             {zh
@@ -663,5 +794,464 @@ function ConnectorConfigDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const INBOUND_CHANNELS: readonly { id: InboundChannel; label: string }[] = [
+  { id: "telegram", label: "Telegram" },
+  { id: "feishu", label: "飞书 / Lark" },
+  { id: "github", label: "GitHub" },
+] as const;
+
+function randomSecretToken(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function InboundRoutingSection({
+  open,
+  onToggle,
+}: {
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const { i18n } = useTranslation();
+  const zh = isZhLocale(i18n.language);
+  const [status, setStatus] = useState<InboundRouterStatus | null>(null);
+  const [draft, setDraft] = useState<InboundRouteConfig>({
+    enabled: false,
+    port: 18765,
+    secretToken: "",
+    routes: [],
+  });
+  const [bots, setBots] = useState<RouterAgent[]>([]);
+  const [groups, setGroups] = useState<BotGroup[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [showSecret, setShowSecret] = useState(false);
+
+  const loadAll = async () => {
+    try {
+      const [st, bList, gList] = await Promise.all([
+        connectorsApi.inboundStatus(),
+        botsApi.listBots().catch(() => []),
+        botsApi.listGroups().catch(() => []),
+      ]);
+      setStatus(st);
+      setDraft(st.config);
+      setBots(bList);
+      setGroups(gList);
+    } catch {
+      // 忽略单测/无后端环境
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      void loadAll();
+    }
+  }, [open]);
+
+  const handleSave = async (nextConfig: InboundRouteConfig) => {
+    setSaving(true);
+    try {
+      const next = await connectorsApi.inboundSave(nextConfig);
+      setStatus(next);
+      setDraft(next.config);
+      toast.success(
+        next.running
+          ? zh
+            ? `入站路由已启动（${next.listenAddr}）`
+            : `Inbound router running (${next.listenAddr})`
+          : zh
+            ? "入站路由配置已保存"
+            : "Inbound routing saved",
+      );
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addRule = () => {
+    const defaultBotId = bots[0]?.id ?? "lead";
+    const rule: InboundRouteRule = {
+      id: `rule-${Date.now()}`,
+      channel: "telegram",
+      targetKind: "bot",
+      targetId: defaultBotId,
+      workspaceRoot: null,
+      enabled: true,
+    };
+    setDraft((prev) => ({ ...prev, routes: [...prev.routes, rule] }));
+  };
+
+  const updateRule = (id: string, patch: Partial<InboundRouteRule>) => {
+    setDraft((prev) => ({
+      ...prev,
+      routes: prev.routes.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+  };
+
+  const removeRule = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      routes: prev.routes.filter((r) => r.id !== id),
+    }));
+  };
+
+  return (
+    <section className="rounded-panel border border-border bg-surface">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-subtle"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Webhook className="h-4 w-4 shrink-0 text-action" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold text-fg-1">
+                {zh ? "双向入站消息路由" : "Inbound Webhook Router"}
+              </span>
+              <span
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                  status?.running
+                    ? "bg-success-soft text-success-text"
+                    : "bg-subtle text-fg-3",
+                )}
+              >
+                {status?.running
+                  ? zh
+                    ? "监听中"
+                    : "Listening"
+                  : zh
+                    ? "默认关闭"
+                    : "Disabled"}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-fg-3">
+              {zh
+                ? "把 Telegram / 飞书 / GitHub 的外部消息安全转发给指定 Bot 或群组（仅绑定 127.0.0.1，需密钥验签）"
+                : "Route Telegram / Feishu / GitHub webhooks to a Bot or Group (127.0.0.1 only, signed)"}
+            </p>
+          </div>
+        </div>
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 shrink-0 text-fg-3 transition-transform",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+
+      {open && (
+        <div className="space-y-4 border-t border-border px-4 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              aria-pressed={draft.enabled}
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  enabled: !prev.enabled,
+                  secretToken:
+                    !prev.enabled && !prev.secretToken.trim()
+                      ? randomSecretToken()
+                      : prev.secretToken,
+                }))
+              }
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
+                draft.enabled
+                  ? "border-action bg-action-soft text-action"
+                  : "border-border bg-subtle text-fg-2",
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  draft.enabled ? "bg-action" : "bg-fg-3",
+                )}
+              />
+              {draft.enabled
+                ? zh
+                  ? "已开启入站监听"
+                  : "Inbound listener enabled"
+                : zh
+                  ? "点击开启入站监听"
+                  : "Enable inbound listener"}
+            </button>
+
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2.5 text-[11.5px]"
+                onClick={() => void loadAll()}
+              >
+                <RefreshCw className="me-1 h-3 w-3" />
+                {zh ? "刷新" : "Refresh"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving}
+                className="h-7 px-3 text-[11.5px]"
+                onClick={() => void handleSave(draft)}
+              >
+                {saving
+                  ? zh
+                    ? "保存中…"
+                    : "Saving…"
+                  : zh
+                    ? "保存并应用"
+                    : "Save & Apply"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="space-y-1">
+              <label className="text-[11.5px] font-medium text-fg-2">
+                {zh ? "本地端口（127.0.0.1）" : "Local Port (127.0.0.1)"}
+              </label>
+              <Input
+                type="number"
+                min={1024}
+                max={65535}
+                value={String(draft.port)}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    port: Number(e.target.value) || 18765,
+                  }))
+                }
+                className="h-8 text-[12px]"
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11.5px] font-medium text-fg-2">
+                  {zh ? "Webhook 验签密钥（≥ 8 位）" : "Webhook Secret (≥ 8 chars)"}
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      secretToken: randomSecretToken(),
+                    }))
+                  }
+                  className="text-[11px] text-action hover:underline"
+                >
+                  {zh ? "生成随机密钥" : "Generate"}
+                </button>
+              </div>
+              <div className="relative">
+                <Input
+                  type={showSecret ? "text" : "password"}
+                  value={draft.secretToken}
+                  placeholder={zh ? "用于校验 Telegram / 飞书 / GitHub 请求签名" : "Verify incoming signatures"}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      secretToken: e.target.value,
+                    }))
+                  }
+                  className="h-8 pe-16 font-mono text-[12px]"
+                />
+                <span className="absolute end-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={zh ? "显隐密钥" : "Toggle secret"}
+                    onClick={() => setShowSecret((v) => !v)}
+                    className="p-1 text-fg-3 hover:text-fg-1"
+                  >
+                    {showSecret ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={zh ? "复制密钥" : "Copy secret"}
+                    onClick={() => {
+                      if (!draft.secretToken) return;
+                      void copyText(draft.secretToken);
+                      toast.success(zh ? "密钥已复制" : "Secret copied");
+                    }}
+                    className="p-1 text-fg-3 hover:text-fg-1"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {INBOUND_CHANNELS.map((ch) => {
+              const endpoint = `http://127.0.0.1:${draft.port}/webhooks/${ch.id}`;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    void copyText(endpoint);
+                    toast.success(zh ? `已复制 ${ch.label} 地址` : `Copied ${ch.label} URL`);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-subtle px-2 py-1 text-[11px] text-fg-2 hover:text-fg-1"
+                >
+                  <Copy className="h-3 w-3 text-fg-3" />
+                  <span className="font-medium text-fg-1">{ch.label}</span>
+                  <span className="font-mono text-fg-3">{endpoint}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-medium text-fg-2">
+                {zh ? `路由规则 (${draft.routes.length})` : `Routing Rules (${draft.routes.length})`}
+              </span>
+              <button
+                type="button"
+                onClick={addRule}
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-1 hover:border-action"
+              >
+                <Plus className="h-3 w-3" />
+                {zh ? "添加规则" : "Add Rule"}
+              </button>
+            </div>
+            {draft.routes.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-[11.5px] text-fg-3">
+                {zh
+                  ? "暂未配置路由规则。添加后，外部消息将自动创建线程并派发给指定 Bot 或群组。"
+                  : "No routing rules yet."}
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {draft.routes.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-subtle px-2.5 py-2"
+                  >
+                    <div className="flex items-center gap-1">
+                      {INBOUND_CHANNELS.map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => updateRule(rule.id, { channel: ch.id })}
+                          className={cn(
+                            "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                            rule.channel === ch.id
+                              ? "bg-action text-action-fg"
+                              : "bg-surface text-fg-2",
+                          )}
+                        >
+                          {ch.label}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[11px] text-fg-3">→</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {bots.map((b) => (
+                        <button
+                          key={`b:${b.id}`}
+                          type="button"
+                          onClick={() =>
+                            updateRule(rule.id, {
+                              targetKind: "bot",
+                              targetId: b.id,
+                            })
+                          }
+                          className={cn(
+                            "rounded-full border px-2 py-0.5 text-[11px]",
+                            rule.targetKind === "bot" && rule.targetId === b.id
+                              ? "border-action bg-action-soft font-medium text-action"
+                              : "border-border bg-surface text-fg-2",
+                          )}
+                        >
+                          {b.name}
+                        </button>
+                      ))}
+                      {groups.map((g) => (
+                        <button
+                          key={`g:${g.id}`}
+                          type="button"
+                          onClick={() =>
+                            updateRule(rule.id, {
+                              targetKind: "group",
+                              targetId: g.id,
+                            })
+                          }
+                          className={cn(
+                            "rounded-full border px-2 py-0.5 text-[11px]",
+                            rule.targetKind === "group" && rule.targetId === g.id
+                              ? "border-action bg-action-soft font-medium text-action"
+                              : "border-border bg-surface text-fg-2",
+                          )}
+                        >
+                          #{g.name}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={zh ? "删除规则" : "Remove rule"}
+                      onClick={() => removeRule(rule.id)}
+                      className="ms-auto rounded p-1 text-fg-3 hover:text-danger-text"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {status && status.recentEvents.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-fg-2">
+                <Activity className="h-3.5 w-3.5 text-fg-3" />
+                {zh ? "最近入站事件" : "Recent Inbound Events"}
+              </div>
+              <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-border bg-subtle p-2">
+                {status.recentEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-fg-2">
+                      <span className="me-1.5 font-medium text-fg-1">
+                        [{ev.channel}]
+                      </span>
+                      {ev.summary}
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full px-1.5 py-px text-[10px]",
+                        ev.status === "dispatched"
+                          ? "bg-success-soft text-success-text"
+                          : "bg-surface text-fg-3",
+                      )}
+                    >
+                      {ev.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

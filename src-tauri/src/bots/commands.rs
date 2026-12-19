@@ -40,6 +40,7 @@ pub fn default_lead_bot() -> RouterAgent {
         completion: AgentCompletion::default(),
         pinned: true,
         default_workspace: None,
+        allowed_connector_ids: None,
     }
 }
 

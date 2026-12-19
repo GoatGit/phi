@@ -6,6 +6,7 @@ import {
   Cpu,
   Crown,
   Pencil,
+  Plug,
   Search,
   Sparkles,
   X,
@@ -28,7 +29,9 @@ import {
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
+import { mcpApi } from "@/lib/api/mcp";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
+import { CONNECTOR_CATALOG, getConnectorName } from "@/config/connectors";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import {
   BOT_PROMPT_CATEGORIES,
@@ -106,8 +109,42 @@ export function BotEditorDialog({
     useState<BotPromptCategoryId>("all");
   const [templateQuery, setTemplateQuery] = useState("");
   const [engineModels, setEngineModels] = useState<string[]>([]);
+  const [connectedConnectors, setConnectedConnectors] = useState<
+    Array<{ id: string; label: string }>
+  >([]);
   const [saving, setSaving] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void mcpApi
+      .getAllServers()
+      .then((map) => {
+        if (!active || !map) return;
+        const list = Object.values(map)
+          .filter(
+            (srv) =>
+              srv.source === "connector" || srv.id.startsWith("connector-"),
+          )
+          .map((srv) => {
+            const def = CONNECTOR_CATALOG.find((c) => c.id === srv.id);
+            return {
+              id: srv.id,
+              label: def
+                ? getConnectorName(def, i18n.language)
+                : srv.name || srv.id,
+            };
+          });
+        setConnectedConnectors(list);
+      })
+      .catch(() => {
+        if (active) setConnectedConnectors([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, i18n.language]);
 
   useEffect(() => {
     if (!open) {
@@ -561,6 +598,107 @@ export function BotEditorDialog({
               className="resize-none rounded-xl border-border bg-subtle px-3.5 py-2.5 text-[13px] leading-relaxed focus:border-action"
             />
           </div>
+
+          {/* 4. Bot 级连接器权限（仅在已连接连接器或该 Bot 已有显式授权策略时展示，保持极简） */}
+          {(connectedConnectors.length > 0 ||
+            Array.isArray(draft.allowedConnectorIds)) && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-caption font-medium text-fg-2">
+                  <Plug className="h-3.5 w-3.5 text-fg-3" />
+                  <span>
+                    {i18n.language.toLowerCase().startsWith("zh")
+                      ? "可用连接器"
+                      : "Allowed Connectors"}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={draft.allowedConnectorIds == null}
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        allowedConnectorIds: null,
+                      }))
+                    }
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                      draft.allowedConnectorIds == null
+                        ? "border-action bg-action-soft text-action"
+                        : "border-border bg-subtle text-fg-2 hover:text-fg-1",
+                    )}
+                  >
+                    {i18n.language.toLowerCase().startsWith("zh")
+                      ? "全部已连接"
+                      : "All connected"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={
+                      Array.isArray(draft.allowedConnectorIds) &&
+                      draft.allowedConnectorIds.length === 0
+                    }
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        allowedConnectorIds: [],
+                      }))
+                    }
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                      Array.isArray(draft.allowedConnectorIds) &&
+                        draft.allowedConnectorIds.length === 0
+                        ? "border-danger bg-danger-soft text-danger-text"
+                        : "border-border bg-subtle text-fg-2 hover:text-fg-1",
+                    )}
+                  >
+                    {i18n.language.toLowerCase().startsWith("zh")
+                      ? "禁用全部"
+                      : "None"}
+                  </button>
+                </div>
+              </div>
+              {connectedConnectors.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {connectedConnectors.map((conn) => {
+                    const inheritedAll = draft.allowedConnectorIds == null;
+                    const checked =
+                      inheritedAll ||
+                      (draft.allowedConnectorIds?.includes(conn.id) ?? false);
+                    return (
+                      <button
+                        key={conn.id}
+                        type="button"
+                        aria-pressed={checked}
+                        onClick={() =>
+                          setDraft((prev) => {
+                            const current =
+                              prev.allowedConnectorIds == null
+                                ? connectedConnectors.map((c) => c.id)
+                                : prev.allowedConnectorIds;
+                            const next = current.includes(conn.id)
+                              ? current.filter((id) => id !== conn.id)
+                              : [...current, conn.id];
+                            return { ...prev, allowedConnectorIds: next };
+                          })
+                        }
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                          checked
+                            ? "border-action bg-action-soft text-action"
+                            : "border-border bg-subtle text-fg-3 hover:text-fg-1",
+                        )}
+                      >
+                        {checked && <Check className="h-3 w-3" />}
+                        <span>{conn.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <DialogFooter className="gap-2 border-t-0 px-0 pb-0 pt-1">
             <Button

@@ -5,6 +5,7 @@ mod app_config;
 mod app_store;
 mod auto_launch;
 pub mod bots;
+pub mod connectors;
 mod claude_desktop_config;
 mod claude_mcp;
 mod claude_plugin;
@@ -1595,6 +1596,12 @@ pub fn run() {
             bots::commands::bot_workspace_status,
             bots::commands::bot_node_identity,
             bots::commands::bot_engine_catalog,
+            connectors::connector_probe_endpoint,
+            connectors::openconnector_status,
+            connectors::openconnector_start,
+            connectors::openconnector_stop,
+            connectors::connector_inbound_status,
+            connectors::connector_inbound_save,
             commands::get_gateway_catalog,
             commands::gateway_subscription_action,
             commands::connect_gateway_subscription,

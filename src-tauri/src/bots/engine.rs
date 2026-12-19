@@ -568,6 +568,24 @@ pub fn compose_bot_system_prompt(
         sys.push_str(mem);
     }
 
+    if let Some(allowed) = &bot.allowed_connector_ids {
+        let cleaned: Vec<&str> = allowed
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if cleaned.is_empty() {
+            sys.push_str(
+                "\n\n[连接器权限边界]\n当前岗位未获授权使用任何外部连接器。请勿尝试调用外部 SaaS 连接器工具；若任务确实需要外部数据，请明确提示用户为你开通对应连接器权限。",
+            );
+        } else {
+            sys.push_str(&format!(
+                "\n\n[连接器权限边界]\n当前岗位仅被授权使用以下外部连接器：{}\n超出授权范围的连接器严禁调用；如需访问其他外部系统，请向用户说明并申请授权。",
+                cleaned.join(", ")
+            ));
+        }
+    }
+
     if let Some((grp, members)) = group {
         let roster = members
             .iter()

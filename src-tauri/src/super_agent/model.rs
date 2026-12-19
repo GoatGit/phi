@@ -126,6 +126,10 @@ pub struct RouterAgent {
     /// 新建对话时可选默认挂载的工作区根路径（None = 全局不挂载）。
     #[serde(default)]
     pub default_workspace: Option<String>,
+    /// Bot 级连接器权限：`None` 表示允许全部已连接连接器；`Some([])` 表示禁用全部；
+    /// `Some([...])` 表示仅允许清单中的连接器 id。
+    #[serde(default)]
+    pub allowed_connector_ids: Option<Vec<String>>,
 }
 
 impl Default for RouterAgent {
@@ -147,6 +151,7 @@ impl Default for RouterAgent {
             completion: AgentCompletion::default(),
             pinned: true,
             default_workspace: None,
+            allowed_connector_ids: None,
         }
     }
 }
