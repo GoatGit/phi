@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
+  ArrowDown,
   ArrowRight,
   ArrowUp,
   AtSign,
@@ -284,6 +285,9 @@ export function BotChatPage({
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const streamEndRef = useRef<HTMLDivElement>(null);
+  const messageListRef = useRef<HTMLDivElement>(null);
+  const isPinnedToBottomRef = useRef(true);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const activeThreadIdRef = useRef<string | null>(null);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(null);
@@ -613,10 +617,26 @@ export function BotChatPage({
     };
   }, [activeThread?.id]);
 
-  // 消息更新时平滑滚动到底部
+  // 仅在贴近底部时自动跟随新消息滚动，避免打断用户回看历史内容
   useEffect(() => {
-    streamEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (!isPinnedToBottomRef.current) return;
+    streamEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
   }, [messages.length, sending]);
+
+  const handleMessageListScroll = useCallback(() => {
+    const el = messageListRef.current;
+    if (!el) return;
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const pinned = distanceToBottom < 80;
+    isPinnedToBottomRef.current = pinned;
+    setShowJumpToBottom(!pinned);
+  }, []);
+
+  const jumpToBottom = useCallback(() => {
+    isPinnedToBottomRef.current = true;
+    setShowJumpToBottom(false);
+    streamEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
+  }, []);
 
   const handleNewThread = useCallback(async () => {
     if (!targetId) return;
@@ -1312,7 +1332,12 @@ export function BotChatPage({
       )}
 
       {/* 消息流主体 */}
-      <div className="flex-1 overflow-y-auto px-6 py-5">
+      <div className="relative flex-1 min-h-0">
+        <div
+          ref={messageListRef}
+          onScroll={handleMessageListScroll}
+          className="h-full overflow-y-auto px-6 py-5"
+        >
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
           {loadingThread ? (
             <div className="flex items-center justify-center gap-2 py-16 text-caption text-fg-3">
@@ -1473,6 +1498,18 @@ export function BotChatPage({
           )}
           <div ref={streamEndRef} />
         </div>
+        </div>
+        {showJumpToBottom && (
+          <button
+            type="button"
+            onClick={jumpToBottom}
+            aria-label="回到底部"
+            title="回到底部"
+            className="phi-glass-popover absolute bottom-3 end-6 z-10 flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
+          >
+            <ArrowDown className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* 底部悬浮液态玻璃输入坞（支持 @点名直选、同题竞跑选人与按次切换协作模式） */}
@@ -2092,6 +2129,15 @@ function MessageBubble({
   const { t } = useTranslation();
   const [steerText, setSteerText] = useState("");
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (message.senderKind === "user") {
     return (
@@ -2137,13 +2183,6 @@ function MessageBubble({
     actionableContent.trim().length > 0 &&
     (!arenaAttachment || Boolean(arenaAttachment.winnerBotId));
 
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
   const handleCopyMessage = async () => {
     if (!navigator.clipboard?.writeText) {
       toast.error(t("common.copyFailed", "复制失败，当前环境不支持剪贴板"));
@@ -2152,9 +2191,15 @@ function MessageBubble({
     try {
       await navigator.clipboard.writeText(actionableContent);
       setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1500);
     } catch {
+      setCopied(false);
       toast.error(t("common.copyFailed", "复制失败，请手动选中复制"));
     }
   };
