@@ -186,13 +186,17 @@ export function GroupEditorDialog({
               <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto pr-0.5">
                 {specialistBots.map((bot) => {
                   const selected = selectedSpecialistIds.includes(bot.id);
+                  const atMax = !selected && selectedSpecialistIds.length >= 7;
                   return (
                     <button
                       key={bot.id}
                       type="button"
+                      aria-pressed={selected}
+                      disabled={atMax}
+                      title={atMax ? "已达群成员上限 (8/8)" : undefined}
                       onClick={() => toggleSpecialist(bot.id)}
                       className={cn(
-                        "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-start transition-all",
+                        "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-start transition-all disabled:cursor-not-allowed disabled:opacity-50",
                         selected
                           ? "border-action bg-subtle text-fg-1 shadow-v7-xs"
                           : "border-border/70 bg-subtle text-fg-2 hover:border-border-strong hover:text-fg-1",

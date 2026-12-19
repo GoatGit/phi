@@ -2122,10 +2122,26 @@ function MessageBubble({
     actionableContent.trim().length > 0 &&
     (!arenaAttachment || Boolean(arenaAttachment.winnerBotId));
 
-  const handleCopyMessage = () => {
-    void navigator.clipboard?.writeText(actionableContent).catch(() => undefined);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyMessage = async () => {
+    if (!navigator.clipboard?.writeText) {
+      toast.error(t("common.copyFailed", "复制失败，当前环境不支持剪贴板"));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(actionableContent);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error(t("common.copyFailed", "复制失败，请手动选中复制"));
+    }
   };
 
   return (

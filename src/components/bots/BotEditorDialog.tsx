@@ -285,7 +285,18 @@ export function BotEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="phi-glass-popover max-w-[540px] gap-5 rounded-[20px] p-6">
+      <DialogContent
+        className="phi-glass-popover max-w-[540px] gap-5 rounded-[20px] p-6"
+        onEscapeKeyDown={(e) => {
+          if (avatarPickerOpen) {
+            e.preventDefault();
+            setAvatarPickerOpen(false);
+          } else if (templateLibraryOpen) {
+            e.preventDefault();
+            setTemplateLibraryOpen(false);
+          }
+        }}
+      >
         <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
           <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-fg-1">
             <span>
