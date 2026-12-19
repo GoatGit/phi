@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AGENT_AVATAR_KEYS,
+  agentAvatarKey,
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { createEmptyBot } from "@/lib/api/bots";
@@ -196,12 +197,14 @@ export function BotEditorDialog({
     }
   };
 
-  const activeAvatarKey = draft.avatar || AGENT_AVATAR_KEYS[0];
+  const activeAvatarKey = draft.id
+    ? agentAvatarKey(draft.id, draft.avatar)
+    : draft.avatar || AGENT_AVATAR_KEYS[0];
   const resolvedEngineModel = engineModels[0] ?? null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="phi-glass-popover max-w-[500px] gap-5 rounded-[20px] p-6">
+      <DialogContent className="phi-glass-popover max-w-[540px] gap-5 rounded-[20px] p-6">
         <DialogHeader className="space-y-1">
           <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
             {isEditing ? t("bots.editor.editTitle") : t("bots.editor.newTitle")}
@@ -318,7 +321,7 @@ export function BotEditorDialog({
             <div
               role="radiogroup"
               aria-label={t("bots.editor.engine")}
-              className="phi-glass-track grid grid-cols-3 gap-1 rounded-[14px] p-1 sm:grid-cols-5"
+              className="phi-glass-track flex flex-wrap items-center gap-1 rounded-[14px] p-1 sm:flex-nowrap"
             >
               {BOT_ENGINE_OPTIONS.map((opt) => {
                 const active = (draft.appId || "claude") === opt.id;
@@ -336,13 +339,13 @@ export function BotEditorDialog({
                       }))
                     }
                     className={cn(
-                      "flex h-8 items-center justify-center rounded-[10px] px-2 text-[11.5px] font-medium transition-all",
+                      "flex h-8 flex-1 items-center justify-center whitespace-nowrap rounded-[10px] px-2.5 text-[11.5px] font-medium transition-all",
                       active
                         ? "phi-glass-pill text-fg-1 ring-1 ring-action/45"
                         : "text-fg-2 hover:text-fg-1",
                     )}
                   >
-                    <span className="truncate">{opt.label}</span>
+                    <span>{opt.label}</span>
                   </button>
                 );
               })}

@@ -6,6 +6,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import zh from "@/i18n/locales/zh.json";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
 import { BotChatPage } from "@/components/bots/BotChatPage";
+import {
+  agentAvatarKey,
+  agentAvatarSource,
+} from "@/components/tasks/AgentAvatar";
 import { UpdateProvider } from "@/contexts/UpdateContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { botsApi, type BotGroup, type BotThread } from "@/lib/api/bots";
@@ -251,5 +255,44 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
       expect(onUpdateBotEngine).toHaveBeenCalledWith(leadBot, "codex");
     });
     expect(trigger.textContent).toContain("Codex");
+  });
+
+  it("未显式存过 avatar 的旧 Bot 点开编辑弹窗时，头像与侧栏/对话页按 id 派生的头像完全一致", () => {
+    vi.spyOn(superAgentApi, "agentModels").mockResolvedValue({
+      models: [],
+      overridable: true,
+    });
+    const botWithDerivedAvatar: RouterAgent = {
+      id: "doc-researcher-derived",
+      name: "文档调研员",
+      avatar: "",
+      description: "调研网上信息",
+      appId: "codex",
+      prompt: "",
+      model: "",
+      arguments: [],
+      outcome: "",
+      boundary: "",
+      askUserWhen: [],
+      steps: [],
+      constraints: [],
+      completion: { result: "", evidence: [] },
+      pinned: true,
+      defaultWorkspace: null,
+    };
+
+    render(
+      <BotEditorDialog
+        open
+        initialBot={botWithDerivedAvatar}
+        onOpenChange={vi.fn()}
+        onSave={vi.fn(async (b) => b)}
+      />,
+    );
+
+    const expectedKey = agentAvatarKey(botWithDerivedAvatar.id, "");
+    const avatarBtn = screen.getByRole("button", { name: "头像" });
+    const img = avatarBtn.querySelector("img");
+    expect(img?.getAttribute("src")).toBe(agentAvatarSource(expectedKey));
   });
 });
