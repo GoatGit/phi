@@ -137,7 +137,7 @@ const EMPTY_BOTS: RouterAgent[] = [];
 const EMPTY_GROUPS: BotGroup[] = [];
 const EMPTY_BADGES: Record<string, WorkspaceBadgeCounts> = {};
 const EMPTY_ACTIVITIES: Record<string, WorkspaceActivityItem[]> = {};
-const BOTS_VISIBLE_CAP = 6;
+const BOTS_VISIBLE_CAP = 8;
 
 /**
  * 主导航（v9）：顶条 44 → 品牌行（PHI + 今日花费）→ 路由/插件中心/工具箱/设置 → 滚动区（工作区目录列表）。
@@ -259,18 +259,15 @@ function SidebarTopBar({
         src={phiLogoLight}
         alt=""
         draggable={false}
-        className="size-[22px] shrink-0 dark:hidden"
+        className="size-[20px] shrink-0 dark:hidden"
       />
       <img
         src={phiLogoDark}
         alt=""
         draggable={false}
-        className="hidden size-[22px] shrink-0 dark:block"
+        className="hidden size-[20px] shrink-0 dark:block"
       />
-      <span
-        className="text-[22px] font-black leading-none tracking-[-0.04em] text-fg-1"
-        style={{ fontFamily: '"Arial Black", "Helvetica Neue", sans-serif' }}
-      >
+      <span className="text-[17px] font-bold leading-none tracking-[0.04em] text-fg-1">
         PHI
       </span>
     </span>
@@ -346,7 +343,7 @@ function SidebarTopBar({
           </>
         ) : (
           <div
-            className="mb-2 flex h-9 shrink-0 items-center gap-1.5 pe-2 ps-4"
+            className="mb-2 flex h-9 shrink-0 items-center gap-1.5 pe-[14px] ps-[18px]"
             {...DRAG_REGION_ATTR}
             style={DRAG_REGION_STYLE as React.CSSProperties}
           >
@@ -435,22 +432,22 @@ function MainDirectory({
   const routingSelected = view === "routingOverview" || isAppPage(view);
 
   const orderedEntities = useMemo(() => {
-    // 内置 Lead Bot 永远置顶（位于所有群组与专家 Bot 之上）
+    // 群主（Lead Bot）始终置顶，与其余单聊 Bot 归在一起；群组统一排在 Bots 下方，避免单 Bot 与群组交错打断视觉节奏
     const leadBots = bots.filter((b) => isLeadBot(b));
     const regularBots = bots.filter((b) => !isLeadBot(b));
-    const pinnedGroups = botGroups.filter((g) => g.pinned !== false);
-    const otherGroups = botGroups.filter((g) => g.pinned === false);
     const pinnedBots = regularBots.filter((b) => b.pinned !== false);
     const otherBots = regularBots.filter((b) => b.pinned === false);
+    const pinnedGroups = botGroups.filter((g) => g.pinned !== false);
+    const otherGroups = botGroups.filter((g) => g.pinned === false);
     const items: Array<
       | { kind: "group"; group: BotGroup }
       | { kind: "bot"; bot: RouterAgent }
     > = [
       ...leadBots.map((bot) => ({ kind: "bot" as const, bot })),
-      ...pinnedGroups.map((group) => ({ kind: "group" as const, group })),
       ...pinnedBots.map((bot) => ({ kind: "bot" as const, bot })),
-      ...otherGroups.map((group) => ({ kind: "group" as const, group })),
       ...otherBots.map((bot) => ({ kind: "bot" as const, bot })),
+      ...pinnedGroups.map((group) => ({ kind: "group" as const, group })),
+      ...otherGroups.map((group) => ({ kind: "group" as const, group })),
     ];
     return items;
   }, [botGroups, bots]);
@@ -475,7 +472,7 @@ function MainDirectory({
       >
         {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
         {!collapsed && (
-          <div className="mb-1 flex shrink-0 items-center justify-between px-4">
+          <div className="mb-1.5 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
             <span className="text-[11px] font-medium text-fg-3">
               {t("nav.botsGroup")}
             </span>
@@ -486,7 +483,7 @@ function MainDirectory({
                     <button
                       type="button"
                       aria-label={t("nav.addBotOrGroup")}
-                      className="flex h-5 w-5 items-center justify-center rounded text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
                     >
                       <Plus aria-hidden className="h-3.5 w-3.5" />
                     </button>
@@ -515,7 +512,7 @@ function MainDirectory({
           id={botsListId}
           role="group"
           aria-label={t("nav.botsGroup")}
-          className="flex shrink-0 flex-col gap-0.5"
+          className="flex shrink-0 flex-col gap-1"
         >
           {orderedEntities.length === 0 && !collapsed && (
             <p className="mx-3 mb-1.5 mt-0.5 whitespace-normal text-caption leading-relaxed text-fg-3">
@@ -560,7 +557,7 @@ function MainDirectory({
             <button
               type="button"
               onClick={() => setShowAllBots((v) => !v)}
-              className="mx-2 mt-0.5 flex h-6 w-[184px] items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
             >
               <ChevronDown
                 aria-hidden
@@ -579,9 +576,9 @@ function MainDirectory({
         </div>
 
         {/* ── 中下区：工作区（目录）列表 ────────────────────────────── */}
-        <div className="mx-3 my-2 shrink-0 border-t border-border" />
+        <div className="mx-[18px] my-2.5 shrink-0 border-t border-border" />
         {!collapsed && (
-          <div className="mb-1 flex shrink-0 items-center justify-between px-4">
+          <div className="mb-1.5 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
             <span className="text-[11px] font-medium text-fg-3">
               {t("nav.workspacesGroup")}
             </span>
@@ -590,7 +587,7 @@ function MainDirectory({
                 type="button"
                 aria-label={t("nav.addWorkspace")}
                 onClick={onAddWorkspace}
-                className="flex h-5 w-5 items-center justify-center rounded text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                className="flex h-6 w-6 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
               >
                 <FolderPlus aria-hidden className="h-3.5 w-3.5" />
               </button>
@@ -602,7 +599,7 @@ function MainDirectory({
           id={workspaceListId}
           role="group"
           aria-label={t("nav.workspacesGroup")}
-          className="flex shrink-0 flex-col gap-0.5"
+          className="flex shrink-0 flex-col gap-1"
         >
           {workspaces.length === 0 && !collapsed && (
             <p className="mx-3 mb-2 mt-1 whitespace-normal text-caption leading-relaxed text-fg-3">
@@ -690,7 +687,7 @@ function MainDirectory({
             />
           </div>
         ) : (
-          <div className="mx-2 grid grid-cols-4 gap-1">
+          <div className="mx-2.5 grid grid-cols-4 gap-1">
             <DockButton
               selected={routingSelected}
               icon={Route}
@@ -817,7 +814,7 @@ function BotNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2 flex h-11 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-2.5 flex h-12 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -826,19 +823,27 @@ function BotNavItem({
         onClick={onSelect}
         title={title}
         aria-current={selected ? "page" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-start"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-start"
       >
-        <AgentAvatar
-          agentId={bot.id}
-          avatar={bot.avatar}
-          size={34}
-          className="shrink-0 rounded-[24%]"
-        />
-        <span className="min-w-0 flex-1 truncate text-fg-1">{bot.name}</span>
+        <span className="flex w-[38px] shrink-0 items-center">
+          <AgentAvatar
+            agentId={bot.id}
+            avatar={bot.avatar}
+            size={32}
+            className="shrink-0 rounded-[24%]"
+          />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
+          {bot.name}
+        </span>
         {isLeadBot(bot) && (
           <span
             title={t("bots.leadBadge")}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-action-soft px-1.5 py-px text-[10px] font-medium text-action"
+            className={cn(
+              "inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded-full bg-action-soft px-1.5 text-[10px] font-medium text-action transition-opacity",
+              (onEdit || onDelete) &&
+                "group-hover:opacity-0 group-focus-within:opacity-0",
+            )}
           >
             <Crown aria-hidden className="h-2.5 w-2.5" />
             <span>{t("bots.leadBadge")}</span>
@@ -852,7 +857,7 @@ function BotNavItem({
               type="button"
               aria-label={t("bots.moreActions", { name: bot.name })}
               onClick={(e) => e.stopPropagation()}
-              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+              className="pointer-events-none absolute end-1.5 top-1/2 z-10 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md bg-subtle text-fg-2 opacity-0 transition-opacity hover:bg-surface hover:text-fg-1 focus:pointer-events-auto focus:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100"
             >
               <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
             </button>
@@ -929,7 +934,7 @@ function BotGroupNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2 flex h-11 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-2.5 flex h-12 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -938,27 +943,37 @@ function BotGroupNavItem({
         onClick={onSelect}
         title={tip}
         aria-current={selected ? "page" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-start"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-start"
       >
-        {memberAvatars.length > 0 ? (
-          <span className="flex shrink-0 items-center -space-x-4">
-            {memberAvatars.map((member) => (
-              <AgentAvatar
-                key={member.id}
-                agentId={member.id}
-                avatar={member.avatar}
-                size={28}
-                className="rounded-full ring-2 ring-surface"
-              />
-            ))}
-          </span>
-        ) : (
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
-            <Users aria-hidden className="h-4 w-4" />
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate text-fg-1">{group.name}</span>
-        <span className="shrink-0 rounded bg-subtle px-1 py-px text-[10px] font-medium tabular-nums text-fg-3">
+        <span className="flex w-[38px] shrink-0 items-center">
+          {memberAvatars.length > 0 ? (
+            <span className="flex shrink-0 items-center -space-x-[14px]">
+              {memberAvatars.map((member) => (
+                <AgentAvatar
+                  key={member.id}
+                  agentId={member.id}
+                  avatar={member.avatar}
+                  size={22}
+                  className="rounded-full ring-[1.5px] ring-surface"
+                />
+              ))}
+            </span>
+          ) : (
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
+              <Users aria-hidden className="h-4 w-4" />
+            </span>
+          )}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
+          {group.name}
+        </span>
+        <span
+          className={cn(
+            "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle px-1.5 text-[10px] font-medium tabular-nums text-fg-3 transition-opacity",
+            (onEdit || onDelete) &&
+              "group-hover:opacity-0 group-focus-within:opacity-0",
+          )}
+        >
           {memberCount}
         </span>
       </button>
@@ -969,7 +984,7 @@ function BotGroupNavItem({
               type="button"
               aria-label={t("bots.moreActions", { name: group.name })}
               onClick={(e) => e.stopPropagation()}
-              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+              className="pointer-events-none absolute end-1.5 top-1/2 z-10 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md bg-subtle text-fg-2 opacity-0 transition-opacity hover:bg-surface hover:text-fg-1 focus:pointer-events-auto focus:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100"
             >
               <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
             </button>
@@ -1026,9 +1041,13 @@ function SidebarAddWorkspace({
     <button
       type="button"
       onClick={onAdd}
-      className="phi-glass-nav-item mx-2 mt-1.5 flex h-7 w-[184px] shrink-0 items-center gap-2 rounded-control border border-dashed border-border px-2 text-start text-caption text-fg-3 transition-colors hover:text-fg-1"
+      className="phi-glass-nav-item mx-2.5 mt-1.5 flex h-9 shrink-0 items-center gap-2 rounded-control border border-dashed border-border px-2 text-start text-caption text-fg-3 transition-colors hover:text-fg-1"
     >
-      <FolderPlus aria-hidden className="h-3.5 w-3.5 shrink-0" />
+      <span className="flex w-[38px] shrink-0 items-center">
+        <span className="flex h-7 w-7 items-center justify-center rounded-[24%] bg-subtle">
+          <FolderPlus aria-hidden className="h-3.5 w-3.5 shrink-0" />
+        </span>
+      </span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
     </button>
   );
@@ -1119,116 +1138,119 @@ function WorkspaceNavItem({
     <div className="flex flex-col">
       <div
         className={cn(
-          "group mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+          "group relative mx-2.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
           selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
         )}
       >
-        {canExpand && (
-          <button
-            type="button"
-            aria-label={t(
-              expanded ? "nav.collapseWorkspace" : "nav.expandWorkspace",
-              { name: displayName },
-            )}
-            aria-expanded={expanded}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleExpand();
-            }}
-            className="ms-1 flex h-5 w-4 shrink-0 items-center justify-center rounded text-fg-3 hover:text-fg-1"
-          >
-            <ChevronRight
-              aria-hidden
-              className={cn(
-                "h-3 w-3 transition-transform",
-                expanded && "rotate-90",
-              )}
-            />
-          </button>
-        )}
         <button
           type="button"
           onClick={onSelect}
           title={workspace.root}
           aria-current={selected ? "page" : undefined}
-          className={cn(
-            "flex h-full min-w-0 flex-1 items-center gap-2 rounded-control pe-2 text-start",
-            canExpand ? "ps-1" : "ps-2",
-          )}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-start"
         >
-        <Icon
-          aria-hidden="true"
-          className={cn(
-            "h-4 w-4 shrink-0",
-            isMissing ? "text-danger-text" : "text-fg-2",
-          )}
-          strokeWidth={1.6}
-        />
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate",
-            isMissing && "text-fg-3 line-through",
-          )}
-        >
-          {displayName}
-        </span>
-        {running > 0 && (
-          <span
-            className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-success-text"
-            title={t("nav.workspaceRunning", { count: running })}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-success" />
-            {running}
+          <span className="flex w-[38px] shrink-0 items-center">
+            <span
+              className={cn(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle",
+                isMissing ? "text-danger-text" : "text-fg-2",
+              )}
+            >
+              <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.6} />
+            </span>
           </span>
-        )}
-        {review > 0 && (
           <span
-            className="flex h-[17px] min-w-[17px] shrink-0 items-center justify-center rounded-full bg-warning-soft px-1 text-[10px] font-medium tabular-nums text-warning-text"
-            title={t("nav.workspaceReview", { count: review })}
+            className={cn(
+              "min-w-0 flex-1 truncate text-[13px]",
+              isMissing && "text-fg-3 line-through",
+            )}
           >
-            {review}
+            {displayName}
           </span>
-        )}
-        {running === 0 && review === 0 && terminals > 0 && (
-          <span
-            className="shrink-0 text-[11px] tabular-nums text-fg-3"
-            title={t("terminal.runningCount", { count: terminals })}
-          >
-            {terminals}
+          <span className="flex shrink-0 items-center gap-1 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+            {running > 0 && (
+              <span
+                className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-success-text"
+                title={t("nav.workspaceRunning", { count: running })}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                {running}
+              </span>
+            )}
+            {review > 0 && (
+              <span
+                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-warning-soft px-1.5 text-[10px] font-medium tabular-nums text-warning-text"
+                title={t("nav.workspaceReview", { count: review })}
+              >
+                {review}
+              </span>
+            )}
+            {running === 0 && review === 0 && terminals > 0 && (
+              <span
+                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle px-1.5 text-[10px] font-medium tabular-nums text-fg-3"
+                title={t("terminal.runningCount", { count: terminals })}
+              >
+                {terminals}
+              </span>
+            )}
           </span>
-        )}
-      </button>
+        </button>
 
-      <DropdownMenu>
-        <HoverTip content={t("common.more")} align="end">
-          <DropdownMenuTrigger asChild>
+        <div className="pointer-events-none absolute end-1.5 top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+          {canExpand && (
             <button
               type="button"
-              aria-label={t("nav.workspaceActions", { name: displayName })}
-              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-[opacity,background-color,color] hover:bg-subtle hover:text-fg-1 focus-visible:opacity-100 data-[state=open]:opacity-100 group-hover:opacity-100"
+              aria-label={t(
+                expanded ? "nav.collapseWorkspace" : "nav.expandWorkspace",
+                { name: displayName },
+              )}
+              aria-expanded={expanded}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleExpand();
+              }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-subtle text-fg-2 hover:bg-surface hover:text-fg-1"
             >
-              <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+              <ChevronRight
+                aria-hidden
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  expanded && "rotate-90",
+                )}
+              />
             </button>
-          </DropdownMenuTrigger>
-        </HoverTip>
-        <DropdownMenuContent align="end" className="min-w-[200px]">
-          {onReveal && !isMissing && (
-            <DropdownMenuItem onSelect={onReveal} className="gap-2">
-              <FolderOpen aria-hidden className="h-4 w-4 shrink-0" />
-              <span>{t("tasks.worktree.reveal")}</span>
-            </DropdownMenuItem>
           )}
-          <DropdownMenuItem onSelect={onRemove} className="gap-2 py-2">
-            <X aria-hidden className="h-4 w-4 shrink-0 self-start" />
-            <span className="flex min-w-0 flex-col">
-              <span>{t("nav.removeWorkspace")}</span>
-              <span className="text-caption text-fg-3">
-                {t("nav.removeWorkspaceHint")}
-              </span>
-            </span>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          <DropdownMenu>
+            <HoverTip content={t("common.more")} align="end">
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("nav.workspaceActions", { name: displayName })}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-subtle text-fg-2 transition-colors hover:bg-surface hover:text-fg-1 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100"
+                >
+                  <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+            </HoverTip>
+            <DropdownMenuContent align="end" className="min-w-[200px]">
+              {onReveal && !isMissing && (
+                <DropdownMenuItem onSelect={onReveal} className="gap-2">
+                  <FolderOpen aria-hidden className="h-4 w-4 shrink-0" />
+                  <span>{t("tasks.worktree.reveal")}</span>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={onRemove} className="gap-2 py-2">
+                <X aria-hidden className="h-4 w-4 shrink-0 self-start" />
+                <span className="flex min-w-0 flex-col">
+                  <span>{t("nav.removeWorkspace")}</span>
+                  <span className="text-caption text-fg-3">
+                    {t("nav.removeWorkspaceHint")}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
       {canExpand && expanded && (
         <div className="ms-5 me-2 mt-0.5 flex flex-col gap-0.5 border-s border-border ps-2">
@@ -1381,7 +1403,7 @@ function NavItem({
         aria-current={selected ? "page" : undefined}
         className={cn(
           "flex h-7 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-[background-color,box-shadow]",
-          inset ? "ms-6 me-2 w-[168px]" : "mx-2 w-[184px]",
+          inset ? "ms-6 me-2.5" : "mx-2.5",
           selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
         )}
       >

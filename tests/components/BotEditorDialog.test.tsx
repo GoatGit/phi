@@ -360,13 +360,15 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
       />,
     );
 
-    // Lead 必须排在群组「方案评审」和专家「文档调研员」最上方
+    // Lead（群主）置顶且与普通 Bot 归在一起，群组统一排在 Bots 下方
     const botsGroup = screen.getByRole("group", { name: "Bots & 群组" });
     const rowButtons = Array.from(botsGroup.querySelectorAll("button")).filter(
       (b) => !b.getAttribute("aria-label")?.includes("更多操作"),
     );
     expect(rowButtons[0]?.textContent).toContain("Lead");
     expect(rowButtons[0]?.textContent).toContain("群主");
+    expect(rowButtons[1]?.textContent).toContain("文档调研员");
+    expect(rowButtons[2]?.textContent).toContain("方案评审");
     unmount();
 
     // 新建群组时自动固定 Lead 为群主并写入首位成员

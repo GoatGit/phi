@@ -12,7 +12,7 @@ export const SIDEBAR_AUTO_COLLAPSE_WIDTH = 960;
 
 const STORAGE_KEY = "phi-sidebar-collapsed";
 
-export const SIDEBAR_EXPANDED_WIDTH = 200;
+export const SIDEBAR_EXPANDED_WIDTH = 228;
 /** 与 Semibot 的 --sidebar-collapsed-width 保持一致。 */
 export const sidebarRailWidth = () => 52;
 
