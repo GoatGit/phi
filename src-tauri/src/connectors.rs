@@ -1779,26 +1779,46 @@ pub async fn connector_oauth_broker_start(
         .to_string();
     validate_http_url(&origin)?;
 
-    // 检查 Broker 是否已在线且配置了该 provider
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .map_err(|e| format!("创建本地 OAuth 回调端口失败：{e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("读取本地端口失败：{e}"))?
+        .port();
+    let expected_state = random_hex(16);
+    let callback_url = format!("http://127.0.0.1:{port}/callback");
+
+    // 检查 Broker 是否在线：优先走自建 OAuth App，若未配置则自动回退到已激活的托管池（如 composio）
+    let mut use_pool: Option<String> = None;
     let health_url = format!("{origin}/health");
     if let Ok(client) = build_connector_http_client(&health_url, PROBE_TIMEOUT) {
         if let Ok(resp) = client.get(&health_url).send().await {
             if let Ok(val) = resp.json::<Value>().await {
-                let configured = val
+                let configured_direct = val
                     .get("configuredProviders")
                     .and_then(Value::as_array)
                     .map(|arr| arr.iter().any(|v| v.as_str() == Some(prov.as_str())))
                     .unwrap_or(false);
-                if !configured {
-                    return Ok(OAuthStartResult {
-                        started: false,
-                        auth_url: None,
-                        callback_url: None,
-                        mode: "broker".into(),
-                        message: format!(
-                            "OAuth Broker ({origin}) 在线，但尚未为 {prov} 配置 Client Secret；请在 Cloudflare 中执行 `wrangler secret put` 后重试。"
-                        ),
-                    });
+                if !configured_direct {
+                    if let Some(pool) = val
+                        .get("configuredPools")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(Value::as_str)
+                    {
+                        use_pool = Some(pool.to_string());
+                    } else {
+                        return Ok(OAuthStartResult {
+                            started: false,
+                            auth_url: None,
+                            callback_url: None,
+                            mode: "broker".into(),
+                            message: format!(
+                                "OAuth Broker ({origin}) 在线，但尚未配置 {prov} 的自建密钥或上游托管池（Composio/Pipedream）。"
+                            ),
+                        });
+                    }
                 }
             }
         } else {
@@ -1812,21 +1832,28 @@ pub async fn connector_oauth_broker_start(
         }
     }
 
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .await
-        .map_err(|e| format!("创建本地 OAuth 回调端口失败：{e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("读取本地端口失败：{e}"))?
-        .port();
-    let expected_state = random_hex(16);
-    let callback_url = format!("http://127.0.0.1:{port}/callback");
-    let auth_url = format!(
-        "{origin}/oauth/{}/start?redirect={}&state={}",
-        percent_encode(&prov),
-        percent_encode(&callback_url),
-        percent_encode(&expected_state)
-    );
+    let (auth_mode, auth_url) = if let Some(ref pool) = use_pool {
+        (
+            format!("pool:{pool}"),
+            format!(
+                "{origin}/pool/{}/start?app={}&redirect={}&state={}",
+                percent_encode(pool),
+                percent_encode(&prov),
+                percent_encode(&callback_url),
+                percent_encode(&expected_state)
+            ),
+        )
+    } else {
+        (
+            "broker".to_string(),
+            format!(
+                "{origin}/oauth/{}/start?redirect={}&state={}",
+                percent_encode(&prov),
+                percent_encode(&callback_url),
+                percent_encode(&expected_state)
+            ),
+        )
+    };
 
     let (done_tx, done_rx) = oneshot::channel::<()>();
     let done_slot = Arc::new(Mutex::new(Some(done_tx)));
@@ -1834,6 +1861,7 @@ pub async fn connector_oauth_broker_start(
     let chosen_apps = apps.unwrap_or_else(default_mcp_apps);
     let prov_for_cb = prov.clone();
     let expected_state_cb = expected_state.clone();
+    let use_pool_cb = use_pool.clone();
 
     let router = Router::new().route(
         "/callback",
@@ -1842,6 +1870,7 @@ pub async fn connector_oauth_broker_start(
             let chosen_apps = chosen_apps.clone();
             let prov_name = prov_for_cb.clone();
             let exp_state = expected_state_cb.clone();
+            let use_pool = use_pool_cb.clone();
             let done_slot = done_slot.clone();
             async move {
                 if let Ok(mut guard) = done_slot.lock() {
@@ -1857,6 +1886,13 @@ pub async fn connector_oauth_broker_start(
                     return build_oauth_result_html(false, "授权未完成", &format!("上游返回：{err}"));
                 }
                 let Some(token) = q.access_token.filter(|s| !s.trim().is_empty()) else {
+                    if use_pool.is_some() {
+                        return build_oauth_result_html(
+                            true,
+                            "授权完成",
+                            &format!("{prov_name} 已在托管 OAuth 池完成账号连接，可以返回 PHI 继续使用。"),
+                        );
+                    }
                     return build_oauth_result_html(false, "未收到 Token", "Broker 未返回 access_token。");
                 };
                 let server_id = format!("connector-{prov_name}");
@@ -1916,7 +1952,7 @@ pub async fn connector_oauth_broker_start(
         started: true,
         auth_url: Some(auth_url),
         callback_url: Some(callback_url),
-        mode: "broker".into(),
+        mode: auth_mode,
         message: format!("已打开浏览器进行 {prov} 授权，完成后自动回传到本机 PHI。"),
     })
 }

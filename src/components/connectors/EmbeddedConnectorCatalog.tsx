@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, RefreshCw, Search, Sparkles } from "lucide-react";
+import { ExternalLink, RefreshCw, Search, ShieldCheck, Sparkles } from "lucide-react";
+import { toast } from "@/lib/toast";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +10,7 @@ import {
   type EmbeddedCatalogPage,
 } from "@/lib/api/connectors";
 import { cn } from "@/lib/utils";
+import { ConnectorLogo } from "./ConnectorLogo";
 
 const FILTERS = [
   { id: "all", labelZh: "全部", labelEn: "All" },
@@ -31,6 +33,23 @@ export function EmbeddedConnectorCatalog() {
   const [filter, setFilter] = useState<string>("all");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<EmbeddedCatalogItem | null>(null);
+  const [authorizing, setAuthorizing] = useState(false);
+
+  const handleAuthorizeViaBroker = async (service: string) => {
+    setAuthorizing(true);
+    try {
+      const res = await connectorsApi.startBrokerOAuth(service);
+      if (res.started) {
+        toast.success(res.message);
+      } else {
+        toast.info(res.message);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAuthorizing(false);
+    }
+  };
 
   const loadCatalog = async (opts: {
     q: string;
@@ -158,31 +177,39 @@ export function EmbeddedConnectorCatalog() {
                 type="button"
                 onClick={() => setSelected(item)}
                 className={cn(
-                  "flex flex-col gap-1.5 rounded-lg border bg-subtle p-2.5 text-start transition-colors hover:border-action",
+                  "flex items-center gap-2.5 rounded-lg border bg-subtle p-2.5 text-start transition-colors hover:border-action",
                   item.connected ? "border-success" : "border-border",
                 )}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[12.5px] font-semibold text-fg-1">
-                    {item.displayName}
-                  </span>
-                  {item.connected ? (
-                    <span className="shrink-0 rounded-full bg-success-soft px-1.5 py-px text-[10px] font-medium text-success-text">
-                      {zh ? "已激活" : "Active"}
+                <ConnectorLogo
+                  id={item.service}
+                  name={item.displayName}
+                  homepageUrl={item.homepageUrl}
+                  size="sm"
+                />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[12.5px] font-semibold text-fg-1">
+                      {item.displayName}
                     </span>
-                  ) : (
-                    <span className="shrink-0 rounded-full bg-surface px-1.5 py-px text-[10px] text-fg-3">
-                      {item.authTypes[0] || "custom"}
+                    {item.connected ? (
+                      <span className="shrink-0 rounded-full bg-success-soft px-1.5 py-px text-[10px] font-medium text-success-text">
+                        {zh ? "已激活" : "Active"}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full bg-surface px-1.5 py-px text-[10px] text-fg-3">
+                        {item.authTypes[0] || "custom"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-fg-3">
+                    <span className="truncate">
+                      {item.categories.slice(0, 2).join(" · ") || item.service}
                     </span>
-                  )}
-                </div>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-fg-3">
-                  <span className="truncate">
-                    {item.categories.slice(0, 2).join(" · ") || item.service}
-                  </span>
-                  <span className="shrink-0 tabular-nums">
-                    {item.actionCount} {zh ? "动作" : "actions"}
-                  </span>
+                    <span className="shrink-0 tabular-nums">
+                      {item.actionCount} {zh ? "动作" : "actions"}
+                    </span>
+                  </div>
                 </div>
               </button>
             ))}
@@ -229,15 +256,35 @@ export function EmbeddedConnectorCatalog() {
       {selected && (
         <div className="rounded-lg border border-action bg-subtle p-3 text-[12px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="font-semibold text-fg-1">
-                {selected.displayName}
-              </span>
-              <span className="ms-2 font-mono text-[11px] text-fg-3">
-                {selected.service}
-              </span>
+            <div className="flex items-center gap-2.5">
+              <ConnectorLogo
+                id={selected.service}
+                name={selected.displayName}
+                homepageUrl={selected.homepageUrl}
+                size="sm"
+              />
+              <div>
+                <span className="font-semibold text-fg-1">
+                  {selected.displayName}
+                </span>
+                <span className="ms-2 font-mono text-[11px] text-fg-3">
+                  {selected.service}
+                </span>
+              </div>
             </div>
             <div className="flex items-center gap-2">
+              {selected.authTypes.some((t) => t.includes("oauth")) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={authorizing}
+                  className="h-6 px-2.5 text-[11px]"
+                  onClick={() => void handleAuthorizeViaBroker(selected.service)}
+                >
+                  <ShieldCheck className="me-1 h-3 w-3" />
+                  {zh ? "一键浏览器授权" : "Connect via OAuth"}
+                </Button>
+              )}
               {selected.homepageUrl && (
                 <a
                   href={selected.homepageUrl}

@@ -70,6 +70,7 @@ import { copyText } from "@/lib/clipboard";
 import type { McpApps, McpServer } from "@/types";
 import { cn } from "@/lib/utils";
 import { EmbeddedConnectorCatalog } from "./EmbeddedConnectorCatalog";
+import { ConnectorLogo } from "./ConnectorLogo";
 
 const QUICK_ENABLE_APPS: readonly McpAppId[] = [
   "claude",
@@ -355,13 +356,13 @@ export function ConnectorsPanel({
         )}
       >
         <div className="flex items-start gap-3">
-          <span
-            aria-hidden="true"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[24%] text-[13px] font-bold tracking-tight text-white"
-            style={{ backgroundColor: connector.accentHex }}
-          >
-            {connector.monogram}
-          </span>
+          <ConnectorLogo
+            id={connector.id}
+            name={getConnectorName(connector, i18n.language)}
+            homepageUrl={connector.docsUrl}
+            monogram={connector.monogram}
+            accentHex={connector.accentHex}
+          />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-[13.5px] font-semibold text-fg-1">
@@ -890,13 +891,14 @@ function ConnectorConfigDialog({
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <DialogHeader>
             <div className="flex items-center gap-3">
-              <span
-                aria-hidden="true"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[24%] text-[12.5px] font-bold text-white"
-                style={{ backgroundColor: connector.accentHex }}
-              >
-                {connector.monogram}
-              </span>
+              <ConnectorLogo
+                id={connector.id}
+                name={getConnectorName(connector, i18n.language)}
+                homepageUrl={connector.docsUrl}
+                monogram={connector.monogram}
+                accentHex={connector.accentHex}
+                className="h-9 w-9"
+              />
               <div className="min-w-0">
                 <DialogTitle>
                   {existingServer
