@@ -142,10 +142,189 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const SLUG_ALIASES: Record<string, string> = {
+  feishu: "lark",
+  postgres: "postgresql",
+  google: "gmail",
+};
+
+function resolveComposioSlug(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  return SLUG_ALIASES[clean] ?? clean;
+}
+
+function mcpJsonRpcOk(id: unknown, result: unknown): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: id ?? null, result }),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+      },
+    },
+  );
+}
+
+function mcpJsonRpcErr(id: unknown, code: number, message: string): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+      },
+    },
+  );
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id",
+        },
+      });
+    }
+
+    // Stateless Streamable HTTP MCP bridge for Composio managed pool toolkits
+    // Example: POST /pool/composio/gmail/mcp?entity_id=phi-desktop
+    const composioMcpMatch = path.match(/^\/pool\/composio\/([a-z0-9_-]+)\/mcp$/);
+    if (composioMcpMatch) {
+      const toolkitSlug = resolveComposioSlug(composioMcpMatch[1]);
+      const entityId = (url.searchParams.get("entity_id") ?? "phi-desktop").trim();
+      const apiKey = (env.COMPOSIO_API_KEY ?? "").trim();
+
+      if (request.method === "GET") {
+        return jsonResponse({
+          ok: true,
+          transport: "streamable-http",
+          toolkit: toolkitSlug,
+          configured: Boolean(apiKey),
+        });
+      }
+      if (request.method !== "POST") {
+        return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+      }
+      if (!apiKey) {
+        return mcpJsonRpcErr(null, -32000, "COMPOSIO_API_KEY not configured on broker.");
+      }
+
+      const rpc = (await request.json().catch(() => null)) as {
+        jsonrpc?: string;
+        id?: unknown;
+        method?: string;
+        params?: Record<string, unknown>;
+      } | null;
+      if (!rpc || typeof rpc.method !== "string") {
+        return mcpJsonRpcErr(null, -32600, "Invalid JSON-RPC request.");
+      }
+
+      const composioHeaders = {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+      };
+
+      if (rpc.method === "notifications/initialized" || rpc.id === undefined) {
+        return new Response(null, { status: 202 });
+      }
+      if (rpc.method === "initialize") {
+        return mcpJsonRpcOk(rpc.id, {
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: {
+            name: `phi-composio-${toolkitSlug}`,
+            version: "1.0.0",
+          },
+        });
+      }
+      if (rpc.method === "ping") {
+        return mcpJsonRpcOk(rpc.id, {});
+      }
+      if (rpc.method === "tools/list") {
+        const listUrl = `https://backend.composio.dev/api/v3/tools?toolkit_slug=${encodeURIComponent(toolkitSlug)}&toolkit_versions=latest&limit=40`;
+        const resp = await fetch(listUrl, { headers: composioHeaders });
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => "");
+          return mcpJsonRpcErr(
+            rpc.id,
+            -32001,
+            `Composio tools/list failed (${resp.status}): ${errText.slice(0, 240)}`,
+          );
+        }
+        const data = (await resp.json().catch(() => ({}))) as {
+          items?: Array<{
+            slug?: string;
+            name?: string;
+            description?: string;
+            input_parameters?: Record<string, unknown>;
+          }>;
+        };
+        const tools = (Array.isArray(data.items) ? data.items : [])
+          .filter((item) => typeof item.slug === "string" && item.slug.trim().length > 0)
+          .map((item) => ({
+            name: item.slug as string,
+            description:
+              typeof item.description === "string" && item.description.trim()
+                ? item.description.trim()
+                : typeof item.name === "string"
+                  ? item.name
+                  : (item.slug as string),
+            inputSchema:
+              item.input_parameters && typeof item.input_parameters === "object"
+                ? item.input_parameters
+                : { type: "object", properties: {} },
+          }));
+        return mcpJsonRpcOk(rpc.id, { tools });
+      }
+      if (rpc.method === "tools/call") {
+        const params = rpc.params ?? {};
+        const toolName = typeof params.name === "string" ? params.name.trim() : "";
+        const args =
+          params.arguments && typeof params.arguments === "object"
+            ? params.arguments
+            : {};
+        if (!toolName) {
+          return mcpJsonRpcErr(rpc.id, -32602, "Missing tool name.");
+        }
+        const execResp = await fetch(
+          `https://backend.composio.dev/api/v3/tools/execute/${encodeURIComponent(toolName)}`,
+          {
+            method: "POST",
+            headers: composioHeaders,
+            body: JSON.stringify({
+              user_id: entityId,
+              arguments: args,
+            }),
+          },
+        );
+        const execData = (await execResp.json().catch(() => ({}))) as Record<
+          string,
+          unknown
+        >;
+        const failed = !execResp.ok || execData.successful === false;
+        const text = JSON.stringify(execData, null, 2);
+        return mcpJsonRpcOk(rpc.id, {
+          content: [
+            {
+              type: "text",
+              text: text.length > 24000 ? `${text.slice(0, 24000)}\n...(truncated)` : text,
+            },
+          ],
+          isError: failed,
+        });
+      }
+
+      return mcpJsonRpcErr(rpc.id, -32601, `Method not found: ${rpc.method}`);
+    }
 
     if (path === "/health") {
       const configured = Object.entries(PROVIDERS)
@@ -197,12 +376,7 @@ export default {
             503,
           );
         }
-        const SLUG_ALIASES: Record<string, string> = {
-          feishu: "lark",
-          postgres: "postgresql",
-          google: "gmail",
-        };
-        const toolkitSlug = SLUG_ALIASES[appSlug] ?? appSlug;
+        const toolkitSlug = resolveComposioSlug(appSlug);
         const composioHeaders = {
           "Content-Type": "application/json",
           "x-api-key": apiKey,

@@ -1601,6 +1601,7 @@ pub fn run() {
             connectors::openconnector_ensure_embedded,
             connectors::openconnector_catalog,
             connectors::openconnector_provider_actions,
+            connectors::openconnector_connect_credential,
             connectors::openconnector_status,
             connectors::connector_detect_gh_auth,
             connectors::connector_connect_github_via_gh,

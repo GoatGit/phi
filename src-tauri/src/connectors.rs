@@ -1098,12 +1098,31 @@ const EMBEDDED_OPENCONNECTOR_PORT: u16 = 38910;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EmbeddedCatalogCredentialField {
+    pub key: String,
+    pub label: String,
+    #[serde(default)]
+    pub input_type: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub secret: bool,
+    #[serde(default)]
+    pub placeholder: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EmbeddedCatalogAuthField {
     #[serde(rename = "type")]
     pub auth_type: String,
     pub label: String,
     pub placeholder: String,
     pub description: String,
+    #[serde(default)]
+    pub fields: Vec<EmbeddedCatalogCredentialField>,
 }
 
 const FEATURED_SERVICES: &[&str] = &[
@@ -1433,6 +1452,51 @@ async fn fetch_embedded_providers_cached(
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .to_string(),
+                            fields: a
+                                .get("fields")
+                                .and_then(Value::as_array)
+                                .map(|farr| {
+                                    farr.iter()
+                                        .filter_map(|f| {
+                                            let key = f.get("key")?.as_str()?.trim().to_string();
+                                            if key.is_empty() {
+                                                return None;
+                                            }
+                                            Some(EmbeddedCatalogCredentialField {
+                                                label: f
+                                                    .get("label")
+                                                    .and_then(Value::as_str)
+                                                    .unwrap_or(&key)
+                                                    .to_string(),
+                                                input_type: f
+                                                    .get("inputType")
+                                                    .and_then(Value::as_str)
+                                                    .unwrap_or("text")
+                                                    .to_string(),
+                                                required: f
+                                                    .get("required")
+                                                    .and_then(Value::as_bool)
+                                                    .unwrap_or(false),
+                                                secret: f
+                                                    .get("secret")
+                                                    .and_then(Value::as_bool)
+                                                    .unwrap_or(false),
+                                                placeholder: f
+                                                    .get("placeholder")
+                                                    .and_then(Value::as_str)
+                                                    .unwrap_or("")
+                                                    .to_string(),
+                                                description: f
+                                                    .get("description")
+                                                    .and_then(Value::as_str)
+                                                    .unwrap_or("")
+                                                    .to_string(),
+                                                key,
+                                            })
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
                         })
                         .collect()
                 })
@@ -1553,6 +1617,83 @@ pub async fn openconnector_provider_actions(
 }
 
 #[tauri::command]
+pub async fn openconnector_connect_credential(
+    app: AppHandle,
+    service: String,
+    auth_type: String,
+    values: std::collections::HashMap<String, String>,
+) -> Result<String, String> {
+    let svc = service.trim().to_ascii_lowercase();
+    if svc.is_empty() {
+        return Err("连接器标识不能为空".into());
+    }
+    let kind = auth_type.trim().to_ascii_lowercase();
+    let (port, secrets) = ensure_embedded_runtime(&app).await?;
+    let (route_segment, body) = match kind.as_str() {
+        "api_key" => {
+            let api_key = values
+                .get("apiKey")
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            if api_key.is_empty() {
+                return Err("请填写 API Key".into());
+            }
+            let mut extra = serde_json::Map::new();
+            for (k, v) in &values {
+                if k != "apiKey" && !v.trim().is_empty() {
+                    extra.insert(k.clone(), Value::String(v.trim().to_string()));
+                }
+            }
+            let mut payload = json!({ "apiKey": api_key });
+            if !extra.is_empty() {
+                payload["extra"] = Value::Object(extra);
+            }
+            ("api-key", payload)
+        }
+        "custom_credential" => {
+            let mut clean = serde_json::Map::new();
+            for (k, v) in &values {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    clean.insert(k.clone(), Value::String(trimmed.to_string()));
+                }
+            }
+            if clean.is_empty() {
+                return Err("请至少填写一项凭证信息".into());
+            }
+            ("custom-credential", json!({ "values": Value::Object(clean) }))
+        }
+        other => return Err(format!("不支持的凭证认证类型：{other}")),
+    };
+
+    let url = format!(
+        "http://127.0.0.1:{port}/v1/connections/{}/connect/{route_segment}",
+        percent_encode(&svc)
+    );
+    let client = build_connector_http_client(&url, Duration::from_secs(20))
+        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+    let resp = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", secrets.runtime_token))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("连接内嵌 OpenConnector 失败：{e}"))?;
+    let status = resp.status();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() || payload.get("success").and_then(Value::as_bool) == Some(false) {
+        let msg = payload
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| payload.get("error").and_then(Value::as_str))
+            .unwrap_or("凭证校验未通过");
+        return Err(format!("{msg} (HTTP {})", status.as_u16()));
+    }
+    Ok(format!("已连接 {svc}，凭证已加密保存在本机 OpenConnector"))
+}
+
+#[tauri::command]
 pub async fn openconnector_ensure_embedded(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1575,8 +1716,25 @@ pub async fn openconnector_catalog(
 
     let mut all_items = fetch_embedded_providers_cached(port, &secrets.admin_token).await?;
     let mut connected_set = fetch_embedded_connected_services(port, &secrets.runtime_token).await;
-    // 合并通过 PHI OAuth Broker 托管池（如 Composio）已授权完成的连接器
-    connected_set.extend(load_pool_connected_services(state.db.as_ref()));
+    // 合并通过 PHI OAuth Broker 托管池（如 Composio）已授权完成的连接器，并确保自动挂载为可调用的 MCP 服务
+    let pool_connected = load_pool_connected_services(state.db.as_ref());
+    let existing_mcp_ids: HashSet<String> = state
+        .db
+        .get_all_mcp_servers()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    for svc in &pool_connected {
+        let server_id = format!("connector-{svc}");
+        if !existing_mcp_ids.contains(&server_id) {
+            let _ = ensure_pool_mcp_server_registered(
+                state.inner(),
+                svc,
+                DEFAULT_OAUTH_BROKER_ORIGIN,
+                None,
+            );
+        }
+    }
+    connected_set.extend(pool_connected);
     // 合并通过本机 gh / 手动 MCP 已连接的 connector-* 条目（如 GitHub 复用 gh）
     if let Ok(mcp_map) = state.db.get_all_mcp_servers() {
         for id in mcp_map.keys() {
@@ -1698,6 +1856,56 @@ fn record_pool_connected_service(db: &Database, service: &str) {
     if let Ok(raw) = serde_json::to_string(&list) {
         let _ = db.set_setting(POOL_CONNECTED_SETTINGS_KEY, &raw);
     }
+}
+
+/// 将 Composio 托管池已授权的连接器注册为标准 Streamable HTTP MCP Server，
+/// 并同步写入 Antigravity / Claude / Codex / Gemini 配置，让 Bot 可直接发现并调用工具。
+fn ensure_pool_mcp_server_registered(
+    state: &AppState,
+    service: &str,
+    broker_origin: &str,
+    apps: Option<McpApps>,
+) -> Result<(), String> {
+    let clean = service.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        return Ok(());
+    }
+    let server_id = format!("connector-{clean}");
+    // 保留非托管池来源的已有条目（例如 GitHub 复用本机 gh CLI 的 stdio 配置）
+    if let Ok(existing) = state.db.get_all_mcp_servers() {
+        if let Some(prev) = existing.get(&server_id) {
+            if !prev.tags.iter().any(|t| t == "pool") {
+                return Ok(());
+            }
+        }
+    }
+    let origin = broker_origin.trim().trim_end_matches('/');
+    let mcp_url = format!(
+        "{origin}/pool/composio/{}/mcp?entity_id=phi-desktop",
+        percent_encode(&clean)
+    );
+    let display_name = {
+        let mut chars = clean.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => clean.clone(),
+        }
+    };
+    let server = McpServer {
+        id: server_id,
+        name: display_name,
+        server: json!({
+            "type": "http",
+            "url": mcp_url,
+        }),
+        apps: apps.unwrap_or_else(default_mcp_apps),
+        description: Some("已通过 PHI 托管 OAuth 池接入，支持 Bot 直接调用工具".into()),
+        homepage: Some(origin.to_string()),
+        docs: None,
+        tags: vec!["connector".into(), "oauth".into(), "pool".into()],
+    };
+    crate::services::McpService::upsert_server(state, server)
+        .map_err(|e| format!("注册连接器 MCP 服务失败：{e}"))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2026,6 +2234,7 @@ pub async fn connector_oauth_broker_start(
     let app_state_db = state.db.clone();
     let chosen_apps = apps.unwrap_or_else(default_mcp_apps);
     let prov_for_cb = prov.clone();
+    let origin_for_cb = origin.clone();
     let expected_state_cb = expected_state.clone();
     let use_pool_cb = use_pool.clone();
     let app_for_cb = app.clone();
@@ -2036,6 +2245,7 @@ pub async fn connector_oauth_broker_start(
             let db = app_state_db.clone();
             let chosen_apps = chosen_apps.clone();
             let prov_name = prov_for_cb.clone();
+            let origin_cb = origin_for_cb.clone();
             let exp_state = expected_state_cb.clone();
             let use_pool = use_pool_cb.clone();
             let app_handle = app_for_cb.clone();
@@ -2056,15 +2266,22 @@ pub async fn connector_oauth_broker_start(
                 let Some(token) = q.access_token.filter(|s| !s.trim().is_empty()) else {
                     if use_pool.is_some() {
                         record_pool_connected_service(db.as_ref(), &prov_name);
+                        let app_state = app_handle.state::<AppState>();
+                        let mount_res = ensure_pool_mcp_server_registered(
+                            app_state.inner(),
+                            &prov_name,
+                            &origin_cb,
+                            Some(chosen_apps.clone()),
+                        );
                         let _ = app_handle.emit(
                             "connector-oauth-completed",
-                            json!({ "service": prov_name, "mode": "pool" }),
+                            json!({ "service": prov_name, "mode": "pool", "mcpMounted": mount_res.is_ok() }),
                         );
-                        return build_oauth_result_html(
-                            true,
-                            "授权完成",
-                            &format!("{prov_name} 已在托管 OAuth 池完成账号连接，PHI 页面正在自动更新。"),
-                        );
+                        let msg = match mount_res {
+                            Ok(()) => format!("{prov_name} 已在托管 OAuth 池完成账号连接，并已自动挂载 MCP 工具供 Bot 调用。"),
+                            Err(err) => format!("{prov_name} 已完成授权，但自动挂载 MCP 服务失败：{err}"),
+                        };
+                        return build_oauth_result_html(true, "授权完成", &msg);
                     }
                     return build_oauth_result_html(false, "未收到 Token", "Broker 未返回 access_token。");
                 };

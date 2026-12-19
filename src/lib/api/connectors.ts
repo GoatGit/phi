@@ -47,11 +47,22 @@ export interface EmbeddedCatalogAction {
   operationType: string;
 }
 
+export interface EmbeddedCatalogCredentialField {
+  key: string;
+  label: string;
+  inputType?: string;
+  required?: boolean;
+  secret?: boolean;
+  placeholder?: string;
+  description?: string;
+}
+
 export interface EmbeddedCatalogAuthField {
   type: string;
   label: string;
   placeholder: string;
   description: string;
+  fields?: EmbeddedCatalogCredentialField[];
 }
 
 export interface EmbeddedCatalogItem {
@@ -162,6 +173,18 @@ export const connectorsApi = {
     service: string,
   ): Promise<EmbeddedCatalogAction[]> {
     return await invoke("openconnector_provider_actions", { service });
+  },
+
+  async openConnectorConnectCredential(params: {
+    service: string;
+    authType: "api_key" | "custom_credential";
+    values: Record<string, string>;
+  }): Promise<string> {
+    return await invoke("openconnector_connect_credential", {
+      service: params.service,
+      authType: params.authType,
+      values: params.values,
+    });
   },
 
   async openConnectorStatus(endpointUrl?: string): Promise<OpenConnectorStatus> {

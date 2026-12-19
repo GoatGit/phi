@@ -1,7 +1,16 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { ExternalLink, RefreshCw, Search, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -42,8 +51,15 @@ export function EmbeddedConnectorCatalog() {
   const [actions, setActions] = useState<EmbeddedCatalogAction[]>([]);
   const [actionsLoading, setActionsLoading] = useState(false);
   const [actionQuery, setActionQuery] = useState("");
+  const [credValues, setCredValues] = useState<Record<string, string>>({});
+  const [credVisible, setCredVisible] = useState<Record<string, boolean>>({});
+  const [credSaving, setCredSaving] = useState(false);
+  const [credError, setCredError] = useState<string | null>(null);
 
   useEffect(() => {
+    setCredValues({});
+    setCredVisible({});
+    setCredError(null);
     if (!selected) {
       setActions([]);
       setActionQuery("");
@@ -82,6 +98,31 @@ export function EmbeddedConnectorCatalog() {
       active = false;
     };
   }, []);
+
+  const handleConnectCredential = async (
+    authType: "api_key" | "custom_credential",
+  ) => {
+    if (!selected) return;
+    setCredSaving(true);
+    setCredError(null);
+    try {
+      const msg = await connectorsApi.openConnectorConnectCredential({
+        service: selected.service,
+        authType,
+        values: credValues,
+      });
+      toast.success(msg);
+      setCredValues({});
+      setSelected((prev) => (prev ? { ...prev, connected: true } : prev));
+      void loadCatalog({ q: query, f: filter, off: offset });
+    } catch (e) {
+      const errMsg = e instanceof Error ? e.message : String(e);
+      setCredError(errMsg);
+      toast.error(errMsg);
+    } finally {
+      setCredSaving(false);
+    }
+  };
 
   const handleConnectGithubViaGh = async () => {
     setAuthorizing(true);
@@ -424,20 +465,262 @@ export function EmbeddedConnectorCatalog() {
               : `Auth: ${selected.authTypes.join(" / ") || "none"} · ${selected.actionCount} actions`}
           </p>
           {selected.auth.length > 0 && (
-            <div className="mt-2 space-y-1">
-              {selected.auth.map((a, idx) => (
-                <div
-                  key={`${a.type}-${idx}`}
-                  className="rounded border border-border bg-surface px-2.5 py-1.5 text-[11px]"
-                >
-                  <span className="font-medium text-fg-1">
-                    {a.label || a.type}
-                  </span>
-                  {a.description && (
-                    <p className="mt-0.5 text-fg-3">{a.description}</p>
-                  )}
-                </div>
-              ))}
+            <div className="mt-2 space-y-2">
+              {selected.auth.map((a, idx) => {
+                const isApiKey = a.type === "api_key";
+                const isCustom = a.type === "custom_credential";
+                const fields = a.fields ?? [];
+                return (
+                  <div
+                    key={`${a.type}-${idx}`}
+                    className="space-y-2 rounded-lg border border-border bg-surface p-2.5 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-fg-1">
+                        {(isApiKey || isCustom) && (
+                          <KeyRound className="h-3.5 w-3.5 text-action" />
+                        )}
+                        {a.label ||
+                          (isCustom
+                            ? zh
+                              ? "自定义凭证"
+                              : "Custom Credential"
+                            : isApiKey
+                              ? "API Key"
+                              : a.type)}
+                      </span>
+                      {selected.connected && (isApiKey || isCustom) && (
+                        <span className="rounded-full bg-success-soft px-2 py-px text-[10px] font-medium text-success-text">
+                          {zh ? "已连接，可更新凭证" : "Connected · update"}
+                        </span>
+                      )}
+                    </div>
+                    {a.description && (
+                      <p className="leading-relaxed text-fg-3">
+                        {a.description}
+                      </p>
+                    )}
+
+                    {isApiKey && (
+                      <div className="space-y-2 pt-0.5">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-fg-2">
+                            {a.label || "API Key"} *
+                          </label>
+                          <div className="relative">
+                            <Input
+                              type={credVisible.apiKey ? "text" : "password"}
+                              value={credValues.apiKey ?? ""}
+                              onChange={(e) =>
+                                setCredValues((prev) => ({
+                                  ...prev,
+                                  apiKey: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                a.placeholder ||
+                                (zh ? "输入 API Key…" : "Enter API Key…")
+                              }
+                              className="h-7 bg-subtle pe-8 font-mono text-[11.5px]"
+                            />
+                            <button
+                              type="button"
+                              aria-label={zh ? "显示或隐藏" : "Toggle visibility"}
+                              onClick={() =>
+                                setCredVisible((prev) => ({
+                                  ...prev,
+                                  apiKey: !prev.apiKey,
+                                }))
+                              }
+                              className="absolute end-2 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
+                            >
+                              {credVisible.apiKey ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                        {fields.map((f) => {
+                          const isSecret =
+                            f.secret || f.inputType === "password";
+                          const visible = Boolean(credVisible[f.key]);
+                          return (
+                            <div key={f.key} className="space-y-1">
+                              <label className="text-[11px] font-medium text-fg-2">
+                                {f.label}
+                                {f.required ? " *" : ""}
+                              </label>
+                              <div className="relative">
+                                <Input
+                                  type={
+                                    isSecret && !visible ? "password" : "text"
+                                  }
+                                  value={credValues[f.key] ?? ""}
+                                  onChange={(e) =>
+                                    setCredValues((prev) => ({
+                                      ...prev,
+                                      [f.key]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={f.placeholder || f.key}
+                                  className={cn(
+                                    "h-7 bg-subtle text-[11.5px]",
+                                    isSecret && "pe-8 font-mono",
+                                  )}
+                                />
+                                {isSecret && (
+                                  <button
+                                    type="button"
+                                    aria-label={
+                                      zh ? "显示或隐藏" : "Toggle visibility"
+                                    }
+                                    onClick={() =>
+                                      setCredVisible((prev) => ({
+                                        ...prev,
+                                        [f.key]: !prev[f.key],
+                                      }))
+                                    }
+                                    className="absolute end-2 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
+                                  >
+                                    {visible ? (
+                                      <EyeOff className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <Eye className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                              {f.description && (
+                                <p className="text-[10.5px] text-fg-3">
+                                  {f.description}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                        <div className="flex items-center justify-end gap-2 pt-0.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={
+                              credSaving || !(credValues.apiKey ?? "").trim()
+                            }
+                            className="h-7 px-3 text-[11.5px]"
+                            onClick={() =>
+                              void handleConnectCredential("api_key")
+                            }
+                          >
+                            {credSaving
+                              ? zh
+                                ? "校验并连接中…"
+                                : "Connecting…"
+                              : zh
+                                ? "保存并连接"
+                                : "Save & Connect"}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {isCustom && fields.length > 0 && (
+                      <div className="space-y-2 pt-0.5">
+                        {fields.map((f) => {
+                          const isSecret =
+                            f.secret || f.inputType === "password";
+                          const visible = Boolean(credVisible[f.key]);
+                          return (
+                            <div key={f.key} className="space-y-1">
+                              <label className="text-[11px] font-medium text-fg-2">
+                                {f.label}
+                                {f.required ? " *" : ""}
+                              </label>
+                              <div className="relative">
+                                <Input
+                                  type={
+                                    isSecret && !visible ? "password" : "text"
+                                  }
+                                  value={credValues[f.key] ?? ""}
+                                  onChange={(e) =>
+                                    setCredValues((prev) => ({
+                                      ...prev,
+                                      [f.key]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={f.placeholder || f.key}
+                                  className={cn(
+                                    "h-7 bg-subtle text-[11.5px]",
+                                    isSecret && "pe-8 font-mono",
+                                  )}
+                                />
+                                {isSecret && (
+                                  <button
+                                    type="button"
+                                    aria-label={
+                                      zh ? "显示或隐藏" : "Toggle visibility"
+                                    }
+                                    onClick={() =>
+                                      setCredVisible((prev) => ({
+                                        ...prev,
+                                        [f.key]: !prev[f.key],
+                                      }))
+                                    }
+                                    className="absolute end-2 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
+                                  >
+                                    {visible ? (
+                                      <EyeOff className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <Eye className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                              {f.description && (
+                                <p className="text-[10.5px] text-fg-3">
+                                  {f.description}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                        <div className="flex items-center justify-end gap-2 pt-0.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={
+                              credSaving ||
+                              fields
+                                .filter((f) => f.required)
+                                .some(
+                                  (f) => !(credValues[f.key] ?? "").trim(),
+                                )
+                            }
+                            className="h-7 px-3 text-[11.5px]"
+                            onClick={() =>
+                              void handleConnectCredential("custom_credential")
+                            }
+                          >
+                            {credSaving
+                              ? zh
+                                ? "校验并连接中…"
+                                : "Connecting…"
+                              : zh
+                                ? "保存并连接"
+                                : "Save & Connect"}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {credError && (isApiKey || isCustom) && (
+                      <div className="rounded border border-danger/40 bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger-text">
+                        {credError}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
