@@ -399,6 +399,7 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
       expect(ids.has(tpl.id)).toBe(false);
       ids.add(tpl.id);
       expect(isAgentAvatarKey(tpl.avatar)).toBe(true);
+      expect(Array.from(tpl.nameZh).length).toBeLessThanOrEqual(5);
       expect(tpl.promptZh).toContain("【角色定位】");
       expect(tpl.promptZh).toContain("【边界红线】");
       expect(tpl.promptEn.trim().length).toBeGreaterThan(40);
@@ -424,13 +425,13 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.type(searchInput, "红军");
 
     const criticBtn = await screen.findByRole("button", {
-      name: /红军对抗质疑官/,
+      name: /红军质疑/,
     });
     await userEvent.click(criticBtn);
 
     const nameInput = screen.getByLabelText("名称") as HTMLInputElement;
     const promptBox = screen.getByLabelText("角色提示词") as HTMLTextAreaElement;
-    expect(nameInput.value).toBe("红军对抗质疑官");
+    expect(nameInput.value).toBe("红军质疑");
     expect(promptBox.value).toContain("【角色定位】");
     expect(promptBox.value).toContain("事前验尸");
   });
