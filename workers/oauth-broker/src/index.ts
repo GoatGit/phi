@@ -186,7 +186,8 @@ export default {
       }
 
       if (pool === "composio") {
-        if (!env.COMPOSIO_API_KEY) {
+        const apiKey = (env.COMPOSIO_API_KEY ?? "").trim();
+        if (!apiKey) {
           return jsonResponse(
             {
               ok: false,
@@ -196,24 +197,77 @@ export default {
             503,
           );
         }
+        const composioHeaders = {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+        };
+        const callbackUrl = `${redirect}?state=${encodeURIComponent(clientState)}`;
+
+        // 1. 查询该 toolkit 是否已有现成的 auth_config_id（Composio v3 标准要求）
+        let authConfigId: string | null = null;
+        const cfgResp = await fetch(
+          `https://backend.composio.dev/api/v3/auth_configs?toolkit_slug=${encodeURIComponent(appSlug)}`,
+          { headers: composioHeaders },
+        );
+        if (cfgResp.status === 401 || cfgResp.status === 403) {
+          const errText = await cfgResp.text().catch(() => "");
+          return jsonResponse(
+            {
+              ok: false,
+              error: "upstream_composio_auth_error",
+              status: cfgResp.status,
+              detail: errText.slice(0, 300),
+              hint: "请确认 COMPOSIO_API_KEY 是有效的 Project API Key（不含空格/换行）。",
+            },
+            cfgResp.status,
+          );
+        }
+        if (cfgResp.ok) {
+          const cfgData = (await cfgResp.json().catch(() => ({}))) as {
+            items?: Array<{ id?: string }>;
+          };
+          if (Array.isArray(cfgData.items) && typeof cfgData.items[0]?.id === "string") {
+            authConfigId = cfgData.items[0].id;
+          }
+        }
+
+        const linkBody: Record<string, unknown> = authConfigId
+          ? {
+              auth_config_id: authConfigId,
+              user_id: entityId,
+              callback_url: callbackUrl,
+            }
+          : {
+              toolkit_slug: appSlug,
+              user_id: entityId,
+              callback_url: callbackUrl,
+            };
+
         const resp = await fetch("https://backend.composio.dev/api/v3/connected_accounts/link", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": env.COMPOSIO_API_KEY,
-          },
-          body: JSON.stringify({
-            toolkit_slug: appSlug,
-            user_id: entityId,
-            callback_url: `${redirect}?state=${encodeURIComponent(clientState)}`,
-          }),
+          headers: composioHeaders,
+          body: JSON.stringify(linkBody),
         });
         const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
         const redirectUrl =
-          typeof data.redirect_url === "string" ? data.redirect_url : "";
+          typeof data.redirect_url === "string"
+            ? data.redirect_url
+            : typeof data.redirectUrl === "string"
+              ? data.redirectUrl
+              : "";
         if (!resp.ok || !redirectUrl) {
           return jsonResponse(
-            { ok: false, error: "upstream_composio_error", status: resp.status },
+            {
+              ok: false,
+              error: "upstream_composio_error",
+              status: resp.status,
+              detail:
+                typeof data.error === "string"
+                  ? data.error
+                  : typeof data.message === "string"
+                    ? data.message
+                    : JSON.stringify(data).slice(0, 300),
+            },
             502,
           );
         }
