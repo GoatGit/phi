@@ -329,7 +329,7 @@ function CodeCard({ lang, code }: { lang: string; code: string }) {
   };
 
   return (
-    <div className="my-2 overflow-hidden rounded-control border border-border bg-subtle/70">
+    <div className="my-2 overflow-hidden rounded-control border border-border bg-subtle">
       <div className="flex items-center justify-between border-b border-border/70 px-3 py-1 text-[11px] text-fg-3">
         <span className="font-mono">{lang}</span>
         <button
@@ -353,11 +353,11 @@ function CodeCard({ lang, code }: { lang: string; code: string }) {
           <code>
             {code.split("\n").map((line, idx) => {
               const cls = line.startsWith("@@")
-                ? "block px-3 text-action font-medium bg-subtle/60"
+                ? "block px-3 text-action font-medium bg-subtle"
                 : line.startsWith("+") && !line.startsWith("+++")
-                  ? "block px-3 bg-success/10 text-success-text"
+                  ? "block px-3 bg-success-soft text-success-text"
                   : line.startsWith("-") && !line.startsWith("---")
-                    ? "block px-3 bg-danger/10 text-danger-text"
+                    ? "block px-3 bg-danger-soft text-danger-text"
                     : "block px-3 text-fg-2";
               return (
                 <span key={idx} className={cls}>
@@ -416,7 +416,7 @@ export function BotMarkdown({
             return (
               <blockquote
                 key={index}
-                className="whitespace-pre-wrap rounded-e-control border-s-2 border-action/50 bg-subtle/40 px-3 py-1.5 text-caption text-fg-2"
+                className="whitespace-pre-wrap rounded-e-control border-s-2 border-action bg-subtle px-3 py-1.5 text-caption text-fg-2"
               >
                 {renderInline(block.lines.join("\n"))}
               </blockquote>
@@ -428,7 +428,7 @@ export function BotMarkdown({
                 className="my-2 overflow-x-auto rounded-control border border-border"
               >
                 <table className="w-full border-collapse text-left text-caption">
-                  <thead className="bg-subtle/70 text-fg-2">
+                  <thead className="bg-subtle text-fg-2">
                     <tr>
                       {block.headers.map((header, idx) => (
                         <th

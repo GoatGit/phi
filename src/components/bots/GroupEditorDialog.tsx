@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Crown } from "lucide-react";
 import { toast } from "sonner";
@@ -46,6 +46,9 @@ export function GroupEditorDialog({
   const leadBot = bots.find((b) => isLeadBot(b)) ?? null;
   const specialistBots = bots.filter((b) => !isLeadBot(b));
 
+  const specialistBotsRef = useRef(specialistBots);
+  specialistBotsRef.current = specialistBots;
+
   useEffect(() => {
     if (open) {
       if (initialGroup) {
@@ -58,11 +61,11 @@ export function GroupEditorDialog({
           memberBotIds: [LEAD_BOT_ID, ...specialists].slice(0, 8),
         });
       } else {
-        const defaults = specialistBots.slice(0, 2).map((b) => b.id);
+        const defaults = specialistBotsRef.current.slice(0, 2).map((b) => b.id);
         setDraft(createEmptyGroup(defaults));
       }
     }
-  }, [open, initialGroup, bots]);
+  }, [open, initialGroup]);
 
   const isEditing = Boolean(initialGroup?.id);
   const selectedSpecialistIds = draft.memberBotIds.filter(
@@ -122,7 +125,7 @@ export function GroupEditorDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="phi-glass-popover max-w-[480px] gap-5 rounded-[20px] p-6">
-        <DialogHeader className="space-y-1">
+        <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
           <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
             {isEditing
               ? t("bots.groupEditor.editTitle")
@@ -151,45 +154,26 @@ export function GroupEditorDialog({
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, name: e.target.value }))
               }
-              className="h-10 rounded-xl border-border/80 bg-subtle/50 px-3.5 text-[14px] focus:border-action"
+              className="h-10 rounded-xl border-border/80 bg-subtle px-3.5 text-[14px] focus:border-action"
             />
           </div>
 
-          {/* 2. 固定群主（主持人）：Lead Bot */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-caption font-medium text-fg-2">
-              <Crown className="h-3.5 w-3.5 text-action" />
-              <span>{t("bots.groupEditor.leadBot")}</span>
-            </div>
-            <div className="flex items-center gap-2.5 rounded-xl border border-action/35 bg-subtle/60 px-3 py-2">
-              <AgentAvatar
-                agentId={leadBot?.id ?? LEAD_BOT_ID}
-                avatar={leadBot?.avatar || "avatar-05"}
-                size={26}
-                className="shrink-0 rounded-full"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-caption font-semibold text-fg-1">
-                    {leadBot?.name ?? "Lead"}
-                  </span>
-                  <span className="rounded-full bg-action/15 px-1.5 py-px text-[10px] font-medium text-action">
-                    {t("bots.leadBadge")}
-                  </span>
-                </div>
-                <p className="truncate text-[11px] text-fg-3">
-                  {t("bots.groupEditor.leadHostFixedHint")}
-                </p>
+          {/* 2. 专家群成员多选（Lead Bot 固定担任群主，压缩为顶部轻量锁定徽章） */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-caption font-medium text-fg-2">
+                  {t("bots.groupEditor.members")}
+                </span>
+                <span
+                  title={t("bots.groupEditor.leadHostFixedHint")}
+                  className="inline-flex items-center gap-1 rounded-full bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action"
+                >
+                  <Crown className="h-3 w-3" />
+                  <span>{leadBot?.name ?? "Lead"}</span>
+                  <span className="opacity-75">· {t("bots.leadBadge")}</span>
+                </span>
               </div>
-            </div>
-          </div>
-
-          {/* 3. 专家群成员多选 */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-caption font-medium text-fg-2">
-                {t("bots.groupEditor.members")}
-              </span>
               <span className="text-[11px] tabular-nums text-fg-3">
                 {selectedSpecialistIds.length + 1} / 8
               </span>
@@ -210,8 +194,8 @@ export function GroupEditorDialog({
                       className={cn(
                         "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-start transition-all",
                         selected
-                          ? "border-action/70 bg-subtle/80 text-fg-1 shadow-v7-xs"
-                          : "border-border/70 bg-subtle/30 text-fg-2 hover:border-border-strong hover:text-fg-1",
+                          ? "border-action bg-subtle text-fg-1 shadow-v7-xs"
+                          : "border-border/70 bg-subtle text-fg-2 hover:border-border-strong hover:text-fg-1",
                       )}
                     >
                       <AgentAvatar
@@ -228,7 +212,7 @@ export function GroupEditorDialog({
                           "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
                           selected
                             ? "border-action bg-action text-action-fg"
-                            : "border-border-strong/70",
+                            : "border-border-strong",
                         )}
                       >
                         {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
@@ -240,7 +224,7 @@ export function GroupEditorDialog({
             )}
           </div>
 
-          <DialogFooter className="gap-2 pt-1">
+          <DialogFooter className="gap-2 border-t-0 px-0 pb-0 pt-1">
             <Button
               type="button"
               variant="ghost"

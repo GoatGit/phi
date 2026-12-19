@@ -94,14 +94,14 @@ export function WorkspaceBotsMenu({
           className={cn(
             "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
             mountedThreads.length > 0
-              ? "border-action/40 bg-subtle text-fg-1"
+              ? "border-action bg-subtle text-fg-1"
               : "border-border bg-surface text-fg-2 hover:text-fg-1",
           )}
         >
           <Bot className="h-3.5 w-3.5 text-fg-2" />
           <span>{t("workspace.botsMenu.button")}</span>
           {mountedThreads.length > 0 && (
-            <span className="rounded-full bg-action/15 px-1.5 py-px text-[10px] font-semibold tabular-nums text-action">
+            <span className="rounded-full bg-action-soft px-1.5 py-px text-[10px] font-semibold tabular-nums text-action">
               {mountedThreads.length}
             </span>
           )}

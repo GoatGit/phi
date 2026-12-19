@@ -6548,6 +6548,8 @@
       "worktreeDeleteBranch": "Delete the branch too on failure",
       "worktreeDeleteBranchHint": "Turn off to keep the phi/<task> branch (only the worktree is removed) so you can inspect what that failed run wrote."
     },
+    "boardUninitializedTitle": "Enable Task Board for this workspace",
+    "boardUninitializedDesc": "You can chat and open terminals in any folder right away. Initialize backlog/ here to enable Kanban and review workflows without touching existing files.",
     "errors": {
       "noBacklog": "There is no backlog/config.yml in this folder",
       "stale": "The task file changed on disk; reloaded",

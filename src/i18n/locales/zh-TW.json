@@ -6548,6 +6548,8 @@
       "worktreeDeleteBranch": "失敗時連分支一起刪",
       "worktreeDeleteBranchHint": "關掉就只刪工作樹、保留 phi/<任務> 分支，方便回看失敗那一輪寫過什麼。"
     },
+    "boardUninitializedTitle": "為這個目錄啟用任務看板",
+    "boardUninitializedDesc": "普通目錄可直接對話與開啟終端；如需任務看板與變更審閱，點下方按鈕於目錄內初始化 backlog/（不改動現有檔案）。",
     "errors": {
       "noBacklog": "這個目錄裡沒有 backlog/config.yml",
       "stale": "任務檔案已被其他工具更動，已重新讀取",

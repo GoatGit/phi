@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Columns2,
@@ -41,7 +41,11 @@ import {
 import { TerminalPane } from "@/components/terminal/TerminalPane";
 import { SplitTerminalArea } from "@/components/terminal/SplitTerminalArea";
 import { TerminalThemeButton } from "@/components/terminal/TerminalThemeMenu";
-import type { SplitDirection } from "@/components/terminal/splitTree";
+import {
+  childPaneIds,
+  navigatePane,
+  type SplitDirection,
+} from "@/components/terminal/splitTree";
 import {
   findWorkspaceSplitOwner,
   pruneWorkspaceSplitState,
@@ -62,6 +66,10 @@ export interface WorkspacePageProps {
   /** 从工作区终端页打开某个会话时，供外层同步终端可见性。 */
   activeWorkspaceTerminalId: string | null;
   onSelectWorkspaceTerminal: (sessionId: string | null) => void;
+  /** 向外层注册工作区终端专属快捷键/原生动作处理器，防止 ⌘W/⌘D 误杀其他页终端。 */
+  onRegisterTerminalAction?: (
+    handler: ((action: string, id?: string) => boolean) | null,
+  ) => void;
   onRevealWorkspace: (root: string) => void;
   onRemoveWorkspace: (root: string) => void;
   onWorkspacesChanged: () => void;
@@ -110,6 +118,7 @@ export function WorkspacePage({
   terminals,
   activeWorkspaceTerminalId,
   onSelectWorkspaceTerminal,
+  onRegisterTerminalAction,
   onRevealWorkspace,
   onRemoveWorkspace,
   onWorkspacesChanged,
@@ -210,12 +219,18 @@ export function WorkspacePage({
     onSelectWorkspaceTerminal,
   ]);
 
+  const latestRootRef = useRef(workspace.root);
+  latestRootRef.current = workspace.root;
+
   const handleLaunchCli = async (appId: AppId) => {
     if (launching) return;
+    const originRoot = workspace.root;
     setLaunching(true);
     try {
-      const session = await terminals.launchSession(appId, workspace.root);
-      onSelectWorkspaceTerminal(session.id);
+      const session = await terminals.launchSession(appId, originRoot);
+      if (latestRootRef.current === originRoot) {
+        onSelectWorkspaceTerminal(session.id);
+      }
     } catch (error) {
       toast.error(String(error));
     } finally {
@@ -226,14 +241,18 @@ export function WorkspacePage({
   /** 在当前工作区活动窗格旁以任意 CLI 开新窗格，组成跨 CLI 多窗格分屏树。 */
   const handleSplitCli = async (appId: AppId, direction: SplitDirection) => {
     if (!activeTerminal || launching) return;
+    const originRoot = workspace.root;
+    const rootId = activeTerminal.id;
+    const target = focusedPaneId ?? rootId;
     setLaunching(true);
     try {
-      const created = await terminals.launchSession(appId, workspace.root);
-      const target = focusedPaneId ?? activeTerminal.id;
-      setSplitState((prev) =>
-        splitWorkspacePane(prev, activeTerminal.id, target, direction, created.id),
-      );
-      onSelectWorkspaceTerminal(created.id);
+      const created = await terminals.launchSession(appId, originRoot);
+      if (latestRootRef.current === originRoot) {
+        setSplitState((prev) =>
+          splitWorkspacePane(prev, rootId, target, direction, created.id),
+        );
+        onSelectWorkspaceTerminal(created.id);
+      }
     } catch (error) {
       toast.error(String(error));
     } finally {
@@ -244,8 +263,107 @@ export function WorkspacePage({
   const handleCloseWorkspaceSession = (
     session: (typeof workspaceSessions)[number],
   ) => {
-    terminals.requestClose(session);
+    const tree = splitState.trees[session.id] ?? null;
+    const extraChildren = childPaneIds(session.id, tree)
+      .map((cid) => workspaceSessions.find((s) => s.id === cid))
+      .filter((s): s is (typeof workspaceSessions)[number] => Boolean(s));
+    terminals.requestClose(session, extraChildren.length > 0, extraChildren);
   };
+
+  const actionContextRef = useRef({
+    tab,
+    supportedApps: terminals.supportedApps,
+    activeTerminal,
+    activeTree,
+    focusedPaneId,
+    workspaceSessions,
+    rootSessions,
+    handleLaunchCli,
+    handleSplitCli,
+    onSelectWorkspaceTerminal,
+    requestClose: terminals.requestClose,
+  });
+  actionContextRef.current = {
+    tab,
+    supportedApps: terminals.supportedApps,
+    activeTerminal,
+    activeTree,
+    focusedPaneId,
+    workspaceSessions,
+    rootSessions,
+    handleLaunchCli,
+    handleSplitCli,
+    onSelectWorkspaceTerminal,
+    requestClose: terminals.requestClose,
+  };
+
+  useEffect(() => {
+    if (!onRegisterTerminalAction) return;
+    const handle = (action: string, id?: string): boolean => {
+      const ctx = actionContextRef.current;
+      if (ctx.tab !== "terminal" || action === "quit") return false;
+      const targetId = id ?? ctx.focusedPaneId ?? ctx.activeTerminal?.id;
+      const target = targetId
+        ? ctx.workspaceSessions.find((s) => s.id === targetId)
+        : ctx.activeTerminal;
+      if (action === "new") {
+        const defaultApp = ctx.activeTerminal?.appId ?? ctx.supportedApps[0];
+        if (defaultApp) void ctx.handleLaunchCli(defaultApp);
+        return true;
+      }
+      if (action === "close") {
+        if (target) ctx.requestClose(target);
+        return true;
+      }
+      if (action.startsWith("split:")) {
+        const dir = action.slice(6) as SplitDirection;
+        const splitApp = target?.appId ?? ctx.supportedApps[0];
+        if (splitApp && ctx.activeTerminal) void ctx.handleSplitCli(splitApp, dir);
+        return true;
+      }
+      if (action === "focus" && target) {
+        if (ctx.activeTerminal) {
+          setSplitState((prev) => ({
+            ...prev,
+            activePaneByRoot: {
+              ...prev.activePaneByRoot,
+              [ctx.activeTerminal!.id]: target.id,
+            },
+          }));
+        }
+        ctx.onSelectWorkspaceTerminal(target.id);
+        return true;
+      }
+      if ((action === "pane-previous" || action === "pane-next") && ctx.activeTree && target) {
+        const nextId = navigatePane(
+          ctx.activeTree,
+          target.id,
+          action === "pane-next" ? 1 : -1,
+        );
+        if (nextId && ctx.activeTerminal) {
+          setSplitState((prev) => ({
+            ...prev,
+            activePaneByRoot: {
+              ...prev.activePaneByRoot,
+              [ctx.activeTerminal!.id]: nextId,
+            },
+          }));
+          ctx.onSelectWorkspaceTerminal(nextId);
+        }
+        return true;
+      }
+      if ((action === "previous" || action === "next") && ctx.rootSessions.length > 1) {
+        const idx = ctx.rootSessions.findIndex((s) => s.id === ctx.activeTerminal?.id);
+        const delta = action === "next" ? 1 : -1;
+        const next = ctx.rootSessions[(Math.max(idx, 0) + delta + ctx.rootSessions.length) % ctx.rootSessions.length];
+        if (next) ctx.onSelectWorkspaceTerminal(next.id);
+        return true;
+      }
+      return true;
+    };
+    onRegisterTerminalAction(handle);
+    return () => onRegisterTerminalAction(null);
+  }, [onRegisterTerminalAction]);
 
   const reviewCount = badges?.review ?? 0;
   const terminalCount = badges?.terminals ?? 0;
@@ -316,7 +434,7 @@ export function WorkspacePage({
     const canSpawn = supportedApps.length > 0;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border bg-surface px-3">
+        <div className="phi-glass-header flex h-10 shrink-0 items-center gap-1.5 border-b border-border/60 px-3">
           <div
             role="tablist"
             aria-label={t("terminal.tabs")}
@@ -563,6 +681,7 @@ export function WorkspacePage({
           renderMissingNotice()
         ) : tab === "chat" ? (
           <WorkspaceChatView
+            key={workspace.root}
             workspace={workspace}
             workspaces={allWorkspaces ?? [workspace]}
             bots={bots}
@@ -574,7 +693,9 @@ export function WorkspacePage({
             onCreateGroup={onCreateGroup}
             onOpenBoardTab={() => onTabChange("board")}
             onOpenTerminal={(appId) => {
-              void onStartSession(workspace.root, appId || "claude", "");
+              void onStartSession(workspace.root, appId || "claude", "").catch(
+                (err) => toast.error(String(err)),
+              );
             }}
           />
         ) : tab === "board" ? (

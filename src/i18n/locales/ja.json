@@ -6548,6 +6548,8 @@
       "worktreeDeleteBranch": "失敗時にブランチも削除",
       "worktreeDeleteBranchHint": "オフにすると phi/<タスク> ブランチを残します（ワークツリーだけ削除）。失敗した実行の中身を後から確認できます。"
     },
+    "boardUninitializedTitle": "このフォルダでタスクボードを有効化",
+    "boardUninitializedDesc": "通常のフォルダでもそのままチャットや端末が使えます。カンバンとレビューを使う場合のみ、既存ファイルを変えずに backlog/ を初期化してください。",
     "errors": {
       "noBacklog": "このフォルダに backlog/config.yml がありません",
       "stale": "タスクファイルが外部で変更されたため読み直しました",

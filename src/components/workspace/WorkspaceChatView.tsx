@@ -62,6 +62,7 @@ export function WorkspaceChatView({
 }: WorkspaceChatViewProps) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<SelectedTarget | null>(null);
+  const [resolving, setResolving] = useState(true);
   const requestSeqRef = useRef(0);
 
   const fallbackTarget = useMemo<SelectedTarget | null>(() => {
@@ -78,17 +79,25 @@ export function WorkspaceChatView({
     return null;
   }, [groups, bots]);
 
-  // 切换工作区时，优先续接挂载在该工作区最近更新的 Bot / 群组线程
+  const latestRosterRef = useRef({ bots, groups, fallbackTarget });
+  latestRosterRef.current = { bots, groups, fallbackTarget };
+
+  // 仅在切换工作区时续接挂载在该工作区最近更新的 Bot / 群组线程，避免 bots/groups 刷新把用户踢回旧对象
   useEffect(() => {
     const seq = ++requestSeqRef.current;
+    // 切换工作区时立即清空旧选中目标，严防在新工作区加载完成前误用旧 Bot 建空线程
+    setSelected(null);
+    setResolving(true);
     void botsApi
       .listThreadsForWorkspace(workspace.root)
       .then((mounted) => {
         if (requestSeqRef.current !== seq) return;
+        const { bots: curBots, groups: curGroups, fallbackTarget: fb } =
+          latestRosterRef.current;
         const firstValid = mounted.find((th) =>
           th.targetKind === "group"
-            ? groups.some((g) => g.id === th.targetId)
-            : bots.some((b) => b.id === th.targetId),
+            ? curGroups.some((g) => g.id === th.targetId)
+            : curBots.some((b) => b.id === th.targetId),
         );
         if (firstValid) {
           setSelected({
@@ -97,18 +106,21 @@ export function WorkspaceChatView({
             preferredThreadId: firstValid.id,
           });
         } else {
-          setSelected(fallbackTarget);
+          setSelected(fb);
         }
       })
       .catch(() => {
         if (requestSeqRef.current === seq) {
-          setSelected(fallbackTarget);
+          setSelected(latestRosterRef.current.fallbackTarget);
         }
+      })
+      .finally(() => {
+        if (requestSeqRef.current === seq) setResolving(false);
       });
     return () => {
       requestSeqRef.current += 1;
     };
-  }, [workspace.root, bots, groups, fallbackTarget]);
+  }, [workspace.root]);
 
   // 校验当前选中目标是否仍存在，若已被删则回退到 fallbackTarget
   const effectiveTarget = useMemo<SelectedTarget | null>(() => {
@@ -130,6 +142,14 @@ export function WorkspaceChatView({
     effectiveTarget?.kind === "group"
       ? (groups.find((g) => g.id === effectiveTarget.id) ?? null)
       : null;
+
+  if (resolving) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+        {t("common.loading")}
+      </div>
+    );
+  }
 
   if (!effectiveTarget || (!activeBot && !activeGroup)) {
     return (
@@ -178,7 +198,7 @@ export function WorkspaceChatView({
           <button
             type="button"
             aria-label={t("workspace.chat.switchTarget")}
-            className="flex h-7 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 text-caption font-medium text-fg-1 transition-colors hover:border-action/40 hover:bg-subtle/60"
+            className="flex h-7 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 text-caption font-medium text-fg-1 transition-colors hover:border-action hover:bg-subtle"
           >
             {activeBot ? (
               <AgentAvatar
@@ -289,7 +309,7 @@ export function WorkspaceChatView({
 
   return (
     <BotChatPage
-      key={`ws-chat:${workspace.root}:${effectiveTarget.kind}:${effectiveTarget.id}`}
+      key={`ws-chat:${workspace.root}`}
       embedded
       lockedWorkspaceRoot={workspace.root}
       toolbarLeading={targetPicker}

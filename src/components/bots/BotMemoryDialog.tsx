@@ -179,7 +179,7 @@ export function BotMemoryDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="phi-glass-popover max-w-[560px] gap-4 rounded-[20px] p-6">
-        <DialogHeader className="space-y-1">
+        <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
           <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
             {t("bots.memory.title", { name: botName })}
           </DialogTitle>
@@ -256,7 +256,7 @@ export function BotMemoryDialog({
         ) : loadError && !data ? (
           <div
             role="alert"
-            className="rounded-xl border border-danger-text/30 bg-danger-bg/40 px-4 py-5 text-center text-caption text-danger-text"
+            className="rounded-xl border border-danger bg-danger-soft px-4 py-5 text-center text-caption text-danger-text"
           >
             {loadError}
           </div>
@@ -289,7 +289,7 @@ export function BotMemoryDialog({
                   if (scope === "global") setGlobalMemory(val);
                   else setWorkspaceMemory(val);
                 }}
-                className="resize-none rounded-xl border-border/80 bg-subtle/50 px-3.5 py-2.5 text-[13px] leading-relaxed focus:border-action"
+                className="resize-none rounded-xl border-border/80 bg-subtle px-3.5 py-2.5 text-[13px] leading-relaxed focus:border-action"
               />
               {isOverLimit && (
                 <p className="text-[11px] text-warning-text">
@@ -335,7 +335,7 @@ export function BotMemoryDialog({
                       if (scope === "global") setGlobalPersona(val);
                       else setWorkspacePersona(val);
                     }}
-                    className="resize-none rounded-xl border-border/80 bg-subtle/50 px-3.5 py-2 text-[12.5px] leading-relaxed focus:border-action"
+                    className="resize-none rounded-xl border-border/80 bg-subtle px-3.5 py-2 text-[12.5px] leading-relaxed focus:border-action"
                   />
                   {isPersonaOverLimit && (
                     <p className="text-[11px] text-warning-text">
@@ -348,7 +348,7 @@ export function BotMemoryDialog({
           </div>
         )}
 
-        <DialogFooter className="gap-2 pt-1">
+        <DialogFooter className="gap-2 border-t-0 px-0 pb-0 pt-1">
           <Button
             type="button"
             variant="ghost"

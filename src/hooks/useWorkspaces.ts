@@ -31,14 +31,26 @@ export interface WorkspaceActivityItem {
   sessionId?: string;
 }
 
-/** 路径归一（去尾斜杠、统一 `/`），用于判断终端 cwd 是否归属某个工作区。 */
-export function normalizeWorkspacePath(path: string): string {
+/** 路径归一（去尾斜杠、统一 `/`），空值安全，用于判断终端 cwd 是否归属某个工作区。 */
+export function normalizeWorkspacePath(
+  path: string | null | undefined,
+): string {
+  if (!path) return "";
   const unified = path.replace(/\\/g, "/");
   return unified.length > 1 ? unified.replace(/\/+$/, "") : unified;
 }
 
+/** 跨平台提取路径末段目录名（兼容 `/` 与 Windows `\`）。 */
+export function workspaceBasename(path: string | null | undefined): string {
+  const norm = normalizeWorkspacePath(path);
+  return norm.split("/").filter(Boolean).pop() ?? norm;
+}
+
 /** 判断一个 cwd 是否落在某个工作区目录下（含目录自身及 `.worktrees/` 子树）。 */
-export function cwdBelongsToWorkspace(cwd: string, root: string): boolean {
+export function cwdBelongsToWorkspace(
+  cwd: string | null | undefined,
+  root: string | null | undefined,
+): boolean {
   const normCwd = normalizeWorkspacePath(cwd);
   const normRoot = normalizeWorkspacePath(root);
   if (!normCwd || !normRoot) return false;

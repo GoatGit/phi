@@ -631,7 +631,9 @@ function MainDirectory({
           ))}
         </div>
 
-        <SidebarAddWorkspace collapsed={collapsed} onAdd={onAddWorkspace} />
+        {(workspaces.length === 0 || collapsed) && (
+          <SidebarAddWorkspace collapsed={collapsed} onAdd={onAddWorkspace} />
+        )}
       </div>
 
       {/* ── 底部固定区：系统基础能力紧凑 Dock ───────────────────────── */}
@@ -835,7 +837,7 @@ function BotNavItem({
         {isLeadBot(bot) && (
           <span
             title={t("bots.leadBadge")}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-action/15 px-1.5 py-px text-[10px] font-medium text-action"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-action-soft px-1.5 py-px text-[10px] font-medium text-action"
           >
             <Crown aria-hidden className="h-2.5 w-2.5" />
             <span>{t("bots.leadBadge")}</span>
@@ -849,7 +851,7 @@ function BotNavItem({
               type="button"
               aria-label={t("bots.moreActions", { name: bot.name })}
               onClick={(e) => e.stopPropagation()}
-              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 group-hover:opacity-100"
+              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
             >
               <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
             </button>
@@ -966,7 +968,7 @@ function BotGroupNavItem({
               type="button"
               aria-label={t("bots.moreActions", { name: group.name })}
               onClick={(e) => e.stopPropagation()}
-              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 group-hover:opacity-100"
+              className="me-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 focus:opacity-100 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
             >
               <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
             </button>

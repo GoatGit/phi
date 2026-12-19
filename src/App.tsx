@@ -806,10 +806,24 @@ function App() {
   const [activeWorkspaceTerminalId, setActiveWorkspaceTerminalId] = useState<
     string | null
   >(null);
+  const workspaceTerminalActionRef = useRef<
+    ((action: string, id?: string) => boolean) | null
+  >(null);
+  const registerWorkspaceTerminalAction = useCallback(
+    (fn: ((action: string, id?: string) => boolean) | null) => {
+      workspaceTerminalActionRef.current = fn;
+    },
+    [],
+  );
+  const onWorkspaceTerminalTab = currentView === workspaceView("terminal");
   const terminals = useTerminalWorkspace(
     activeApp,
-    isAppPage(currentView) || currentView === workspaceView("terminal"),
+    isAppPage(currentView) || onWorkspaceTerminalTab,
     confirmLeave,
+    onWorkspaceTerminalTab
+      ? (action, id) =>
+          workspaceTerminalActionRef.current?.(action, id) ?? true
+      : null,
   );
   const workspaceStore = useWorkspaces(terminals.sessions);
 
@@ -2108,6 +2122,13 @@ function App() {
     if (activeBotId) {
       const targetBot =
         botsStore.bots.find((b) => b.id === activeBotId) ?? null;
+      if (botsStore.loading && !targetBot) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+            {t("common.loading")}
+          </div>
+        );
+      }
       return (
         <BotChatPage
           key={`bot:${activeBotId}`}
@@ -2147,7 +2168,8 @@ function App() {
                 );
                 setActiveWorkspaceTerminalId(session.id);
                 setCurrentView(workspaceView("terminal"));
-              } catch {
+              } catch (err) {
+                toast.error(String(err));
                 setCurrentView(workspaceView("terminal"));
               }
             })();
@@ -2160,6 +2182,13 @@ function App() {
     if (activeGroupId) {
       const targetGroup =
         botsStore.groups.find((g) => g.id === activeGroupId) ?? null;
+      if (botsStore.loading && !targetGroup) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+            {t("common.loading")}
+          </div>
+        );
+      }
       return (
         <BotChatPage
           key={`group:${activeGroupId}`}
@@ -2199,7 +2228,8 @@ function App() {
                 );
                 setActiveWorkspaceTerminalId(session.id);
                 setCurrentView(workspaceView("terminal"));
-              } catch {
+              } catch (err) {
+                toast.error(String(err));
                 setCurrentView(workspaceView("terminal"));
               }
             })();
@@ -2212,6 +2242,13 @@ function App() {
     if (workspaceTab) {
       const activeWs =
         workspaceStore.activeWorkspace ?? workspaceStore.workspaces[0] ?? null;
+      if (workspaceStore.loading && !activeWs) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+            {t("common.loading")}
+          </div>
+        );
+      }
       if (!activeWs) {
         return (
           <GatewayPage
@@ -2234,6 +2271,7 @@ function App() {
           terminals={terminals}
           activeWorkspaceTerminalId={activeWorkspaceTerminalId}
           onSelectWorkspaceTerminal={setActiveWorkspaceTerminalId}
+          onRegisterTerminalAction={registerWorkspaceTerminalAction}
           onRevealWorkspace={handleRevealWorkspace}
           onRemoveWorkspace={(root) =>
             void handleRemoveWorkspaceFromSidebar(root)
@@ -2352,7 +2390,7 @@ function App() {
     <WindowControlsContext.Provider
       value={useAppWindowControls ? <WindowControls /> : null}
     >
-      <div className="phi-glass-shell flex h-screen overflow-hidden text-fg-1 selection:bg-action/25">
+      <div className="phi-glass-shell flex h-screen overflow-hidden text-fg-1 selection:bg-action-soft">
         <Sidebar
           view={currentView}
           bots={botsStore.bots}
@@ -2456,7 +2494,9 @@ function App() {
                 ? "settings"
                 : isAppPage(currentView)
                   ? "app"
-                  : currentView
+                  : workspaceTabFromView(currentView) !== null
+                    ? "workspace"
+                    : currentView
             }
             className="flex min-h-0 flex-1 flex-col"
           >
@@ -2618,7 +2658,9 @@ function App() {
         onOpenChange={setBotEditorOpen}
         onSave={async (draftBot) => {
           const saved = await botsStore.saveBot(draftBot);
-          openPageFromNav(botView(saved.id));
+          if (!(editingBot?.id && workspaceTabFromView(currentViewRef.current) !== null)) {
+            openPageFromNav(botView(saved.id));
+          }
           return saved;
         }}
       />
@@ -2631,7 +2673,9 @@ function App() {
         onOpenChange={setGroupEditorOpen}
         onSave={async (draftGroup) => {
           const saved = await botsStore.saveGroup(draftGroup);
-          openPageFromNav(groupView(saved.id));
+          if (!(editingGroup?.id && workspaceTabFromView(currentViewRef.current) !== null)) {
+            openPageFromNav(groupView(saved.id));
+          }
           return saved;
         }}
       />

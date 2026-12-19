@@ -585,6 +585,51 @@ export function TaskBoardPage({
       return renderEmptyState();
     }
     if (active && !active.valid) {
+      const errText = (active.error ?? "").toLowerCase();
+      const isCorruptConfig =
+        errText.includes("invalid") ||
+        errText.includes("parse") ||
+        errText.includes("yaml") ||
+        errText.includes("syntax");
+      const isUninitialized =
+        !isCorruptConfig &&
+        (!errText ||
+          errText.includes("no-backlog") ||
+          errText.includes("not found") ||
+          errText.includes("不存在"));
+      if (isUninitialized) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-8">
+            <div className="phi-glass-card flex max-w-md flex-col items-center gap-3 rounded-card p-7 text-center">
+              <h3 className="text-heading-sm font-semibold text-fg-1">
+                {t("tasks.boardUninitializedTitle")}
+              </h3>
+              <p className="text-caption leading-relaxed text-fg-3">
+                {t("tasks.boardUninitializedDesc")}
+              </p>
+              <code className="max-w-full truncate rounded-control bg-subtle px-2.5 py-1 font-mono text-[11px] text-fg-2">
+                {active.root}
+              </code>
+              <div className="mt-1 flex items-center gap-2">
+                <Button
+                  variant="neutral"
+                  size="compact"
+                  onClick={() => setInitTarget(active.root)}
+                >
+                  {t("tasks.initWorkspace")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  onClick={() => setRemoveTarget(active.root)}
+                >
+                  {t("tasks.removeWorkspace")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="p-4">
           <Notice

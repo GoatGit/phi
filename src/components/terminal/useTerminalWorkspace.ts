@@ -53,6 +53,7 @@ export function useTerminalWorkspace(
   app: AppId,
   visible: boolean,
   canLeave: (proceed: () => void) => boolean,
+  workspaceActionHandler?: ((action: string, id?: string) => boolean) | null,
 ) {
   const { t } = useTranslation();
   const [terminalTheme] = useTerminalTheme();
@@ -62,6 +63,8 @@ export function useTerminalWorkspace(
   const [closeTarget, setCloseTarget] = useState<TerminalSession | null>(null);
   /** 确认框确认的是关一个窗格还是整棵树（页签 ×） */
   const closeTargetWholeTree = useRef(false);
+  /** 工作区自定义分屏树关闭根标签时附带一并关闭的子窗格 */
+  const closeTargetExtras = useRef<TerminalSession[]>([]);
   const [closing, setClosing] = useState(false);
   const [trees, setTrees] = useState<TreeMap>({});
   const [activePanes, setActivePanes] = useState<
@@ -313,17 +316,25 @@ export function useTerminalWorkspace(
     session: TerminalSession,
     confirmed = false,
     wholeTree = false,
+    extraVictims?: TerminalSession[],
   ) => {
     setClosing(true);
     try {
       // 页签 ×：关掉这棵树上的全部窗格；⌘W：只关焦点窗格（根窗格被关时树重新生根）
       const asRoot = treesRef.current[treeKey(session.appId, session.id)];
-      const victims =
+      const baseVictims =
         wholeTree && asRoot
           ? paneIds(asRoot)
               .map((id) => sessions.find((item) => item.id === id))
               .filter((item): item is TerminalSession => !!item)
           : [session];
+      const extras = extraVictims ?? closeTargetExtras.current;
+      const seen = new Set<string>();
+      const victims = [...baseVictims, ...extras].filter((v) => {
+        if (seen.has(v.id)) return false;
+        seen.add(v.id);
+        return true;
+      });
       for (const victim of victims) {
         await terminalApi.close(victim, confirmed);
         tombstones.current.add(victim.id);
@@ -369,6 +380,7 @@ export function useTerminalWorkspace(
           : previous,
       );
       setCloseTarget(null);
+      closeTargetExtras.current = [];
     } catch (error) {
       if (String(error).includes("terminal-confirm-required"))
         setCloseTarget(session);
@@ -377,11 +389,19 @@ export function useTerminalWorkspace(
       setClosing(false);
     }
   };
-  const requestClose = (session: TerminalSession, wholeTree = false) => {
-    if (["starting", "running"].includes(session.phase)) {
+  const requestClose = (
+    session: TerminalSession,
+    wholeTree = false,
+    extraVictims: TerminalSession[] = [],
+  ) => {
+    const anyRunning = [session, ...extraVictims].some((s) =>
+      ["starting", "running"].includes(s.phase),
+    );
+    if (anyRunning) {
       closeTargetWholeTree.current = wholeTree;
+      closeTargetExtras.current = extraVictims;
       setCloseTarget(session);
-    } else void close(session, false, wholeTree);
+    } else void close(session, false, wholeTree, extraVictims);
   };
   const restart = (session: TerminalSession) => {
     void terminalApi
@@ -400,6 +420,7 @@ export function useTerminalWorkspace(
     select,
     visible,
     app,
+    workspaceActionHandler,
   });
   handlers.current = {
     newTerminal,
@@ -412,6 +433,7 @@ export function useTerminalWorkspace(
     select,
     visible,
     app,
+    workspaceActionHandler,
   };
   useEffect(() => {
     if (!isTauri() || !supportedApps.length) return;
@@ -425,6 +447,10 @@ export function useTerminalWorkspace(
         )
       )
         return;
+      // 工作区终端页优先由工作区专属控制器处理快捷键，严防跨上下文误杀 App 页终端
+      if (value.workspaceActionHandler?.(action, id)) {
+        return;
+      }
       const target = id
         ? value.sessions.find((session) => session.id === id)
         : value.current;
@@ -463,7 +489,10 @@ export function useTerminalWorkspace(
       if (
         !event.metaKey ||
         !handlers.current.visible ||
-        !supportedApps.includes(handlers.current.app)
+        !(
+          supportedApps.includes(handlers.current.app) ||
+          handlers.current.workspaceActionHandler
+        )
       )
         return;
       if (
@@ -476,7 +505,10 @@ export function useTerminalWorkspace(
         event.preventDefault();
         act("new");
       }
-      if (event.key.toLowerCase() === "w" && handlers.current.current) {
+      if (
+        event.key.toLowerCase() === "w" &&
+        (handlers.current.current || handlers.current.workspaceActionHandler)
+      ) {
         event.preventDefault();
         act("close");
       }

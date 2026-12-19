@@ -68,13 +68,15 @@ import {
 } from "@/lib/api/bots";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
+import {
+  normalizeWorkspacePath,
+  workspaceBasename,
+} from "@/hooks/useWorkspaces";
 import { cn } from "@/lib/utils";
 
 function normalizeWsPath(root: string | null | undefined): string | null {
-  if (!root) return null;
-  const trimmed = root.trim();
-  if (!trimmed) return null;
-  return trimmed.length > 1 ? trimmed.replace(/[\\/]+$/, "") : trimmed;
+  const norm = normalizeWorkspacePath(root?.trim());
+  return norm || null;
 }
 
 function sameWorkspaceRoot(
@@ -145,10 +147,14 @@ export function BotChatPage({
       : (group?.defaultWorkspace ?? null));
 
   const [threads, setThreads] = useState<BotThread[]>([]);
+  const threadsRef = useRef<BotThread[]>([]);
+  threadsRef.current = threads;
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<BotMessage[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [sendingThreadId, setSendingThreadId] = useState<string | null>(null);
+  const sendingThreadIdRef = useRef<string | null>(null);
+  sendingThreadIdRef.current = sendingThreadId;
   const [sendingMode, setSendingMode] = useState<GroupMode | null>(null);
   const [draft, setDraft] = useState("");
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -332,6 +338,7 @@ export function BotChatPage({
     [threads, activeThreadId],
   );
   activeThreadIdRef.current = activeThread?.id ?? null;
+  const sending = Boolean(activeThread && sendingThreadId === activeThread.id);
 
   const mountedWorkspace = useMemo(() => {
     if (!activeThread?.workspaceRoot) return null;
@@ -494,19 +501,14 @@ export function BotChatPage({
     async (threadId: string) => {
       try {
         await botsApi.deleteThread(threadId);
-        const remaining = threads.filter((th) => th.id !== threadId);
+        const remaining = threadsRef.current.filter((th) => th.id !== threadId);
+        setThreads((prev) => prev.filter((th) => th.id !== threadId));
         if (remaining.length > 0) {
-          setThreads(remaining);
-          if (activeThreadId === threadId) {
+          if (activeThreadIdRef.current === threadId) {
             setActiveThreadId(remaining[0].id);
           }
         } else if (targetId) {
-          const fresh = await botsApi.createThread(
-            targetKind,
-            targetId,
-            "",
-            defaultWorkspace,
-          );
+          const fresh = await botsApi.createThread(targetKind, targetId, "", defaultWorkspace);
           setThreads([fresh]);
           setActiveThreadId(fresh.id);
           setMessages([]);
@@ -515,7 +517,7 @@ export function BotChatPage({
         toast.error(String(err));
       }
     },
-    [threads, activeThreadId, targetId, targetKind, defaultWorkspace],
+    [targetId, targetKind, defaultWorkspace],
   );
 
   const handleMountWorkspace = useCallback(
@@ -543,7 +545,7 @@ export function BotChatPage({
 
   const handleSend = useCallback(
     async (overrideText?: string, continueRelay = false) => {
-      if (!activeThread || sending) return;
+      if (!activeThread || sendingThreadId === activeThread.id) return;
       const text = (overrideText ?? draft).trim();
       if (!continueRelay && !text) return;
 
@@ -553,7 +555,7 @@ export function BotChatPage({
         : composerMode === "arena" && groupMembers.length < 2
           ? "mention"
           : composerMode;
-      setSending(true);
+      setSendingThreadId(sentThreadId);
       setSendingMode(targetKind === "group" ? effectiveMode : null);
       if (!overrideText && !continueRelay) {
         setDraft("");
@@ -616,13 +618,15 @@ export function BotChatPage({
           setDraft(text);
         }
       } finally {
-        setSending(false);
-        setSendingMode(null);
+        if (sendingThreadIdRef.current === sentThreadId) {
+          setSendingThreadId(null);
+          setSendingMode(null);
+        }
       }
     },
     [
       activeThread,
-      sending,
+      sendingThreadId,
       draft,
       targetKind,
       composerMode,
@@ -777,6 +781,8 @@ export function BotChatPage({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 防护中文/日文 IME 组词上屏按 Enter 时误发消息
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (mentionQuery !== null && mentionCandidates.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -849,7 +855,7 @@ export function BotChatPage({
               className={cn(
                 "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
                 activeThread?.workspaceRoot
-                  ? "border-action/40 bg-subtle text-fg-1"
+                  ? "border-action bg-subtle text-fg-1"
                   : "border-border bg-surface text-fg-2 hover:text-fg-1",
               )}
             >
@@ -862,7 +868,7 @@ export function BotChatPage({
                 {activeThread?.workspaceRoot
                   ? (mountedWorkspace?.projectName ??
                     mountedWorkspace?.name ??
-                    activeThread.workspaceRoot.split("/").pop())
+                    workspaceBasename(activeThread.workspaceRoot))
                   : t("bots.workspaceUnmountedShort")}
               </span>
             </button>
@@ -896,8 +902,8 @@ export function BotChatPage({
         </DropdownMenu>
       )}
 
-      {/* 挂载工作区后，支持一键跳底层终端 */}
-      {activeThread?.workspaceRoot && onOpenWorkspaceTerminal && (
+      {/* 仅在独立对话页挂载工作区后显示一键跳终端（嵌入工作区页签顶部已有终端入口，避免重复） */}
+      {!embedded && activeThread?.workspaceRoot && onOpenWorkspaceTerminal && (
         <Button
           type="button"
           variant="ghost"
@@ -906,7 +912,7 @@ export function BotChatPage({
           onClick={() =>
             onOpenWorkspaceTerminal(
               activeThread.workspaceRoot!,
-              bot?.appId,
+              activeEngineId,
             )
           }
         >
@@ -979,17 +985,18 @@ export function BotChatPage({
           </DropdownMenuItem>
           {threads.length > 0 && <DropdownMenuSeparator />}
           {threads.map((th) => (
-            <DropdownMenuItem
-              key={th.id}
-              onSelect={() => setActiveThreadId(th.id)}
-              className="flex items-center gap-2"
-            >
-              <span className="min-w-0 flex-1 truncate">
-                {th.title || t("bots.untitledThread")}
-              </span>
-              {th.id === activeThread?.id && (
-                <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-              )}
+            <div key={th.id} role="none" className="flex items-center gap-1">
+              <DropdownMenuItem
+                onSelect={() => setActiveThreadId(th.id)}
+                className="flex min-w-0 flex-1 items-center gap-2"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {th.title || t("bots.untitledThread")}
+                </span>
+                {th.id === activeThread?.id && (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                )}
+              </DropdownMenuItem>
               {threads.length > 1 && (
                 <button
                   type="button"
@@ -998,12 +1005,12 @@ export function BotChatPage({
                     e.stopPropagation();
                     void handleDeleteThread(th.id);
                   }}
-                  className="rounded p-0.5 text-fg-3 hover:text-danger-text"
+                  className="me-1 rounded p-1 text-fg-3 transition-colors hover:bg-subtle hover:text-danger-text"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
               )}
-            </DropdownMenuItem>
+            </div>
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -1024,12 +1031,42 @@ export function BotChatPage({
     </div>
   );
 
+  const liveStatusPills =
+    activeThread?.workspaceRoot &&
+    liveStatus &&
+    (liveStatus.branch || liveStatus.openTasks > 0 || liveStatus.dirtyCount > 0) ? (
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-2">
+        {liveStatus.branch && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1">
+            <GitBranch className="h-3 w-3 text-fg-3" />
+            <span>{liveStatus.branch}</span>
+          </span>
+        )}
+        {liveStatus.dirtyCount > 0 && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-warning-text">
+            {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
+          </span>
+        )}
+        {liveStatus.openTasks > 0 && (
+          <button
+            type="button"
+            onClick={() => onOpenWorkspaceBoard?.(activeThread.workspaceRoot!)}
+            className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 text-fg-2 transition-colors hover:border-action hover:text-fg-1"
+          >
+            <ListChecks className="h-3 w-3 text-action" />
+            {t("bots.liveStatus.openTasks", { count: liveStatus.openTasks })}
+          </button>
+        )}
+      </div>
+    ) : null;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {embedded ? (
         <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-1.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {toolbarLeading}
+            {liveStatusPills}
           </div>
           {headerActions}
         </div>
@@ -1057,42 +1094,12 @@ export function BotChatPage({
         />
       )}
 
-      {/* 挂载工作区实时工程状态条（分支 / 未提交变更 / 待办任务，点击直达看板） */}
-      {activeThread?.workspaceRoot &&
-        liveStatus &&
-        (liveStatus.branch || liveStatus.openTasks > 0 || liveStatus.dirtyCount > 0) && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/50 bg-subtle/30 px-6 py-1.5 text-[11px] text-fg-2">
-            {liveStatus.branch && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1">
-                <GitBranch className="h-3 w-3 text-fg-3" />
-                <span>{liveStatus.branch}</span>
-              </span>
-            )}
-            {liveStatus.dirtyCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-warning-text">
-                <span>
-                  {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
-                </span>
-              </span>
-            )}
-            {liveStatus.openTasks > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenWorkspaceBoard?.(activeThread.workspaceRoot!)
-                }
-                className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-surface px-2 py-0.5 text-fg-2 transition-colors hover:border-action/40 hover:text-fg-1"
-              >
-                <ListChecks className="h-3 w-3 text-action" />
-                <span>
-                  {t("bots.liveStatus.openTasks", {
-                    count: liveStatus.openTasks,
-                  })}
-                </span>
-              </button>
-            )}
-          </div>
-        )}
+      {/* 独立对话页挂载工作区时展示实时工程状态条（嵌入态已融进单行工具栏） */}
+      {!embedded && liveStatusPills && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/50 bg-subtle px-6 py-1.5">
+          {liveStatusPills}
+        </div>
+      )}
 
       {/* 群组成员条（仅群组模式显示） */}
       {targetKind === "group" && group && (
@@ -1112,7 +1119,7 @@ export function BotChatPage({
                 );
                 textareaRef.current?.focus();
               }}
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle/60 px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action/40 hover:text-fg-1"
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
             >
               <AgentAvatar
                 agentId={member.id}
@@ -1138,7 +1145,7 @@ export function BotChatPage({
               <span>{t("common.loading")}</span>
             </div>
           ) : messages.length === 0 ? (
-            <div className="phi-glass-card flex flex-col items-center gap-3 rounded-card p-8 text-center">
+            <div className="flex flex-col items-center gap-3.5 py-14 text-center">
               {targetKind === "bot" && bot ? (
                 <AgentAvatar
                   agentId={bot.id}
@@ -1155,29 +1162,18 @@ export function BotChatPage({
                 <h2 className="text-heading-sm font-semibold text-fg-1">
                   {pageTitle}
                 </h2>
-                {pageDesc && (
-                  <p className="max-w-md text-caption text-fg-2">{pageDesc}</p>
-                )}
-              </div>
-              <p className="max-w-md text-[12px] text-fg-3">
-                {activeThread?.workspaceRoot
-                  ? t("bots.emptyScopeMounted", {
-                      workspace:
-                        mountedWorkspace?.projectName ??
-                        mountedWorkspace?.name ??
-                        activeThread.workspaceRoot,
-                    })
-                  : t("bots.emptyScopeGlobal")}
-              </p>
-              {targetKind === "group" && group && (
-                <p className="max-w-md rounded-control bg-subtle px-3 py-1.5 text-[12px] text-fg-2">
-                  {composerMode === "arena"
-                    ? t("bots.emptyHintArena")
-                    : composerMode === "relay"
-                      ? t("bots.emptyHintRelay", { hops: composerMaxHops })
-                      : t("bots.emptyHintMention")}
+                <p className="max-w-md text-caption text-fg-3">
+                  {pageDesc ||
+                    (activeThread?.workspaceRoot
+                      ? t("bots.emptyScopeMounted", {
+                          workspace:
+                            mountedWorkspace?.projectName ??
+                            mountedWorkspace?.name ??
+                            activeThread.workspaceRoot,
+                        })
+                      : t("bots.emptyScopeGlobal"))}
                 </p>
-              )}
+              </div>
               <div className="mt-1 flex flex-wrap justify-center gap-1.5">
                 {[
                   activeThread?.workspaceRoot
@@ -1195,7 +1191,7 @@ export function BotChatPage({
                       setDraft(starter);
                       textareaRef.current?.focus();
                     }}
-                    className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle/60 px-3 py-1 text-[12px] text-fg-2 transition-colors hover:border-action/40 hover:text-fg-1"
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-3 py-1 text-[12px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
                   >
                     <Sparkles className="h-3 w-3 text-fg-3" />
                     <span>{starter}</span>
@@ -1321,7 +1317,7 @@ export function BotChatPage({
                     "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-start text-caption transition-colors",
                     idx === mentionIndex
                       ? "bg-subtle text-fg-1"
-                      : "text-fg-2 hover:bg-subtle/60",
+                      : "text-fg-2 hover:bg-subtle",
                   )}
                 >
                   {cand.id === "all" ? (
@@ -1362,7 +1358,7 @@ export function BotChatPage({
                       ? t("bots.composerPlaceholderRelay")
                       : t("bots.composerPlaceholderBot", { name: pageTitle })
               }
-              className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[14px] leading-relaxed text-fg-1 placeholder:text-fg-3/85 focus:outline-none disabled:opacity-60"
+              className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[14px] leading-relaxed text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
@@ -1436,8 +1432,8 @@ export function BotChatPage({
                     </div>
 
                     {composerMode === "relay" && (
-                      <label className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-subtle/50 px-2 py-0.5 text-[11px] text-fg-3">
-                        <span>{t("bots.composerMaxHopsLabel")}</span>
+                      <label className="phi-glass-pill inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] text-fg-2">
+                        <span className="text-fg-3">{t("bots.composerMaxHopsLabel")}</span>
                         <select
                           aria-label={t("bots.composerMaxHopsLabel")}
                           value={composerMaxHops}
@@ -1445,7 +1441,7 @@ export function BotChatPage({
                           onChange={(e) =>
                             setComposerMaxHops(Number(e.target.value))
                           }
-                          className="h-5 bg-transparent font-medium text-fg-1 focus:outline-none"
+                          className="h-5 cursor-pointer appearance-none bg-transparent font-semibold text-fg-1 focus:outline-none"
                         >
                           {[1, 2, 3, 4, 5].map((n) => (
                             <option key={n} value={n}>
@@ -1465,9 +1461,9 @@ export function BotChatPage({
                         type="button"
                         disabled={sending || savingEngine}
                         aria-label={t("bots.composerEngineSelect")}
-                        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/70 bg-subtle/55 px-2.5 text-[11px] font-medium text-fg-2 transition-colors hover:border-action/50 hover:bg-subtle hover:text-fg-1 disabled:opacity-60"
+                        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/70 bg-subtle px-2.5 text-[11px] font-medium text-fg-2 transition-colors hover:border-action hover:bg-subtle hover:text-fg-1 disabled:opacity-60"
                       >
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-action/85" />
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-action-hover" />
                         {targetKind === "group" && (
                           <span className="max-w-[76px] truncate text-fg-3">
                             {activeEngineBot.name} ·
@@ -1527,7 +1523,7 @@ export function BotChatPage({
                                   "h-1.5 w-1.5 rounded-full",
                                   entry?.configured
                                     ? "bg-success-text"
-                                    : "bg-fg-3/40",
+                                    : "bg-control-off",
                                 )}
                               />
                               <span>{opt.label}</span>
@@ -1551,17 +1547,8 @@ export function BotChatPage({
                 )}
               </div>
 
-              {/* 右侧：快捷键提示 + 高质感胶囊发送按钮 */}
-              <div className="flex items-center gap-2">
-                <span className="hidden select-none items-center gap-1 text-[11px] text-fg-3/80 sm:inline-flex">
-                  <kbd className="rounded border border-border/70 bg-subtle/60 px-1 py-px font-mono text-[10px]">
-                    ↵
-                  </kbd>
-                  <span>/</span>
-                  <kbd className="rounded border border-border/70 bg-subtle/60 px-1 py-px font-mono text-[10px]">
-                    ⇧↵
-                  </kbd>
-                </span>
+              {/* 右侧：克制胶囊发送按钮（快捷键提示收敛至 tooltip） */}
+              <div className="flex items-center">
                 {(() => {
                   const canSend =
                     !sending && Boolean(draft.trim()) && Boolean(activeThread);
@@ -1569,12 +1556,13 @@ export function BotChatPage({
                     <button
                       type="button"
                       disabled={!canSend}
+                      title="Enter · Shift+Enter"
                       onClick={() => void handleSend()}
                       className={cn(
                         "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-caption font-medium transition-all",
                         canSend
                           ? "phi-glass-btn-solid bg-action text-action-fg hover:bg-action-hover active:scale-[0.97]"
-                          : "cursor-not-allowed border border-border/60 bg-subtle/70 text-fg-3",
+                          : "cursor-not-allowed border border-border/60 bg-subtle text-fg-3",
                       )}
                     >
                       {sending ? (
@@ -1724,7 +1712,7 @@ function MessageBubble({
               <span
                 title={nodeTitle}
                 aria-label={`${botEngineLabel(executionMeta.engineId)}${trimmedModel ? ` ${trimmedModel}` : ""} · ${nodeTitle}`}
-                className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full border border-border/60 bg-subtle/60 px-2 py-px font-mono text-[10px] text-fg-3"
+                className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full border border-border/60 bg-subtle px-2 py-px font-mono text-[10px] text-fg-3"
               >
                 <span className="shrink-0">
                   {botEngineLabel(executionMeta.engineId)}
@@ -1759,7 +1747,7 @@ function MessageBubble({
               onOpenWorkspaceBoard={onOpenWorkspaceBoard}
             />
             {message.status === "error" && (
-              <div className="flex items-center justify-between gap-3 rounded-card border border-danger/40 bg-danger/5 px-3 py-2 text-caption text-danger-text">
+              <div className="flex items-center justify-between gap-3 rounded-card border border-danger bg-danger-soft px-3 py-2 text-caption text-danger-text">
                 <div className="flex items-center gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0" />
                   <span>{message.content}</span>
@@ -1779,7 +1767,7 @@ function MessageBubble({
             )}
           </div>
         ) : message.status === "error" ? (
-          <div className="flex items-start justify-between gap-3 rounded-card border border-danger/40 bg-danger/5 p-3 text-caption text-danger-text">
+          <div className="flex items-start justify-between gap-3 rounded-card border border-danger bg-danger-soft p-3 text-caption text-danger-text">
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span className="whitespace-pre-wrap">{message.content}</span>
@@ -1878,8 +1866,8 @@ function MessageBubble({
             className={cn(
               "space-y-2 rounded-control border px-3 py-2 text-caption",
               relayAttachment.awaitingUser
-                ? "border-warning/40 bg-warning/5 text-fg-1"
-                : "border-border bg-subtle/60 text-fg-2",
+                ? "border-warning bg-warning-soft text-fg-1"
+                : "border-border bg-subtle text-fg-2",
             )}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1972,7 +1960,7 @@ function ArenaCompareCard({
               key={cand.botId}
               className={cn(
                 "phi-glass-card flex flex-col gap-2 rounded-card p-3 transition-all",
-                isWinner && "ring-2 ring-action/60",
+                isWinner && "ring-2 ring-action",
               )}
             >
               <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
@@ -1996,7 +1984,7 @@ function ArenaCompareCard({
                   </div>
                 </div>
                 {isWinner ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-action/15 px-2 py-0.5 text-[11px] font-medium text-action">
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action">
                     <Crown className="h-3 w-3" />
                     <span>{t("bots.arena.adopted")}</span>
                   </span>
@@ -2014,7 +2002,7 @@ function ArenaCompareCard({
               </div>
 
               {cand.error ? (
-                <div className="rounded bg-danger/5 p-2 text-caption text-danger-text">
+                <div className="rounded bg-danger-soft p-2 text-caption text-danger-text">
                   {cand.error}
                 </div>
               ) : (
@@ -2028,7 +2016,7 @@ function ArenaCompareCard({
       </div>
 
       {mountedWorkspaceRoot && onOpenWorkspaceBoard && (
-        <div className="flex items-center justify-between rounded-control border border-border/70 bg-subtle/40 px-3 py-1.5 text-[11px] text-fg-2">
+        <div className="flex items-center justify-between rounded-control border border-border/70 bg-subtle px-3 py-1.5 text-[11px] text-fg-2">
           <span>{t("bots.arena.worktreeHint")}</span>
           <Button
             type="button"

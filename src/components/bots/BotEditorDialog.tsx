@@ -218,13 +218,13 @@ export function BotEditorDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="phi-glass-popover max-w-[540px] gap-5 rounded-[20px] p-6">
-        <DialogHeader className="space-y-1">
+        <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
           <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-fg-1">
             <span>
               {isEditing ? t("bots.editor.editTitle") : t("bots.editor.newTitle")}
             </span>
             {isLeadBot(draft) && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-action/15 px-2 py-0.5 text-[11px] font-medium text-action">
+              <span className="inline-flex items-center gap-1 rounded-full bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action">
                 <Crown className="h-3 w-3" />
                 <span>{t("bots.leadBadge")}</span>
               </span>
@@ -244,7 +244,7 @@ export function BotEditorDialog({
                 aria-label={t("bots.editor.avatar")}
                 aria-expanded={avatarPickerOpen}
                 onClick={() => setAvatarPickerOpen((prev) => !prev)}
-                className="group relative flex h-14 w-14 items-center justify-center rounded-full border border-border-strong/70 bg-subtle p-0.5 shadow-v7-xs transition-all hover:border-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action/40"
+                className="group relative flex h-14 w-14 items-center justify-center rounded-full border border-border-strong bg-subtle p-0.5 shadow-v7-xs transition-all hover:border-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
               >
                 <img
                   src={agentAvatarSource(activeAvatarKey)}
@@ -317,7 +317,7 @@ export function BotEditorDialog({
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, name: e.target.value }))
                 }
-                className="h-10 rounded-xl border-border/80 bg-subtle/50 px-3.5 text-[14px] focus:border-action"
+                className="h-10 rounded-xl border-border/80 bg-subtle px-3.5 text-[14px] focus:border-action"
               />
             </div>
           </div>
@@ -329,7 +329,7 @@ export function BotEditorDialog({
                 {t("bots.editor.engine")}
               </span>
               <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-fg-3">
-                <Cpu className="h-3 w-3 shrink-0 text-action/80" />
+                <Cpu className="h-3 w-3 shrink-0 text-action" />
                 <span className="truncate">
                   {resolvedEngineModel
                     ? t("bots.editor.modelFollowsEngine", {
@@ -362,7 +362,7 @@ export function BotEditorDialog({
                     className={cn(
                       "flex h-8 flex-1 items-center justify-center whitespace-nowrap rounded-[10px] px-2.5 text-[11.5px] font-medium transition-all",
                       active
-                        ? "phi-glass-pill text-fg-1 ring-1 ring-action/45"
+                        ? "phi-glass-pill text-fg-1 ring-1 ring-action"
                         : "text-fg-2 hover:text-fg-1",
                     )}
                   >
@@ -391,7 +391,7 @@ export function BotEditorDialog({
                     onClick={() =>
                       setDraft((prev) => ({ ...prev, prompt: tpl.text }))
                     }
-                    className="rounded-full border border-border/70 bg-subtle/50 px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action/50 hover:text-fg-1"
+                    className="rounded-full border border-border/70 bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
                   >
                     {tpl.label}
                   </button>
@@ -406,11 +406,11 @@ export function BotEditorDialog({
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, prompt: e.target.value }))
               }
-              className="resize-none rounded-xl border-border/80 bg-subtle/50 px-3.5 py-2.5 text-[13.5px] leading-relaxed focus:border-action"
+              className="resize-none rounded-xl border-border/80 bg-subtle px-3.5 py-2.5 text-[13.5px] leading-relaxed focus:border-action"
             />
           </div>
 
-          <DialogFooter className="gap-2 pt-1">
+          <DialogFooter className="gap-2 border-t-0 px-0 pb-0 pt-1">
             <Button
               type="button"
               variant="ghost"

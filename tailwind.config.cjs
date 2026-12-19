@@ -159,6 +159,7 @@ module.exports = {
         md: "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
         lg: "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
         // v7：分段控件凸起、卡片悬停 / 菜单、弹层 / 对话框、抽屉
+        "v7-xs": "var(--shadow-sm)",
         "v7-sm": "var(--shadow-sm)",
         "v7-md": "var(--shadow-md)",
         "v7-lg": "var(--shadow-lg)",
@@ -178,6 +179,7 @@ module.exports = {
         // v7：按钮、小控件、侧栏行 / 卡片、分段控件、输入框、弹层、通知条 / 对话框、抽屉
         control: "6px",
         panel: "10px",
+        card: "14px",
         dialog: "14px",
       },
       fontSize: {
@@ -192,6 +194,7 @@ module.exports = {
         caption: ["12px", { lineHeight: "18px" }],
         body: ["13px", { lineHeight: "20px" }],
         strong: ["14px", { lineHeight: "20px", fontWeight: "500" }],
+        "heading-sm": ["15px", { lineHeight: "22px", fontWeight: "600" }],
         section: ["15px", { lineHeight: "22px", fontWeight: "600" }],
         title: ["16px", { lineHeight: "24px", fontWeight: "600" }],
         page: ["18px", { lineHeight: "26px", fontWeight: "600" }],
