@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Folder, Globe } from "lucide-react";
+import { ChevronDown, Folder, Globe } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { botsApi, type BotDualMemory } from "@/lib/api/bots";
 import { cn } from "@/lib/utils";
+
+const DEFAULT_INJECT_LIMIT = 4000;
 
 interface BotMemoryDialogProps {
   open: boolean;
@@ -33,81 +35,171 @@ export function BotMemoryDialog({
   const { t } = useTranslation();
   const [scope, setScope] = useState<"global" | "workspace">("global");
   const [data, setData] = useState<BotDualMemory | null>(null);
-  const [persona, setPersona] = useState("");
-  const [memory, setMemory] = useState("");
+  // 双层草稿独立保存，切换页签绝不静默丢弃未保存编辑
+  const [globalPersona, setGlobalPersona] = useState("");
+  const [globalMemory, setGlobalMemory] = useState("");
+  const [workspacePersona, setWorkspacePersona] = useState("");
+  const [workspaceMemory, setWorkspaceMemory] = useState("");
+  const [showPersona, setShowPersona] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const sessionSeqRef = useRef(0);
 
   useEffect(() => {
-    if (!open || !botId) return;
-    let active = true;
+    const seq = ++sessionSeqRef.current;
+    // 切换 Bot/工作区或关闭弹窗时立即清空旧数据，严防加载失败导致跨 Bot 串写
+    setData(null);
+    setLoadError(null);
+    setScope("global");
+    setGlobalPersona("");
+    setGlobalMemory("");
+    setWorkspacePersona("");
+    setWorkspaceMemory("");
+    setShowPersona(false);
+    setSaving(false);
+
+    if (!open || !botId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     void botsApi
       .getMemory(botId, workspaceRoot)
       .then((res) => {
-        if (!active) return;
+        if (sessionSeqRef.current !== seq) return;
         setData(res);
-        setScope("global");
-        setPersona(res.globalPersona);
-        setMemory(res.globalMemory);
+        setGlobalPersona(res.globalPersona);
+        setGlobalMemory(res.globalMemory);
+        setWorkspacePersona(res.workspacePersona);
+        setWorkspaceMemory(res.workspaceMemory);
+        setShowPersona(
+          Boolean(res.globalPersona.trim() || res.workspacePersona.trim()),
+        );
       })
-      .catch((err) => toast.error(String(err)))
+      .catch((err) => {
+        if (sessionSeqRef.current !== seq) return;
+        const msg = String(err);
+        setLoadError(msg);
+        toast.error(msg);
+      })
       .finally(() => {
-        if (active) setLoading(false);
+        if (sessionSeqRef.current === seq) setLoading(false);
       });
     return () => {
-      active = false;
+      sessionSeqRef.current += 1;
     };
   }, [open, botId, workspaceRoot]);
 
-  const switchScope = (next: "global" | "workspace") => {
-    if (next === "workspace" && !workspaceRoot) return;
-    setScope(next);
-    if (!data) return;
-    if (next === "global") {
-      setPersona(data.globalPersona);
-      setMemory(data.globalMemory);
-    } else {
-      setPersona(data.workspacePersona);
-      setMemory(data.workspaceMemory);
-    }
-  };
+  const globalDirty =
+    data !== null &&
+    (globalPersona !== data.globalPersona || globalMemory !== data.globalMemory);
+  const workspaceDirty =
+    data !== null &&
+    Boolean(workspaceRoot) &&
+    (workspacePersona !== data.workspacePersona ||
+      workspaceMemory !== data.workspaceMemory);
+  const hasAnyDirty = globalDirty || workspaceDirty;
+
+  const activeMemory = scope === "global" ? globalMemory : workspaceMemory;
+  const activePersona = scope === "global" ? globalPersona : workspacePersona;
+  const injectLimit = data?.injectLimit ?? DEFAULT_INJECT_LIMIT;
+  const memoryCharCount = Array.from(activeMemory).length;
+  const personaCharCount = Array.from(activePersona).length;
+  const isOverLimit = memoryCharCount > injectLimit;
+  const isPersonaOverLimit = personaCharCount > injectLimit;
 
   const handleSave = async () => {
+    if (!data || saving) return;
+    const seq = sessionSeqRef.current;
     setSaving(true);
     try {
-      const updated = await botsApi.saveMemory(
-        botId,
-        scope,
-        workspaceRoot,
-        persona,
-        memory,
-      );
-      setData(updated);
-      toast.success(t("bots.memory.saved"));
+      const saveGlobal = globalDirty || (!workspaceDirty && scope === "global");
+      const saveWorkspace =
+        Boolean(workspaceRoot) &&
+        (workspaceDirty || (!globalDirty && scope === "workspace"));
+
+      if (saveGlobal) {
+        const saved = await botsApi.saveMemory(
+          botId,
+          "global",
+          workspaceRoot,
+          globalPersona,
+          globalMemory,
+        );
+        if (sessionSeqRef.current !== seq) return;
+        // 增量同步已落盘的全局层（使用后端规范化值），局部失败时不丢状态
+        setGlobalPersona(saved.globalPersona);
+        setGlobalMemory(saved.globalMemory);
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                globalPersona: saved.globalPersona,
+                globalMemory: saved.globalMemory,
+              }
+            : saved,
+        );
+      }
+      if (saveWorkspace) {
+        const saved = await botsApi.saveMemory(
+          botId,
+          "workspace",
+          workspaceRoot,
+          workspacePersona,
+          workspaceMemory,
+        );
+        if (sessionSeqRef.current !== seq) return;
+        setWorkspacePersona(saved.workspacePersona);
+        setWorkspaceMemory(saved.workspaceMemory);
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                workspacePersona: saved.workspacePersona,
+                workspaceMemory: saved.workspaceMemory,
+              }
+            : saved,
+        );
+      }
+      if (sessionSeqRef.current === seq) {
+        toast.success(t("bots.memory.saved"));
+      }
     } catch (err) {
-      toast.error(String(err));
+      if (sessionSeqRef.current === seq) {
+        toast.error(String(err));
+      }
     } finally {
-      setSaving(false);
+      if (sessionSeqRef.current === seq) {
+        setSaving(false);
+      }
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>
+      <DialogContent className="phi-glass-popover max-w-[560px] gap-4 rounded-[20px] p-6">
+        <DialogHeader className="space-y-1">
+          <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
             {t("bots.memory.title", { name: botName })}
           </DialogTitle>
-          <DialogDescription>{t("bots.memory.subtitle")}</DialogDescription>
+          <DialogDescription className="text-caption text-fg-3">
+            {t("bots.memory.subtitle")}
+          </DialogDescription>
         </DialogHeader>
 
-        <div className="flex gap-1.5 rounded-control bg-subtle p-1">
+        <div
+          role="tablist"
+          aria-label={t("bots.memory.button")}
+          className="phi-glass-track flex gap-1 rounded-[14px] p-1"
+        >
           <button
             type="button"
-            onClick={() => switchScope("global")}
+            role="tab"
+            aria-selected={scope === "global"}
+            onClick={() => setScope("global")}
             className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-control px-3 py-1.5 text-caption font-medium transition-colors",
+              "flex flex-1 items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-caption font-medium transition-all",
               scope === "global"
                 ? "phi-glass-pill text-fg-1"
                 : "text-fg-3 hover:text-fg-1",
@@ -115,70 +207,162 @@ export function BotMemoryDialog({
           >
             <Globe className="h-3.5 w-3.5" />
             <span>{t("bots.memory.globalTab")}</span>
+            {globalDirty && (
+              <span
+                aria-hidden
+                className="h-1.5 w-1.5 rounded-full bg-action"
+              />
+            )}
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={scope === "workspace"}
             disabled={!workspaceRoot}
-            onClick={() => switchScope("workspace")}
+            onClick={() => {
+              if (workspaceRoot) setScope("workspace");
+            }}
             className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-control px-3 py-1.5 text-caption font-medium transition-colors",
+              "flex flex-1 items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-caption font-medium transition-all",
               scope === "workspace"
                 ? "phi-glass-pill text-fg-1"
                 : "text-fg-3 hover:text-fg-1",
-              !workspaceRoot && "cursor-not-allowed opacity-50",
+              !workspaceRoot && "cursor-not-allowed opacity-45",
             )}
           >
             <Folder className="h-3.5 w-3.5" />
             <span>{t("bots.memory.workspaceTab")}</span>
+            {workspaceDirty && (
+              <span
+                aria-hidden
+                className="h-1.5 w-1.5 rounded-full bg-action"
+              />
+            )}
           </button>
         </div>
 
-        <p className="text-[11px] text-fg-3 font-mono truncate">
+        <p className="text-[11.5px] leading-relaxed text-fg-3">
           {scope === "global"
-            ? (data?.globalDir ?? "~/.phi/bots/...")
-            : (data?.workspaceDir ?? t("bots.memory.workspaceNotMounted"))}
+            ? t("bots.memory.globalScopeHint")
+            : workspaceRoot
+              ? t("bots.memory.workspaceScopeHint")
+              : t("bots.memory.workspaceNotMounted")}
         </p>
 
         {loading ? (
-          <div className="py-8 text-center text-caption text-fg-3">
+          <div className="py-10 text-center text-caption text-fg-3">
             {t("common.loading")}
           </div>
+        ) : loadError && !data ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-danger-text/30 bg-danger-bg/40 px-4 py-5 text-center text-caption text-danger-text"
+          >
+            {loadError}
+          </div>
         ) : (
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <label className="text-caption font-medium text-fg-2">
-                {t("bots.memory.personaLabel")}
-              </label>
+          <div className="space-y-3.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="bot-memory-textarea"
+                  className="text-caption font-medium text-fg-2"
+                >
+                  {t("bots.memory.memoryLabel")}
+                </label>
+                <span
+                  className={cn(
+                    "font-mono text-[11px] tabular-nums",
+                    isOverLimit ? "text-warning-text" : "text-fg-3",
+                  )}
+                >
+                  {memoryCharCount} / {injectLimit}
+                </span>
+              </div>
               <Textarea
-                rows={4}
-                value={persona}
-                placeholder={t("bots.memory.personaPlaceholder")}
-                onChange={(e) => setPersona(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-caption font-medium text-fg-2">
-                {t("bots.memory.memoryLabel")}
-              </label>
-              <Textarea
-                rows={6}
-                value={memory}
+                id="bot-memory-textarea"
+                rows={7}
+                value={activeMemory}
                 placeholder={t("bots.memory.memoryPlaceholder")}
-                onChange={(e) => setMemory(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (scope === "global") setGlobalMemory(val);
+                  else setWorkspaceMemory(val);
+                }}
+                className="resize-none rounded-xl border-border/80 bg-subtle/50 px-3.5 py-2.5 text-[13px] leading-relaxed focus:border-action"
               />
+              {isOverLimit && (
+                <p className="text-[11px] text-warning-text">
+                  {t("bots.memory.overLimitHint", { limit: injectLimit })}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                aria-expanded={showPersona}
+                onClick={() => setShowPersona((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-fg-3 transition-colors hover:text-fg-1"
+              >
+                <ChevronDown
+                  className={cn(
+                    "h-3.5 w-3.5 transition-transform",
+                    !showPersona && "-rotate-90",
+                  )}
+                />
+                <span>{t("bots.memory.advancedPersonaToggle")}</span>
+              </button>
+              {showPersona && (
+                <div className="space-y-1">
+                  <div className="flex justify-end">
+                    <span
+                      className={cn(
+                        "font-mono text-[10.5px] tabular-nums",
+                        isPersonaOverLimit ? "text-warning-text" : "text-fg-3",
+                      )}
+                    >
+                      {personaCharCount} / {injectLimit}
+                    </span>
+                  </div>
+                  <Textarea
+                    id="bot-persona-textarea"
+                    rows={3}
+                    value={activePersona}
+                    placeholder={t("bots.memory.personaPlaceholder")}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (scope === "global") setGlobalPersona(val);
+                      else setWorkspacePersona(val);
+                    }}
+                    className="resize-none rounded-xl border-border/80 bg-subtle/50 px-3.5 py-2 text-[12.5px] leading-relaxed focus:border-action"
+                  />
+                  {isPersonaOverLimit && (
+                    <p className="text-[11px] text-warning-text">
+                      {t("bots.memory.overLimitHint", { limit: injectLimit })}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter className="gap-2 pt-1">
           <Button
             type="button"
             variant="ghost"
             onClick={() => onOpenChange(false)}
+            className="rounded-full px-4"
           >
             {t("common.close")}
           </Button>
-          <Button type="button" disabled={saving || loading} onClick={handleSave}>
+          <Button
+            type="button"
+            disabled={saving || loading || !data || !hasAnyDirty}
+            onClick={handleSave}
+            className="phi-glass-btn-solid rounded-full px-5"
+          >
             {saving ? t("common.saving") : t("common.save")}
           </Button>
         </DialogFooter>

@@ -6809,7 +6809,11 @@
       "personaPlaceholder": "Stable working style, tone, and boundaries…",
       "memoryLabel": "Long-Term Memory (memory.md)",
       "memoryPlaceholder": "Reusable lessons, conventions, and pitfalls…",
-      "saved": "Memory saved"
+      "saved": "Memory saved",
+      "globalScopeHint": "Applies across all workspaces and future federated devices. Best for reusable habits and principles.",
+      "workspaceScopeHint": "Applies only while this workspace is mounted, stored inside the repo so it travels across machines.",
+      "overLimitHint": "Exceeds the {{limit}}-character injection budget; only the most recent {{limit}} characters will be injected.",
+      "advancedPersonaToggle": "Style supplement (persona.md, optional)"
     },
     "editor": {
       "newTitle": "New Global Bot",
@@ -6890,6 +6894,8 @@
     "composerEngineSelect": "Switch active bot engine",
     "composerLeadEngineTitle": "Lead Bot · {{name}}",
     "composerEngineUpdated": "Switched {{bot}}'s engine to {{engine}}",
+    "engineUnconfigured": "Unconfigured",
+    "executionNodeTitle": "Executed on node: {{node}}",
     "thinkingArena": "Running Arena in parallel across {{count}} bots…",
     "thinkingRelay": "Running auto-relay chain (up to {{hops}} hops)…",
     "liveStatus": {

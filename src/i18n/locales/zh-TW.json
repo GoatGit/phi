@@ -6809,7 +6809,11 @@
       "personaPlaceholder": "寫下該 Bot 穩定的做事風格、輸出偏好與邊界…",
       "memoryLabel": "長期經驗（memory.md）",
       "memoryPlaceholder": "記錄可複用的經驗、避坑清單與約定…",
-      "saved": "記憶已儲存"
+      "saved": "記憶已儲存",
+      "globalScopeHint": "跨所有工作區與未來多台裝置同步生效；建議記錄長期方法論與通用偏好。",
+      "workspaceScopeHint": "僅在掛載目前工作區時疊加生效，存放在專案目錄內，換裝置拉倉即帶走。",
+      "overLimitHint": "目前內容超出 {{limit}} 字注入上限，發送時會自動截取最新的 {{limit}} 字。",
+      "advancedPersonaToggle": "風格補充（persona.md，可選）"
     },
     "editor": {
       "newTitle": "新增全域 Bot",
@@ -6890,6 +6894,8 @@
     "composerEngineSelect": "切換目前 Bot 底層引擎",
     "composerLeadEngineTitle": "預設主持人 · {{name}}",
     "composerEngineUpdated": "已將 {{bot}} 的底層引擎切換為 {{engine}}",
+    "engineUnconfigured": "未設定",
+    "executionNodeTitle": "執行節點：{{node}}",
     "thinkingArena": "正在與 {{count}} 位 Bot 並行競跑對比方案…",
     "thinkingRelay": "正在按自動接力鏈路協作（最多 {{hops}} 跳）…",
     "liveStatus": {

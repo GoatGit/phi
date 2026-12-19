@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use tauri::Manager;
 use tokio::task::JoinSet;
 
+use crate::bots::commands::{ensure_lead_bot, normalize_group_with_lead_host};
+use crate::bots::domain::{local_node_identity, resolve_workspace_ref, LocalNodeIdentity};
 use crate::bots::model::{
     ArenaCandidateReply, BotAttachment, BotGroup, BotMessage, GroupMode, MessageSenderKind,
     MessageStatus, SendMessageResult, ThreadTargetKind, MAX_ARENA_MEMBERS, MAX_GROUP_MEMBERS,
@@ -217,6 +219,8 @@ pub fn parse_relay_directive(raw: &str) -> (String, RelayDirective) {
 pub struct RelayStepOutcome {
     pub bot_id: String,
     pub bot_name: String,
+    pub engine_id: String,
+    pub model: Option<String>,
     pub content: String,
     pub status: MessageStatus,
     pub hop_index: u32,
@@ -224,12 +228,28 @@ pub struct RelayStepOutcome {
     pub handoff: Option<BotAttachment>,
 }
 
-/// 可测试的 Relay 自动接力循环核心。
-///
-/// 强制执行三大安全闸门：
-/// 1. 跳数严格钳位在 `group.clamped_max_hops()`（`1..=5`），到达上限若仍有交接则暂停并 `awaiting_user = true`；
-/// 2. `[[AWAIT_USER]]` 立即暂停并交回给人；
-/// 3. 禁止接力给自己或非本群成员（直接收敛并记日志）。
+/// 为 Relay 单跳回复构造完整附件列表（交接卡 + 执行溯源）。
+pub fn build_relay_message_attachments(
+    step: &RelayStepOutcome,
+    node: Option<&LocalNodeIdentity>,
+    workspace_key: Option<String>,
+) -> Vec<BotAttachment> {
+    let mut attachments: Vec<BotAttachment> = step.handoff.iter().cloned().collect();
+    if step.status != MessageStatus::Error {
+        if let Some(n) = node {
+            attachments.push(BotAttachment::ExecutionMeta {
+                node_id: n.node_id.clone(),
+                node_name: n.display_name.clone(),
+                engine_id: step.engine_id.clone(),
+                model: step.model.clone().unwrap_or_default(),
+                workspace_key,
+            });
+        }
+    }
+    attachments
+}
+
+/// 可测试的 Relay 自动接力循环核心（兼容不返回 model 的简化 responder）。
 pub async fn run_relay_loop<F, Fut>(
     members: &[RouterAgent],
     start_bot_id: &str,
@@ -240,6 +260,30 @@ pub async fn run_relay_loop<F, Fut>(
 where
     F: FnMut(&RouterAgent, u32, &str) -> Fut,
     Fut: Future<Output = Result<(String, i64), String>>,
+{
+    run_relay_loop_with_meta(members, start_bot_id, max_hops, initial_prompt, move |b, h, p| {
+        let fut = responder(b, h, p);
+        async move { fut.await.map(|(text, ms)| (text, ms, String::new())) }
+    })
+    .await
+}
+
+/// 完整版 Relay 自动接力循环核心：保留每跳实际命中的 `engine_id` 与 `model`，供执行溯源使用。
+///
+/// 强制执行三大安全闸门：
+/// 1. 跳数严格钳位在 `group.clamped_max_hops()`（`1..=5`），到达上限若仍有交接则暂停并 `awaiting_user = true`；
+/// 2. `[[AWAIT_USER]]` 立即暂停并交回给人；
+/// 3. 禁止接力给自己或非本群成员（直接收敛并记日志）。
+pub async fn run_relay_loop_with_meta<F, Fut>(
+    members: &[RouterAgent],
+    start_bot_id: &str,
+    max_hops: u32,
+    initial_prompt: &str,
+    mut responder: F,
+) -> (Vec<RelayStepOutcome>, bool)
+where
+    F: FnMut(&RouterAgent, u32, &str) -> Fut,
+    Fut: Future<Output = Result<(String, i64, String), String>>,
 {
     let budget = max_hops.clamp(
         crate::bots::model::MIN_RELAY_HOPS,
@@ -257,13 +301,16 @@ where
         };
 
         match responder(bot, hop, &hop_prompt).await {
-            Ok((raw_reply, duration_ms)) => {
+            Ok((raw_reply, duration_ms, raw_model)) => {
+                let model = (!raw_model.trim().is_empty()).then_some(raw_model);
                 let (cleaned, directive) = parse_relay_directive(&raw_reply);
                 match directive {
                     RelayDirective::Done => {
                         steps.push(RelayStepOutcome {
                             bot_id: bot.id.clone(),
                             bot_name: bot.name.clone(),
+                            engine_id: bot.app_id.clone(),
+                            model,
                             content: cleaned,
                             status: MessageStatus::Done,
                             hop_index: hop,
@@ -277,6 +324,8 @@ where
                         steps.push(RelayStepOutcome {
                             bot_id: bot.id.clone(),
                             bot_name: bot.name.clone(),
+                            engine_id: bot.app_id.clone(),
+                            model,
                             content: if cleaned.is_empty() {
                                 note.clone()
                             } else {
@@ -312,6 +361,8 @@ where
                                 steps.push(RelayStepOutcome {
                                     bot_id: bot.id.clone(),
                                     bot_name: bot.name.clone(),
+                                    engine_id: bot.app_id.clone(),
+                                    model,
                                     content: cleaned,
                                     status: MessageStatus::Done,
                                     hop_index: hop,
@@ -330,6 +381,8 @@ where
                                 steps.push(RelayStepOutcome {
                                     bot_id: bot.id.clone(),
                                     bot_name: bot.name.clone(),
+                                    engine_id: bot.app_id.clone(),
+                                    model,
                                     content: cleaned,
                                     status: MessageStatus::Done,
                                     hop_index: hop,
@@ -353,6 +406,8 @@ where
                                 steps.push(RelayStepOutcome {
                                     bot_id: bot.id.clone(),
                                     bot_name: bot.name.clone(),
+                                    engine_id: bot.app_id.clone(),
+                                    model,
                                     content: cleaned.clone(),
                                     status: if reached_limit {
                                         MessageStatus::AwaitingUser
@@ -389,6 +444,8 @@ where
                 steps.push(RelayStepOutcome {
                     bot_id: bot.id.clone(),
                     bot_name: bot.name.clone(),
+                    engine_id: bot.app_id.clone(),
+                    model: None,
                     content: err,
                     status: MessageStatus::Error,
                     hop_index: hop,
@@ -580,20 +637,28 @@ fn compose_user_prompt(history: &[BotMessage], current_input: &str) -> String {
 
 // ------------------------------------------------------------------ 运行时调用
 
-fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String, String> {
-    let explicit = bot.model.trim();
-    if !explicit.is_empty() {
-        return Ok(explicit.to_string());
-    }
-    // 模型优先跟随 Bot 所选底层引擎（app_id）当前生效的路由/模型配置
+/// 严格按 Bot 所选底层引擎（`app_id`）解析当前生效模型（SSOT）：
+/// 忽略历史陈旧的 `bot.model` 字段，避免界面展示模型与实际执行模型分裂。
+pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<String, String> {
     if let Ok(engine_app) = bot.app_id.trim().parse::<crate::app_config::AppType>() {
-        if let Some(state) = app.try_state::<crate::store::AppState>() {
-            if let Ok(models) = crate::mode::stack::worker_models(&state.db, &engine_app) {
-                if let Some(first) = models.into_iter().find(|m| !m.trim().is_empty()) {
-                    return Ok(first);
-                }
+        if let Ok(models) = crate::mode::stack::worker_models(db, &engine_app) {
+            if let Some(first) = models.into_iter().find(|m| !m.trim().is_empty()) {
+                return Ok(first);
             }
         }
+    }
+    db.router_settings()
+        .ok()
+        .map(|s| s.episode_model.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .ok_or_else(|| {
+            "bot-model-missing: 当前底层引擎尚未配置可用模型，请先为该引擎配置模型或在路由设置中指定默认模型".to_string()
+        })
+}
+
+fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String, String> {
+    if let Some(state) = app.try_state::<crate::store::AppState>() {
+        return resolve_bot_model_for_db(&state.db, bot);
     }
     crate::super_agent::runtime::episode_model(app).ok_or_else(|| {
         "bot-model-missing: 当前底层引擎尚未配置可用模型，请先为该引擎配置模型或在路由设置中指定默认模型".to_string()
@@ -648,15 +713,18 @@ pub async fn send_message(
         return Err(AppError::InvalidInput("message-content-empty".into()));
     }
 
-    // 仅在挂载工作区时在阻塞线程池中采样一次快照，供本轮所有并发 Bot 复用，避免阻塞 Tokio worker
+    // 一次性在阻塞线程池采样工作区快照、节点身份与跨机工作区指纹，避免阻塞 Tokio worker
     let workspace_root_owned = thread.workspace_root.clone();
-    let workspace_snapshot: Option<String> = match workspace_root_owned.clone() {
-        Some(root) => tokio::task::spawn_blocking(move || collect_workspace_context(Some(&root)))
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
+    let (workspace_snapshot, node_ident, workspace_key) = tokio::task::spawn_blocking(move || {
+        let snap = workspace_root_owned.as_deref().and_then(|r| collect_workspace_context(Some(r)));
+        let node = local_node_identity().ok();
+        let ws_key = workspace_root_owned.as_deref().and_then(|r| {
+            node.as_ref().map(|n| resolve_workspace_ref(&n.node_id, std::path::Path::new(r)).portable_key)
+        });
+        (snap, node, ws_key)
+    })
+    .await
+    .unwrap_or((None, None, None));
 
     let user_message = if !user_text.is_empty() {
         db.update_bot_thread_title_if_empty(thread_id, &user_text)?;
@@ -677,7 +745,7 @@ pub async fn send_message(
         None
     };
 
-    let settings = db.router_settings()?;
+    let settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
     let workspace_root = thread.workspace_root.as_deref();
 
     let (replies, awaiting_user) = match thread.target_kind {
@@ -696,19 +764,31 @@ pub async fn send_message(
             let prompt = compose_user_prompt(&history_before, &user_text);
 
             let reply_msg = match invoke_bot_chat(app, &bot, &sys, &prompt).await {
-                Ok((text, duration_ms, _model)) => BotMessage {
-                    id: String::new(),
-                    thread_id: thread.id.clone(),
-                    sender_kind: MessageSenderKind::Bot,
-                    sender_bot_id: Some(bot.id.clone()),
-                    sender_name: bot.name.clone(),
-                    content: text,
-                    attachments: Vec::new(),
-                    status: MessageStatus::Done,
-                    hop_index: 0,
-                    duration_ms: Some(duration_ms),
-                    created_at: now_ms(),
-                },
+                Ok((text, duration_ms, model)) => {
+                    let mut attachments = Vec::new();
+                    if let Some(node) = &node_ident {
+                        attachments.push(BotAttachment::ExecutionMeta {
+                            node_id: node.node_id.clone(),
+                            node_name: node.display_name.clone(),
+                            engine_id: bot.app_id.clone(),
+                            model,
+                            workspace_key: workspace_key.clone(),
+                        });
+                    }
+                    BotMessage {
+                        id: String::new(),
+                        thread_id: thread.id.clone(),
+                        sender_kind: MessageSenderKind::Bot,
+                        sender_bot_id: Some(bot.id.clone()),
+                        sender_name: bot.name.clone(),
+                        content: text,
+                        attachments,
+                        status: MessageStatus::Done,
+                        hop_index: 0,
+                        duration_ms: Some(duration_ms),
+                        created_at: now_ms(),
+                    }
+                }
                 Err(err) => BotMessage {
                     id: String::new(),
                     thread_id: thread.id.clone(),
@@ -727,9 +807,10 @@ pub async fn send_message(
             (vec![saved], false)
         }
         ThreadTargetKind::Group => {
-            let group = db
+            let mut group = db
                 .get_bot_group(&thread.target_id)?
                 .ok_or_else(|| AppError::InvalidInput("group-not-found".into()))?;
+            normalize_group_with_lead_host(&mut group);
             let members: Vec<RouterAgent> = group
                 .member_bot_ids
                 .iter()
@@ -806,19 +887,30 @@ pub async fn send_message(
                             }
                         }
                         let msg = match res {
-                            Ok((text, duration_ms, _model)) => BotMessage {
-                                id: String::new(),
-                                thread_id: thread.id.clone(),
-                                sender_kind: MessageSenderKind::Bot,
-                                sender_bot_id: Some(bot.id.clone()),
-                                sender_name: bot.name.clone(),
-                                content: text,
-                                attachments,
-                                status: MessageStatus::Done,
-                                hop_index: 0,
-                                duration_ms: Some(duration_ms),
-                                created_at: now_ms(),
-                            },
+                            Ok((text, duration_ms, model)) => {
+                                if let Some(node) = &node_ident {
+                                    attachments.push(BotAttachment::ExecutionMeta {
+                                        node_id: node.node_id.clone(),
+                                        node_name: node.display_name.clone(),
+                                        engine_id: bot.app_id.clone(),
+                                        model,
+                                        workspace_key: workspace_key.clone(),
+                                    });
+                                }
+                                BotMessage {
+                                    id: String::new(),
+                                    thread_id: thread.id.clone(),
+                                    sender_kind: MessageSenderKind::Bot,
+                                    sender_bot_id: Some(bot.id.clone()),
+                                    sender_name: bot.name.clone(),
+                                    content: text,
+                                    attachments,
+                                    status: MessageStatus::Done,
+                                    hop_index: 0,
+                                    duration_ms: Some(duration_ms),
+                                    created_at: now_ms(),
+                                }
+                            }
                             Err(err) => BotMessage {
                                 id: String::new(),
                                 thread_id: thread.id.clone(),
@@ -880,10 +972,15 @@ pub async fn send_message(
 
                     let mut candidates = Vec::new();
                     let mut all_failed = true;
+                    let mut first_meta: Option<(String, String)> = None;
                     for (_, bot, res) in ordered {
+                        let engine_id = bot.app_id.clone();
                         match res {
                             Ok((text, duration_ms, model)) if !text.trim().is_empty() => {
                                 all_failed = false;
+                                if first_meta.is_none() {
+                                    first_meta = Some((engine_id, model.clone()));
+                                }
                                 candidates.push(ArenaCandidateReply {
                                     bot_id: bot.id,
                                     bot_name: bot.name,
@@ -906,11 +1003,13 @@ pub async fn send_message(
                                 });
                             }
                             Err(err) => {
+                                let resolved_model =
+                                    resolve_bot_model_for_db(db, &bot).unwrap_or_default();
                                 candidates.push(ArenaCandidateReply {
                                     bot_id: bot.id,
                                     bot_name: bot.name,
                                     bot_avatar: bot.avatar,
-                                    model: bot.model,
+                                    model: resolved_model,
                                     content: String::new(),
                                     duration_ms: 0,
                                     error: Some(err),
@@ -920,6 +1019,20 @@ pub async fn send_message(
                     }
 
                     let summary = format_arena_summary(&candidates, all_failed);
+                    let mut arena_attachments = vec![BotAttachment::ArenaCompare {
+                        candidates,
+                        winner_bot_id: None,
+                        worktree_arena_task_id: None,
+                    }];
+                    if let (Some(node), Some((engine_id, model))) = (&node_ident, first_meta) {
+                        arena_attachments.push(BotAttachment::ExecutionMeta {
+                            node_id: node.node_id.clone(),
+                            node_name: node.display_name.clone(),
+                            engine_id,
+                            model,
+                            workspace_key: workspace_key.clone(),
+                        });
+                    }
                     let arena_msg = db.insert_bot_message(BotMessage {
                         id: String::new(),
                         thread_id: thread.id.clone(),
@@ -927,11 +1040,7 @@ pub async fn send_message(
                         sender_bot_id: None,
                         sender_name: format!("{} · Arena", effective_group.name),
                         content: summary,
-                        attachments: vec![BotAttachment::ArenaCompare {
-                            candidates,
-                            winner_bot_id: None,
-                            worktree_arena_task_id: None,
-                        }],
+                        attachments: arena_attachments,
                         status: if all_failed {
                             MessageStatus::Error
                         } else {
@@ -972,7 +1081,7 @@ pub async fn send_message(
                     let snap_ref = workspace_snapshot.as_deref();
                     let group_ref = &effective_group;
                     let members_ref = &members;
-                    let (outcomes, awaiting) = run_relay_loop(
+                    let (outcomes, awaiting) = run_relay_loop_with_meta(
                         members_ref,
                         &start_bot_id,
                         effective_max_hops,
@@ -997,14 +1106,7 @@ pub async fn send_message(
                                     mem.as_deref(),
                                     Some((&group_clone, &members_owned)),
                                 );
-                                let (text, duration_ms, _model) = invoke_bot_chat(
-                                    &app_clone,
-                                    &bot_clone,
-                                    &sys,
-                                    &prompt_owned,
-                                )
-                                .await?;
-                                Ok((text, duration_ms))
+                                invoke_bot_chat(&app_clone, &bot_clone, &sys, &prompt_owned).await
                             }
                         },
                     )
@@ -1018,7 +1120,11 @@ pub async fn send_message(
 
                     let mut saved_replies = Vec::new();
                     for step in outcomes {
-                        let attachments = step.handoff.into_iter().collect();
+                        let attachments = build_relay_message_attachments(
+                            &step,
+                            node_ident.as_ref(),
+                            workspace_key.clone(),
+                        );
                         let msg = db.insert_bot_message(BotMessage {
                             id: String::new(),
                             thread_id: thread.id.clone(),

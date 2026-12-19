@@ -8,6 +8,7 @@
 
 pub mod bridge;
 pub mod commands;
+pub mod domain;
 pub mod engine;
 pub mod model;
 pub mod store;

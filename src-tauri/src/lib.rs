@@ -1593,6 +1593,8 @@ pub fn run() {
             bots::commands::bot_memory_append,
             bots::commands::bot_relay_dismiss,
             bots::commands::bot_workspace_status,
+            bots::commands::bot_node_identity,
+            bots::commands::bot_engine_catalog,
             commands::get_gateway_catalog,
             commands::gateway_subscription_action,
             commands::connect_gateway_subscription,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Cpu, Pencil, Sparkles } from "lucide-react";
+import { Check, Cpu, Crown, Pencil, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -18,7 +18,7 @@ import {
   agentAvatarKey,
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
-import { createEmptyBot } from "@/lib/api/bots";
+import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import { cn } from "@/lib/utils";
@@ -100,22 +100,35 @@ export function BotEditorDialog({
     }
   }, [open, initialBot]);
 
-  // 实时读取所选底层引擎当前生效的模型（只读展示，模型完全跟随引擎配置走）
+  // 实时读取所选底层引擎当前生效的模型（与 Chat 页共用 engineCatalog SSOT，模型完全跟随引擎走）
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     const engineId = draft.appId || "claude";
     setEngineModels([]);
-    void superAgentApi
-      .agentModels(engineId)
-      .then((res) => {
-        if (!cancelled) {
-          setEngineModels(res.models.filter((m) => m.trim().length > 0));
+    void Promise.allSettled([
+      superAgentApi.agentModels(engineId),
+      botsApi.engineCatalog(),
+    ]).then(([modelsRes, catalogRes]) => {
+      if (cancelled) return;
+      const direct =
+        modelsRes.status === "fulfilled"
+          ? modelsRes.value.models.filter((m) => m.trim().length > 0)
+          : [];
+      if (direct.length > 0) {
+        setEngineModels(direct);
+        return;
+      }
+      if (catalogRes.status === "fulfilled" && Array.isArray(catalogRes.value)) {
+        const entry = catalogRes.value.find((e) => e.id === engineId);
+        const fromCatalog = entry?.availableModels.filter((m) => m.trim().length > 0) ?? [];
+        if (fromCatalog.length > 0) {
+          setEngineModels(fromCatalog);
+        } else if (entry?.activeModel?.trim()) {
+          setEngineModels([entry.activeModel.trim()]);
         }
-      })
-      .catch(() => {
-        if (!cancelled) setEngineModels([]);
-      });
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -206,8 +219,16 @@ export function BotEditorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="phi-glass-popover max-w-[540px] gap-5 rounded-[20px] p-6">
         <DialogHeader className="space-y-1">
-          <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
-            {isEditing ? t("bots.editor.editTitle") : t("bots.editor.newTitle")}
+          <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-fg-1">
+            <span>
+              {isEditing ? t("bots.editor.editTitle") : t("bots.editor.newTitle")}
+            </span>
+            {isLeadBot(draft) && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-action/15 px-2 py-0.5 text-[11px] font-medium text-action">
+                <Crown className="h-3 w-3" />
+                <span>{t("bots.leadBadge")}</span>
+              </span>
+            )}
           </DialogTitle>
           <DialogDescription className="text-caption text-fg-3">
             {t("bots.editor.subtitleSimple")}

@@ -61,6 +61,7 @@ import {
   type BotGroup,
   type BotMessage,
   type BotThread,
+  type EngineCatalogEntry,
   type GroupMode,
   type ThreadTargetKind,
   type WorkspaceLiveStatus,
@@ -210,6 +211,7 @@ export function BotChatPage({
   const [engineOverrides, setEngineOverrides] = useState<
     Record<string, string>
   >({});
+  const [engineCatalog, setEngineCatalog] = useState<EngineCatalogEntry[]>([]);
   const [resolvedEngineModel, setResolvedEngineModel] = useState<string | null>(
     null,
   );
@@ -225,29 +227,62 @@ export function BotChatPage({
     : "claude";
 
   useEffect(() => {
+    let active = true;
+    void botsApi
+      .engineCatalog()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setEngineCatalog(list);
+        }
+      })
+      .catch(() => {
+        // 瞬态 IPC 失败时保留上一次成功快照，避免误标为全部未配置
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeEngineBot?.id]);
+
+  // 外部（如 BotEditorDialog）同步更新该 Bot 引擎后清理旧的乐观覆盖
+  useEffect(() => {
+    if (!activeEngineBot) return;
+    const override = engineOverrides[activeEngineBot.id];
+    if (override && override === (activeEngineBot.appId ?? "").trim()) {
+      setEngineOverrides((prev) => {
+        const next = { ...prev };
+        delete next[activeEngineBot.id];
+        return next;
+      });
+    }
+  }, [activeEngineBot?.id, activeEngineBot?.appId, engineOverrides]);
+
+  useEffect(() => {
     const seq = ++engineSeqRef.current;
     if (!activeEngineBot) {
       setResolvedEngineModel(null);
       return;
     }
-    setResolvedEngineModel(null);
+    const catalogHit = engineCatalog.find((e) => e.id === activeEngineId);
+    if (catalogHit?.activeModel) {
+      setResolvedEngineModel(catalogHit.activeModel);
+    } else {
+      setResolvedEngineModel(null);
+    }
     void superAgentApi
       .agentModels(activeEngineId)
       .then((res) => {
         if (engineSeqRef.current === seq) {
           const first = res.models.find((m) => m.trim().length > 0) ?? null;
-          setResolvedEngineModel(first);
+          if (first) setResolvedEngineModel(first);
         }
       })
       .catch(() => {
-        if (engineSeqRef.current === seq) {
-          setResolvedEngineModel(null);
-        }
+        // 保留 catalog 中的结果，避免闪退
       });
     return () => {
       engineSeqRef.current += 1;
     };
-  }, [activeEngineBot?.id, activeEngineId]);
+  }, [activeEngineBot?.id, activeEngineId, engineCatalog]);
 
   const handleSelectComposerEngine = useCallback(
     async (nextAppId: string) => {
@@ -1452,7 +1487,7 @@ export function BotChatPage({
                     <DropdownMenuContent
                       side="top"
                       align="start"
-                      className="phi-glass-popover min-w-[220px]"
+                      className="phi-glass-popover min-w-[260px]"
                     >
                       <DropdownMenuLabel className="flex flex-col gap-0.5 text-[11px] font-medium text-fg-3">
                         <span className="truncate text-fg-2">
@@ -1473,18 +1508,41 @@ export function BotChatPage({
                       <DropdownMenuSeparator />
                       {BOT_ENGINE_OPTIONS.map((opt) => {
                         const selected = activeEngineId === opt.id;
+                        const entry = engineCatalog.find(
+                          (item) => item.id === opt.id,
+                        );
                         return (
                           <DropdownMenuItem
                             key={opt.id}
+                            aria-label={opt.label}
                             onSelect={() =>
                               void handleSelectComposerEngine(opt.id)
                             }
-                            className="flex items-center justify-between gap-2 text-caption"
+                            className="flex items-center justify-between gap-3 text-caption"
                           >
-                            <span>{opt.label}</span>
-                            {selected && (
-                              <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                            )}
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "h-1.5 w-1.5 rounded-full",
+                                  entry?.configured
+                                    ? "bg-success-text"
+                                    : "bg-fg-3/40",
+                                )}
+                              />
+                              <span>{opt.label}</span>
+                            </span>
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {entry && (
+                                <span className="max-w-[120px] truncate font-mono text-[10.5px] text-fg-3">
+                                  {entry.activeModel ??
+                                    t("bots.engineUnconfigured")}
+                                </span>
+                              )}
+                              {selected && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                              )}
+                            </span>
                           </DropdownMenuItem>
                         );
                       })}
@@ -1608,6 +1666,10 @@ function MessageBubble({
     (a): a is Extract<BotAttachment, { kind: "routing-note" }> =>
       a.kind === "routing-note",
   );
+  const executionMeta = message.attachments.find(
+    (a): a is Extract<BotAttachment, { kind: "execution-meta" }> =>
+      a.kind === "execution-meta",
+  );
 
   const actionableContent =
     arenaAttachment && arenaAttachment.winnerBotId
@@ -1653,6 +1715,26 @@ function MessageBubble({
               Hop #{message.hopIndex}
             </span>
           )}
+          {executionMeta && (() => {
+            const trimmedModel = executionMeta.model.trim();
+            const nodeLabel =
+              executionMeta.nodeName.trim() || executionMeta.nodeId;
+            const nodeTitle = t("bots.executionNodeTitle", { node: nodeLabel });
+            return (
+              <span
+                title={nodeTitle}
+                aria-label={`${botEngineLabel(executionMeta.engineId)}${trimmedModel ? ` ${trimmedModel}` : ""} · ${nodeTitle}`}
+                className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full border border-border/60 bg-subtle/60 px-2 py-px font-mono text-[10px] text-fg-3"
+              >
+                <span className="shrink-0">
+                  {botEngineLabel(executionMeta.engineId)}
+                </span>
+                {trimmedModel && (
+                  <span className="truncate">· {trimmedModel}</span>
+                )}
+              </span>
+            );
+          })()}
           {message.durationMs != null && message.durationMs > 0 && (
             <span className="text-[11px] tabular-nums text-fg-3">
               {(message.durationMs / 1000).toFixed(1)}s

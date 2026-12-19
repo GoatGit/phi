@@ -51,9 +51,9 @@ pub fn router_save_settings(
     state: State<'_, AppState>,
     settings: RouterSettings,
 ) -> Result<RouterSettings, String> {
-    // 先归一再校验：新智能体没有 id 时由后端从名称派生，前端的表单不必自己
-    // 猜 uniqueness，也就不会出现「界面上的 id 与真正落盘的 id 不是同一个」。
-    let settings = settings.normalize_agents();
+    // 先归一再校验：新智能体没有 id 时由后端从名称派生，同时统一执行 Bot 领域不变量（保护内置 Lead 置顶、清空陈旧 model）
+    let mut settings = settings.normalize_agents();
+    crate::bots::domain::normalize_router_settings_for_bots(&mut settings);
     settings.validate_agents()?;
     for agent in &settings.agents {
         agent.ready(&state.db)?;

@@ -255,6 +255,18 @@ pub enum BotAttachment {
         #[serde(rename = "workspaceRoot")]
         workspace_root: String,
     },
+    /// 执行溯源元数据：记录本次回复实际命中的节点、底层引擎、模型与跨机工作区指纹。
+    ExecutionMeta {
+        #[serde(rename = "nodeId")]
+        node_id: String,
+        #[serde(rename = "nodeName")]
+        node_name: String,
+        #[serde(rename = "engineId")]
+        engine_id: String,
+        model: String,
+        #[serde(rename = "workspaceKey")]
+        workspace_key: Option<String>,
+    },
 }
 
 /// 对话线程中的单条消息。
@@ -306,4 +318,5 @@ pub struct BotDualMemory {
     pub workspace_persona: String,
     pub workspace_memory: String,
     pub workspace_dir: Option<String>,
+    pub inject_limit: usize,
 }

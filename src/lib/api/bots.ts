@@ -84,6 +84,14 @@ export type BotAttachment =
       sessionId: string;
       appId: string;
       workspaceRoot: string;
+    }
+  | {
+      kind: "execution-meta";
+      nodeId: string;
+      nodeName: string;
+      engineId: string;
+      model: string;
+      workspaceKey: string | null;
     };
 
 export interface BotMessage {
@@ -114,6 +122,23 @@ export interface WorkspaceLiveStatus {
   openTasks: number;
 }
 
+export interface LocalNodeIdentity {
+  nodeId: string;
+  displayName: string;
+  platform: string;
+  arch: string;
+  protocolVersion: number;
+}
+
+export interface EngineCatalogEntry {
+  id: string;
+  label: string;
+  activeModel: string | null;
+  availableModels: string[];
+  configured: boolean;
+  nodeId: string;
+}
+
 export interface BotDualMemory {
   botId: string;
   globalPersona: string;
@@ -123,6 +148,7 @@ export interface BotDualMemory {
   workspacePersona: string;
   workspaceMemory: string;
   workspaceDir: string | null;
+  injectLimit?: number;
 }
 
 export const botsApi = {
@@ -253,6 +279,12 @@ export const botsApi = {
   },
   workspaceStatus(workspaceRoot: string): Promise<WorkspaceLiveStatus> {
     return invoke("bot_workspace_status", { workspaceRoot });
+  },
+  nodeIdentity(): Promise<LocalNodeIdentity> {
+    return invoke("bot_node_identity");
+  },
+  engineCatalog(): Promise<EngineCatalogEntry[]> {
+    return invoke("bot_engine_catalog");
   },
 };
 

@@ -5,6 +5,10 @@
 use tauri::{AppHandle, State};
 
 use crate::bots::bridge::{promote_message_to_task, validate_registered_workspace};
+use crate::bots::domain::{
+    list_engine_catalog, local_node_identity, normalize_bot_for_save,
+    normalize_router_settings_for_bots, EngineCatalogEntry, LocalNodeIdentity,
+};
 use crate::bots::engine;
 use crate::bots::model::{
     BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, SendMessageResult,
@@ -106,27 +110,10 @@ pub async fn bots_save(
     state: State<'_, AppState>,
     mut bot: RouterAgent,
 ) -> Result<RouterAgent, String> {
-    bot.name = bot.name.trim().to_string();
-    bot.description = bot.description.trim().to_string();
-    bot.model = bot.model.trim().to_string();
-    if bot.app_id.trim().is_empty() {
-        bot.app_id = "claude".to_string();
-    } else {
-        bot.app_id = bot.app_id.trim().to_string();
-    }
-    bot.default_workspace = bot.default_workspace.and_then(|raw| {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.contains('\0') {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    });
+    normalize_bot_for_save(&mut bot);
 
-    let mut settings = state
-        .db
-        .router_settings()
-        .map_err(|e| e.to_string())?;
+    // 先确保内置 Lead Bot 已占据 id="lead"，防止新建同名 "Lead" 时 slugify 撞车绕过置顶保护
+    let mut settings = ensure_lead_bot(&state.db)?;
 
     let is_new = bot.id.trim().is_empty();
     let target_index = if is_new {
@@ -144,7 +131,8 @@ pub async fn bots_save(
         }
     };
 
-    let normalized = settings.normalize_agents();
+    let mut normalized = settings.normalize_agents();
+    normalize_router_settings_for_bots(&mut normalized);
     normalized.validate_agents()?;
     let saved = normalized
         .agents
@@ -446,6 +434,27 @@ pub async fn bot_workspace_status(
     tokio::task::spawn_blocking(move || inspect_workspace_status(&validated))
         .await
         .map_err(|e| format!("workspace-status-join-error: {e}"))
+}
+
+/// 获取当前机器节点身份（多机联合工作台基础标识）。
+#[tauri::command]
+pub async fn bot_node_identity() -> Result<LocalNodeIdentity, String> {
+    tokio::task::spawn_blocking(local_node_identity)
+        .await
+        .map_err(|e| format!("node-identity-join-error: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+/// 获取本机全部底层引擎及其当前跟随模型的统一目录（SSOT）。
+#[tauri::command]
+pub async fn bot_engine_catalog(
+    state: State<'_, AppState>,
+) -> Result<Vec<EngineCatalogEntry>, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || list_engine_catalog(db.as_ref()))
+        .await
+        .map_err(|e| format!("engine-catalog-join-error: {e}"))?
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

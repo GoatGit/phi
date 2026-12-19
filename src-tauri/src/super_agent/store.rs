@@ -245,7 +245,7 @@ impl Database {
         }
     }
 
-    pub(crate) fn save_router_settings(&self, settings: &RouterSettings) -> Result<(), AppError> {
+    pub fn save_router_settings(&self, settings: &RouterSettings) -> Result<(), AppError> {
         let raw = serde_json::to_string(settings).map_err(error)?;
         let conn = lock_conn!(self.conn);
         conn.execute(

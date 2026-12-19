@@ -636,7 +636,7 @@ impl Database {
             .ok_or_else(|| AppError::InvalidInput("message-not-found".into()))?
         };
 
-        let mut matched_content: Option<(String, String)> = None;
+        let mut matched_content: Option<(String, String, String)> = None;
         for attachment in &mut msg.attachments {
             if let BotAttachment::ArenaCompare {
                 candidates,
@@ -649,13 +649,51 @@ impl Database {
                         return Err(AppError::InvalidInput("arena-candidate-failed".into()));
                     }
                     *slot = Some(winner.bot_id.clone());
-                    matched_content = Some((winner.bot_name.clone(), winner.content.clone()));
+                    matched_content = Some((
+                        winner.bot_name.clone(),
+                        winner.content.clone(),
+                        winner.model.clone(),
+                    ));
                 }
             }
         }
 
-        let (winner_name, winner_content) = matched_content
+        let (winner_name, winner_content, winner_model) = matched_content
             .ok_or_else(|| AppError::InvalidInput("arena-winner-not-in-candidates".into()))?;
+
+        let winner_engine = self
+            .router_settings()
+            .ok()
+            .and_then(|s| s.agent(winner_bot_id))
+            .map(|a| a.app_id)
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| "claude".to_string());
+
+        let mut updated_meta = false;
+        for attachment in &mut msg.attachments {
+            if let BotAttachment::ExecutionMeta { engine_id, model, .. } = attachment {
+                *engine_id = winner_engine.clone();
+                *model = winner_model.clone();
+                updated_meta = true;
+            }
+        }
+        if !updated_meta {
+            if let Ok(node) = crate::bots::domain::local_node_identity() {
+                let ws_key = self
+                    .get_bot_thread(&msg.thread_id)
+                    .ok()
+                    .flatten()
+                    .and_then(|t| t.workspace_root)
+                    .map(|r| crate::bots::domain::resolve_workspace_ref(&node.node_id, std::path::Path::new(&r)).portable_key);
+                msg.attachments.push(BotAttachment::ExecutionMeta {
+                    node_id: node.node_id,
+                    node_name: node.display_name,
+                    engine_id: winner_engine,
+                    model: winner_model,
+                    workspace_key: ws_key,
+                });
+            }
+        }
 
         msg.sender_bot_id = Some(winner_bot_id.to_string());
         msg.sender_name = winner_name;
@@ -778,16 +816,7 @@ fn write_optional_file(path: &Path, text: &str) -> Result<(), AppError> {
         }
         return Ok(());
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| AppError::IoContext {
-            context: format!("创建记忆目录 {}", parent.display()),
-            source: e,
-        })?;
-    }
-    std::fs::write(path, format!("{trimmed}\n")).map_err(|e| AppError::IoContext {
-        context: format!("写入记忆文件 {}", path.display()),
-        source: e,
-    })?;
+    crate::bots::domain::write_text_atomic(path, &format!("{trimmed}\n"))?;
     Ok(())
 }
 
@@ -830,6 +859,7 @@ pub fn read_dual_memory_in(
         workspace_persona,
         workspace_memory,
         workspace_dir,
+        inject_limit: BOT_MEMORY_INJECT_LIMIT,
     }
 }
 

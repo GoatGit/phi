@@ -6809,7 +6809,11 @@
       "personaPlaceholder": "一貫した振る舞い・出力形式・制約を記述…",
       "memoryLabel": "長期メモリ（memory.md）",
       "memoryPlaceholder": "再利用できる知見・注意点・規約を記録…",
-      "saved": "メモリを保存しました"
+      "saved": "メモリを保存しました",
+      "globalScopeHint": "すべてのワークスペースと将来の複数端末で共通適用されます。長期的な原則や好みの記録に適しています。",
+      "workspaceScopeHint": "現在のワークスペース接続中のみ重ね合わせ適用され、リポジトリ内に保存されます。",
+      "overLimitHint": "注入上限（{{limit}} 文字）を超えています。送信時は最新の {{limit}} 文字のみが注入されます。",
+      "advancedPersonaToggle": "スタイル補足（persona.md・任意）"
     },
     "editor": {
       "newTitle": "新規グローバル Bot",
@@ -6890,6 +6894,8 @@
     "composerEngineSelect": "現在の Bot エンジンを切り替え",
     "composerLeadEngineTitle": "デフォルトリード · {{name}}",
     "composerEngineUpdated": "{{bot}} のエンジンを {{engine}} に切り替えました",
+    "engineUnconfigured": "未設定",
+    "executionNodeTitle": "実行ノード: {{node}}",
     "thinkingArena": "{{count}} 体の Bot で並列 Arena 実行中…",
     "thinkingRelay": "自動リレー実行中（最大 {{hops}} ホップ）…",
     "liveStatus": {
