@@ -27,6 +27,7 @@ interface WorkspaceChatViewProps {
   groups: BotGroup[];
   onEditBot: (bot: RouterAgent) => void;
   onEditGroup: (group: BotGroup) => void;
+  onUpdateBotEngine?: (bot: RouterAgent, appId: string) => Promise<void> | void;
   onCreateBot?: () => void;
   onCreateGroup?: () => void;
   onOpenBoardTab: () => void;
@@ -52,6 +53,7 @@ export function WorkspaceChatView({
   groups,
   onEditBot,
   onEditGroup,
+  onUpdateBotEngine,
   onCreateBot,
   onCreateGroup,
   onOpenBoardTab,
@@ -294,6 +296,7 @@ export function WorkspaceChatView({
       preferredThreadId={effectiveTarget.preferredThreadId ?? null}
       onEditBot={onEditBot}
       onEditGroup={onEditGroup}
+      onUpdateBotEngine={onUpdateBotEngine}
       onOpenWorkspaceBoard={() => onOpenBoardTab()}
       onOpenWorkspaceTerminal={(_root, appId) => onOpenTerminal(appId)}
     />

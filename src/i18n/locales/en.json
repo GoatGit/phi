@@ -6885,6 +6885,9 @@
     },
     "composerModeLabel": "Collaboration mode for this message",
     "composerMaxHopsLabel": "Max hops",
+    "composerEngineSelect": "Switch active bot engine",
+    "composerLeadEngineTitle": "Lead Bot · {{name}}",
+    "composerEngineUpdated": "Switched {{bot}}'s engine to {{engine}}",
     "thinkingArena": "Running Arena in parallel across {{count}} bots…",
     "thinkingRelay": "Running auto-relay chain (up to {{hops}} hops)…",
     "liveStatus": {

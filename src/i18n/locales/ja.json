@@ -6885,6 +6885,9 @@
     },
     "composerModeLabel": "この送信の協働モード",
     "composerMaxHopsLabel": "最大ホップ",
+    "composerEngineSelect": "現在の Bot エンジンを切り替え",
+    "composerLeadEngineTitle": "デフォルトリード · {{name}}",
+    "composerEngineUpdated": "{{bot}} のエンジンを {{engine}} に切り替えました",
     "thinkingArena": "{{count}} 体の Bot で並列 Arena 実行中…",
     "thinkingRelay": "自動リレー実行中（最大 {{hops}} ホップ）…",
     "liveStatus": {

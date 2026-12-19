@@ -2125,6 +2125,13 @@ function App() {
             setEditingGroup(g);
             setGroupEditorOpen(true);
           }}
+          onUpdateBotEngine={async (targetBot, nextAppId) => {
+            await botsStore.saveBot({
+              ...targetBot,
+              appId: nextAppId,
+              model: "",
+            });
+          }}
           onOpenWorkspaceBoard={(root) => {
             workspaceStore.setActiveRoot(root);
             setCurrentView(workspaceView("board"));
@@ -2169,6 +2176,13 @@ function App() {
           onEditGroup={(g) => {
             setEditingGroup(g);
             setGroupEditorOpen(true);
+          }}
+          onUpdateBotEngine={async (targetBot, nextAppId) => {
+            await botsStore.saveBot({
+              ...targetBot,
+              appId: nextAppId,
+              model: "",
+            });
           }}
           onOpenWorkspaceBoard={(root) => {
             workspaceStore.setActiveRoot(root);
@@ -2270,6 +2284,13 @@ function App() {
           onEditGroup={(g) => {
             setEditingGroup(g);
             setGroupEditorOpen(true);
+          }}
+          onUpdateBotEngine={async (targetBot, nextAppId) => {
+            await botsStore.saveBot({
+              ...targetBot,
+              appId: nextAppId,
+              model: "",
+            });
           }}
           onCreateBot={() => {
             setEditingBot(null);

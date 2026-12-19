@@ -81,6 +81,7 @@ export interface WorkspacePageProps {
   botGroups?: BotGroup[];
   onEditBot?: (bot: RouterAgent) => void;
   onEditGroup?: (group: BotGroup) => void;
+  onUpdateBotEngine?: (bot: RouterAgent, appId: string) => Promise<void> | void;
   onCreateBot?: () => void;
   onCreateGroup?: () => void;
   onOpenMountedBotThread?: (
@@ -122,6 +123,7 @@ export function WorkspacePage({
   botGroups = [],
   onEditBot,
   onEditGroup,
+  onUpdateBotEngine,
   onCreateBot,
   onCreateGroup,
   onOpenMountedBotThread,
@@ -567,6 +569,7 @@ export function WorkspacePage({
             groups={botGroups}
             onEditBot={(b) => onEditBot?.(b)}
             onEditGroup={(g) => onEditGroup?.(g)}
+            onUpdateBotEngine={onUpdateBotEngine}
             onCreateBot={onCreateBot}
             onCreateGroup={onCreateGroup}
             onOpenBoardTab={() => onTabChange("board")}

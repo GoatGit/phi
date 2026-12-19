@@ -15,6 +15,7 @@ import {
   AtSign,
   BookOpen,
   Check,
+  ChevronDown,
   Copy,
   Crown,
   Folder,
@@ -45,12 +46,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BotMarkdown } from "./BotMarkdown";
 import { BotMemoryDialog } from "./BotMemoryDialog";
-import { botEngineLabel } from "./BotEditorDialog";
+import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import {
   botsApi,
   type ArenaCandidateReply,
@@ -62,7 +64,7 @@ import {
   type ThreadTargetKind,
   type WorkspaceLiveStatus,
 } from "@/lib/api/bots";
-import type { RouterAgent } from "@/lib/api/superAgent";
+import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import { cn } from "@/lib/utils";
 
@@ -98,6 +100,7 @@ interface BotChatPageProps {
   toolbarLeading?: ReactNode;
   onEditBot: (bot: RouterAgent) => void;
   onEditGroup: (group: BotGroup) => void;
+  onUpdateBotEngine?: (bot: RouterAgent, appId: string) => Promise<void> | void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
 }
@@ -121,6 +124,7 @@ export function BotChatPage({
   toolbarLeading,
   onEditBot,
   onEditGroup,
+  onUpdateBotEngine,
   onOpenWorkspaceBoard,
   onOpenWorkspaceTerminal,
 }: BotChatPageProps) {
@@ -185,6 +189,94 @@ export function BotChatPage({
       .map((id) => allBots.find((b) => b.id === id))
       .filter((b): b is RouterAgent => Boolean(b));
   }, [targetKind, group, allBots]);
+
+  // 输入框底层引擎选择器作用对象：单聊为当前 Bot；群组/工作区未显式指定时为默认主持人（Lead Bot）
+  const activeEngineBot = useMemo(() => {
+    if (targetKind === "bot") return bot;
+    if (group) {
+      return (
+        groupMembers.find((m) => m.id === group.leadBotId) ??
+        groupMembers[0] ??
+        allBots[0] ??
+        null
+      );
+    }
+    return allBots[0] ?? null;
+  }, [targetKind, bot, group, groupMembers, allBots]);
+
+  const [engineOverrides, setEngineOverrides] = useState<
+    Record<string, string>
+  >({});
+  const [resolvedEngineModel, setResolvedEngineModel] = useState<string | null>(
+    null,
+  );
+  const [savingEngine, setSavingEngine] = useState(false);
+  const engineSeqRef = useRef(0);
+
+  const activeEngineId = activeEngineBot
+    ? (
+        engineOverrides[activeEngineBot.id] ??
+        activeEngineBot.appId ??
+        "claude"
+      ).trim() || "claude"
+    : "claude";
+
+  useEffect(() => {
+    const seq = ++engineSeqRef.current;
+    if (!activeEngineBot) {
+      setResolvedEngineModel(null);
+      return;
+    }
+    setResolvedEngineModel(null);
+    void superAgentApi
+      .agentModels(activeEngineId)
+      .then((res) => {
+        if (engineSeqRef.current === seq) {
+          const first = res.models.find((m) => m.trim().length > 0) ?? null;
+          setResolvedEngineModel(first);
+        }
+      })
+      .catch(() => {
+        if (engineSeqRef.current === seq) {
+          setResolvedEngineModel(null);
+        }
+      });
+    return () => {
+      engineSeqRef.current += 1;
+    };
+  }, [activeEngineBot?.id, activeEngineId]);
+
+  const handleSelectComposerEngine = useCallback(
+    async (nextAppId: string) => {
+      if (!activeEngineBot || savingEngine) return;
+      const targetBot = activeEngineBot;
+      const prevAppId =
+        engineOverrides[targetBot.id] ?? targetBot.appId ?? "claude";
+      if (nextAppId === prevAppId) return;
+
+      setEngineOverrides((prev) => ({ ...prev, [targetBot.id]: nextAppId }));
+      setSavingEngine(true);
+      try {
+        if (onUpdateBotEngine) {
+          await onUpdateBotEngine(targetBot, nextAppId);
+        } else {
+          await botsApi.saveBot({ ...targetBot, appId: nextAppId, model: "" });
+        }
+        toast.success(
+          t("bots.composerEngineUpdated", {
+            bot: targetBot.name,
+            engine: botEngineLabel(nextAppId),
+          }),
+        );
+      } catch (err) {
+        setEngineOverrides((prev) => ({ ...prev, [targetBot.id]: prevAppId }));
+        toast.error(String(err));
+      } finally {
+        setSavingEngine(false);
+      }
+    },
+    [activeEngineBot, savingEngine, engineOverrides, onUpdateBotEngine, t],
+  );
 
   // 当群组成员不足 2 人时，自动将 Arena 模式回退到 @点名，避免进入空竞跑态
   useEffect(() => {
@@ -1236,9 +1328,9 @@ export function BotChatPage({
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-              {/* 左侧：群聊模式切换胶囊 / 单 Bot 模型标识 */}
+              {/* 左侧：群聊模式切换胶囊 + 当前 Bot（或群默认 Lead Bot）交互式模型选择器 */}
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {targetKind === "group" && group ? (
+                {targetKind === "group" && group && (
                   <>
                     <div
                       role="radiogroup"
@@ -1326,17 +1418,75 @@ export function BotChatPage({
                       </label>
                     )}
                   </>
-                ) : (
-                  bot && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-fg-3">
-                      <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/60 bg-subtle/45 px-2.5 text-[11px] font-medium text-fg-2">
-                        <span className="h-1.5 w-1.5 rounded-full bg-action/80" />
-                        <span className="max-w-[200px] truncate">
-                          {botEngineLabel(bot.appId)}
+                )}
+
+                {activeEngineBot && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        disabled={sending || savingEngine}
+                        aria-label={t("bots.composerEngineSelect")}
+                        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/70 bg-subtle/55 px-2.5 text-[11px] font-medium text-fg-2 transition-colors hover:border-action/50 hover:bg-subtle hover:text-fg-1 disabled:opacity-60"
+                      >
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-action/85" />
+                        {targetKind === "group" && (
+                          <span className="max-w-[76px] truncate text-fg-3">
+                            {activeEngineBot.name} ·
+                          </span>
+                        )}
+                        <span className="max-w-[140px] truncate text-fg-1">
+                          {botEngineLabel(activeEngineId)}
                         </span>
-                      </span>
-                    </div>
-                  )
+                        {resolvedEngineModel && (
+                          <span className="hidden max-w-[120px] truncate font-mono text-[10px] text-fg-3 sm:inline">
+                            · {resolvedEngineModel}
+                          </span>
+                        )}
+                        <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="top"
+                      align="start"
+                      className="phi-glass-popover min-w-[220px]"
+                    >
+                      <DropdownMenuLabel className="flex flex-col gap-0.5 text-[11px] font-medium text-fg-3">
+                        <span className="truncate text-fg-2">
+                          {targetKind === "group"
+                            ? t("bots.composerLeadEngineTitle", {
+                                name: activeEngineBot.name,
+                              })
+                            : activeEngineBot.name}
+                        </span>
+                        <span className="truncate font-normal text-[10.5px] text-fg-3">
+                          {resolvedEngineModel
+                            ? t("bots.editor.modelFollowsEngine", {
+                                model: resolvedEngineModel,
+                              })
+                            : t("bots.editor.modelFollowsEngineDefault")}
+                        </span>
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      {BOT_ENGINE_OPTIONS.map((opt) => {
+                        const selected = activeEngineId === opt.id;
+                        return (
+                          <DropdownMenuItem
+                            key={opt.id}
+                            onSelect={() =>
+                              void handleSelectComposerEngine(opt.id)
+                            }
+                            className="flex items-center justify-between gap-2 text-caption"
+                          >
+                            <span>{opt.label}</span>
+                            {selected && (
+                              <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                            )}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
               </div>
 

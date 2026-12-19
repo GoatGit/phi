@@ -174,7 +174,7 @@ export function BotEditorDialog({
 
     setSaving(true);
     try {
-      // 模型严格跟随底层引擎，清空独立 model 覆盖；描述从提示词首行自动派生，减少重复填写
+      // 模型严格跟随底层引擎配置，清空独立 model 覆盖
       await onSave({
         ...draft,
         name: trimmedName,

@@ -629,6 +629,12 @@ export const handlers = [
     const { kind } = await withJson<{ kind: string }>(request);
     return success(kind === "user" ? "user profile" : "agent notes");
   }),
+  http.post(`${TAURI_ENDPOINT}/router_agent_models`, () =>
+    success({
+      models: [],
+      overridable: true,
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory_limits`, () =>
     success({
       memory: 2200,

@@ -6885,6 +6885,9 @@
     },
     "composerModeLabel": "本次任务协作模式",
     "composerMaxHopsLabel": "最多接力",
+    "composerEngineSelect": "切换当前 Bot 底层引擎",
+    "composerLeadEngineTitle": "默认主持人 · {{name}}",
+    "composerEngineUpdated": "已将 {{bot}} 的底层引擎切换为 {{engine}}",
     "thinkingArena": "正在与 {{count}} 位 Bot 并行竞跑对比方案…",
     "thinkingRelay": "正在按自动接力链路协作（最多 {{hops}} 跳）…",
     "liveStatus": {
