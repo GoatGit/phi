@@ -392,7 +392,7 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     expect(saved.memberBotIds).toContain("doc");
   });
 
-  it("内置至少 30 种结构化 Bot 提示词模版，支持分类筛选、关键词搜索与一键填充名称/头像/提示词", async () => {
+  it("内置 32 个真实人类岗位提示词模版，去除生硬 AI 套话，支持按部门筛选、搜索与一键填充", async () => {
     expect(BOT_PROMPT_TEMPLATES.length).toBeGreaterThanOrEqual(30);
     const ids = new Set<string>();
     for (const tpl of BOT_PROMPT_TEMPLATES) {
@@ -400,8 +400,9 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
       ids.add(tpl.id);
       expect(isAgentAvatarKey(tpl.avatar)).toBe(true);
       expect(Array.from(tpl.nameZh).length).toBeLessThanOrEqual(5);
-      expect(tpl.promptZh).toContain("【角色定位】");
-      expect(tpl.promptZh).toContain("【边界红线】");
+      expect(tpl.promptZh.trim().length).toBeGreaterThan(80);
+      expect(tpl.promptZh).not.toContain("【角色定位】");
+      expect(tpl.promptZh).not.toContain("【边界红线】");
       expect(tpl.promptEn.trim().length).toBeGreaterThan(40);
     }
 
@@ -415,24 +416,24 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     );
 
     const libraryBtn = screen.getByRole("button", {
-      name: new RegExp(`模版库 \\(${BOT_PROMPT_TEMPLATES.length}\\)`),
+      name: new RegExp(`岗位模版 \\(${BOT_PROMPT_TEMPLATES.length}\\)`),
     });
     await userEvent.click(libraryBtn);
 
     const searchInput = screen.getByPlaceholderText(
       new RegExp(`搜索 ${BOT_PROMPT_TEMPLATES.length}`),
     );
-    await userEvent.type(searchInput, "红军");
+    await userEvent.type(searchInput, "法务");
 
-    const criticBtn = await screen.findByRole("button", {
-      name: /红军质疑/,
+    const legalBtn = await screen.findByRole("button", {
+      name: /法务顾问/,
     });
-    await userEvent.click(criticBtn);
+    await userEvent.click(legalBtn);
 
     const nameInput = screen.getByLabelText("名称") as HTMLInputElement;
     const promptBox = screen.getByLabelText("角色提示词") as HTMLTextAreaElement;
-    expect(nameInput.value).toBe("红军质疑");
-    expect(promptBox.value).toContain("【角色定位】");
-    expect(promptBox.value).toContain("事前验尸");
+    expect(nameInput.value).toBe("法务顾问");
+    expect(promptBox.value).toContain("开源软件许可证");
+    expect(promptBox.value).not.toContain("【角色定位】");
   });
 });
