@@ -799,15 +799,15 @@ function BotNavItem({
           aria-label={bot.name}
           aria-current={selected ? "page" : undefined}
           className={cn(
-            "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+            "mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
             selected ? "phi-glass-pill" : "phi-glass-nav-item",
           )}
         >
           <AgentAvatar
             agentId={bot.id}
             avatar={bot.avatar}
-            size={20}
-            className="rounded-full"
+            size={30}
+            className="rounded-[24%]"
           />
         </button>
       </HoverTip>
@@ -817,7 +817,7 @@ function BotNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-2 flex h-11 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -826,13 +826,13 @@ function BotNavItem({
         onClick={onSelect}
         title={title}
         aria-current={selected ? "page" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start"
+        className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1 text-start"
       >
         <AgentAvatar
           agentId={bot.id}
           avatar={bot.avatar}
-          size={18}
-          className="shrink-0 rounded-full"
+          size={34}
+          className="shrink-0 rounded-[24%]"
         />
         <span className="min-w-0 flex-1 truncate text-fg-1">{bot.name}</span>
         {isLeadBot(bot) && (
@@ -929,7 +929,7 @@ function BotGroupNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2 flex h-7 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-2 flex h-11 w-[184px] shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -938,23 +938,23 @@ function BotGroupNavItem({
         onClick={onSelect}
         title={tip}
         aria-current={selected ? "page" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start"
+        className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-start"
       >
         {memberAvatars.length > 0 ? (
-          <span className="flex shrink-0 items-center -space-x-1.5">
+          <span className="flex shrink-0 items-center -space-x-4">
             {memberAvatars.map((member) => (
               <AgentAvatar
                 key={member.id}
                 agentId={member.id}
                 avatar={member.avatar}
-                size={16}
-                className="rounded-full ring-1 ring-sidebar"
+                size={28}
+                className="rounded-full ring-2 ring-surface"
               />
             ))}
           </span>
         ) : (
-          <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
-            <Users aria-hidden className="h-3 w-3" />
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
+            <Users aria-hidden className="h-4 w-4" />
           </span>
         )}
         <span className="min-w-0 flex-1 truncate text-fg-1">{group.name}</span>

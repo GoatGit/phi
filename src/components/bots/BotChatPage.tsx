@@ -982,14 +982,14 @@ export function BotChatPage({
         }}
         className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border bg-subtle px-2 text-[11px] font-medium text-fg-2 transition-colors hover:border-action hover:text-fg-1"
       >
-        <span className="flex items-center -space-x-1">
+        <span className="flex items-center -space-x-1.5">
           {groupMembers.slice(0, 3).map((member) => (
             <AgentAvatar
               key={member.id}
               agentId={member.id}
               avatar={member.avatar}
-              size={15}
-              className="ring-1 ring-surface"
+              size={20}
+              className="rounded-full ring-1 ring-surface"
             />
           ))}
         </span>
@@ -1109,8 +1109,8 @@ export function BotChatPage({
                 <AgentAvatar
                   agentId={member.id}
                   avatar={member.avatar}
-                  size={16}
-                  className="rounded-full"
+                  size={20}
+                  className="rounded-[24%]"
                 />
                 <span className="truncate">{member.name}</span>
               </DropdownMenuItem>
@@ -1237,7 +1237,8 @@ export function BotChatPage({
                 <AgentAvatar
                   agentId={bot.id}
                   avatar={bot.avatar}
-                  size={24}
+                  size={30}
+                  className="rounded-[24%]"
                 />
               ) : (
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
@@ -1275,8 +1276,8 @@ export function BotChatPage({
                 <AgentAvatar
                   agentId={bot.id}
                   avatar={bot.avatar}
-                  size={48}
-                  className="rounded-full"
+                  size={56}
+                  className="rounded-[24%]"
                 />
               ) : (
                 <span className="flex h-12 w-12 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
@@ -1405,8 +1406,8 @@ export function BotChatPage({
                     <AgentAvatar
                       agentId={bot.id}
                       avatar={bot.avatar}
-                      size={20}
-                      className="shrink-0 rounded-full"
+                      size={24}
+                      className="shrink-0 rounded-[24%]"
                     />
                   )}
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
@@ -1451,8 +1452,8 @@ export function BotChatPage({
                     <AgentAvatar
                       agentId={cand.id}
                       avatar={cand.avatar}
-                      size={18}
-                      className="shrink-0 rounded-full"
+                      size={22}
+                      className="shrink-0 rounded-[24%]"
                     />
                   )}
                   <span className="min-w-0 flex-1 truncate font-medium">
@@ -1557,8 +1558,8 @@ export function BotChatPage({
                         <AgentAvatar
                           agentId={member.id}
                           avatar={member.avatar}
-                          size={18}
-                          className="shrink-0 rounded-full"
+                          size={24}
+                          className="shrink-0 rounded-[24%]"
                         />
                         <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-medium">
                           <span className="truncate">{member.name}</span>
@@ -1669,8 +1670,8 @@ export function BotChatPage({
                         <AgentAvatar
                           agentId={member.id}
                           avatar={member.avatar}
-                          size={18}
-                          className="shrink-0 rounded-full"
+                          size={24}
+                          className="shrink-0 rounded-[24%]"
                         />
                         <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-medium">
                           <span className="truncate">{member.name}</span>
@@ -2093,8 +2094,8 @@ function MessageBubble({
         <AgentAvatar
           agentId={bot.id}
           avatar={bot.avatar}
-          size={28}
-          className="mt-0.5 shrink-0 rounded-full"
+          size={34}
+          className="mt-0.5 shrink-0 rounded-[24%]"
         />
       ) : (
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
@@ -2377,8 +2378,8 @@ function ArenaCompareCard({
                   <AgentAvatar
                     agentId={cand.botId}
                     avatar={cand.botAvatar}
-                    size={22}
-                    className="shrink-0 rounded-full"
+                    size={28}
+                    className="shrink-0 rounded-[24%]"
                   />
                   <div className="min-w-0">
                     <div className="truncate text-caption font-semibold text-fg-1">

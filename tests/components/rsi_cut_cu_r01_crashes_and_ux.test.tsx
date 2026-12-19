@@ -286,27 +286,32 @@ describe("Super RSI CU Audit R01: P0 崩溃防护、极简顶栏、无双线侧�
     }
   });
 
-  it("P1-3: 16 套 Bot 头像均为极简卡通矢量 SVG，且 AgentAvatar 统一呈现圆角方形（Squircle rounded-[28%]）而非圆形", () => {
+  it("P1-3: 16 套原版 Bot 头像完整可用，AgentAvatar 默认呈现圆角方形（rounded-[24%]），群组堆叠显式传入 rounded-full 时呈圆形", () => {
     expect(AGENT_AVATAR_KEYS).toHaveLength(16);
     const uniqueSources = new Set<string>();
     for (const key of AGENT_AVATAR_KEYS) {
       const src = agentAvatarSource(key);
-      expect(src.startsWith("data:image/svg+xml")).toBe(true);
+      expect(src.length).toBeGreaterThan(0);
       uniqueSources.add(src);
     }
     expect(uniqueSources.size).toBe(16);
 
-    const { container } = render(
+    const { container: botBox } = render(
+      <AgentAvatar agentId="lead" avatar="avatar-05" size={34} />,
+    );
+    const botImg = botBox.querySelector("img");
+    expect(botImg?.className).toContain("rounded-[24%]");
+    expect(botImg?.className).not.toContain("rounded-full");
+
+    const { container: groupBox } = render(
       <AgentAvatar
         agentId="lead"
         avatar="avatar-05"
-        size={32}
+        size={28}
         className="rounded-full"
       />,
     );
-    const img = container.querySelector("img");
-    expect(img).toBeTruthy();
-    expect(img?.className).toContain("rounded-[28%]");
-    expect(img?.className).not.toContain("rounded-full");
+    const groupImg = groupBox.querySelector("img");
+    expect(groupImg?.className).toContain("rounded-full");
   });
 });
