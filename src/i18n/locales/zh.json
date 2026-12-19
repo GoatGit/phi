@@ -6745,6 +6745,7 @@
   "bots": {
     "newBot": "新建 Bot",
     "newGroup": "新建群组",
+    "leadBadge": "群主",
     "showMore": "展开全部（还有 {{count}} 个）",
     "showLess": "收起部分",
     "moreActions": "{{name}} 更多操作",
@@ -6859,7 +6860,8 @@
       "membersRequired": "请至少选择 1 个 Bot 成员",
       "arenaNeedsTwo": "同题竞跑（Arena）模式至少需要 2 个 Bot 成员",
       "noBotsYet": "还没有全局 Bot，请先新建 Bot。",
-      "leadBot": "主持人 / 默认首棒",
+      "leadBot": "群主 / 主持人",
+      "leadHostFixedHint": "所有群组默认由 Lead 担任群主与默认首棒，下方仅需勾选参与协作的专家 Bot",
       "maxHops": "单轮最大接力跳数",
       "created": "群组已创建",
       "updated": "群组已更新"

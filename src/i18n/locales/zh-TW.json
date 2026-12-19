@@ -6745,6 +6745,7 @@
   "bots": {
     "newBot": "新增 Bot",
     "newGroup": "新增群組",
+    "leadBadge": "群主",
     "showMore": "展開全部（還有 {{count}} 個）",
     "showLess": "收合部分",
     "moreActions": "{{name}} 更多操作",
@@ -6859,7 +6860,8 @@
       "membersRequired": "請至少選擇 1 個 Bot 成員",
       "arenaNeedsTwo": "同題競跑（Arena）模式至少需要 2 個 Bot 成員",
       "noBotsYet": "還沒有全域 Bot，請先新增 Bot。",
-      "leadBot": "主持人 / 預設首棒",
+      "leadBot": "群主 / 主持人",
+      "leadHostFixedHint": "所有群組預設由 Lead 擔任群主與預設首棒，下方只需勾選參與協作的專家 Bot",
       "maxHops": "單輪最大接力跳數",
       "created": "群組已建立",
       "updated": "群組已更新"

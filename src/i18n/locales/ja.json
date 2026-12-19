@@ -6745,6 +6745,7 @@
   "bots": {
     "newBot": "新規 Bot",
     "newGroup": "新規グループ",
+    "leadBadge": "Lead",
     "showMore": "すべて表示（他 {{count}} 件）",
     "showLess": "一部を折りたたむ",
     "moreActions": "{{name}} のその他の操作",
@@ -6859,7 +6860,8 @@
       "membersRequired": "Bot メンバーを 1 人以上選択してください",
       "arenaNeedsTwo": "Arena モードには 2 人以上の Bot メンバーが必要です",
       "noBotsYet": "グローバル Bot がまだありません。先に Bot を作成してください。",
-      "leadBot": "リーダー / 最初の担当",
+      "leadBot": "グループオーナー / 進行役",
+      "leadHostFixedHint": "すべてのグループで Lead Bot が自動的に進行役を務めます。参加する専門 Bot を選んでください",
       "maxHops": "最大自動リレーホップ数",
       "created": "グループを作成しました",
       "updated": "グループを更新しました"

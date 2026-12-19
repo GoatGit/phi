@@ -8,21 +8,95 @@ use crate::bots::bridge::{promote_message_to_task, validate_registered_workspace
 use crate::bots::engine;
 use crate::bots::model::{
     BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, SendMessageResult,
-    ThreadTargetKind, WorkspaceLiveStatus,
+    ThreadTargetKind, WorkspaceLiveStatus, LEAD_BOT_DEFAULT_AVATAR, LEAD_BOT_ID, MAX_GROUP_MEMBERS,
 };
 use crate::bots::store::{append_dual_memory, read_dual_memory, save_dual_memory};
 use crate::bots::workspace_ctx::inspect_workspace_status;
 use crate::store::AppState;
-use crate::super_agent::model::RouterAgent;
+use crate::super_agent::model::{AgentCompletion, RouterAgent, RouterSettings};
 use crate::tasks::model::TaskDetail;
+use crate::Database;
 
-/// 列出全部全局 Bots（与 RouterAgent 共享单一事实来源）。
+/// 构造系统默认的置顶 Lead Bot（所有群组的统一群主/主持人）。
+pub fn default_lead_bot() -> RouterAgent {
+    RouterAgent {
+        id: LEAD_BOT_ID.to_string(),
+        name: "Lead".to_string(),
+        avatar: LEAD_BOT_DEFAULT_AVATAR.to_string(),
+        description: "默认统筹协调与所有群组的群主（主持人）".to_string(),
+        app_id: "claude".to_string(),
+        prompt: "你是 PHI 的默认 Lead Bot，同时也是所有群组的群主（主持人）。负责统筹理解目标、拆解任务、调度群内专家成员协作，并在需要时直接给出清晰可执行的结论。".to_string(),
+        model: String::new(),
+        arguments: Vec::new(),
+        outcome: String::new(),
+        boundary: String::new(),
+        ask_user_when: Vec::new(),
+        steps: Vec::new(),
+        constraints: Vec::new(),
+        completion: AgentCompletion::default(),
+        pinned: true,
+        default_workspace: None,
+    }
+}
+
+/// 确保全局 Lead Bot 存在于 `router_settings.agents` 且始终排在首位。
+pub fn ensure_lead_bot(db: &Database) -> Result<RouterSettings, String> {
+    let mut settings = db.router_settings().map_err(|e| e.to_string())?;
+    let mut changed = false;
+
+    if let Some(pos) = settings.agents.iter().position(|a| a.id == LEAD_BOT_ID) {
+        if !settings.agents[pos].pinned {
+            settings.agents[pos].pinned = true;
+            changed = true;
+        }
+        if pos != 0 {
+            let lead = settings.agents.remove(pos);
+            settings.agents.insert(0, lead);
+            changed = true;
+        }
+    } else {
+        settings.agents.insert(0, default_lead_bot());
+        changed = true;
+    }
+
+    if changed {
+        db.save_router_settings(&settings)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(settings)
+}
+
+/// 强制将群组的群主（主持人）设为 Lead Bot，并确保 Lead Bot 位于成员列表首位。
+pub fn normalize_group_with_lead_host(group: &mut BotGroup) -> bool {
+    let mut changed = false;
+    if group.lead_bot_id.as_deref() != Some(LEAD_BOT_ID) {
+        group.lead_bot_id = Some(LEAD_BOT_ID.to_string());
+        changed = true;
+    }
+
+    let mut next_members: Vec<String> = Vec::with_capacity(MAX_GROUP_MEMBERS);
+    next_members.push(LEAD_BOT_ID.to_string());
+    for raw in &group.member_bot_ids {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && trimmed != LEAD_BOT_ID
+            && !next_members.iter().any(|existing| existing == trimmed)
+            && next_members.len() < MAX_GROUP_MEMBERS
+        {
+            next_members.push(trimmed.to_string());
+        }
+    }
+    if group.member_bot_ids != next_members {
+        group.member_bot_ids = next_members;
+        changed = true;
+    }
+    changed
+}
+
+/// 列出全部全局 Bots（与 RouterAgent 共享单一事实来源，自动确保 Lead Bot 置顶存在）。
 #[tauri::command]
 pub async fn bots_list(state: State<'_, AppState>) -> Result<Vec<RouterAgent>, String> {
-    let settings = state
-        .db
-        .router_settings()
-        .map_err(|e| e.to_string())?;
+    let settings = ensure_lead_bot(&state.db)?;
     Ok(settings.agents)
 }
 
@@ -85,12 +159,15 @@ pub async fn bots_save(
     Ok(saved)
 }
 
-/// 删除一个全局 Bot，同时从所有群组成员列表中移除引用。
+/// 删除一个全局 Bot，同时从所有群组成员列表中移除引用（内置 Lead Bot 不可删除）。
 #[tauri::command]
 pub async fn bots_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
         return Err("bot-id-required".into());
+    }
+    if trimmed == LEAD_BOT_ID {
+        return Err("lead-bot-protected: 默认 Lead Bot 担任所有群组群主，不可删除".into());
     }
     let mut settings = state
         .db
@@ -110,18 +187,29 @@ pub async fn bots_delete(state: State<'_, AppState>, id: String) -> Result<(), S
     Ok(())
 }
 
-/// 列出全部 Bot 群组。
+/// 列出全部 Bot 群组（自动迁移旧群组由 Lead Bot 担任群主）。
 #[tauri::command]
 pub async fn bot_groups_list(state: State<'_, AppState>) -> Result<Vec<BotGroup>, String> {
-    state.db.list_bot_groups().map_err(|e| e.to_string())
+    let _ = ensure_lead_bot(&state.db)?;
+    let mut groups = state.db.list_bot_groups().map_err(|e| e.to_string())?;
+    for group in &mut groups {
+        if normalize_group_with_lead_host(group) {
+            if let Ok(updated) = state.db.save_bot_group(group.clone()) {
+                *group = updated;
+            }
+        }
+    }
+    Ok(groups)
 }
 
-/// 新建或更新 Bot 群组。
+/// 新建或更新 Bot 群组（强制由 Lead Bot 担任群主并位于成员首位）。
 #[tauri::command]
 pub async fn bot_groups_save(
     state: State<'_, AppState>,
-    group: BotGroup,
+    mut group: BotGroup,
 ) -> Result<BotGroup, String> {
+    let _ = ensure_lead_bot(&state.db)?;
+    normalize_group_with_lead_host(&mut group);
     state.db.save_bot_group(group).map_err(|e| e.to_string())
 }
 
@@ -358,4 +446,57 @@ pub async fn bot_workspace_status(
     tokio::task::spawn_blocking(move || inspect_workspace_status(&validated))
         .await
         .map_err(|e| format!("workspace-status-join-error: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_lead_bot_seeds_at_index_zero_and_keeps_top_order() {
+        let db = Database::memory().expect("memory db");
+        let mut settings = db.router_settings().expect("settings");
+        settings.agents.clear();
+        settings.agents.push(RouterAgent {
+            id: "doc".into(),
+            name: "文档调研员".into(),
+            app_id: "codex".into(),
+            ..Default::default()
+        });
+        db.save_router_settings(&settings).expect("save");
+
+        let ensured = ensure_lead_bot(&db).expect("ensure");
+        assert_eq!(ensured.agents.len(), 2);
+        assert_eq!(ensured.agents[0].id, LEAD_BOT_ID);
+        assert_eq!(ensured.agents[0].avatar, LEAD_BOT_DEFAULT_AVATAR);
+        assert_eq!(ensured.agents[1].id, "doc");
+
+        // 即使被挪到后面，再次 ensure 仍会置顶并保持 pinned=true
+        let mut moved = ensured;
+        let lead = moved.agents.remove(0);
+        moved.agents.push(RouterAgent {
+            pinned: false,
+            ..lead
+        });
+        db.save_router_settings(&moved).expect("save moved");
+
+        let restored = ensure_lead_bot(&db).expect("ensure restored");
+        assert_eq!(restored.agents[0].id, LEAD_BOT_ID);
+        assert!(restored.agents[0].pinned);
+    }
+
+    #[test]
+    fn normalize_group_with_lead_host_forces_lead_as_owner_and_first_member() {
+        let mut group = BotGroup {
+            name: "评审团".into(),
+            member_bot_ids: vec!["doc".into(), "eng".into(), "doc".into()],
+            lead_bot_id: Some("doc".into()),
+            ..Default::default()
+        };
+        assert!(normalize_group_with_lead_host(&mut group));
+        assert_eq!(group.lead_bot_id.as_deref(), Some(LEAD_BOT_ID));
+        assert_eq!(group.member_bot_ids, vec!["lead", "doc", "eng"]);
+        // 幂等性：再次归一无变化
+        assert!(!normalize_group_with_lead_host(&mut group));
+    }
 }

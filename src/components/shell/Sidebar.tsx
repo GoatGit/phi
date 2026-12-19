@@ -14,6 +14,7 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronRight,
+  Crown,
   Folder,
   FolderGit2,
   FolderOpen,
@@ -45,7 +46,7 @@ import {
   workspaceTabFromView,
 } from "@/lib/navigation";
 import type { TaskWorkspace } from "@/lib/api/tasks";
-import type { BotGroup } from "@/lib/api/bots";
+import { isLeadBot, type BotGroup } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import type {
@@ -436,14 +437,18 @@ function MainDirectory({
   const routingSelected = view === "routingOverview" || isAppPage(view);
 
   const orderedEntities = useMemo(() => {
+    // 内置 Lead Bot 永远置顶（位于所有群组与专家 Bot 之上）
+    const leadBots = bots.filter((b) => isLeadBot(b));
+    const regularBots = bots.filter((b) => !isLeadBot(b));
     const pinnedGroups = botGroups.filter((g) => g.pinned !== false);
     const otherGroups = botGroups.filter((g) => g.pinned === false);
-    const pinnedBots = bots.filter((b) => b.pinned !== false);
-    const otherBots = bots.filter((b) => b.pinned === false);
+    const pinnedBots = regularBots.filter((b) => b.pinned !== false);
+    const otherBots = regularBots.filter((b) => b.pinned === false);
     const items: Array<
       | { kind: "group"; group: BotGroup }
       | { kind: "bot"; bot: RouterAgent }
     > = [
+      ...leadBots.map((bot) => ({ kind: "bot" as const, bot })),
       ...pinnedGroups.map((group) => ({ kind: "group" as const, group })),
       ...pinnedBots.map((bot) => ({ kind: "bot" as const, bot })),
       ...otherGroups.map((group) => ({ kind: "group" as const, group })),
@@ -583,7 +588,9 @@ function MainDirectory({
                 onSelect={() => onSelectBot?.(item.bot.id)}
                 onEdit={onEditBot ? () => onEditBot(item.bot) : undefined}
                 onDelete={
-                  onDeleteBot ? () => onDeleteBot(item.bot.id) : undefined
+                  onDeleteBot && !isLeadBot(item.bot)
+                    ? () => onDeleteBot(item.bot.id)
+                    : undefined
                 }
               />
             ),
@@ -864,6 +871,15 @@ function BotNavItem({
           className="shrink-0 rounded-full"
         />
         <span className="min-w-0 flex-1 truncate text-fg-1">{bot.name}</span>
+        {isLeadBot(bot) && (
+          <span
+            title={t("bots.leadBadge")}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-action/15 px-1.5 py-px text-[10px] font-medium text-action"
+          >
+            <Crown aria-hidden className="h-2.5 w-2.5" />
+            <span>{t("bots.leadBadge")}</span>
+          </span>
+        )}
       </button>
       {(onEdit || onDelete) && (
         <DropdownMenu>

@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   botsApi,
+  isLeadBot,
   type BotGroup,
   type ThreadTargetKind,
 } from "@/lib/api/bots";
@@ -64,6 +65,10 @@ export function WorkspaceChatView({
   const requestSeqRef = useRef(0);
 
   const fallbackTarget = useMemo<SelectedTarget | null>(() => {
+    const leadBot = bots.find((b) => isLeadBot(b));
+    if (leadBot) {
+      return { kind: "bot", id: leadBot.id };
+    }
     if (groups.length > 0) {
       return { kind: "group", id: groups[0].id };
     }

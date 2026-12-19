@@ -55,6 +55,7 @@ import { BotMemoryDialog } from "./BotMemoryDialog";
 import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import {
   botsApi,
+  isLeadBot,
   type ArenaCandidateReply,
   type BotAttachment,
   type BotGroup,
@@ -190,18 +191,20 @@ export function BotChatPage({
       .filter((b): b is RouterAgent => Boolean(b));
   }, [targetKind, group, allBots]);
 
-  // 输入框底层引擎选择器作用对象：单聊为当前 Bot；群组/工作区未显式指定时为默认主持人（Lead Bot）
+  // 输入框底层引擎选择器作用对象：单聊为当前 Bot；群组/工作区未显式指定时为群主 Lead Bot
   const activeEngineBot = useMemo(() => {
     if (targetKind === "bot") return bot;
     if (group) {
       return (
+        groupMembers.find((m) => isLeadBot(m)) ??
         groupMembers.find((m) => m.id === group.leadBotId) ??
+        allBots.find((b) => isLeadBot(b)) ??
         groupMembers[0] ??
         allBots[0] ??
         null
       );
     }
-    return allBots[0] ?? null;
+    return allBots.find((b) => isLeadBot(b)) ?? allBots[0] ?? null;
   }, [targetKind, bot, group, groupMembers, allBots]);
 
   const [engineOverrides, setEngineOverrides] = useState<
@@ -1083,8 +1086,8 @@ export function BotChatPage({
                 className="rounded-full"
               />
               <span>{member.name}</span>
-              {group.leadBotId === member.id && (
-                <Crown className="h-2.5 w-2.5 text-warning-text" />
+              {(isLeadBot(member) || group.leadBotId === member.id) && (
+                <Crown className="h-2.5 w-2.5 text-action" />
               )}
             </button>
           ))}

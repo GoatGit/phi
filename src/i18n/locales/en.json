@@ -6745,6 +6745,7 @@
   "bots": {
     "newBot": "New Bot",
     "newGroup": "New Group",
+    "leadBadge": "Lead",
     "showMore": "Show all ({{count}} more)",
     "showLess": "Show less",
     "moreActions": "More actions for {{name}}",
@@ -6859,7 +6860,8 @@
       "membersRequired": "Select at least 1 bot member",
       "arenaNeedsTwo": "Arena mode requires at least 2 bot members",
       "noBotsYet": "No global bots yet. Create a bot first.",
-      "leadBot": "Lead / First responder",
+      "leadBot": "Group Host / Lead",
+      "leadHostFixedHint": "Lead Bot automatically serves as the host for every group — select specialist bots below",
       "maxHops": "Max auto-relay hops",
       "created": "Group created",
       "updated": "Group updated"

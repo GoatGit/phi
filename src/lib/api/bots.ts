@@ -8,6 +8,14 @@ import type { TaskDetail } from "./tasks";
  * Bot 实体复用 `RouterAgent`（单一事实来源 SSOT），避免侧栏与看板设置出现两张皮。
  */
 
+/** 全局内置默认 Lead Bot ID（置顶展示，且自动担任所有群组的群主/主持人）。 */
+export const LEAD_BOT_ID = "lead";
+
+export function isLeadBot(botOrId: RouterAgent | string | null | undefined): boolean {
+  if (!botOrId) return false;
+  return (typeof botOrId === "string" ? botOrId : botOrId.id) === LEAD_BOT_ID;
+}
+
 export type GroupMode = "mention" | "arena" | "relay";
 
 export type ThreadTargetKind = "bot" | "group";
@@ -270,14 +278,17 @@ export function createEmptyBot(appId = "claude"): RouterAgent {
 }
 
 export function createEmptyGroup(memberBotIds: string[] = []): BotGroup {
+  const uniqueMembers = Array.from(
+    new Set([LEAD_BOT_ID, ...memberBotIds.filter(Boolean)]),
+  ).slice(0, 8);
   return {
     id: "",
     name: "",
     description: "",
     avatar: "",
     mode: "mention",
-    memberBotIds,
-    leadBotId: memberBotIds[0] ?? null,
+    memberBotIds: uniqueMembers,
+    leadBotId: LEAD_BOT_ID,
     maxHops: 2,
     defaultWorkspace: null,
     pinned: true,

@@ -13,7 +13,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
-import { createEmptyGroup, type BotGroup } from "@/lib/api/bots";
+import {
+  createEmptyGroup,
+  isLeadBot,
+  LEAD_BOT_ID,
+  type BotGroup,
+} from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import { cn } from "@/lib/utils";
@@ -38,33 +43,44 @@ export function GroupEditorDialog({
   const [draft, setDraft] = useState<BotGroup>(() => createEmptyGroup());
   const [saving, setSaving] = useState(false);
 
+  const leadBot = bots.find((b) => isLeadBot(b)) ?? null;
+  const specialistBots = bots.filter((b) => !isLeadBot(b));
+
   useEffect(() => {
     if (open) {
       if (initialGroup) {
-        setDraft({ ...initialGroup });
+        const specialists = initialGroup.memberBotIds.filter(
+          (id) => id !== LEAD_BOT_ID,
+        );
+        setDraft({
+          ...initialGroup,
+          leadBotId: LEAD_BOT_ID,
+          memberBotIds: [LEAD_BOT_ID, ...specialists].slice(0, 8),
+        });
       } else {
-        const defaults = bots.slice(0, 2).map((b) => b.id);
+        const defaults = specialistBots.slice(0, 2).map((b) => b.id);
         setDraft(createEmptyGroup(defaults));
       }
     }
   }, [open, initialGroup, bots]);
 
   const isEditing = Boolean(initialGroup?.id);
+  const selectedSpecialistIds = draft.memberBotIds.filter(
+    (id) => id !== LEAD_BOT_ID,
+  );
 
-  const toggleMember = (botId: string) => {
+  const toggleSpecialist = (botId: string) => {
     setDraft((prev) => {
-      const exists = prev.memberBotIds.includes(botId);
-      const nextMembers = exists
-        ? prev.memberBotIds.filter((id) => id !== botId)
-        : [...prev.memberBotIds, botId].slice(0, 8);
-      const nextLead =
-        prev.leadBotId && nextMembers.includes(prev.leadBotId)
-          ? prev.leadBotId
-          : (nextMembers[0] ?? null);
+      const current = prev.memberBotIds.filter((id) => id !== LEAD_BOT_ID);
+      const exists = current.includes(botId);
+      // Lead Bot 固定占 1 席作为群主，专家成员最多再选 7 位（合计 ≤ 8）
+      const nextSpecialists = exists
+        ? current.filter((id) => id !== botId)
+        : [...current, botId].slice(0, 7);
       return {
         ...prev,
-        memberBotIds: nextMembers,
-        leadBotId: nextLead,
+        leadBotId: LEAD_BOT_ID,
+        memberBotIds: [LEAD_BOT_ID, ...nextSpecialists],
       };
     });
   };
@@ -75,18 +91,20 @@ export function GroupEditorDialog({
       toast.error(t("bots.groupEditor.nameRequired"));
       return;
     }
-    if (draft.memberBotIds.length === 0) {
-      toast.error(t("bots.groupEditor.membersRequired"));
-      return;
-    }
+
+    const finalMembers = Array.from(
+      new Set([LEAD_BOT_ID, ...selectedSpecialistIds]),
+    ).slice(0, 8);
 
     setSaving(true);
     try {
-      // 协作模式改由群聊输入框按次动态选择，新建/编辑群组统一存默认 mention 避免单成员保存受限
+      // 所有群组统一由 Lead Bot 担任群主（主持人），协作模式由输入框按次动态选择
       await onSave({
         ...draft,
         name: draft.name.trim(),
-        mode: draft.memberBotIds.length < 2 ? "mention" : draft.mode,
+        leadBotId: LEAD_BOT_ID,
+        memberBotIds: finalMembers,
+        mode: finalMembers.length < 2 ? "mention" : draft.mode,
       });
       toast.success(
         isEditing
@@ -100,10 +118,6 @@ export function GroupEditorDialog({
       setSaving(false);
     }
   };
-
-  const selectedMemberBots = draft.memberBotIds
-    .map((id) => bots.find((b) => b.id === id))
-    .filter((b): b is RouterAgent => Boolean(b));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -141,29 +155,58 @@ export function GroupEditorDialog({
             />
           </div>
 
-          {/* 2. 群成员多选 */}
+          {/* 2. 固定群主（主持人）：Lead Bot */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 text-caption font-medium text-fg-2">
+              <Crown className="h-3.5 w-3.5 text-action" />
+              <span>{t("bots.groupEditor.leadBot")}</span>
+            </div>
+            <div className="flex items-center gap-2.5 rounded-xl border border-action/35 bg-subtle/60 px-3 py-2">
+              <AgentAvatar
+                agentId={leadBot?.id ?? LEAD_BOT_ID}
+                avatar={leadBot?.avatar || "avatar-05"}
+                size={26}
+                className="shrink-0 rounded-full"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-caption font-semibold text-fg-1">
+                    {leadBot?.name ?? "Lead"}
+                  </span>
+                  <span className="rounded-full bg-action/15 px-1.5 py-px text-[10px] font-medium text-action">
+                    {t("bots.leadBadge")}
+                  </span>
+                </div>
+                <p className="truncate text-[11px] text-fg-3">
+                  {t("bots.groupEditor.leadHostFixedHint")}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. 专家群成员多选 */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-caption font-medium text-fg-2">
                 {t("bots.groupEditor.members")}
               </span>
               <span className="text-[11px] tabular-nums text-fg-3">
-                {draft.memberBotIds.length} / 8
+                {selectedSpecialistIds.length + 1} / 8
               </span>
             </div>
-            {bots.length === 0 ? (
+            {specialistBots.length === 0 ? (
               <p className="rounded-xl border border-dashed border-border p-4 text-center text-caption text-fg-3">
                 {t("bots.groupEditor.noBotsYet")}
               </p>
             ) : (
               <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto pr-0.5">
-                {bots.map((bot) => {
-                  const selected = draft.memberBotIds.includes(bot.id);
+                {specialistBots.map((bot) => {
+                  const selected = selectedSpecialistIds.includes(bot.id);
                   return (
                     <button
                       key={bot.id}
                       type="button"
-                      onClick={() => toggleMember(bot.id)}
+                      onClick={() => toggleSpecialist(bot.id)}
                       className={cn(
                         "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-start transition-all",
                         selected
@@ -197,50 +240,6 @@ export function GroupEditorDialog({
             )}
           </div>
 
-          {/* 3. 默认主持人 / 首棒（胶囊点选，零原生 select） */}
-          {selectedMemberBots.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-caption font-medium text-fg-2">
-                <Crown className="h-3.5 w-3.5 text-action" />
-                <span>{t("bots.groupEditor.leadBot")}</span>
-              </div>
-              <div
-                role="radiogroup"
-                aria-label={t("bots.groupEditor.leadBot")}
-                className="flex flex-wrap gap-1.5"
-              >
-                {selectedMemberBots.map((member) => {
-                  const isLead = draft.leadBotId === member.id;
-                  return (
-                    <button
-                      key={member.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isLead}
-                      onClick={() =>
-                        setDraft((prev) => ({ ...prev, leadBotId: member.id }))
-                      }
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption transition-all",
-                        isLead
-                          ? "phi-glass-pill border-action/60 font-medium text-fg-1"
-                          : "border-border/70 bg-subtle/40 text-fg-2 hover:text-fg-1",
-                      )}
-                    >
-                      <AgentAvatar
-                        agentId={member.id}
-                        avatar={member.avatar}
-                        size={16}
-                        className="shrink-0 rounded-full"
-                      />
-                      <span>{member.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           <DialogFooter className="gap-2 pt-1">
             <Button
               type="button"
@@ -252,7 +251,7 @@ export function GroupEditorDialog({
             </Button>
             <Button
               type="submit"
-              disabled={saving || !draft.name.trim() || draft.memberBotIds.length === 0}
+              disabled={saving || !draft.name.trim()}
               className="phi-glass-btn-solid rounded-full px-5"
             >
               {saving ? t("common.saving") : t("common.save")}

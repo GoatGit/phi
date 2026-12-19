@@ -5,14 +5,21 @@ import i18n from "i18next";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import zh from "@/i18n/locales/zh.json";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
+import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
 import { BotChatPage } from "@/components/bots/BotChatPage";
+import { Sidebar } from "@/components/shell/Sidebar";
 import {
   agentAvatarKey,
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { UpdateProvider } from "@/contexts/UpdateContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { botsApi, type BotGroup, type BotThread } from "@/lib/api/bots";
+import {
+  botsApi,
+  LEAD_BOT_ID,
+  type BotGroup,
+  type BotThread,
+} from "@/lib/api/bots";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 
 function renderWithProviders(ui: React.ReactNode) {
@@ -294,5 +301,92 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     const avatarBtn = screen.getByRole("button", { name: "头像" });
     const img = avatarBtn.querySelector("img");
     expect(img?.getAttribute("src")).toBe(agentAvatarSource(expectedKey));
+  });
+
+  it("内置 Lead Bot 始终置顶于侧栏 Bots & 群组顶部，且新建群组自动由 Lead 担任群主", async () => {
+    const leadBot: RouterAgent = {
+      id: LEAD_BOT_ID,
+      name: "Lead",
+      avatar: "avatar-05",
+      description: "",
+      appId: "claude",
+      prompt: "",
+      model: "",
+      arguments: [],
+      outcome: "",
+      boundary: "",
+      askUserWhen: [],
+      steps: [],
+      constraints: [],
+      completion: { result: "", evidence: [] },
+      pinned: true,
+      defaultWorkspace: null,
+    };
+    const specialist: RouterAgent = {
+      ...leadBot,
+      id: "doc",
+      name: "文档调研员",
+      avatar: "avatar-03",
+    };
+    const group: BotGroup = {
+      id: "grp-1",
+      name: "方案评审",
+      description: "",
+      avatar: "",
+      mode: "mention",
+      memberBotIds: [LEAD_BOT_ID, "doc"],
+      leadBotId: LEAD_BOT_ID,
+      maxHops: 2,
+      defaultWorkspace: null,
+      pinned: true,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const { unmount } = renderWithProviders(
+      <Sidebar
+        view="routingOverview"
+        workspaces={[]}
+        activeWorkspaceRoot={null}
+        onSelectWorkspace={vi.fn()}
+        onAddWorkspace={vi.fn()}
+        onRemoveWorkspace={vi.fn()}
+        onSelectPage={vi.fn()}
+        bots={[specialist, leadBot]}
+        botGroups={[group]}
+        onDeleteBot={vi.fn()}
+      />,
+    );
+
+    // Lead 必须排在群组「方案评审」和专家「文档调研员」最上方
+    const botsGroup = screen.getByRole("group", { name: "Bots & 群组" });
+    const rowButtons = Array.from(botsGroup.querySelectorAll("button")).filter(
+      (b) => !b.getAttribute("aria-label")?.includes("更多操作"),
+    );
+    expect(rowButtons[0]?.textContent).toContain("Lead");
+    expect(rowButtons[0]?.textContent).toContain("群主");
+    unmount();
+
+    // 新建群组时自动固定 Lead 为群主并写入首位成员
+    const onSaveGroup = vi.fn(async (g: BotGroup) => ({ ...g, id: "grp-new" }));
+    render(
+      <GroupEditorDialog
+        open
+        initialGroup={null}
+        bots={[leadBot, specialist]}
+        onOpenChange={vi.fn()}
+        onSave={onSaveGroup}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText("群组名称"), "研发攻坚组");
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(onSaveGroup).toHaveBeenCalledTimes(1);
+    });
+    const saved = onSaveGroup.mock.calls[0][0];
+    expect(saved.leadBotId).toBe(LEAD_BOT_ID);
+    expect(saved.memberBotIds[0]).toBe(LEAD_BOT_ID);
+    expect(saved.memberBotIds).toContain("doc");
   });
 });
