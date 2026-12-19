@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
   ArrowRight,
+  ArrowUp,
   AtSign,
   BookOpen,
   Check,
@@ -27,7 +28,6 @@ import {
   Play,
   Quote,
   RotateCcw,
-  Send,
   Sparkles,
   Swords,
   Terminal as TerminalIcon,
@@ -159,6 +159,14 @@ export function BotChatPage({
     setComposerMode(group?.mode ?? "mention");
     setComposerMaxHops(group?.maxHops ?? 2);
   }, [group?.id]);
+
+  // 自动随草稿内容平滑撑开输入框高度（上限 192px，清空后自动回弹）
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
+  }, [draft]);
 
   // @mention 补全状态
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -1159,8 +1167,8 @@ export function BotChatPage({
         </div>
       </div>
 
-      {/* 底部输入栏（支持 @点名自动补全） */}
-      <div className="shrink-0 border-t border-border/70 px-6 py-3">
+      {/* 底部悬浮液态玻璃输入坞（支持 @点名自动补全与按次切换协作模式） */}
+      <div className="shrink-0 px-5 pb-5 pt-2">
         <div className="relative mx-auto max-w-3xl">
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div
@@ -1206,118 +1214,167 @@ export function BotChatPage({
             </div>
           )}
 
-          <div className="phi-glass-card flex flex-col gap-1.5 rounded-card p-2">
-            {/* 群聊模式切换条：发送时按需指定 @点名 / 同题竞跑 / 自动接力 */}
-            {targetKind === "group" && group && (
-              <div
-                role="radiogroup"
-                aria-label={t("bots.composerModeLabel")}
-                className="flex flex-wrap items-center gap-1 border-b border-border/60 px-1 pb-1.5"
-              >
-                {(
-                  [
-                    {
-                      mode: "mention" as const,
-                      icon: AtSign,
-                      label: t("bots.modes.mention"),
-                      title: t("bots.modes.mentionDesc"),
-                      disabled: false,
-                    },
-                    {
-                      mode: "arena" as const,
-                      icon: Swords,
-                      label: t("bots.modes.arena"),
-                      title:
-                        groupMembers.length < 2
-                          ? t("bots.groupEditor.arenaNeedsTwo")
-                          : t("bots.modes.arenaDesc"),
-                      disabled: groupMembers.length < 2,
-                    },
-                    {
-                      mode: "relay" as const,
-                      icon: Workflow,
-                      label: t("bots.modes.relay"),
-                      title: t("bots.modes.relayDesc"),
-                      disabled: false,
-                    },
-                  ] as const
-                ).map(({ mode, icon: ModeIcon, label, title, disabled }) => {
-                  const active = composerMode === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      disabled={disabled || sending}
-                      title={title}
-                      onClick={() => setComposerMode(mode)}
-                      className={cn(
-                        "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors",
-                        active
-                          ? "bg-action text-action-fg shadow-v7-xs"
-                          : "text-fg-2 hover:bg-subtle hover:text-fg-1",
-                        disabled && "cursor-not-allowed opacity-45",
-                      )}
-                    >
-                      <ModeIcon className="h-3 w-3" />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
+          <div className="phi-composer flex flex-col rounded-[20px]">
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              value={draft}
+              disabled={sending || !activeThread}
+              onChange={(e) => handleDraftChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                targetKind === "group" && composerMode === "mention"
+                  ? t("bots.composerPlaceholderMention")
+                  : targetKind === "group" && composerMode === "arena"
+                    ? t("bots.composerPlaceholderArena")
+                    : targetKind === "group" && composerMode === "relay"
+                      ? t("bots.composerPlaceholderRelay")
+                      : t("bots.composerPlaceholderBot", { name: pageTitle })
+              }
+              className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[14px] leading-relaxed text-fg-1 placeholder:text-fg-3/85 focus:outline-none disabled:opacity-60"
+            />
 
-                {composerMode === "relay" && (
-                  <label className="ms-auto inline-flex items-center gap-1 text-[11px] text-fg-3">
-                    <span>{t("bots.composerMaxHopsLabel")}</span>
-                    <select
-                      aria-label={t("bots.composerMaxHopsLabel")}
-                      value={composerMaxHops}
-                      disabled={sending}
-                      onChange={(e) =>
-                        setComposerMaxHops(Number(e.target.value))
-                      }
-                      className="h-6 rounded border border-border bg-surface px-1.5 text-[11px] text-fg-1 focus:border-action focus:outline-none"
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+              {/* 左侧：群聊模式切换胶囊 / 单 Bot 模型标识 */}
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                {targetKind === "group" && group ? (
+                  <>
+                    <div
+                      role="radiogroup"
+                      aria-label={t("bots.composerModeLabel")}
+                      className="phi-glass-track inline-flex items-center gap-0.5 rounded-full p-0.5"
                     >
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <option key={n} value={n}>
-                          {n}x
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      {(
+                        [
+                          {
+                            mode: "mention" as const,
+                            icon: AtSign,
+                            label: t("bots.modes.mention"),
+                            title: t("bots.modes.mentionDesc"),
+                            disabled: false,
+                          },
+                          {
+                            mode: "arena" as const,
+                            icon: Swords,
+                            label: t("bots.modes.arena"),
+                            title:
+                              groupMembers.length < 2
+                                ? t("bots.groupEditor.arenaNeedsTwo")
+                                : t("bots.modes.arenaDesc"),
+                            disabled: groupMembers.length < 2,
+                          },
+                          {
+                            mode: "relay" as const,
+                            icon: Workflow,
+                            label: t("bots.modes.relay"),
+                            title: t("bots.modes.relayDesc"),
+                            disabled: false,
+                          },
+                        ] as const
+                      ).map(
+                        ({ mode, icon: ModeIcon, label, title, disabled }) => {
+                          const active = composerMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              disabled={disabled || sending}
+                              title={title}
+                              onClick={() => setComposerMode(mode)}
+                              className={cn(
+                                "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-all",
+                                active
+                                  ? "phi-glass-pill text-fg-1"
+                                  : "text-fg-2 hover:text-fg-1",
+                                disabled && "cursor-not-allowed opacity-45",
+                              )}
+                            >
+                              <ModeIcon
+                                className={cn(
+                                  "h-3 w-3",
+                                  active && "text-action",
+                                )}
+                              />
+                              <span>{label}</span>
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
+
+                    {composerMode === "relay" && (
+                      <label className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-subtle/50 px-2 py-0.5 text-[11px] text-fg-3">
+                        <span>{t("bots.composerMaxHopsLabel")}</span>
+                        <select
+                          aria-label={t("bots.composerMaxHopsLabel")}
+                          value={composerMaxHops}
+                          disabled={sending}
+                          onChange={(e) =>
+                            setComposerMaxHops(Number(e.target.value))
+                          }
+                          className="h-5 bg-transparent font-medium text-fg-1 focus:outline-none"
+                        >
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <option key={n} value={n}>
+                              {n}x
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
+                ) : (
+                  bot && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-fg-3">
+                      <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/60 bg-subtle/45 px-2.5 font-mono text-[11px] text-fg-2">
+                        <span className="h-1.5 w-1.5 rounded-full bg-action/80" />
+                        <span className="max-w-[200px] truncate">
+                          {bot.model || bot.appId}
+                        </span>
+                      </span>
+                    </div>
+                  )
                 )}
               </div>
-            )}
 
-            <div className="flex items-end gap-2">
-              <textarea
-                ref={textareaRef}
-                rows={2}
-                value={draft}
-                disabled={sending || !activeThread}
-                onChange={(e) => handleDraftChange(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={
-                  targetKind === "group" && composerMode === "mention"
-                    ? t("bots.composerPlaceholderMention")
-                    : targetKind === "group" && composerMode === "arena"
-                      ? t("bots.composerPlaceholderArena")
-                      : targetKind === "group" && composerMode === "relay"
-                        ? t("bots.composerPlaceholderRelay")
-                        : t("bots.composerPlaceholderBot", { name: pageTitle })
-                }
-                className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
-              />
-              <Button
-                type="button"
-                size="sm"
-                disabled={sending || !draft.trim() || !activeThread}
-                onClick={() => void handleSend()}
-                className="h-8 gap-1.5 px-3"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>{t("bots.send")}</span>
-              </Button>
+              {/* 右侧：快捷键提示 + 高质感胶囊发送按钮 */}
+              <div className="flex items-center gap-2">
+                <span className="hidden select-none items-center gap-1 text-[11px] text-fg-3/80 sm:inline-flex">
+                  <kbd className="rounded border border-border/70 bg-subtle/60 px-1 py-px font-mono text-[10px]">
+                    ↵
+                  </kbd>
+                  <span>/</span>
+                  <kbd className="rounded border border-border/70 bg-subtle/60 px-1 py-px font-mono text-[10px]">
+                    ⇧↵
+                  </kbd>
+                </span>
+                {(() => {
+                  const canSend =
+                    !sending && Boolean(draft.trim()) && Boolean(activeThread);
+                  return (
+                    <button
+                      type="button"
+                      disabled={!canSend}
+                      onClick={() => void handleSend()}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-caption font-medium transition-all",
+                        canSend
+                          ? "phi-glass-btn-solid bg-action text-action-fg hover:bg-action-hover active:scale-[0.97]"
+                          : "cursor-not-allowed border border-border/60 bg-subtle/70 text-fg-3",
+                      )}
+                    >
+                      {sending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      )}
+                      <span>{t("bots.send")}</span>
+                    </button>
+                  );
+                })()}
+              </div>
             </div>
           </div>
         </div>

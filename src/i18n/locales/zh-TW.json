@@ -6770,7 +6770,7 @@
     "thinking": "正在思考並生成回覆…",
     "mentionAllDesc": "喚醒群組內全部 Bot",
     "mentionSuggestions": "@點名候選清單",
-    "composerPlaceholderBot": "給 {{name}} 發訊息…（Enter 送出，Shift+Enter 換行）",
+    "composerPlaceholderBot": "給 {{name}} 發訊息…",
     "composerPlaceholderMention": "輸入訊息，用 @ 點名指定成員或 @all…",
     "composerPlaceholderArena": "輸入同一道題，讓群組內全部 Bot 並排競跑…",
     "composerPlaceholderRelay": "輸入目標，由主持人拆解並自動接力協作…",

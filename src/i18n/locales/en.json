@@ -6770,7 +6770,7 @@
     "thinking": "Thinking…",
     "mentionAllDesc": "Invoke all bots in this group",
     "mentionSuggestions": "@Mention suggestions",
-    "composerPlaceholderBot": "Message {{name}}… (Enter to send, Shift+Enter for newline)",
+    "composerPlaceholderBot": "Message {{name}}…",
     "composerPlaceholderMention": "Type a message, use @ to mention a member or @all…",
     "composerPlaceholderArena": "Enter one prompt for all group bots to compete side by side…",
     "composerPlaceholderRelay": "Describe the goal for the lead bot to start the relay…",

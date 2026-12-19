@@ -6770,7 +6770,7 @@
     "thinking": "応答を生成しています…",
     "mentionAllDesc": "グループ内の全 Bot を呼び出す",
     "mentionSuggestions": "@メンション候補",
-    "composerPlaceholderBot": "{{name}} へメッセージを送信…（Enter で送信、Shift+Enter で改行）",
+    "composerPlaceholderBot": "{{name}} へメッセージを送信…",
     "composerPlaceholderMention": "メッセージを入力（@ でメンバー指定、@all で全員）…",
     "composerPlaceholderArena": "全 Bot で並列比較する課題を入力…",
     "composerPlaceholderRelay": "自動リレーを開始する目標を入力…",
