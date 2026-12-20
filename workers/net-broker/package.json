@@ -1,0 +1,8 @@
+{
+  "name": "phi-net-broker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  }
+}

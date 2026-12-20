@@ -174,6 +174,7 @@ export type SettingsSection =
   | "general"
   | "apps"
   | "routing"
+  | "devices"
   | "network"
   | "data"
   | "about";
@@ -182,6 +183,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "general",
   "apps",
   "routing",
+  "devices",
   "network",
   "data",
   "about",
@@ -196,6 +198,7 @@ const DEFAULT_SETTINGS_SECTIONS: SettingsSection[] = [
   "general",
   "apps",
   "routing",
+  "devices",
   "data",
   "about",
 ];

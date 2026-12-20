@@ -16,6 +16,7 @@ mod codex_state_db;
 mod commands;
 mod config;
 pub mod connectors;
+pub mod net;
 pub mod daemon;
 mod database;
 mod deeplink;
@@ -1582,6 +1583,7 @@ pub fn run() {
             bots::commands::bot_groups_delete,
             bots::commands::bot_threads_list,
             bots::commands::bot_threads_create,
+            bots::commands::bot_threads_rename,
             bots::commands::bot_threads_delete,
             bots::commands::bot_threads_mount_workspace,
             bots::commands::bot_messages_list,
@@ -1597,6 +1599,16 @@ pub fn run() {
             bots::commands::bot_node_identity,
             bots::commands::bot_engine_catalog,
             connectors::connector_probe_endpoint,
+            net::commands::net_status,
+            net::commands::net_start,
+            net::commands::net_pair_create,
+            net::commands::net_pair_accept,
+            net::commands::net_pair_poll,
+            net::commands::net_nodes_list,
+            net::commands::net_node_rename,
+            net::commands::net_node_update_permissions,
+            net::commands::net_node_revoke,
+            net::commands::net_ping_node,
             connectors::connector_list_remote_tools,
             connectors::openconnector_ensure_embedded,
             connectors::openconnector_catalog,

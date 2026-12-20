@@ -1,0 +1,264 @@
+use super::identity::{current_platform, local_display_name};
+use super::protocol::{
+    NetStatus, NodePermissions, PairCreateResult, PairPollResult, PingResult, TrustedNode,
+    DEFAULT_NET_BROKER_ORIGIN,
+};
+use super::transport::{current_node_id, ensure_started, ping_peer, runtime_snapshot};
+use super::trust::{
+    list_trusted_nodes, rename_trusted_node, revoke_trusted_node, update_node_permissions,
+    upsert_trusted_node,
+};
+use crate::store::AppState;
+use serde::Deserialize;
+use serde_json::json;
+use std::time::Duration;
+use tauri::State;
+
+fn broker_origin(input: Option<String>) -> String {
+    input
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+        .unwrap_or_else(|| DEFAULT_NET_BROKER_ORIGIN.to_string())
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("创建网络客户端失败：{e}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrokerPairCreateResp {
+    ok: bool,
+    code: Option<String>,
+    expires_at: Option<i64>,
+    expires_in: Option<u64>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrokerPeer {
+    node_id: String,
+    display_name: String,
+    platform: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrokerPairAcceptResp {
+    ok: bool,
+    peer: Option<BrokerPeer>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrokerPairPollResp {
+    ok: bool,
+    status: Option<String>,
+    peer: Option<BrokerPeer>,
+    error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn net_status(state: State<'_, AppState>) -> Result<NetStatus, String> {
+    let (running, cached_id, last_error) = runtime_snapshot().await;
+    let node_id = match cached_id {
+        Some(id) => id,
+        None => current_node_id().await?,
+    };
+    let trusted_count = list_trusted_nodes(state.db.as_ref()).len();
+    Ok(NetStatus {
+        running,
+        node_id,
+        display_name: local_display_name(),
+        platform: current_platform().to_string(),
+        broker_origin: DEFAULT_NET_BROKER_ORIGIN.to_string(),
+        trusted_count,
+        last_error,
+    })
+}
+
+#[tauri::command]
+pub async fn net_start(state: State<'_, AppState>) -> Result<NetStatus, String> {
+    let node_id = ensure_started(state.db.clone()).await?;
+    let trusted_count = list_trusted_nodes(state.db.as_ref()).len();
+    Ok(NetStatus {
+        running: true,
+        node_id,
+        display_name: local_display_name(),
+        platform: current_platform().to_string(),
+        broker_origin: DEFAULT_NET_BROKER_ORIGIN.to_string(),
+        trusted_count,
+        last_error: None,
+    })
+}
+
+#[tauri::command]
+pub async fn net_pair_create(
+    state: State<'_, AppState>,
+    origin: Option<String>,
+) -> Result<PairCreateResult, String> {
+    let node_id = ensure_started(state.db.clone()).await?;
+    let base = broker_origin(origin);
+    let resp = http_client()?
+        .post(format!("{base}/pair/create"))
+        .json(&json!({
+            "nodeId": node_id,
+            "displayName": local_display_name(),
+            "platform": current_platform(),
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("连接配对服务失败：{e}"))?;
+    let data: BrokerPairCreateResp = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析配对响应失败：{e}"))?;
+    if !data.ok {
+        return Err(data.error.unwrap_or_else(|| "生成配对码失败".into()));
+    }
+    Ok(PairCreateResult {
+        code: data.code.ok_or_else(|| "配对服务未返回配对码".to_string())?,
+        expires_at: data.expires_at.unwrap_or(0),
+        expires_in: data.expires_in.unwrap_or(60),
+    })
+}
+
+#[tauri::command]
+pub async fn net_pair_accept(
+    state: State<'_, AppState>,
+    code: String,
+    origin: Option<String>,
+) -> Result<TrustedNode, String> {
+    let clean_code = code.trim();
+    if clean_code.len() != 6 || !clean_code.chars().all(|c| c.is_ascii_digit()) {
+        return Err("请输入 6 位数字配对码".into());
+    }
+    let node_id = ensure_started(state.db.clone()).await?;
+    let base = broker_origin(origin);
+    let resp = http_client()?
+        .post(format!("{base}/pair/accept"))
+        .json(&json!({
+            "code": clean_code,
+            "nodeId": node_id,
+            "displayName": local_display_name(),
+            "platform": current_platform(),
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("连接配对服务失败：{e}"))?;
+    let data: BrokerPairAcceptResp = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析配对响应失败：{e}"))?;
+    if !data.ok {
+        let msg = match data.error.as_deref() {
+            Some("code_expired_or_not_found") => "配对码不存在或已过期",
+            Some("code_already_used") => "该配对码已被使用",
+            Some("cannot_pair_with_self") => "不能与本机配对",
+            other => other.unwrap_or("配对失败"),
+        };
+        return Err(msg.to_string());
+    }
+    let peer = data.peer.ok_or_else(|| "配对服务未返回对方信息".to_string())?;
+    let node = TrustedNode {
+        node_id: peer.node_id,
+        display_name: peer.display_name,
+        platform: peer.platform,
+        paired_at_ms: chrono::Utc::now().timestamp_millis(),
+        permissions: NodePermissions::default(),
+        last_seen_ms: Some(chrono::Utc::now().timestamp_millis()),
+        last_rtt_ms: None,
+        last_path: None,
+    };
+    upsert_trusted_node(state.db.as_ref(), node)
+}
+
+#[tauri::command]
+pub async fn net_pair_poll(
+    state: State<'_, AppState>,
+    code: String,
+    origin: Option<String>,
+) -> Result<PairPollResult, String> {
+    let node_id = current_node_id().await?;
+    let base = broker_origin(origin);
+    let resp = http_client()?
+        .get(format!("{base}/pair/poll"))
+        .query(&[("code", code.trim()), ("nodeId", node_id.as_str())])
+        .send()
+        .await
+        .map_err(|e| format!("轮询配对状态失败：{e}"))?;
+    let data: BrokerPairPollResp = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析轮询响应失败：{e}"))?;
+    if !data.ok {
+        return Err(data.error.unwrap_or_else(|| "轮询失败".into()));
+    }
+    let status = data.status.unwrap_or_else(|| "expired".into());
+    if status == "paired" {
+        if let Some(peer) = data.peer {
+            let saved = upsert_trusted_node(
+                state.db.as_ref(),
+                TrustedNode {
+                    node_id: peer.node_id,
+                    display_name: peer.display_name,
+                    platform: peer.platform,
+                    paired_at_ms: chrono::Utc::now().timestamp_millis(),
+                    permissions: NodePermissions::default(),
+                    last_seen_ms: Some(chrono::Utc::now().timestamp_millis()),
+                    last_rtt_ms: None,
+                    last_path: None,
+                },
+            )?;
+            return Ok(PairPollResult {
+                status,
+                peer: Some(saved),
+            });
+        }
+    }
+    Ok(PairPollResult { status, peer: None })
+}
+
+#[tauri::command]
+pub async fn net_nodes_list(state: State<'_, AppState>) -> Result<Vec<TrustedNode>, String> {
+    Ok(list_trusted_nodes(state.db.as_ref()))
+}
+
+#[tauri::command]
+pub async fn net_node_rename(
+    state: State<'_, AppState>,
+    node_id: String,
+    name: String,
+) -> Result<TrustedNode, String> {
+    rename_trusted_node(state.db.as_ref(), &node_id, &name)
+}
+
+#[tauri::command]
+pub async fn net_node_update_permissions(
+    state: State<'_, AppState>,
+    node_id: String,
+    permissions: NodePermissions,
+) -> Result<TrustedNode, String> {
+    update_node_permissions(state.db.as_ref(), &node_id, permissions)
+}
+
+#[tauri::command]
+pub async fn net_node_revoke(
+    state: State<'_, AppState>,
+    node_id: String,
+) -> Result<bool, String> {
+    revoke_trusted_node(state.db.as_ref(), &node_id)
+}
+
+#[tauri::command]
+pub async fn net_ping_node(
+    state: State<'_, AppState>,
+    node_id: String,
+) -> Result<PingResult, String> {
+    Ok(ping_peer(state.db.clone(), &node_id).await)
+}

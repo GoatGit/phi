@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { FolderOpen, Loader2 } from "lucide-react";
+import { FolderOpen, Loader2 } from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import {
@@ -28,6 +28,7 @@ import { DirectoryInput } from "@/components/settings/DirectorySettings";
 import { ImportExportSection } from "@/components/settings/ImportExportSection";
 import { BackupListSection } from "@/components/settings/BackupListSection";
 import { AboutSection } from "@/components/settings/AboutSection";
+import { DevicesSection } from "@/components/settings/DevicesSection";
 import { RoutingSection } from "@/components/settings/sections/RoutingSection";
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
@@ -346,6 +347,12 @@ export function SettingsPage({
               </div>
             </SettingsBlock>
           </>
+        );
+      case "devices":
+        return (
+          <SettingsBlock title={t("settings.sections.devices")}>
+            <DevicesSection />
+          </SettingsBlock>
         );
       case "about":
         return <AboutSection isPortable={isPortable} />;
