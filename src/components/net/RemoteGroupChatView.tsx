@@ -29,6 +29,24 @@ import {
   useRemoteGroupState,
   type RemoteGroupTurn,
 } from "@/components/net/remoteChatStore";
+import {
+  AttachmentChipsRow,
+  ComposerPlusMenu,
+} from "@/components/bots/ComposerPlusMenu";
+import { SlashCommandMenu } from "@/components/bots/SlashCommandMenu";
+import {
+  TaskConfirmCard,
+  type TaskConfirmResult,
+} from "@/components/bots/TaskConfirmCard";
+import { TaskRulesSheet } from "@/components/bots/TaskRulesSheet";
+import {
+  formatAttachmentsForPrompt,
+  parseSlashTaskInput,
+  SLASH_TASK_COMMANDS,
+  type ComposerAttachment,
+  type ParsedTaskDraft,
+} from "@/components/bots/taskCommands";
+import { taskSpecsApi } from "@/lib/api/taskSpecs";
 
 const MODE_LABELS: Array<{ id: "mention" | "arena" | "relay"; label: string }> = [
   { id: "mention", label: "@点名" },
@@ -51,6 +69,12 @@ export function RemoteGroupChatView({
     Array<{ id: string; title: string; updatedAt: number }>
   >([]);
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [pendingTaskDraft, setPendingTaskDraft] =
+    useState<ParsedTaskDraft | null>(null);
+  const [taskSubmitting, setTaskSubmitting] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [mode, setMode] = useState<"mention" | "arena" | "relay">(
     group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
   );
@@ -289,10 +313,67 @@ export function RemoteGroupChatView({
     }
   };
 
+  const slashMenuQuery =
+    !pendingTaskDraft && /^\/[a-zA-Z]*$/.test(draft.trimStart())
+      ? draft.trimStart()
+      : null;
+
+  const handleConfirmTask = async (res: TaskConfirmResult) => {
+    setTaskSubmitting(true);
+    try {
+      const spec = await taskSpecsApi.create(
+        {
+          title: res.title,
+          prompt: res.prompt,
+          triggerKind: res.triggerKind,
+          pattern: res.pattern,
+          targetKind: "group",
+          targetId: group.id,
+          participantBotIds: res.participantBotIds,
+          scheduleExpr: res.scheduleExpr,
+          signalSource: res.signalSource,
+          signalFilter: res.signalFilter,
+        },
+        group.nodeId,
+      );
+      setPendingTaskDraft(null);
+      if (res.triggerKind === "once") {
+        toast.success(`已在 ${machineLabel} 创建群组任务并开始执行`);
+        void taskSpecsApi.runNow(spec.id, group.nodeId).catch((e) => {
+          toast.error(e instanceof Error ? e.message : String(e));
+        });
+      } else {
+        toast.success(`已在 ${machineLabel} 启用群组任务规则`);
+        setRulesOpen(true);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTaskSubmitting(false);
+    }
+  };
+
   const handleSend = () => {
-    const text = draft.trim();
-    if (!text || sending) return;
+    const raw = draft.trim();
+    if ((!raw && attachments.length === 0) || sending) return;
+    const parsed = parseSlashTaskInput(raw);
+    if (parsed) {
+      setPendingTaskDraft({
+        ...parsed,
+        prompt: [parsed.prompt, formatAttachmentsForPrompt(attachments)]
+          .filter(Boolean)
+          .join("\n\n"),
+      });
+      setDraft("");
+      setAttachments([]);
+      return;
+    }
+    const text = [raw, formatAttachmentsForPrompt(attachments)]
+      .filter(Boolean)
+      .join("\n\n");
+    if (!text) return;
     setDraft("");
+    setAttachments([]);
     void sendMessage(text, { appendUserTurn: true });
   };
 
@@ -333,6 +414,15 @@ export function RemoteGroupChatView({
         }
         actions={
           <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setRulesOpen(true)}
+              className="h-7 px-2 text-[11.5px] text-fg-2"
+            >
+              规则
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -526,6 +616,31 @@ export function RemoteGroupChatView({
 
       <div className="shrink-0 px-6 pb-5 pt-2">
         <div className="mx-auto max-w-3xl rounded-2xl border border-border bg-surface p-3 shadow-v7-xs">
+          {slashMenuQuery !== null && (
+            <SlashCommandMenu
+              query={slashMenuQuery}
+              activeIndex={slashIndex}
+              onSelect={(def) => {
+                setDraft(`${def.command} `);
+                setSlashIndex(0);
+              }}
+            />
+          )}
+          {pendingTaskDraft && (
+            <TaskConfirmCard
+              initial={pendingTaskDraft}
+              availableBots={members.map((m) => ({ id: m.id, name: m.name }))}
+              submitting={taskSubmitting}
+              onConfirm={(res) => void handleConfirmTask(res)}
+              onCancel={() => setPendingTaskDraft(null)}
+            />
+          )}
+          <AttachmentChipsRow
+            attachments={attachments}
+            onRemove={(id) =>
+              setAttachments((prev) => prev.filter((x) => x.id !== id))
+            }
+          />
           {members.length > 0 && mode === "mention" && (
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
               {members.map((m) => (
@@ -554,31 +669,71 @@ export function RemoteGroupChatView({
             disabled={sending}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (slashMenuQuery !== null) {
+                const q = slashMenuQuery.trim().toLowerCase();
+                const matched = SLASH_TASK_COMMANDS.filter((c) =>
+                  c.command.startsWith(q),
+                );
+                if (matched.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSlashIndex((i) => (i + 1) % matched.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSlashIndex(
+                      (i) => (i - 1 + matched.length) % matched.length,
+                    );
+                    return;
+                  }
+                  if (
+                    e.key === "Tab" ||
+                    (e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !parseSlashTaskInput(draft))
+                  ) {
+                    e.preventDefault();
+                    setDraft(`${matched[slashIndex % matched.length].command} `);
+                    setSlashIndex(0);
+                    return;
+                  }
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 handleSend();
               }
             }}
-            placeholder={`在 ${group.name} 中发消息…`}
+            placeholder={`在 ${group.name} 中发消息…（输入 / 创建任务）`}
             className="w-full resize-none bg-transparent text-[13.5px] text-fg-1 placeholder:text-fg-3 focus:outline-none"
           />
           <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 rounded-full border border-border bg-subtle p-0.5">
-              {MODE_LABELS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setMode(item.id)}
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-[11px] transition-colors",
-                    mode === item.id
-                      ? "bg-surface font-medium text-fg-1 shadow-v7-xs"
-                      : "text-fg-3 hover:text-fg-1",
-                  )}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div className="flex items-center gap-2">
+              <ComposerPlusMenu
+                nodeId={group.nodeId}
+                disabled={sending}
+                onAdd={(items) =>
+                  setAttachments((prev) => [...prev, ...items])
+                }
+              />
+              <div className="flex items-center gap-1 rounded-full border border-border bg-subtle p-0.5">
+                {MODE_LABELS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setMode(item.id)}
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] transition-colors",
+                      mode === item.id
+                        ? "bg-surface font-medium text-fg-1 shadow-v7-xs"
+                        : "text-fg-3 hover:text-fg-1",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
             </div>
             {sending ? (
               <Button
@@ -595,7 +750,7 @@ export function RemoteGroupChatView({
               <Button
                 type="button"
                 size="sm"
-                disabled={!draft.trim()}
+                disabled={!draft.trim() && attachments.length === 0}
                 onClick={handleSend}
                 className="h-7 rounded-full px-3 text-[12px]"
               >
@@ -606,6 +761,15 @@ export function RemoteGroupChatView({
           </div>
         </div>
       </div>
+
+      <TaskRulesSheet
+        open={rulesOpen}
+        onOpenChange={setRulesOpen}
+        targetKind="group"
+        targetId={group.id}
+        targetName={`${group.name} · ${machineLabel}`}
+        nodeId={group.nodeId}
+      />
     </div>
   );
 }

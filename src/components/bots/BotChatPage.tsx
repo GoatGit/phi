@@ -59,6 +59,21 @@ import { BotMarkdown } from "./BotMarkdown";
 import { BotMemoryDialog } from "./BotMemoryDialog";
 import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import {
+  AttachmentChipsRow,
+  ComposerPlusMenu,
+} from "./ComposerPlusMenu";
+import { SlashCommandMenu } from "./SlashCommandMenu";
+import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
+import { TaskRulesSheet } from "./TaskRulesSheet";
+import {
+  formatAttachmentsForPrompt,
+  parseSlashTaskInput,
+  SLASH_TASK_COMMANDS,
+  type ComposerAttachment,
+  type ParsedTaskDraft,
+} from "./taskCommands";
+import { taskSpecsApi } from "@/lib/api/taskSpecs";
+import {
   botsApi,
   isLeadBot,
   type ArenaCandidateReply,
@@ -413,6 +428,12 @@ export function BotChatPage({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [pendingTaskDraft, setPendingTaskDraft] =
+    useState<ParsedTaskDraft | null>(null);
+  const [taskSubmitting, setTaskSubmitting] = useState(false);
   // 群聊每次发送任务的协作模式、接力跳数、点击弹出的选人浮层与同题竞跑参战 Bot
   const [composerMode, setComposerMode] = useState<GroupMode>(
     () => group?.mode ?? "mention",
@@ -1009,8 +1030,33 @@ export function BotChatPage({
   const handleSend = useCallback(
     async (overrideText?: string, continueRelay = false) => {
       if (!activeThread || inFlightThreads.has(activeThread.id)) return;
-      const text = (overrideText ?? draft).trim();
+      const rawInput = (overrideText ?? draft).trim();
+      if (!continueRelay && !rawInput && attachments.length === 0) return;
+
+      // 显式 /task /timer /signal /arena /relay 指令进入轻量确认卡，绝不混入普通聊天
+      if (!overrideText && !continueRelay) {
+        const parsed = parseSlashTaskInput(rawInput);
+        if (parsed) {
+          setPendingTaskDraft({
+            ...parsed,
+            prompt: [parsed.prompt, formatAttachmentsForPrompt(attachments)]
+              .filter(Boolean)
+              .join("\n\n"),
+          });
+          setDraft("");
+          setAttachments([]);
+          return;
+        }
+      }
+
+      const attachBlock = !overrideText && !continueRelay
+        ? formatAttachmentsForPrompt(attachments)
+        : "";
+      const text = [rawInput, attachBlock].filter(Boolean).join("\n\n");
       if (!continueRelay && !text) return;
+      if (!overrideText && !continueRelay && attachments.length > 0) {
+        setAttachments([]);
+      }
 
       const sentThreadId = activeThread.id;
       const effectiveMode: GroupMode = continueRelay
@@ -1198,6 +1244,7 @@ export function BotChatPage({
     },
     [
       activeThread,
+      attachments,
       draft,
       targetKind,
       composerMode,
@@ -1355,9 +1402,83 @@ export function BotChatPage({
     });
   };
 
+  const handleConfirmTask = useCallback(
+    async (res: TaskConfirmResult) => {
+      if (!targetId) return;
+      setTaskSubmitting(true);
+      try {
+        const spec = await taskSpecsApi.create({
+          title: res.title,
+          prompt: res.prompt,
+          triggerKind: res.triggerKind,
+          pattern: res.pattern,
+          targetKind,
+          targetId,
+          participantBotIds: res.participantBotIds,
+          workspaceRoot: activeThread?.workspaceRoot ?? defaultWorkspace ?? null,
+          scheduleExpr: res.scheduleExpr,
+          signalSource: res.signalSource,
+          signalFilter: res.signalFilter,
+        });
+        setPendingTaskDraft(null);
+        if (res.triggerKind === "once") {
+          toast.success("已创建任务，正在执行…");
+          void taskSpecsApi.runNow(spec.id).catch((e) => {
+            toast.error(e instanceof Error ? e.message : String(e));
+          });
+        } else {
+          toast.success(`已启用${res.triggerKind === "timer" ? "定时" : "信号"}任务规则`);
+          setRulesOpen(true);
+        }
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setTaskSubmitting(false);
+      }
+    },
+    [activeThread?.workspaceRoot, defaultWorkspace, targetId, targetKind],
+  );
+
+  const slashMenuQuery =
+    !pendingTaskDraft && /^\/[a-zA-Z]*$/.test(draft.trimStart())
+      ? draft.trimStart()
+      : null;
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // 防护中文/日文 IME 组词上屏按 Enter 时误发消息
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (slashMenuQuery !== null) {
+      const q = slashMenuQuery.trim().toLowerCase();
+      const matched = SLASH_TASK_COMMANDS.filter(
+        (c) =>
+          c.command.startsWith(q) ||
+          c.label.toLowerCase().includes(q.replace(/^\//, "")),
+      );
+      if (matched.length > 0) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setSlashIndex((i) => (i + 1) % matched.length);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setSlashIndex((i) => (i - 1 + matched.length) % matched.length);
+          return;
+        }
+        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !parseSlashTaskInput(draft))) {
+          e.preventDefault();
+          const chosen = matched[slashIndex % matched.length];
+          setDraft(`${chosen.command} `);
+          setSlashIndex(0);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setDraft("");
+          return;
+        }
+      }
+    }
     if (mentionQuery !== null && mentionCandidates.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -1519,6 +1640,18 @@ export function BotChatPage({
           <span>{t("bots.openTerminal")}</span>
         </Button>
       )}
+
+      {/* 定时/信号/协同任务规则管理 */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 gap-1 px-2 text-caption"
+        onClick={() => setRulesOpen(true)}
+      >
+        <ListChecks className="h-3.5 w-3.5" />
+        <span>规则</span>
+      </Button>
 
       {/* 双层记忆按钮（单 Bot 直接开，群组选成员开） */}
       {targetKind === "bot" && bot ? (
@@ -2477,6 +2610,41 @@ export function BotChatPage({
             )}
 
           <div className="phi-composer flex flex-col rounded-[20px]">
+            {slashMenuQuery !== null && (
+              <div className="px-3 pt-2.5">
+                <SlashCommandMenu
+                  query={slashMenuQuery}
+                  activeIndex={slashIndex}
+                  onSelect={(def) => {
+                    setDraft(`${def.command} `);
+                    setSlashIndex(0);
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                />
+              </div>
+            )}
+            {pendingTaskDraft && (
+              <div className="px-3 pt-2.5">
+                <TaskConfirmCard
+                  initial={pendingTaskDraft}
+                  availableBots={allBots.map((b) => ({ id: b.id, name: b.name }))}
+                  defaultTargetBotId={targetKind === "bot" ? bot?.id : undefined}
+                  submitting={taskSubmitting}
+                  onConfirm={(res) => void handleConfirmTask(res)}
+                  onCancel={() => setPendingTaskDraft(null)}
+                />
+              </div>
+            )}
+            {attachments.length > 0 && (
+              <div className="px-4 pt-2.5">
+                <AttachmentChipsRow
+                  attachments={attachments}
+                  onRemove={(id) =>
+                    setAttachments((prev) => prev.filter((x) => x.id !== id))
+                  }
+                />
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               rows={2}
@@ -2501,8 +2669,14 @@ export function BotChatPage({
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-              {/* 左侧：群聊模式切换胶囊 + 当前 Bot（或群默认 Lead Bot）交互式模型选择器 */}
+              {/* 左侧：+ 菜单（文件/文件夹/技能/图片）+ 群聊模式切换胶囊 + 模型选择器 */}
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <ComposerPlusMenu
+                  disabled={sending || !activeThread}
+                  onAdd={(items) =>
+                    setAttachments((prev) => [...prev, ...items])
+                  }
+                />
                 {targetKind === "group" && group && (
                   <>
                     <div
@@ -2772,6 +2946,13 @@ export function BotChatPage({
         botName={memoryBotName}
         workspaceRoot={activeThread?.workspaceRoot ?? null}
         onOpenChange={setMemoryOpen}
+      />
+      <TaskRulesSheet
+        open={rulesOpen}
+        onOpenChange={setRulesOpen}
+        targetKind={targetKind}
+        targetId={targetId}
+        targetName={pageTitle}
       />
     </div>
   );

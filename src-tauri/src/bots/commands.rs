@@ -468,6 +468,102 @@ pub async fn bot_engine_catalog(
         .map_err(|e| e.to_string())
 }
 
+// ─── TaskSpec（统一任务规格：once/timer/signal × solo/arena/relay） ────
+
+#[tauri::command]
+pub async fn task_spec_list(
+    state: State<'_, AppState>,
+    target_kind: Option<String>,
+    target_id: Option<String>,
+) -> Result<Vec<crate::bots::task_specs::TaskSpec>, String> {
+    let tk = target_kind.as_deref().and_then(ThreadTargetKind::parse);
+    state
+        .db
+        .list_task_specs(tk, target_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn task_spec_create(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: crate::bots::task_specs::CreateTaskSpecInput,
+) -> Result<crate::bots::task_specs::TaskSpec, String> {
+    use tauri::Emitter;
+    let spec = state
+        .db
+        .create_task_spec(input)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("taskspec:updated", serde_json::json!({ "specId": spec.id }));
+    Ok(spec)
+}
+
+#[tauri::command]
+pub async fn task_spec_toggle(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<crate::bots::task_specs::TaskSpec, String> {
+    use tauri::Emitter;
+    let spec = state
+        .db
+        .toggle_task_spec(&id, enabled)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("taskspec:updated", serde_json::json!({ "specId": spec.id }));
+    Ok(spec)
+}
+
+#[tauri::command]
+pub async fn task_spec_delete(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, String> {
+    use tauri::Emitter;
+    let ok = state.db.delete_task_spec(&id).map_err(|e| e.to_string())?;
+    let _ = app.emit("taskspec:updated", serde_json::json!({ "specId": id }));
+    Ok(ok)
+}
+
+#[tauri::command]
+pub async fn task_spec_runs(
+    state: State<'_, AppState>,
+    spec_id: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::bots::task_specs::TaskSpecRun>, String> {
+    state
+        .db
+        .list_task_spec_runs(&spec_id, limit.unwrap_or(20))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn task_spec_run_now(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<crate::bots::task_specs::TaskSpecRun, String> {
+    let spec = state
+        .db
+        .get_task_spec(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "task-spec-not-found".to_string())?;
+    crate::bots::task_specs::execute_task_spec(&app, state.db.as_ref(), &spec, "manual").await
+}
+
+#[tauri::command]
+pub async fn task_spec_fire_signal(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    source: String,
+    detail: String,
+) -> Result<usize, String> {
+    Ok(
+        crate::bots::task_specs::fire_signal_event(app, state.db.clone(), source, detail).await,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

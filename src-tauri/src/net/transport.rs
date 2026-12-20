@@ -1228,6 +1228,219 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
+        "skill.list" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            match db.get_all_installed_skills() {
+                Ok(skills) => {
+                    let items: Vec<Value> = skills
+                        .into_values()
+                        .map(|s| {
+                            json!({
+                                "id": s.id,
+                                "name": s.name,
+                                "description": s.description,
+                                "directory": s.directory,
+                            })
+                        })
+                        .collect();
+                    MeshResponse {
+                        id: req.id,
+                        ok: true,
+                        payload: json!({ "skills": items }),
+                        error: None,
+                    }
+                }
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
+        "taskspec.list" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let tk = req
+                .payload
+                .get("targetKind")
+                .and_then(Value::as_str)
+                .and_then(crate::bots::model::ThreadTargetKind::parse);
+            let tid = req.payload.get("targetId").and_then(Value::as_str);
+            match db.list_task_specs(tk, tid) {
+                Ok(specs) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "specs": specs }),
+                    error: None,
+                },
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
+        "taskspec.create" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let input: crate::bots::task_specs::CreateTaskSpecInput =
+                match serde_json::from_value(req.payload.clone()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(format!("invalid-taskspec-input:{e}")),
+                        };
+                    }
+                };
+            match db.create_task_spec(input) {
+                Ok(spec) => {
+                    if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
+                        use tauri::Emitter;
+                        let _ = app_handle
+                            .emit("taskspec:updated", json!({ "specId": spec.id }));
+                    }
+                    MeshResponse {
+                        id: req.id,
+                        ok: true,
+                        payload: json!({ "spec": spec }),
+                        error: None,
+                    }
+                }
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
+        "taskspec.toggle" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let id = req.payload.get("id").and_then(Value::as_str).unwrap_or("");
+            let enabled = req
+                .payload
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            match db.toggle_task_spec(id, enabled) {
+                Ok(spec) => {
+                    if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
+                        use tauri::Emitter;
+                        let _ = app_handle
+                            .emit("taskspec:updated", json!({ "specId": spec.id }));
+                    }
+                    MeshResponse {
+                        id: req.id,
+                        ok: true,
+                        payload: json!({ "spec": spec }),
+                        error: None,
+                    }
+                }
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
+        "taskspec.delete" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let id = req.payload.get("id").and_then(Value::as_str).unwrap_or("");
+            match db.delete_task_spec(id) {
+                Ok(deleted) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "deleted": deleted }),
+                    error: None,
+                },
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
+        "taskspec.run" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("remote-app-not-ready".into()),
+                };
+            };
+            let id = req.payload.get("id").and_then(Value::as_str).unwrap_or("");
+            let Some(spec) = db.get_task_spec(id).ok().flatten() else {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("task-spec-not-found".into()),
+                };
+            };
+            match crate::bots::task_specs::execute_task_spec(&app_handle, db, &spec, "remote-manual").await {
+                Ok(run) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "run": run }),
+                    error: None,
+                },
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e),
+                },
+            }
+        }
         "group.send" => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {

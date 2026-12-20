@@ -1215,3 +1215,155 @@ pub async fn workspace_fs_write(
     .await
     .map_err(|e| format!("文件保存任务失败：{e}"))?
 }
+
+// ─── 远程 TaskSpec 规则与技能列表 ──────────────────────────────────────────
+
+#[tauri::command]
+pub async fn net_remote_skills(
+    state: State<'_, AppState>,
+    node_id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "skill.list",
+        json!({}),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "拉取远端技能失败".into()));
+    }
+    Ok(resp
+        .payload
+        .get("skills")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn net_remote_task_specs(
+    state: State<'_, AppState>,
+    node_id: String,
+    target_kind: Option<String>,
+    target_id: Option<String>,
+) -> Result<Vec<crate::bots::task_specs::TaskSpec>, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "taskspec.list",
+        json!({ "targetKind": target_kind, "targetId": target_id }),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "拉取远端任务规则失败".into()));
+    }
+    let arr = resp
+        .payload
+        .get("specs")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    serde_json::from_value(arr).map_err(|e| format!("解析远端任务规则失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_spec_create(
+    state: State<'_, AppState>,
+    node_id: String,
+    input: serde_json::Value,
+) -> Result<crate::bots::task_specs::TaskSpec, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "taskspec.create",
+        input,
+        Duration::from_secs(15),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "创建远端任务规则失败".into()));
+    }
+    let val = resp
+        .payload
+        .get("spec")
+        .cloned()
+        .ok_or_else(|| "远端返回缺少 spec".to_string())?;
+    serde_json::from_value(val).map_err(|e| format!("解析远端任务规则失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_spec_toggle(
+    state: State<'_, AppState>,
+    node_id: String,
+    id: String,
+    enabled: bool,
+) -> Result<crate::bots::task_specs::TaskSpec, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "taskspec.toggle",
+        json!({ "id": id, "enabled": enabled }),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "更新远端任务规则失败".into()));
+    }
+    let val = resp
+        .payload
+        .get("spec")
+        .cloned()
+        .ok_or_else(|| "远端返回缺少 spec".to_string())?;
+    serde_json::from_value(val).map_err(|e| format!("解析远端任务规则失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_spec_delete(
+    state: State<'_, AppState>,
+    node_id: String,
+    id: String,
+) -> Result<bool, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "taskspec.delete",
+        json!({ "id": id }),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "删除远端任务规则失败".into()));
+    }
+    Ok(resp
+        .payload
+        .get("deleted")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_spec_run(
+    state: State<'_, AppState>,
+    node_id: String,
+    id: String,
+) -> Result<crate::bots::task_specs::TaskSpecRun, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "taskspec.run",
+        json!({ "id": id }),
+        Duration::from_secs(180),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "触发远端任务失败".into()));
+    }
+    let val = resp
+        .payload
+        .get("run")
+        .cloned()
+        .ok_or_else(|| "远端返回缺少 run".to_string())?;
+    serde_json::from_value(val).map_err(|e| format!("解析远端运行记录失败：{e}"))
+}

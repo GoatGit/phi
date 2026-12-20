@@ -1345,6 +1345,7 @@ pub fn run() {
                 // 启动多机 P2P 监听与断线自动重连守护任务（重启后无需手动打开设备页）
                 crate::net::transport::attach_app_handle(app_handle.clone()).await;
                 crate::net::transport::start_background_supervisor(state.db.clone());
+                crate::bots::task_specs::spawn_scheduler(app_handle.clone(), state.db.clone());
 
                 // Periodic backup check (on startup)
                 if let Err(e) = state.db.periodic_backup_if_needed() {
@@ -1603,6 +1604,13 @@ pub fn run() {
             bots::commands::bot_workspace_status,
             bots::commands::bot_node_identity,
             bots::commands::bot_engine_catalog,
+            bots::commands::task_spec_list,
+            bots::commands::task_spec_create,
+            bots::commands::task_spec_toggle,
+            bots::commands::task_spec_delete,
+            bots::commands::task_spec_runs,
+            bots::commands::task_spec_run_now,
+            bots::commands::task_spec_fire_signal,
             connectors::connector_probe_endpoint,
             net::commands::net_status,
             net::commands::net_start,
@@ -1642,6 +1650,12 @@ pub fn run() {
             net::commands::workspace_fs_list,
             net::commands::workspace_fs_read,
             net::commands::workspace_fs_write,
+            net::commands::net_remote_skills,
+            net::commands::net_remote_task_specs,
+            net::commands::net_remote_task_spec_create,
+            net::commands::net_remote_task_spec_toggle,
+            net::commands::net_remote_task_spec_delete,
+            net::commands::net_remote_task_spec_run,
             connectors::connector_list_remote_tools,
             connectors::openconnector_ensure_embedded,
             connectors::openconnector_catalog,

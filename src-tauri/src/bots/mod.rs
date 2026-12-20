@@ -12,10 +12,12 @@ pub mod domain;
 pub mod engine;
 pub mod model;
 pub mod store;
+pub mod task_specs;
 pub mod workspace_ctx;
 
 use crate::error::AppError;
 
 pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError> {
-    store::create_tables(conn)
+    store::create_tables(conn)?;
+    task_specs::create_tables(conn)
 }
