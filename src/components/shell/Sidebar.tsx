@@ -1072,6 +1072,7 @@ function WorkspaceNavItem({
   onReveal?: () => void;
 }) {
   const { t } = useTranslation();
+  const [showAllActivities, setShowAllActivities] = useState(false);
   const displayName =
     workspace.projectName?.trim() || workspace.name || workspace.root;
   const running = badges?.running ?? 0;
@@ -1247,7 +1248,7 @@ function WorkspaceNavItem({
       </div>
       {canExpand && expanded && (
         <div className="ms-5 me-2 mt-0.5 flex flex-col gap-0.5 border-s border-border ps-2">
-          {activities.map((item) => {
+          {(showAllActivities ? activities : activities.slice(0, 4)).map((item) => {
             const SubIcon =
               item.kind === "terminal"
                 ? TerminalIcon
@@ -1286,6 +1287,20 @@ function WorkspaceNavItem({
               </button>
             );
           })}
+          {activities.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllActivities((prev) => !prev)}
+              className="flex h-6 w-full items-center rounded-control px-1.5 text-start text-[11px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              {showAllActivities
+                ? t("bots.showLess", "收起")
+                : t("bots.showMore", {
+                    count: activities.length - 4,
+                    defaultValue: `还有 ${activities.length - 4} 项…`,
+                  })}
+            </button>
+          )}
         </div>
       )}
     </div>

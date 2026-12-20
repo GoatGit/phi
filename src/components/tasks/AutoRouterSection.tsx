@@ -83,12 +83,12 @@ export function AutoRouterSection({
   const { t } = useTranslation();
   const [decision, setDecision] = useState<RouterHumanDecision>("continue");
   const state = run?.state ?? "idle";
-  const key = runStateKey(state);
-  const running = state === "dispatched" || state === "working";
   // 「完成」有两种写法：运行态说 done，或者卡片自己在 Done 列（可能从没跑过）。
-  // 只看运行态会让一张 Done 卡还挂着「开始 / 指派并开工」。
+  // 只看运行态会让一张 Done 卡还挂着「未开始」或「开始 / 指派并开工」。
   const finished =
     state === "done" || taskStatus.trim().toLowerCase() === "done";
+  const key = finished && state === "idle" ? "done" : runStateKey(state);
+  const running = state === "dispatched" || state === "working";
 
   // 归属用原生 select：它是一项配置，不是一次「动作」，用不着一套弹层。
   const assignment = resolveAssignee({ assignees }, agents, allowedAgents);
