@@ -86,8 +86,7 @@ fn save_session(session: &ArenaSession) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("arena-dir-failed:{e}"))?;
     }
-    let json =
-        serde_json::to_string_pretty(session).map_err(|e| format!("arena-serialize:{e}"))?;
+    let json = serde_json::to_string_pretty(session).map_err(|e| format!("arena-serialize:{e}"))?;
     crate::tasks::repository::write_atomic(&path, &json)
 }
 
@@ -109,7 +108,8 @@ fn ensure_arena_excluded(root: &str) {
             return;
         }
     }
-    let Ok(output) = crate::super_agent::worktree::git(repo, &["rev-parse", "--git-common-dir"]) else {
+    let Ok(output) = crate::super_agent::worktree::git(repo, &["rev-parse", "--git-common-dir"])
+    else {
         return;
     };
     if !output.status.success() {
@@ -289,7 +289,10 @@ pub fn pick_winner(root: &str, task_id: &str, winner_id: &str) -> Result<ArenaPi
                     cleaned_losers.push(item.candidate_id.clone());
                 }
                 Err(error) => {
-                    log::warn!("arena loser cleanup failed candidate={}: {error}", item.candidate_id);
+                    log::warn!(
+                        "arena loser cleanup failed candidate={}: {error}",
+                        item.candidate_id
+                    );
                     if first_error.is_none() {
                         first_error = Some(error);
                     }

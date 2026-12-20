@@ -48,7 +48,10 @@ fn workspace_context_captures_git_and_backlog_and_isolates_unmounted() {
     }
 
     let ctx = collect_workspace_context(repo.path().to_str()).expect("workspace context");
-    assert!(ctx.contains("[工作区实时快照]"), "missing provenance header");
+    assert!(
+        ctx.contains("[工作区实时快照]"),
+        "missing provenance header"
+    );
     assert!(ctx.contains("feat/bots-v2"), "missing current git branch");
     assert!(
         ctx.contains("dirty_00.txt"),
@@ -81,12 +84,7 @@ fn bidirectional_workspace_threads_query_and_unmount_isolation() {
         )
         .expect("t2");
     let _t3 = db
-        .create_bot_thread(
-            ThreadTargetKind::Bot,
-            "pm",
-            Some("全局思考".into()),
-            None,
-        )
+        .create_bot_thread(ThreadTargetKind::Bot, "pm", Some("全局思考".into()), None)
         .expect("t3");
 
     let attached = db
@@ -97,7 +95,8 @@ fn bidirectional_workspace_threads_query_and_unmount_isolation() {
     assert!(ids.contains(&t1.id.as_str()));
     assert!(ids.contains(&t2.id.as_str()));
 
-    db.mount_bot_thread_workspace(&t1.id, None).expect("unmount");
+    db.mount_bot_thread_workspace(&t1.id, None)
+        .expect("unmount");
     let after_unmount = db
         .list_bot_threads_for_workspace("/tmp/demo-ws")
         .expect("after unmount");
@@ -163,10 +162,22 @@ fn append_dual_memory_preserves_existing_and_guards_unmounted_workspace() {
     assert!(err.to_string().contains("workspace-not-mounted"));
 
     // 连续追加两条全局经验：不覆盖第一条
-    append_dual_memory_in(cfg.path(), "engineer", "global", None, "先跑类型检查再改逻辑")
-        .expect("append 1");
-    append_dual_memory_in(cfg.path(), "engineer", "global", None, "保持四语 locale 对齐")
-        .expect("append 2");
+    append_dual_memory_in(
+        cfg.path(),
+        "engineer",
+        "global",
+        None,
+        "先跑类型检查再改逻辑",
+    )
+    .expect("append 1");
+    append_dual_memory_in(
+        cfg.path(),
+        "engineer",
+        "global",
+        None,
+        "保持四语 locale 对齐",
+    )
+    .expect("append 2");
     let dual = read_dual_memory_in(cfg.path(), "engineer", Some(ws_str));
     assert!(dual.global_memory.contains("先跑类型检查再改逻辑"));
     assert!(dual.global_memory.contains("保持四语 locale 对齐"));
@@ -189,7 +200,12 @@ fn append_dual_memory_preserves_existing_and_guards_unmounted_workspace() {
 fn relay_steering_continues_from_pending_target_and_dismiss_clears_awaiting() {
     let db = Database::memory().expect("mem db");
     let thread = db
-        .create_bot_thread(ThreadTargetKind::Group, "grp-relay", Some("接力".into()), None)
+        .create_bot_thread(
+            ThreadTargetKind::Group,
+            "grp-relay",
+            Some("接力".into()),
+            None,
+        )
         .expect("thread");
 
     let msg = db

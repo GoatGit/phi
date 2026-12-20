@@ -44,7 +44,9 @@ export function splitWorkspacePane(
 }
 
 /** 将数组或字符串分隔条路径统一归一化为 splitTree 期望的 DividerPath。 */
-function normalizeDividerPath(path: DividerPath | readonly number[]): DividerPath {
+function normalizeDividerPath(
+  path: DividerPath | readonly number[],
+): DividerPath {
   if (typeof path === "string") return path;
   return path.map((segment) => (segment === 0 ? "0" : "1")).join("");
 }

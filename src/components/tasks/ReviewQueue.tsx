@@ -117,8 +117,8 @@ export function ReviewQueue({
       .catch(() => {
         if (alive) setNotes([]);
       });
-    superAgentApi.arenaCompare
-      ?.(currentRoot, currentTaskId)
+    superAgentApi
+      .arenaCompare?.(currentRoot, currentTaskId)
       .then((value) => {
         if (alive) setArena(value);
       })
@@ -171,14 +171,21 @@ export function ReviewQueue({
   /** 采纳同卡多模型竞技场胜出方案，并自动清理落选工作树与分支。 */
   const pickArenaWinner = async (candidateId: string) => {
     if (!current) return;
-    await run(async () => {
-      await superAgentApi.arenaPick(current.root, current.taskId, candidateId);
-      const refreshed = await superAgentApi.arenaCompare(
-        current.root,
-        current.taskId,
-      );
-      setArena(refreshed);
-    }, t("tasks.review.arenaPickDone", { candidate: candidateId }));
+    await run(
+      async () => {
+        await superAgentApi.arenaPick(
+          current.root,
+          current.taskId,
+          candidateId,
+        );
+        const refreshed = await superAgentApi.arenaCompare(
+          current.root,
+          current.taskId,
+        );
+        setArena(refreshed);
+      },
+      t("tasks.review.arenaPickDone", { candidate: candidateId }),
+    );
   };
 
   /** 自动起草提交说明与 PR 文案供人工微调后再交付（带跨卡切换与重入序号竞态防线）。 */

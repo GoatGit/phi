@@ -354,26 +354,26 @@ pub(super) fn session_exit_hook_for_plugin(
 fn builtin_plugins() -> Vec<LoadedPlugin> {
     [("report-card", "Report card", "report-card", 10)]
         .into_iter()
-    .map(|(id, name, panel, order)| LoadedPlugin {
-        manifest: PluginManifest {
-            id: id.to_string(),
-            name: name.to_string(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            hooks: vec![PluginHook::Panel],
-            kind: PluginKind::Feature,
-            panel: Some(PanelDeclaration {
-                entry: panel.to_string(),
-                title: None,
-                order: Some(order),
-            }),
-            ..PluginManifest::default()
-        },
-        dir: PathBuf::new(),
-        script: None,
-        enabled: true,
-        builtin: true,
-    })
-    .collect()
+        .map(|(id, name, panel, order)| LoadedPlugin {
+            manifest: PluginManifest {
+                id: id.to_string(),
+                name: name.to_string(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                hooks: vec![PluginHook::Panel],
+                kind: PluginKind::Feature,
+                panel: Some(PanelDeclaration {
+                    entry: panel.to_string(),
+                    title: None,
+                    order: Some(order),
+                }),
+                ..PluginManifest::default()
+            },
+            dir: PathBuf::new(),
+            script: None,
+            enabled: true,
+            builtin: true,
+        })
+        .collect()
 }
 
 fn dir_name(dir: &Path) -> String {

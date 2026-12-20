@@ -101,7 +101,8 @@ export function BotMemoryDialog({
 
   const globalDirty =
     data !== null &&
-    (globalPersona !== data.globalPersona || globalMemory !== data.globalMemory);
+    (globalPersona !== data.globalPersona ||
+      globalMemory !== data.globalMemory);
   const workspaceDirty =
     data !== null &&
     Boolean(workspaceRoot) &&
@@ -109,8 +110,10 @@ export function BotMemoryDialog({
       workspaceMemory !== data.workspaceMemory);
   const hasAnyDirty = globalDirty || workspaceDirty;
 
-  const activeMemory = (scope === "global" ? globalMemory : workspaceMemory) ?? "";
-  const activePersona = (scope === "global" ? globalPersona : workspacePersona) ?? "";
+  const activeMemory =
+    (scope === "global" ? globalMemory : workspaceMemory) ?? "";
+  const activePersona =
+    (scope === "global" ? globalPersona : workspacePersona) ?? "";
   const injectLimit = data?.injectLimit ?? DEFAULT_INJECT_LIMIT;
   const memoryCharCount = Array.from(activeMemory).length;
   const personaCharCount = Array.from(activePersona).length;

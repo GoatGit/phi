@@ -153,7 +153,10 @@ function hasMentionToken(text: string, id: string): boolean {
 function toggleMentionToken(text: string, id: string): string {
   if (hasMentionToken(text, id)) {
     const re = new RegExp(`(^|\\s)@${escapeRegExp(id)}(?=\\s|$)`, "g");
-    return text.replace(re, "$1").replace(/\s{2,}/g, " ").trimStart();
+    return text
+      .replace(re, "$1")
+      .replace(/\s{2,}/g, " ")
+      .trimStart();
   }
   const trimmedEnd = text.replace(/\s+$/, "");
   return trimmedEnd ? `${trimmedEnd} @${id} ` : `@${id} `;
@@ -289,7 +292,9 @@ export function BotChatPage({
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const activeThreadIdRef = useRef<string | null>(null);
   const appliedPreferredRef = useRef<string | null>(null);
-  const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(null);
+  const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
+    null,
+  );
   const statusSeqRef = useRef(0);
 
   const groupMembers = useMemo(() => {
@@ -677,7 +682,12 @@ export function BotChatPage({
             setActiveThreadId(remaining[0].id);
           }
         } else if (targetId) {
-          const fresh = await botsApi.createThread(targetKind, targetId, "", defaultWorkspace);
+          const fresh = await botsApi.createThread(
+            targetKind,
+            targetId,
+            "",
+            defaultWorkspace,
+          );
           setThreads([fresh]);
           setActiveThreadId(fresh.id);
           setMessages([]);
@@ -897,11 +907,7 @@ export function BotChatPage({
   );
 
   const handleAppendMemory = useCallback(
-    async (
-      botId: string,
-      scope: "global" | "workspace",
-      content: string,
-    ) => {
+    async (botId: string, scope: "global" | "workspace", content: string) => {
       try {
         await botsApi.appendMemory(
           botId,
@@ -1138,10 +1144,7 @@ export function BotChatPage({
           size="sm"
           className="h-7 gap-1 px-2 text-caption"
           onClick={() =>
-            onOpenWorkspaceTerminal(
-              activeThread.workspaceRoot!,
-              activeEngineId,
-            )
+            onOpenWorkspaceTerminal(activeThread.workspaceRoot!, activeEngineId)
           }
         >
           <TerminalIcon className="h-3.5 w-3.5" />
@@ -1262,7 +1265,9 @@ export function BotChatPage({
   const liveStatusPills =
     activeThread?.workspaceRoot &&
     liveStatus &&
-    (liveStatus.branch || liveStatus.openTasks > 0 || liveStatus.dirtyCount > 0) ? (
+    (liveStatus.branch ||
+      liveStatus.openTasks > 0 ||
+      liveStatus.dirtyCount > 0) ? (
       <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-[11px] text-fg-2">
         {liveStatus.branch && (
           <span
@@ -1327,7 +1332,9 @@ export function BotChatPage({
               <div className="flex min-w-0 items-center gap-2 overflow-hidden">
                 {modeBadge}
                 {liveStatusPills && (
-                  <div className="hidden min-w-0 xl:flex">{liveStatusPills}</div>
+                  <div className="hidden min-w-0 xl:flex">
+                    {liveStatusPills}
+                  </div>
                 )}
               </div>
             )
@@ -1343,165 +1350,165 @@ export function BotChatPage({
           onScroll={handleMessageListScroll}
           className="h-full overflow-y-auto px-6 py-5"
         >
-        <div className="mx-auto flex max-w-3xl flex-col gap-4">
-          {loadingThread ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-caption text-fg-3">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{t("common.loading")}</span>
-            </div>
-          ) : messages.length === 0 ? (
-            <div className="flex flex-col items-center gap-3.5 py-14 text-center">
-              {targetKind === "bot" && bot ? (
-                <AgentAvatar
-                  agentId={bot.id}
-                  avatar={bot.avatar}
-                  size={56}
-                  className="rounded-[24%]"
-                />
-              ) : (
-                <span className="flex h-12 w-12 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
-                  <Users className="h-6 w-6" />
-                </span>
-              )}
-              <div className="space-y-1">
-                <h2 className="text-heading-sm font-semibold text-fg-1">
-                  {pageTitle}
-                </h2>
-                <p className="max-w-md text-caption text-fg-3">
-                  {pageDesc ||
-                    (activeThread?.workspaceRoot
-                      ? t("bots.emptyScopeMounted", {
-                          workspace:
-                            mountedWorkspace?.projectName ??
-                            mountedWorkspace?.name ??
-                            activeThread.workspaceRoot,
-                        })
-                      : t("bots.emptyScopeGlobal"))}
-                </p>
+          <div className="mx-auto flex max-w-3xl flex-col gap-4">
+            {loadingThread ? (
+              <div className="flex items-center justify-center gap-2 py-16 text-caption text-fg-3">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{t("common.loading")}</span>
               </div>
-              <div className="mt-1 flex flex-wrap justify-center gap-1.5">
-                {[
-                  activeThread?.workspaceRoot
-                    ? t("bots.starters.auditWorkspace")
-                    : t("bots.starters.planFeature"),
-                  targetKind === "group" && composerMode === "arena"
-                    ? t("bots.starters.compareOptions")
-                    : t("bots.starters.reviewRisks"),
-                  t("bots.starters.writeChecklist"),
-                ].map((starter) => (
-                  <button
-                    key={starter}
-                    type="button"
-                    onClick={() => {
-                      setDraft(starter);
-                      textareaRef.current?.focus();
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-3 py-1 text-[12px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
-                  >
-                    <span>{starter}</span>
-                  </button>
-                ))}
+            ) : messages.length === 0 ? (
+              <div className="flex flex-col items-center gap-3.5 py-14 text-center">
+                {targetKind === "bot" && bot ? (
+                  <AgentAvatar
+                    agentId={bot.id}
+                    avatar={bot.avatar}
+                    size={56}
+                    className="rounded-[24%]"
+                  />
+                ) : (
+                  <span className="flex h-12 w-12 items-center justify-center rounded-[28%] bg-subtle text-fg-2">
+                    <Users className="h-6 w-6" />
+                  </span>
+                )}
+                <div className="space-y-1">
+                  <h2 className="text-heading-sm font-semibold text-fg-1">
+                    {pageTitle}
+                  </h2>
+                  <p className="max-w-md text-caption text-fg-3">
+                    {pageDesc ||
+                      (activeThread?.workspaceRoot
+                        ? t("bots.emptyScopeMounted", {
+                            workspace:
+                              mountedWorkspace?.projectName ??
+                              mountedWorkspace?.name ??
+                              activeThread.workspaceRoot,
+                          })
+                        : t("bots.emptyScopeGlobal"))}
+                  </p>
+                </div>
+                <div className="mt-1 flex flex-wrap justify-center gap-1.5">
+                  {[
+                    activeThread?.workspaceRoot
+                      ? t("bots.starters.auditWorkspace")
+                      : t("bots.starters.planFeature"),
+                    targetKind === "group" && composerMode === "arena"
+                      ? t("bots.starters.compareOptions")
+                      : t("bots.starters.reviewRisks"),
+                    t("bots.starters.writeChecklist"),
+                  ].map((starter) => (
+                    <button
+                      key={starter}
+                      type="button"
+                      onClick={() => {
+                        setDraft(starter);
+                        textareaRef.current?.focus();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-3 py-1 text-[12px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
+                    >
+                      <span>{starter}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : (
-            messages.map((msg, msgIdx) => (
-              <MessageBubble
-                key={msg.id}
-                message={msg}
-                allBots={allBots}
-                mountedWorkspaceRoot={activeThread?.workspaceRoot ?? null}
-                sending={sending}
-                onSelectArenaWinner={handlePickArenaWinner}
-                onContinueRelay={(steering) =>
-                  void handleSend(steering || undefined, true)
-                }
-                onDismissRelay={() => void handleDismissRelay()}
-                onPromoteToTask={(content, botId) =>
-                  void handlePromoteToTask(content, botId)
-                }
-                onAppendMemory={(botId, scope, content) =>
-                  void handleAppendMemory(botId, scope, content)
-                }
-                onQuoteReply={(content) => {
-                  const excerpt =
-                    content
-                      .split(/\r\n?|\n/)
-                      .map((l) => l.trim())
-                      .find((l) => l.length > 0)
-                      ?.slice(0, 140) ?? "";
-                  if (!excerpt) return;
-                  setDraft((prev) =>
-                    prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`,
-                  );
-                  requestAnimationFrame(() => textareaRef.current?.focus());
-                }}
-                onRetry={() => {
-                  const prevUser = [...messages.slice(0, msgIdx)]
-                    .reverse()
-                    .find((m) => m.senderKind === "user");
-                  const isRelayRetry =
-                    targetKind === "group" && msg.hopIndex > 0;
-                  if (isRelayRetry) {
-                    void handleSend(undefined, true);
-                  } else if (prevUser) {
-                    void handleSend(prevUser.content, false);
+            ) : (
+              messages.map((msg, msgIdx) => (
+                <MessageBubble
+                  key={msg.id}
+                  message={msg}
+                  allBots={allBots}
+                  mountedWorkspaceRoot={activeThread?.workspaceRoot ?? null}
+                  sending={sending}
+                  onSelectArenaWinner={handlePickArenaWinner}
+                  onContinueRelay={(steering) =>
+                    void handleSend(steering || undefined, true)
                   }
-                }}
-                onOpenWorkspaceBoard={onOpenWorkspaceBoard}
-              />
-            ))
-          )}
+                  onDismissRelay={() => void handleDismissRelay()}
+                  onPromoteToTask={(content, botId) =>
+                    void handlePromoteToTask(content, botId)
+                  }
+                  onAppendMemory={(botId, scope, content) =>
+                    void handleAppendMemory(botId, scope, content)
+                  }
+                  onQuoteReply={(content) => {
+                    const excerpt =
+                      content
+                        .split(/\r\n?|\n/)
+                        .map((l) => l.trim())
+                        .find((l) => l.length > 0)
+                        ?.slice(0, 140) ?? "";
+                    if (!excerpt) return;
+                    setDraft((prev) =>
+                      prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`,
+                    );
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                  onRetry={() => {
+                    const prevUser = [...messages.slice(0, msgIdx)]
+                      .reverse()
+                      .find((m) => m.senderKind === "user");
+                    const isRelayRetry =
+                      targetKind === "group" && msg.hopIndex > 0;
+                    if (isRelayRetry) {
+                      void handleSend(undefined, true);
+                    } else if (prevUser) {
+                      void handleSend(prevUser.content, false);
+                    }
+                  }}
+                  onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+                />
+              ))
+            )}
 
-          {sending && (
-            <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
-              {targetKind === "group" &&
-              sendingMode === "arena" &&
-              activeArenaContenders.length >= 2 ? (
-                <>
-                  <span className="flex shrink-0 items-center -space-x-1.5">
-                    {activeArenaContenders.map((m) => (
+            {sending && (
+              <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
+                {targetKind === "group" &&
+                sendingMode === "arena" &&
+                activeArenaContenders.length >= 2 ? (
+                  <>
+                    <span className="flex shrink-0 items-center -space-x-1.5">
+                      {activeArenaContenders.map((m) => (
+                        <AgentAvatar
+                          key={m.id}
+                          agentId={m.id}
+                          avatar={m.avatar}
+                          size={20}
+                          className="animate-pulse rounded-full ring-1 ring-surface"
+                        />
+                      ))}
+                    </span>
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                    <span>
+                      {t("bots.thinkingArena", {
+                        count: activeArenaContenders.length,
+                      })}
+                    </span>
+                  </>
+                ) : targetKind === "group" && sendingMode === "relay" ? (
+                  <>
+                    <Workflow className="h-4 w-4 shrink-0 text-action" />
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                    <span>
+                      {t("bots.thinkingRelay", { hops: composerMaxHops })}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {bot && (
                       <AgentAvatar
-                        key={m.id}
-                        agentId={m.id}
-                        avatar={m.avatar}
-                        size={20}
-                        className="animate-pulse rounded-full ring-1 ring-surface"
+                        agentId={bot.id}
+                        avatar={bot.avatar}
+                        size={24}
+                        className="shrink-0 rounded-[24%]"
                       />
-                    ))}
-                  </span>
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
-                  <span>
-                    {t("bots.thinkingArena", {
-                      count: activeArenaContenders.length,
-                    })}
-                  </span>
-                </>
-              ) : targetKind === "group" && sendingMode === "relay" ? (
-                <>
-                  <Workflow className="h-4 w-4 shrink-0 text-action" />
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
-                  <span>
-                    {t("bots.thinkingRelay", { hops: composerMaxHops })}
-                  </span>
-                </>
-              ) : (
-                <>
-                  {bot && (
-                    <AgentAvatar
-                      agentId={bot.id}
-                      avatar={bot.avatar}
-                      size={24}
-                      className="shrink-0 rounded-[24%]"
-                    />
-                  )}
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
-                  <span>{t("bots.thinking")}</span>
-                </>
-              )}
-            </div>
-          )}
-          <div ref={streamEndRef} />
-        </div>
+                    )}
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                    <span>{t("bots.thinking")}</span>
+                  </>
+                )}
+              </div>
+            )}
+            <div ref={streamEndRef} />
+          </div>
         </div>
         {showJumpToBottom && (
           <button
@@ -1789,9 +1796,7 @@ export function BotChatPage({
                     type="button"
                     onClick={() =>
                       setArenaBotIds(
-                        groupMembers
-                          .slice(0, MAX_ARENA_BOTS)
-                          .map((m) => m.id),
+                        groupMembers.slice(0, MAX_ARENA_BOTS).map((m) => m.id),
                       )
                     }
                     className="rounded-control px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
@@ -1939,7 +1944,9 @@ export function BotChatPage({
 
                     {composerMode === "relay" && (
                       <label className="phi-glass-pill inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] text-fg-2">
-                        <span className="text-fg-3">{t("bots.composerMaxHopsLabel")}</span>
+                        <span className="text-fg-3">
+                          {t("bots.composerMaxHopsLabel")}
+                        </span>
                         <select
                           aria-label={t("bots.composerMaxHopsLabel")}
                           value={composerMaxHops}
@@ -2238,26 +2245,29 @@ function MessageBubble({
               Hop #{message.hopIndex}
             </span>
           )}
-          {executionMeta && (() => {
-            const trimmedModel = executionMeta.model.trim();
-            const nodeLabel =
-              executionMeta.nodeName.trim() || executionMeta.nodeId;
-            const nodeTitle = t("bots.executionNodeTitle", { node: nodeLabel });
-            return (
-              <span
-                title={nodeTitle}
-                aria-label={`${botEngineLabel(executionMeta.engineId)}${trimmedModel ? ` ${trimmedModel}` : ""} · ${nodeTitle}`}
-                className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full border border-border/60 bg-subtle px-2 py-px font-mono text-[10px] text-fg-3"
-              >
-                <span className="shrink-0">
-                  {botEngineLabel(executionMeta.engineId)}
+          {executionMeta &&
+            (() => {
+              const trimmedModel = executionMeta.model.trim();
+              const nodeLabel =
+                executionMeta.nodeName.trim() || executionMeta.nodeId;
+              const nodeTitle = t("bots.executionNodeTitle", {
+                node: nodeLabel,
+              });
+              return (
+                <span
+                  title={nodeTitle}
+                  aria-label={`${botEngineLabel(executionMeta.engineId)}${trimmedModel ? ` ${trimmedModel}` : ""} · ${nodeTitle}`}
+                  className="inline-flex max-w-[240px] items-center gap-1 truncate rounded-full border border-border/60 bg-subtle px-2 py-px font-mono text-[10px] text-fg-3"
+                >
+                  <span className="shrink-0">
+                    {botEngineLabel(executionMeta.engineId)}
+                  </span>
+                  {trimmedModel && (
+                    <span className="truncate">· {trimmedModel}</span>
+                  )}
                 </span>
-                {trimmedModel && (
-                  <span className="truncate">· {trimmedModel}</span>
-                )}
-              </span>
-            );
-          })()}
+              );
+            })()}
           {message.durationMs != null && message.durationMs > 0 && (
             <span className="text-[11px] tabular-nums text-fg-3">
               {(message.durationMs / 1000).toFixed(1)}s
@@ -2542,7 +2552,10 @@ function ArenaCompareCard({
                 </div>
               ) : (
                 <div className="max-h-72 overflow-y-auto">
-                  <BotMarkdown content={cand.content} className="text-caption" />
+                  <BotMarkdown
+                    content={cand.content}
+                    className="text-caption"
+                  />
                 </div>
               )}
             </div>

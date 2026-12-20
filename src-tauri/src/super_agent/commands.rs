@@ -766,14 +766,12 @@ pub(crate) fn deliver_review(
     let custom_commit = commit_message.map(str::trim).filter(|v| !v.is_empty());
     let custom_pr_title = pr_title.map(str::trim).filter(|v| !v.is_empty());
     let custom_pr_body = pr_body.map(str::trim).filter(|v| !v.is_empty());
-    let auto_draft = if custom_commit.is_some()
-        && custom_pr_title.is_some()
-        && custom_pr_body.is_some()
-    {
-        None
-    } else {
-        Some(draft_review_delivery(db, root, task_id)?)
-    };
+    let auto_draft =
+        if custom_commit.is_some() && custom_pr_title.is_some() && custom_pr_body.is_some() {
+            None
+        } else {
+            Some(draft_review_delivery(db, root, task_id)?)
+        };
     let effective_commit = custom_commit.unwrap_or_else(|| {
         auto_draft
             .as_ref()
@@ -793,8 +791,8 @@ pub(crate) fn deliver_review(
             .unwrap_or_default()
     });
 
-    let mut result = crate::super_agent::review::deliver_worktree(
-        &crate::super_agent::review::DeliverInput {
+    let mut result =
+        crate::super_agent::review::deliver_worktree(&crate::super_agent::review::DeliverInput {
             repo_root: root,
             worktree,
             branch,
@@ -805,8 +803,7 @@ pub(crate) fn deliver_review(
             pr_body: effective_pr_body,
             mode,
             commit_message: Some(effective_commit),
-        },
-    )?;
+        })?;
 
     let now = store::now_ms();
     let summary = match (&result.pr_url, &result.target_branch, &result.commit) {
@@ -841,10 +838,8 @@ pub(crate) fn deliver_review(
     db.release_router_lease(root, task_id)
         .map_err(|e| e.to_string())?;
 
-    let should_clean = cleanup_worktree.unwrap_or(!matches!(
-        mode,
-        crate::super_agent::review::DeliverMode::Pr
-    ));
+    let should_clean =
+        cleanup_worktree.unwrap_or(!matches!(mode, crate::super_agent::review::DeliverMode::Pr));
     if should_clean && tick::drop_worktree(root, task_id, true).is_some() {
         result.worktree_cleaned = true;
     }

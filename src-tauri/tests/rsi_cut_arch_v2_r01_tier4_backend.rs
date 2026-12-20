@@ -104,10 +104,7 @@ fn p1_2_concurrent_cold_start_node_identity_never_splits_brain_and_recovers_corr
     let first_id = &results[0].node_id;
     assert!(first_id.starts_with("node-"));
     for item in &results[1..] {
-        assert_eq!(
-            &item.node_id, first_id,
-            "并发冷启动不得产生分裂脑 node_id"
-        );
+        assert_eq!(&item.node_id, first_id, "并发冷启动不得产生分裂脑 node_id");
     }
 
     // 确认无残留 .tmp-* 文件

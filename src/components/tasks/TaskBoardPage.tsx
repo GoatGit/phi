@@ -1182,69 +1182,69 @@ export function TaskBoardPage({
         />
         {!isControlledRoot && (
           <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={t("tasks.workspace")}
-              className={cn(
-                fieldClass,
-                "flex h-8 w-[200px] items-center justify-between gap-2 text-start data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/20",
-              )}
-            >
-              <span className="truncate">
-                {active
-                  ? (active.projectName ?? active.name)
-                  : t("tasks.workspace")}
-              </span>
-              <ChevronDown
-                aria-hidden="true"
-                className="h-4 w-4 shrink-0 opacity-50"
-                strokeWidth={1.5}
-              />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-[220px]">
-            {workspaces.map((entry) => (
-              <DropdownMenuItem
-                key={entry.root}
-                disabled={!entry.valid}
-                onSelect={() => void selectWorkspace(entry.root)}
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={t("tasks.workspace")}
+                className={cn(
+                  fieldClass,
+                  "flex h-8 w-[200px] items-center justify-between gap-2 text-start data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/20",
+                )}
               >
-                <Check
-                  aria-hidden="true"
-                  strokeWidth={2}
-                  className={cn(
-                    "h-3.5 w-3.5 shrink-0",
-                    entry.root === activeRoot ? "opacity-100" : "opacity-0",
-                  )}
-                />
                 <span className="truncate">
-                  {entry.projectName ?? entry.name}
+                  {active
+                    ? (active.projectName ?? active.name)
+                    : t("tasks.workspace")}
                 </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 opacity-50"
+                  strokeWidth={1.5}
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[220px]">
+              {workspaces.map((entry) => (
+                <DropdownMenuItem
+                  key={entry.root}
+                  disabled={!entry.valid}
+                  onSelect={() => void selectWorkspace(entry.root)}
+                >
+                  <Check
+                    aria-hidden="true"
+                    strokeWidth={2}
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0",
+                      entry.root === activeRoot ? "opacity-100" : "opacity-0",
+                    )}
+                  />
+                  <span className="truncate">
+                    {entry.projectName ?? entry.name}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void handleAddWorkspace()}>
+                <FolderPlus
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0"
+                  strokeWidth={1.5}
+                />
+                {t("tasks.addWorkspace")}
               </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => void handleAddWorkspace()}>
-              <FolderPlus
-                aria-hidden="true"
-                className="h-3.5 w-3.5 shrink-0"
-                strokeWidth={1.5}
-              />
-              {t("tasks.addWorkspace")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!active}
-              onSelect={() => active && setRemoveTarget(active.root)}
-            >
-              <FolderMinus
-                aria-hidden="true"
-                className="h-3.5 w-3.5 shrink-0"
-                strokeWidth={1.5}
-              />
-              {t("tasks.removeWorkspace")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              <DropdownMenuItem
+                disabled={!active}
+                onSelect={() => active && setRemoveTarget(active.root)}
+              >
+                <FolderMinus
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0"
+                  strokeWidth={1.5}
+                />
+                {t("tasks.removeWorkspace")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         <HoverTip content={t("tasks.refresh")}>
           <Button

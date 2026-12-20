@@ -92,8 +92,11 @@ export function WorkspaceChatView({
       .listThreadsForWorkspace(workspace.root)
       .then((mounted) => {
         if (requestSeqRef.current !== seq) return;
-        const { bots: curBots, groups: curGroups, fallbackTarget: fb } =
-          latestRosterRef.current;
+        const {
+          bots: curBots,
+          groups: curGroups,
+          fallbackTarget: fb,
+        } = latestRosterRef.current;
         const firstValid = mounted.find((th) =>
           th.targetKind === "group"
             ? curGroups.some((g) => g.id === th.targetId)

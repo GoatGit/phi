@@ -261,10 +261,16 @@ where
     F: FnMut(&RouterAgent, u32, &str) -> Fut,
     Fut: Future<Output = Result<(String, i64), String>>,
 {
-    run_relay_loop_with_meta(members, start_bot_id, max_hops, initial_prompt, move |b, h, p| {
-        let fut = responder(b, h, p);
-        async move { fut.await.map(|(text, ms)| (text, ms, String::new())) }
-    })
+    run_relay_loop_with_meta(
+        members,
+        start_bot_id,
+        max_hops,
+        initial_prompt,
+        move |b, h, p| {
+            let fut = responder(b, h, p);
+            async move { fut.await.map(|(text, ms)| (text, ms, String::new())) }
+        },
+    )
     .await
 }
 
@@ -754,7 +760,10 @@ fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String
     })
 }
 
-fn resolve_authorized_mcp_servers(app: &tauri::AppHandle, bot: &RouterAgent) -> Vec<serde_json::Value> {
+fn resolve_authorized_mcp_servers(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+) -> Vec<serde_json::Value> {
     let Some(state) = app.try_state::<crate::store::AppState>() else {
         return Vec::new();
     };
@@ -764,7 +773,11 @@ fn resolve_authorized_mcp_servers(app: &tauri::AppHandle, bot: &RouterAgent) -> 
     let allow_filter: Option<std::collections::HashSet<String>> =
         bot.allowed_connector_ids.as_ref().map(|ids| {
             ids.iter()
-                .map(|s| s.trim().trim_start_matches("connector-").to_ascii_lowercase())
+                .map(|s| {
+                    s.trim()
+                        .trim_start_matches("connector-")
+                        .to_ascii_lowercase()
+                })
                 .filter(|s| !s.is_empty())
                 .collect()
         });
@@ -813,7 +826,9 @@ fn resolve_authorized_mcp_servers(app: &tauri::AppHandle, bot: &RouterAgent) -> 
             .unwrap_or_default();
         // 内嵌 OpenConnector 的 Bearer Token 仅在内存注入给 sidecar，避免落盘泄漏到 SQLite 或外部 CLI 配置
         let is_embedded = srv.tags.iter().any(|t| t == "embedded");
-        if is_embedded && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")) {
+        if is_embedded
+            && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"))
+        {
             if let Some(tok) = crate::connectors::embedded_runtime_token() {
                 headers
                     .entry("Authorization".to_string())
@@ -837,7 +852,9 @@ async fn invoke_bot_chat(
     let model = resolve_bot_model(app, bot)?;
     let mcp_servers = resolve_authorized_mcp_servers(app, bot);
     let sidecar = SidecarEpisode::bundled(app)
-        .ok_or_else(|| "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string())?
+        .ok_or_else(|| {
+            "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string()
+        })?
         .with_model(model.clone())
         .with_mcp_servers(mcp_servers)
         .with_deadline(BOT_REPLY_DEADLINE);
@@ -882,10 +899,13 @@ pub async fn send_message(
     // 一次性在阻塞线程池采样工作区快照、节点身份与跨机工作区指纹，避免阻塞 Tokio worker
     let workspace_root_owned = thread.workspace_root.clone();
     let (workspace_snapshot, node_ident, workspace_key) = tokio::task::spawn_blocking(move || {
-        let snap = workspace_root_owned.as_deref().and_then(|r| collect_workspace_context(Some(r)));
+        let snap = workspace_root_owned
+            .as_deref()
+            .and_then(|r| collect_workspace_context(Some(r)));
         let node = local_node_identity().ok();
         let ws_key = workspace_root_owned.as_deref().and_then(|r| {
-            node.as_ref().map(|n| resolve_workspace_ref(&n.node_id, std::path::Path::new(r)).portable_key)
+            node.as_ref()
+                .map(|n| resolve_workspace_ref(&n.node_id, std::path::Path::new(r)).portable_key)
         });
         (snap, node, ws_key)
     })
@@ -991,12 +1011,10 @@ pub async fn send_message(
             } else {
                 mode_override.unwrap_or(group.mode)
             };
-            let effective_max_hops = max_hops_override
-                .unwrap_or(group.max_hops)
-                .clamp(
-                    crate::bots::model::MIN_RELAY_HOPS,
-                    crate::bots::model::MAX_RELAY_HOPS,
-                );
+            let effective_max_hops = max_hops_override.unwrap_or(group.max_hops).clamp(
+                crate::bots::model::MIN_RELAY_HOPS,
+                crate::bots::model::MAX_RELAY_HOPS,
+            );
 
             let mut effective_group = group.clone();
             effective_group.mode = effective_mode;
@@ -1004,8 +1022,11 @@ pub async fn send_message(
 
             match effective_mode {
                 GroupMode::Mention => {
-                    let routing =
-                        parse_mentions(&user_text, &members, effective_group.lead_bot_id.as_deref());
+                    let routing = parse_mentions(
+                        &user_text,
+                        &members,
+                        effective_group.lead_bot_id.as_deref(),
+                    );
                     let prompt = compose_user_prompt(&history_before, &user_text);
                     let targets: Vec<RouterAgent> = routing
                         .target_bot_ids
@@ -1030,8 +1051,7 @@ pub async fn send_message(
                                 mem.as_deref(),
                                 Some((&group_clone, &members_clone)),
                             );
-                            let res =
-                                invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                            let res = invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
                             (idx, bot, res)
                         });
                     }
@@ -1116,8 +1136,7 @@ pub async fn send_message(
                                 mem.as_deref(),
                                 Some((&group_clone, &members_clone)),
                             );
-                            let res =
-                                invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                            let res = invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
                             (idx, bot, res)
                         });
                     }
@@ -1255,10 +1274,8 @@ pub async fn send_message(
                             let members_owned = members_ref.to_vec();
                             let app_clone = app_ref.clone();
                             async move {
-                                let mem = compose_dual_memory_prompt(
-                                    &bot_clone.id,
-                                    ws_owned.as_deref(),
-                                );
+                                let mem =
+                                    compose_dual_memory_prompt(&bot_clone.id, ws_owned.as_deref());
                                 let sys = compose_bot_system_prompt(
                                     &bot_clone,
                                     ws_owned.as_deref(),
@@ -1337,7 +1354,11 @@ mod tests {
             sample_bot("eng", "工程师"),
             sample_bot("qa", "测试"),
         ];
-        let r = parse_mentions("请 @工程师 和 @pm 一起看看，顺便再问 @eng", &members, Some("pm"));
+        let r = parse_mentions(
+            "请 @工程师 和 @pm 一起看看，顺便再问 @eng",
+            &members,
+            Some("pm"),
+        );
         assert_eq!(r.target_bot_ids, vec!["eng", "pm"]);
         assert!(!r.mentioned_all);
         assert!(r.routing_note.is_none());
@@ -1345,10 +1366,7 @@ mod tests {
 
     #[test]
     fn mention_without_at_defaults_to_lead_only_never_fans_out() {
-        let members = vec![
-            sample_bot("pm", "产品经理"),
-            sample_bot("eng", "工程师"),
-        ];
+        let members = vec![sample_bot("pm", "产品经理"), sample_bot("eng", "工程师")];
         let r = parse_mentions("帮我分析这个需求", &members, Some("eng"));
         assert_eq!(r.target_bot_ids, vec!["eng"]);
         assert!(r.routing_note.is_some());
@@ -1378,7 +1396,8 @@ mod tests {
             }
         );
 
-        let (clean2, dir2) = parse_relay_directive("需要确认预算上限。\n[[AWAIT_USER]] 请选 A 或 B");
+        let (clean2, dir2) =
+            parse_relay_directive("需要确认预算上限。\n[[AWAIT_USER]] 请选 A 或 B");
         assert_eq!(clean2, "需要确认预算上限。");
         assert_eq!(
             dir2,

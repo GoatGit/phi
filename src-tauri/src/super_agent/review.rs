@@ -217,7 +217,10 @@ pub fn draft_delivery(input: &DeliveryDraftInput<'_>) -> DeliveryDraft {
             commit_lines.push(format!("- ... and {omitted} more files"));
         }
     }
-    if let Some(evidence) = input.evidence.filter(|ev| ev.reported && !ev.commands.is_empty()) {
+    if let Some(evidence) = input
+        .evidence
+        .filter(|ev| ev.reported && !ev.commands.is_empty())
+    {
         commit_lines.push(String::new());
         commit_lines.push("Verification:".into());
         for command in &evidence.commands {
@@ -236,7 +239,11 @@ pub fn draft_delivery(input: &DeliveryDraftInput<'_>) -> DeliveryDraft {
 
     let mut pr_sections = Vec::new();
     let mut summary = String::from("## Summary\n");
-    summary.push_str(&format!("- Task: `{}` — {}\n", input.task_id.trim(), display_title));
+    summary.push_str(&format!(
+        "- Task: `{}` — {}\n",
+        input.task_id.trim(),
+        display_title
+    ));
     if let Some(branch) = input.branch.map(str::trim).filter(|v| !v.is_empty()) {
         summary.push_str(&format!("- Branch: `{branch}`\n"));
     }
@@ -509,8 +516,8 @@ pub fn read_worktree_file(
         return Err("path-outside-worktree".into());
     }
 
-    let mut file = std::fs::File::open(&real_target)
-        .map_err(|error| format!("file-read-failed:{error}"))?;
+    let mut file =
+        std::fs::File::open(&real_target).map_err(|error| format!("file-read-failed:{error}"))?;
     let mut raw = Vec::new();
     let mut limited = file.by_ref().take((MAX_FILE_VIEW_BYTES + 1) as u64);
     limited
@@ -699,7 +706,13 @@ fn head_sha(dir: &Path) -> Result<String, String> {
 /// 保护主仓库：有未提交业务改动时拒绝自动合入，避免把用户正在改的代码与合并混在一起。
 fn ensure_main_clean(repo_dir: &Path, card_file: &str) -> Result<(), String> {
     let excludes = exclude_pathspecs(card_file);
-    let mut args = vec!["status", "--porcelain", "--untracked-files=normal", "--", "."];
+    let mut args = vec![
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--",
+        ".",
+    ];
     args.extend(excludes.iter().map(String::as_str));
     let output = git_paths(repo_dir, &args)?;
     if !output.status.success() {
@@ -767,7 +780,9 @@ fn create_or_find_pr(
 ) -> Result<String, String> {
     let create = Command::new("gh")
         .current_dir(tree_dir)
-        .args(["pr", "create", "--head", branch, "--title", title, "--body", body])
+        .args([
+            "pr", "create", "--head", branch, "--title", title, "--body", body,
+        ])
         .output()
         .map_err(|error| format!("gh-unavailable:{error}"))?;
     if create.status.success() {
@@ -1662,15 +1677,27 @@ mod tests {
         assert!(view.truncated);
         assert!(!view.binary);
 
-        let bin = read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", "bin.dat", None, None)
-            .expect("binary");
+        let bin = read_worktree_file(
+            Some(&tree),
+            "backlog/tasks/task-1.md",
+            "bin.dat",
+            None,
+            None,
+        )
+        .expect("binary");
         assert!(bin.binary);
         assert!(bin.lines.is_empty());
 
         // 路径穿越、看板目录、.git、仓外软链都必须被拒。
         assert_eq!(
-            read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", "../secret.txt", None, None)
-                .unwrap_err(),
+            read_worktree_file(
+                Some(&tree),
+                "backlog/tasks/task-1.md",
+                "../secret.txt",
+                None,
+                None
+            )
+            .unwrap_err(),
             "path-outside-worktree"
         );
         assert_eq!(
@@ -1685,14 +1712,26 @@ mod tests {
             "path-forbidden"
         );
         assert_eq!(
-            read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", ".git/HEAD", None, None)
-                .unwrap_err(),
+            read_worktree_file(
+                Some(&tree),
+                "backlog/tasks/task-1.md",
+                ".git/HEAD",
+                None,
+                None
+            )
+            .unwrap_err(),
             "path-forbidden"
         );
         #[cfg(unix)]
         assert_eq!(
-            read_worktree_file(Some(&tree), "backlog/tasks/task-1.md", "link.txt", None, None)
-                .unwrap_err(),
+            read_worktree_file(
+                Some(&tree),
+                "backlog/tasks/task-1.md",
+                "link.txt",
+                None,
+                None
+            )
+            .unwrap_err(),
             "path-outside-worktree"
         );
     }

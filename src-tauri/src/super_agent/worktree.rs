@@ -61,10 +61,7 @@ pub(crate) struct WorktreeConfig {
     #[serde(alias = "beforeRemove")]
     pub before_remove: Vec<String>,
     /// 单条钩子命令超时时间（秒）。
-    #[serde(
-        default = "default_hook_timeout_seconds",
-        alias = "hookTimeoutSeconds"
-    )]
+    #[serde(default = "default_hook_timeout_seconds", alias = "hookTimeoutSeconds")]
     pub hook_timeout_seconds: u64,
 }
 
@@ -667,8 +664,8 @@ fn run_hook_command(
     if trimmed.is_empty() {
         return Ok(());
     }
-    let output_file = tempfile::NamedTempFile::new()
-        .map_err(|error| format!("hook-log-file:{error}"))?;
+    let output_file =
+        tempfile::NamedTempFile::new().map_err(|error| format!("hook-log-file:{error}"))?;
     let stdout_file = output_file
         .reopen()
         .map_err(|error| format!("hook-log-reopen:{error}"))?;
@@ -1005,12 +1002,10 @@ mod tests {
             std::fs::read_to_string(tree_path.join(".shared-cache/item.txt")).expect("symlinked"),
             "cached\n"
         );
-        assert!(
-            std::fs::symlink_metadata(tree_path.join(".shared-cache"))
-                .expect("meta")
-                .file_type()
-                .is_symlink()
-        );
+        assert!(std::fs::symlink_metadata(tree_path.join(".shared-cache"))
+            .expect("meta")
+            .file_type()
+            .is_symlink());
         assert_eq!(
             std::fs::read_to_string(&marker).expect("marker"),
             "TASK-21:task-21\n"

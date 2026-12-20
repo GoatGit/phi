@@ -71,7 +71,9 @@ const createNpx = (
   return { command: "npx", args: [...extraArgs, pkg] };
 };
 
-function bearerHeaders(token: string | undefined): Record<string, string> | undefined {
+function bearerHeaders(
+  token: string | undefined,
+): Record<string, string> | undefined {
   const clean = (token ?? "").trim();
   if (!clean) return undefined;
   return { Authorization: `Bearer ${clean}` };
@@ -107,7 +109,8 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     nameZh: "OpenConnector",
     nameEn: "OpenConnector",
     summaryZh: "开源单二进制 OAuth 网关，一次接入 1,500+ SaaS 应用与工具",
-    summaryEn: "Open-source single-binary OAuth hub with 1,500+ SaaS connectors",
+    summaryEn:
+      "Open-source single-binary OAuth hub with 1,500+ SaaS connectors",
     badgeZh: "1,500+ · 开源",
     badgeEn: "1,500+ · OSS",
     openSource: true,
@@ -153,8 +156,10 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     category: "hub",
     nameZh: "Composio / Rube",
     nameEn: "Composio / Rube",
-    summaryZh: "云端免部署聚合网关，填入 URL 即可调用 2,000+ 应用（与 Orca 同源）",
-    summaryEn: "Zero-setup cloud gateway connecting 2,000+ apps over one MCP URL",
+    summaryZh:
+      "云端免部署聚合网关，填入 URL 即可调用 2,000+ 应用（与 Orca 同源）",
+    summaryEn:
+      "Zero-setup cloud gateway connecting 2,000+ apps over one MCP URL",
     badgeZh: "2,000+ · 免部署",
     badgeEn: "2,000+ · Cloud",
     transport: "http",
@@ -199,7 +204,8 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     nameZh: "Activepieces",
     nameEn: "Activepieces",
     summaryZh: "MIT 开源自动化平台，一个 MCP URL 暴露 770+ 现成连接器",
-    summaryEn: "MIT open-source automation hub exposing 770+ apps via one MCP URL",
+    summaryEn:
+      "MIT open-source automation hub exposing 770+ apps via one MCP URL",
     badgeZh: "770+ · MIT",
     badgeEn: "770+ · MIT",
     openSource: true,
@@ -233,7 +239,8 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     nameZh: "1MCP / MCPHub",
     nameEn: "1MCP / MCPHub",
     summaryZh: "把你已有的多个本地或远程 MCP 服务合并为一个统一入口",
-    summaryEn: "Aggregate multiple local or remote MCP servers behind one endpoint",
+    summaryEn:
+      "Aggregate multiple local or remote MCP servers behind one endpoint",
     badgeZh: "统一路由",
     badgeEn: "Router",
     openSource: true,
@@ -474,7 +481,8 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
       const aIdx = args.indexOf("-a");
       const sIdx = args.indexOf("-s");
       return {
-        APP_ID: aIdx >= 0 && typeof args[aIdx + 1] === "string" ? args[aIdx + 1] : "",
+        APP_ID:
+          aIdx >= 0 && typeof args[aIdx + 1] === "string" ? args[aIdx + 1] : "",
         APP_SECRET:
           sIdx >= 0 && typeof args[sIdx + 1] === "string" ? args[sIdx + 1] : "",
       };

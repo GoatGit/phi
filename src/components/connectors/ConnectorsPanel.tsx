@@ -183,7 +183,7 @@ export function ConnectorsPanel({
     const url =
       typeof existing?.server?.url === "string"
         ? existing.server.url
-        : ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp";
+        : (ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp");
     const rawAuth = existing?.server?.headers?.Authorization;
     const token =
       typeof rawAuth === "string"
@@ -211,7 +211,9 @@ export function ConnectorsPanel({
   const refreshOpenConnector = async (url?: string, notify = false) => {
     setOcBusy(true);
     try {
-      const next = await connectorsApi.openConnectorStatus(url ?? ocConfiguredUrl);
+      const next = await connectorsApi.openConnectorStatus(
+        url ?? ocConfiguredUrl,
+      );
       setOcStatus(next);
       if (notify) {
         if (next.reachable) {
@@ -256,7 +258,9 @@ export function ConnectorsPanel({
     try {
       const next = await connectorsApi.openConnectorStop();
       setOcStatus(next);
-      toast.success(zh ? "已停止托管的 OpenConnector" : "Stopped managed OpenConnector");
+      toast.success(
+        zh ? "已停止托管的 OpenConnector" : "Stopped managed OpenConnector",
+      );
     } catch (error) {
       toast.error(extractErrorMessage(error));
     } finally {
@@ -275,7 +279,19 @@ export function ConnectorsPanel({
   );
 
   // 旧的独立列表渲染已合并进 EmbeddedConnectorCatalog，这里保留声明供后续弹窗复用
-  void [countEnabledApps, getConnectorBadge, ocStatus, ocBusy, handleStartOpenConnector, handleStopOpenConnector, openRemoteTools, handleConnectGithubViaGh, handleOneClickOAuth, ghAuth, oauthBusyId];
+  void [
+    countEnabledApps,
+    getConnectorBadge,
+    ocStatus,
+    ocBusy,
+    handleStartOpenConnector,
+    handleStopOpenConnector,
+    openRemoteTools,
+    handleConnectGithubViaGh,
+    handleOneClickOAuth,
+    ghAuth,
+    oauthBusyId,
+  ];
 
   const handleConfirmDisconnect = async () => {
     if (!disconnecting) return;
@@ -307,12 +323,12 @@ export function ConnectorsPanel({
     const badge = getConnectorBadge(connector, i18n.language);
 
     const isOc = connector.id === "connector-openconnector";
-    const ocOffline = isOc && connected && ocStatus !== null && !ocStatus.reachable;
+    const ocOffline =
+      isOc && connected && ocStatus !== null && !ocStatus.reachable;
     const ocOnline = isOc && connected && ocStatus?.reachable === true;
-    const ocConsoleUrl = (ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp").replace(
-      /\/mcp\/?$/i,
-      "/",
-    );
+    const ocConsoleUrl = (
+      ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp"
+    ).replace(/\/mcp\/?$/i, "/");
     const dockerCmd =
       'docker run -d --name open-connector -p 127.0.0.1:3000:3000 -v open-connector-data:/app/data -e OOMOL_CONNECT_ADMIN_TOKEN="change-me-admin" -e OOMOL_CONNECT_ENCRYPTION_KEY="change-me-32-chars-minimum-key!!" ghcr.io/oomol-lab/open-connector:latest';
 
@@ -393,7 +409,9 @@ export function ConnectorsPanel({
                 onClick={() => void refreshOpenConnector(undefined, true)}
                 className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1 disabled:opacity-50"
               >
-                <RefreshCw className={cn("h-3 w-3", ocBusy && "animate-spin")} />
+                <RefreshCw
+                  className={cn("h-3 w-3", ocBusy && "animate-spin")}
+                />
                 {zh ? "探测" : "Probe"}
               </button>
               {ocStatus.reachable ? (
@@ -612,7 +630,7 @@ export function ConnectorsPanel({
                 ? zh
                   ? "正在从远端网关拉取工具列表…"
                   : "Fetching tools from remote gateway…"
-                : toolsPreview?.result?.detail ?? ""}
+                : (toolsPreview?.result?.detail ?? "")}
             </DialogDescription>
           </DialogHeader>
           {toolsPreview && !toolsPreview.loading && (
@@ -1031,10 +1049,7 @@ function InboundRoutingSection({
       workspaceRoot: null,
       enabled: true,
     };
-    void persistConfig(
-      { ...config, routes: [...config.routes, rule] },
-      true,
-    );
+    void persistConfig({ ...config, routes: [...config.routes, rule] }, true);
   };
 
   const updateRule = (id: string, patch: Partial<InboundRouteRule>) => {
@@ -1084,7 +1099,9 @@ function InboundRoutingSection({
             type="button"
             role="switch"
             aria-checked={config.enabled}
-            aria-label={zh ? "开启或关闭双向入站消息路由" : "Toggle inbound router"}
+            aria-label={
+              zh ? "开启或关闭双向入站消息路由" : "Toggle inbound router"
+            }
             disabled={saving}
             onClick={toggleEnabled}
             className={cn(
@@ -1103,7 +1120,9 @@ function InboundRoutingSection({
           </button>
           <button
             type="button"
-            aria-label={open ? (zh ? "收起" : "Collapse") : (zh ? "展开" : "Expand")}
+            aria-label={
+              open ? (zh ? "收起" : "Collapse") : zh ? "展开" : "Expand"
+            }
             onClick={onToggle}
             className="rounded p-1 text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
           >
@@ -1131,7 +1150,9 @@ function InboundRoutingSection({
                     onClick={() => {
                       void copyText(endpoint);
                       toast.success(
-                        zh ? `已复制 ${ch.label} 回调地址` : `Copied ${ch.label} URL`,
+                        zh
+                          ? `已复制 ${ch.label} 回调地址`
+                          : `Copied ${ch.label} URL`,
                       );
                     }}
                     className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-3 py-2 text-start transition-colors hover:border-action"
@@ -1183,7 +1204,9 @@ function InboundRoutingSection({
                     className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-3 py-1 text-[11.5px] font-medium text-fg-2 transition-colors hover:border-action hover:text-action"
                   >
                     <Plus className="h-3 w-3" />
-                    <span>{ch.label} → {bots[0]?.name ?? "Lead"}</span>
+                    <span>
+                      {ch.label} → {bots[0]?.name ?? "Lead"}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -1199,7 +1222,9 @@ function InboundRoutingSection({
                         <button
                           key={ch.id}
                           type="button"
-                          onClick={() => updateRule(rule.id, { channel: ch.id })}
+                          onClick={() =>
+                            updateRule(rule.id, { channel: ch.id })
+                          }
                           className={cn(
                             "rounded-full px-2 py-0.5 text-[11px] font-medium",
                             rule.channel === ch.id
@@ -1245,7 +1270,8 @@ function InboundRoutingSection({
                           }
                           className={cn(
                             "rounded-full border px-2 py-0.5 text-[11px]",
-                            rule.targetKind === "group" && rule.targetId === g.id
+                            rule.targetKind === "group" &&
+                              rule.targetId === g.id
                               ? "border-action bg-action-soft font-medium text-action"
                               : "border-border bg-surface text-fg-2",
                           )}
@@ -1294,7 +1320,8 @@ function InboundRoutingSection({
                     inputMode="numeric"
                     value={String(config.port)}
                     onChange={(e) => {
-                      const nextPort = Number(e.target.value.replace(/\D/g, "")) || 18765;
+                      const nextPort =
+                        Number(e.target.value.replace(/\D/g, "")) || 18765;
                       setConfig((prev) => ({ ...prev, port: nextPort }));
                     }}
                     onBlur={() => void persistConfig(config, true)}
@@ -1323,7 +1350,9 @@ function InboundRoutingSection({
                     <Input
                       type={showSecret ? "text" : "password"}
                       value={config.secretToken}
-                      placeholder={zh ? "用于校验请求签名" : "Used to verify signatures"}
+                      placeholder={
+                        zh ? "用于校验请求签名" : "Used to verify signatures"
+                      }
                       onChange={(e) =>
                         setConfig((prev) => ({
                           ...prev,

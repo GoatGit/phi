@@ -161,11 +161,7 @@ export function EmbeddedConnectorCatalog({
 
   const loadSeqRef = useRef(0);
 
-  const loadCatalog = async (opts: {
-    q: string;
-    f: string;
-    off: number;
-  }) => {
+  const loadCatalog = async (opts: { q: string; f: string; off: number }) => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
@@ -256,7 +252,9 @@ export function EmbeddedConnectorCatalog({
           className="h-7 px-2.5 text-[11.5px]"
           onClick={() => void loadCatalog({ q: query, f: filter, off: offset })}
         >
-          <RefreshCw className={cn("me-1 h-3 w-3", loading && "animate-spin")} />
+          <RefreshCw
+            className={cn("me-1 h-3 w-3", loading && "animate-spin")}
+          />
           {zh ? "刷新" : "Refresh"}
         </Button>
       </div>
@@ -439,7 +437,9 @@ export function EmbeddedConnectorCatalog({
                   variant={selected.connected ? "outline" : "default"}
                   disabled={authorizing}
                   className="h-6 px-2.5 text-[11px]"
-                  onClick={() => void handleAuthorizeViaBroker(selected.service)}
+                  onClick={() =>
+                    void handleAuthorizeViaBroker(selected.service)
+                  }
                 >
                   {selected.connected
                     ? zh
@@ -536,7 +536,9 @@ export function EmbeddedConnectorCatalog({
                             />
                             <button
                               type="button"
-                              aria-label={zh ? "显示或隐藏" : "Toggle visibility"}
+                              aria-label={
+                                zh ? "显示或隐藏" : "Toggle visibility"
+                              }
                               onClick={() =>
                                 setCredVisible((prev) => ({
                                   ...prev,
@@ -703,9 +705,7 @@ export function EmbeddedConnectorCatalog({
                               credSaving ||
                               fields
                                 .filter((f) => f.required)
-                                .some(
-                                  (f) => !(credValues[f.key] ?? "").trim(),
-                                )
+                                .some((f) => !(credValues[f.key] ?? "").trim())
                             }
                             className="h-7 px-3 text-[11.5px]"
                             onClick={() =>

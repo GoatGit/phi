@@ -11,7 +11,9 @@ import type { TaskDetail } from "./tasks";
 /** 全局内置默认 Lead Bot ID（置顶展示，且自动担任所有群组的群主/主持人）。 */
 export const LEAD_BOT_ID = "lead";
 
-export function isLeadBot(botOrId: RouterAgent | string | null | undefined): boolean {
+export function isLeadBot(
+  botOrId: RouterAgent | string | null | undefined,
+): boolean {
   if (!botOrId) return false;
   return (typeof botOrId === "string" ? botOrId : botOrId.id) === LEAD_BOT_ID;
 }

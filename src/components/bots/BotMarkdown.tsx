@@ -320,7 +320,8 @@ function renderInline(text: string): ReactNode[] {
 function CodeCard({ lang, code }: { lang: string; code: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
-  const isDiff = lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch";
+  const isDiff =
+    lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch";
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code).catch(() => undefined);

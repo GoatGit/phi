@@ -2,9 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use phi_lib::super_agent::arena::{
-    compare_arena, pick_winner, start_arena, ArenaCandidateSpec,
-};
+use phi_lib::super_agent::arena::{compare_arena, pick_winner, start_arena, ArenaCandidateSpec};
 
 fn init_temp_repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -125,8 +123,11 @@ fn arena_creates_isolated_worktrees_compares_diffs_and_cleans_losers_on_pick() {
     assert!(Path::new(&c1.worktree).is_dir());
 
     // Simulate divergent edits in each candidate worktree
-    fs::write(Path::new(&c0.worktree).join("solution_a.txt"), "line1\nline2\n")
-        .expect("write a");
+    fs::write(
+        Path::new(&c0.worktree).join("solution_a.txt"),
+        "line1\nline2\n",
+    )
+    .expect("write a");
     fs::write(
         Path::new(&c1.worktree).join("solution_b.txt"),
         "b1\nb2\nb3\nb4\n",
@@ -154,13 +155,21 @@ fn arena_creates_isolated_worktrees_compares_diffs_and_cleans_losers_on_pick() {
     let picked = pick_winner(&root, "TASK-22", "claude").expect("pick_winner");
     assert_eq!(picked.winner_id, "claude");
     assert_eq!(picked.cleaned_losers, vec!["codex".to_string()]);
-    assert!(Path::new(&c0.worktree).is_dir(), "winner worktree preserved");
+    assert!(
+        Path::new(&c0.worktree).is_dir(),
+        "winner worktree preserved"
+    );
     assert!(!Path::new(&c1.worktree).exists(), "loser worktree cleaned");
 
     let branch_check = Command::new("git")
         .arg("-C")
         .arg(repo.path())
-        .args(["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", c1.branch)])
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{}", c1.branch),
+        ])
         .output()
         .expect("git rev-parse");
     assert!(

@@ -11,8 +11,8 @@ use crate::bots::domain::{
 };
 use crate::bots::engine;
 use crate::bots::model::{
-    BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, SendMessageResult,
-    ThreadTargetKind, WorkspaceLiveStatus, LEAD_BOT_DEFAULT_AVATAR, LEAD_BOT_ID, MAX_GROUP_MEMBERS,
+    BotDualMemory, BotGroup, BotMessage, BotThread, GroupMode, SendMessageResult, ThreadTargetKind,
+    WorkspaceLiveStatus, LEAD_BOT_DEFAULT_AVATAR, LEAD_BOT_ID, MAX_GROUP_MEMBERS,
 };
 use crate::bots::store::{append_dual_memory, read_dual_memory, save_dual_memory};
 use crate::bots::workspace_ctx::inspect_workspace_status;
@@ -158,10 +158,7 @@ pub async fn bots_delete(state: State<'_, AppState>, id: String) -> Result<(), S
     if trimmed == LEAD_BOT_ID {
         return Err("lead-bot-protected: 默认 Lead Bot 担任所有群组群主，不可删除".into());
     }
-    let mut settings = state
-        .db
-        .router_settings()
-        .map_err(|e| e.to_string())?;
+    let mut settings = state.db.router_settings().map_err(|e| e.to_string())?;
     settings.agents.retain(|a| a.id != trimmed);
     settings.worker_apps.retain(|w| w != trimmed);
     state
@@ -229,11 +226,9 @@ fn validate_optional_workspace(
     workspace_root: Option<String>,
 ) -> Result<Option<String>, String> {
     match workspace_root {
-        Some(raw) if !raw.trim().is_empty() => {
-            validate_registered_workspace(db, &raw)
-                .map(Some)
-                .map_err(|e| e.to_string())
-        }
+        Some(raw) if !raw.trim().is_empty() => validate_registered_workspace(db, &raw)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         _ => Ok(None),
     }
 }
@@ -404,13 +399,8 @@ pub async fn bot_memory_append(
     entry: String,
 ) -> Result<BotDualMemory, String> {
     let validated_ws = validate_optional_workspace(state.db.as_ref(), workspace_root)?;
-    append_dual_memory(
-        bot_id.trim(),
-        scope.trim(),
-        validated_ws.as_deref(),
-        &entry,
-    )
-    .map_err(|e| e.to_string())
+    append_dual_memory(bot_id.trim(), scope.trim(), validated_ws.as_deref(), &entry)
+        .map_err(|e| e.to_string())
 }
 
 /// 手动结束当前线程处于 `awaiting-user` 的 Relay 接力状态。
@@ -431,9 +421,8 @@ pub async fn bot_workspace_status(
     state: State<'_, AppState>,
     workspace_root: String,
 ) -> Result<WorkspaceLiveStatus, String> {
-    let validated =
-        validate_registered_workspace(state.db.as_ref(), &workspace_root)
-            .map_err(|e| e.to_string())?;
+    let validated = validate_registered_workspace(state.db.as_ref(), &workspace_root)
+        .map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || inspect_workspace_status(&validated))
         .await
         .map_err(|e| format!("workspace-status-join-error: {e}"))

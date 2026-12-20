@@ -102,7 +102,10 @@ pub(crate) fn precondition(trigger: &EventTrigger, event: &IncomingEvent) -> Res
         // 避免无分支信息的外部事件绕过分支门禁。
         let incoming = event.branch.trim();
         if incoming.is_empty() {
-            log::debug!("event trigger skipped: branch-unknown trigger={}", trigger.id);
+            log::debug!(
+                "event trigger skipped: branch-unknown trigger={}",
+                trigger.id
+            );
             return Err("branch-unknown".into());
         }
         let matched = if let Some(prefix) = branch.strip_suffix('*') {
@@ -875,7 +878,9 @@ fn truncate_reason(raw: &str) -> String {
 
 /// GitLab 原生 Webhook（Merge Request / Pipeline / Issue）。
 fn from_gitlab_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
-    let kind = payload.get("object_kind").and_then(serde_json::Value::as_str)?;
+    let kind = payload
+        .get("object_kind")
+        .and_then(serde_json::Value::as_str)?;
     let attrs = payload.get("object_attributes")?;
     let repo = payload
         .get("project")
@@ -907,8 +912,14 @@ fn from_gitlab_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
 
     match kind {
         "merge_request" => {
-            let title = attrs.get("title").and_then(serde_json::Value::as_str)?.to_string();
-            let number = attrs.get("iid").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let title = attrs
+                .get("title")
+                .and_then(serde_json::Value::as_str)?
+                .to_string();
+            let number = attrs
+                .get("iid")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
             let branch = attrs
                 .get("source_branch")
                 .and_then(serde_json::Value::as_str)
@@ -939,7 +950,10 @@ fn from_gitlab_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
             })
         }
         "pipeline" => {
-            let number = attrs.get("id").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let number = attrs
+                .get("id")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
             let status = attrs
                 .get("status")
                 .and_then(serde_json::Value::as_str)
@@ -976,8 +990,14 @@ fn from_gitlab_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
             })
         }
         "issue" => {
-            let title = attrs.get("title").and_then(serde_json::Value::as_str)?.to_string();
-            let number = attrs.get("iid").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let title = attrs
+                .get("title")
+                .and_then(serde_json::Value::as_str)?
+                .to_string();
+            let number = attrs
+                .get("iid")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
             let url = attrs
                 .get("url")
                 .and_then(serde_json::Value::as_str)
@@ -989,8 +1009,8 @@ fn from_gitlab_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("issue");
             let reason = format!("gitlab issue ({action})");
-            let fingerprint = explicit_fp
-                .unwrap_or_else(|| format!("gitlab:issue:{repo}:{number}:{action}"));
+            let fingerprint =
+                explicit_fp.unwrap_or_else(|| format!("gitlab:issue:{repo}:{number}:{action}"));
             Some(IncomingEvent {
                 number,
                 repo,
@@ -1084,8 +1104,8 @@ fn from_linear_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
                 .get("id")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(identifier);
-            let fingerprint = explicit_fp
-                .unwrap_or_else(|| format!("linear:issue:{id}:{action}:{state}"));
+            let fingerprint =
+                explicit_fp.unwrap_or_else(|| format!("linear:issue:{id}:{action}:{state}"));
             Some(IncomingEvent {
                 number,
                 repo,
@@ -1147,7 +1167,9 @@ fn from_sentry_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
     let event = payload.get("event").filter(|v| v.is_object());
     // 至少要有 Sentry 特征字段（data.issue.permalink 或 culprit / project_slug），避免误伤普通 JSON。
     let looks_like_sentry = issue
-        .map(|i| i.get("permalink").is_some() || i.get("culprit").is_some() || i.get("shortId").is_some())
+        .map(|i| {
+            i.get("permalink").is_some() || i.get("culprit").is_some() || i.get("shortId").is_some()
+        })
         .unwrap_or(false)
         || (event.is_some()
             && (payload.get("project_slug").is_some()
@@ -1172,7 +1194,11 @@ fn from_sentry_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
     let repo = payload
         .get("repo")
         .and_then(serde_json::Value::as_str)
-        .or_else(|| payload.get("project_slug").and_then(serde_json::Value::as_str))
+        .or_else(|| {
+            payload
+                .get("project_slug")
+                .and_then(serde_json::Value::as_str)
+        })
         .or_else(|| {
             issue
                 .and_then(|i| i.get("project"))
@@ -1207,7 +1233,11 @@ fn from_sentry_webhook(payload: &serde_json::Value) -> Option<IncomingEvent> {
     }
     let issue_id = issue
         .and_then(|i| i.get("id"))
-        .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
         .or_else(|| {
             event
                 .and_then(|e| e.get("event_id"))
@@ -1514,7 +1544,9 @@ mod tests {
         let ev = from_webhook(&pipe).expect("gitlab pipeline");
         assert_eq!(ev.branch, "main");
         assert_eq!(ev.title, "Pipeline #88 (failed)");
-        assert!(ev.fingerprint.starts_with("gitlab:pipeline:team/core:main:failed:88"));
+        assert!(ev
+            .fingerprint
+            .starts_with("gitlab:pipeline:team/core:main:failed:88"));
 
         // GitLab URL 归一化应与 owner/name 匹配。
         let mut trig = trigger();

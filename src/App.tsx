@@ -311,7 +311,9 @@ function App() {
   const handleOpenMountedBotThread = useCallback(
     (kind: ThreadTargetKind, targetId: string, threadId: string) => {
       setPreferredBotThreadId(threadId);
-      setCurrentView(kind === "group" ? groupView(targetId) : botView(targetId));
+      setCurrentView(
+        kind === "group" ? groupView(targetId) : botView(targetId),
+      );
     },
     [],
   );
@@ -824,8 +826,7 @@ function App() {
     isAppPage(currentView) || onWorkspaceTerminalTab,
     confirmLeave,
     onWorkspaceTerminalTab
-      ? (action, id) =>
-          workspaceTerminalActionRef.current?.(action, id) ?? true
+      ? (action, id) => workspaceTerminalActionRef.current?.(action, id) ?? true
       : null,
   );
   const workspaceStore = useWorkspaces(terminals.sessions);
@@ -2661,7 +2662,12 @@ function App() {
         onOpenChange={setBotEditorOpen}
         onSave={async (draftBot) => {
           const saved = await botsStore.saveBot(draftBot);
-          if (!(editingBot?.id && workspaceTabFromView(currentViewRef.current) !== null)) {
+          if (
+            !(
+              editingBot?.id &&
+              workspaceTabFromView(currentViewRef.current) !== null
+            )
+          ) {
             openPageFromNav(botView(saved.id));
           }
           return saved;
@@ -2676,7 +2682,12 @@ function App() {
         onOpenChange={setGroupEditorOpen}
         onSave={async (draftGroup) => {
           const saved = await botsStore.saveGroup(draftGroup);
-          if (!(editingGroup?.id && workspaceTabFromView(currentViewRef.current) !== null)) {
+          if (
+            !(
+              editingGroup?.id &&
+              workspaceTabFromView(currentViewRef.current) !== null
+            )
+          ) {
             openPageFromNav(groupView(saved.id));
           }
           return saved;

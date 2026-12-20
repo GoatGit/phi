@@ -61,7 +61,10 @@ export function WorkspaceBotsMenu({
         }
       })
       .catch((error) => {
-        console.warn("[WorkspaceBotsMenu] listThreadsForWorkspace failed:", error);
+        console.warn(
+          "[WorkspaceBotsMenu] listThreadsForWorkspace failed:",
+          error,
+        );
         if (requestSeqRef.current === seq) {
           setMountedThreads([]);
         }

@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   Blocks,
@@ -135,9 +141,24 @@ export function CommandPalette({
       icon: PaletteEntry["actionIcon"];
       run: () => void;
     }> = [
-      { id: "act:new-bot", title: t("bots.newBot"), icon: "newBot", run: onCreateBot },
-      { id: "act:new-group", title: t("bots.newGroup"), icon: "newGroup", run: onCreateGroup },
-      { id: "act:add-ws", title: t("nav.addWorkspace"), icon: "addWorkspace", run: onAddWorkspace },
+      {
+        id: "act:new-bot",
+        title: t("bots.newBot"),
+        icon: "newBot",
+        run: onCreateBot,
+      },
+      {
+        id: "act:new-group",
+        title: t("bots.newGroup"),
+        icon: "newGroup",
+        run: onCreateGroup,
+      },
+      {
+        id: "act:add-ws",
+        title: t("nav.addWorkspace"),
+        icon: "addWorkspace",
+        run: onAddWorkspace,
+      },
       {
         id: "act:routing",
         title: t("gateway.routing"),
@@ -233,7 +254,9 @@ export function CommandPalette({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (filtered.length > 0) {
-        setActiveIndex((idx) => (Math.min(idx, filtered.length - 1) + 1) % filtered.length);
+        setActiveIndex(
+          (idx) => (Math.min(idx, filtered.length - 1) + 1) % filtered.length,
+        );
       }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();

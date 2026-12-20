@@ -219,7 +219,9 @@ export function GroupEditorDialog({
                             : "border-border-strong",
                         )}
                       >
-                        {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                        {selected && (
+                          <Check className="h-2.5 w-2.5 stroke-[3]" />
+                        )}
                       </span>
                     </button>
                   );

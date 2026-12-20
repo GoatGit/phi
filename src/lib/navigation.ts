@@ -124,9 +124,7 @@ export function groupView(groupId: string): GroupView {
   return `${GROUP_VIEW_PREFIX}${groupId}`;
 }
 
-export function botIdFromView(
-  view: string | null | undefined,
-): string | null {
+export function botIdFromView(view: string | null | undefined): string | null {
   if (!view || !view.startsWith(BOT_VIEW_PREFIX)) return null;
   const id = view.slice(BOT_VIEW_PREFIX.length);
   return id || null;

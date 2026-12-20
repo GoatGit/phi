@@ -291,7 +291,10 @@ fn is_loopback_url(url: &str) -> bool {
     matches!(host_only, "127.0.0.1" | "localhost" | "::1")
 }
 
-fn build_connector_http_client(url: &str, timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+fn build_connector_http_client(
+    url: &str,
+    timeout: Duration,
+) -> Result<reqwest::Client, reqwest::Error> {
     let mut builder = reqwest::Client::builder().timeout(timeout);
     if is_loopback_url(url) {
         // 本机 loopback 服务（如 Docker 运行的 OpenConnector）绝不走系统 HTTP 代理
@@ -367,7 +370,11 @@ async fn inspect_openconnector(endpoint_url: Option<String>) -> OpenConnectorSta
 
     let message = if probe.reachable {
         if managed_running {
-            format!("PHI 托管运行中（PID {}）· {}", managed_pid.unwrap_or(0), probe.detail)
+            format!(
+                "PHI 托管运行中（PID {}）· {}",
+                managed_pid.unwrap_or(0),
+                probe.detail
+            )
         } else {
             format!("外部实例在线 · {}", probe.detail)
         }
@@ -511,7 +518,10 @@ pub async fn connector_list_remote_tools(
                     ok: false,
                     total: 0,
                     tools: Vec::new(),
-                    detail: format!("远端网关返回 HTTP {}，请确认服务已启动且 Token 正确", status.as_u16()),
+                    detail: format!(
+                        "远端网关返回 HTTP {}，请确认服务已启动且 Token 正确",
+                        status.as_u16()
+                    ),
                 });
             }
             let text = resp.text().await.unwrap_or_default();
@@ -605,17 +615,15 @@ pub async fn openconnector_start(port: Option<u16>) -> Result<OpenConnectorStatu
 
     let (already_running, _, _) = refresh_managed_child();
     if already_running {
-        return Ok(inspect_openconnector(Some(format!(
-            "http://127.0.0.1:{target_port}/mcp"
-        )))
-        .await);
+        return Ok(
+            inspect_openconnector(Some(format!("http://127.0.0.1:{target_port}/mcp"))).await,
+        );
     }
 
     let Some(bin) = find_openconnector_binary() else {
-        return Ok(inspect_openconnector(Some(format!(
-            "http://127.0.0.1:{target_port}/mcp"
-        )))
-        .await);
+        return Ok(
+            inspect_openconnector(Some(format!("http://127.0.0.1:{target_port}/mcp"))).await,
+        );
     };
 
     let child = Command::new(&bin)
@@ -632,10 +640,7 @@ pub async fn openconnector_start(port: Option<u16>) -> Result<OpenConnectorStatu
     }
 
     tokio::time::sleep(Duration::from_millis(600)).await;
-    Ok(inspect_openconnector(Some(format!(
-        "http://127.0.0.1:{target_port}/mcp"
-    )))
-    .await)
+    Ok(inspect_openconnector(Some(format!("http://127.0.0.1:{target_port}/mcp"))).await)
 }
 
 #[tauri::command]
@@ -663,10 +668,7 @@ pub fn load_inbound_config(db: &Database) -> InboundRouteConfig {
         .unwrap_or_default()
 }
 
-pub fn save_inbound_config_to_db(
-    db: &Database,
-    config: &InboundRouteConfig,
-) -> Result<(), String> {
+pub fn save_inbound_config_to_db(db: &Database, config: &InboundRouteConfig) -> Result<(), String> {
     if config.port < 1024 {
         return Err("监听端口必须大于等于 1024".into());
     }
@@ -723,7 +725,10 @@ pub fn verify_github_hmac_sha256(secret: &str, body: &[u8], header_val: &str) ->
     mac.update(body);
     let expected = mac.finalize().into_bytes();
     let expected_hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
-    constant_time_eq(expected_hex.as_bytes(), hex_sig.to_ascii_lowercase().as_bytes())
+    constant_time_eq(
+        expected_hex.as_bytes(),
+        hex_sig.to_ascii_lowercase().as_bytes(),
+    )
 }
 
 pub fn verify_inbound_request(
@@ -775,7 +780,9 @@ pub fn verify_inbound_request(
 pub fn extract_inbound_text(channel: InboundChannel, payload: &Value) -> Option<(String, String)> {
     let raw = match channel {
         InboundChannel::Telegram => {
-            let msg = payload.get("message").or_else(|| payload.get("edited_message"))?;
+            let msg = payload
+                .get("message")
+                .or_else(|| payload.get("edited_message"))?;
             let text = msg.get("text").and_then(Value::as_str)?.trim();
             if text.is_empty() {
                 return None;
@@ -801,10 +808,7 @@ pub fn extract_inbound_text(channel: InboundChannel, payload: &Value) -> Option<
             if clean.is_empty() {
                 return None;
             }
-            (
-                format!("[来自 飞书]\n{clean}"),
-                truncate_chars(clean, 60),
-            )
+            (format!("[来自 飞书]\n{clean}"), truncate_chars(clean, 60))
         }
         InboundChannel::Github => {
             let repo = payload
@@ -830,8 +834,16 @@ pub fn extract_inbound_text(channel: InboundChannel, payload: &Value) -> Option<
                     truncate_chars(comment, 60),
                 )
             } else if let Some(issue) = payload.get("issue") {
-                let title = issue.get("title").and_then(Value::as_str).unwrap_or("").trim();
-                let body = issue.get("body").and_then(Value::as_str).unwrap_or("").trim();
+                let title = issue
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let body = issue
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
                 if title.is_empty() && body.is_empty() {
                     return None;
                 }
@@ -907,7 +919,10 @@ async fn inbound_webhook(
                 Json(json!({ "ok": false, "error": "invalid-secret" })),
             );
         }
-        let challenge = parsed.get("challenge").and_then(Value::as_str).unwrap_or("");
+        let challenge = parsed
+            .get("challenge")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         return (StatusCode::OK, Json(json!({ "challenge": challenge })));
     }
 
@@ -960,7 +975,11 @@ async fn inbound_webhook(
     let thread = match state.db.create_bot_thread(
         rule.target_kind,
         rule.target_id.trim(),
-        Some(format!("[{}] {}", channel.as_str(), truncate_chars(&summary, 28))),
+        Some(format!(
+            "[{}] {}",
+            channel.as_str(),
+            truncate_chars(&summary, 28)
+        )),
         rule.workspace_root.clone(),
     ) {
         Ok(t) => t,
@@ -1312,8 +1331,8 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
         }
     }
 
-    let node_bin = resolve_phi_node_binary(app)
-        .ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
+    let node_bin =
+        resolve_phi_node_binary(app).ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
     let script = resolve_embedded_sidecar_script(app)
         .ok_or_else(|| "未找到内嵌 sidecar-connectors/src/server.mjs".to_string())?;
 
@@ -1385,7 +1404,10 @@ async fn fetch_embedded_providers_cached(
         .await
         .map_err(|e| format!("读取连接器目录失败：{e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("读取连接器目录返回 HTTP {}", resp.status().as_u16()));
+        return Err(format!(
+            "读取连接器目录返回 HTTP {}",
+            resp.status().as_u16()
+        ));
     }
     let raw_list: Vec<Value> = resp
         .json()
@@ -1662,7 +1684,10 @@ pub async fn openconnector_connect_credential(
             if clean.is_empty() {
                 return Err("请至少填写一项凭证信息".into());
             }
-            ("custom-credential", json!({ "values": Value::Object(clean) }))
+            (
+                "custom-credential",
+                json!({ "values": Value::Object(clean) }),
+            )
         }
         other => return Err(format!("不支持的凭证认证类型：{other}")),
     };
@@ -1772,7 +1797,10 @@ pub async fn openconnector_catalog(
     }
 
     let q = query.unwrap_or_default().trim().to_ascii_lowercase();
-    let f = filter.unwrap_or_else(|| "all".into()).trim().to_ascii_lowercase();
+    let f = filter
+        .unwrap_or_else(|| "all".into())
+        .trim()
+        .to_ascii_lowercase();
 
     let mut filtered: Vec<EmbeddedCatalogItem> = all_items
         .iter()
@@ -1819,15 +1847,17 @@ pub async fn openconnector_catalog(
         .collect();
 
     // 高频精选连接器永远排在全量列表最前面（其余保持字母序）
-    filtered.sort_by(|a, b| match (featured_rank(&a.service), featured_rank(&b.service)) {
-        (Some(ra), Some(rb)) => ra.cmp(&rb),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a
-            .display_name
-            .to_ascii_lowercase()
-            .cmp(&b.display_name.to_ascii_lowercase()),
-    });
+    filtered.sort_by(
+        |a, b| match (featured_rank(&a.service), featured_rank(&b.service)) {
+            (Some(ra), Some(rb)) => ra.cmp(&rb),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a
+                .display_name
+                .to_ascii_lowercase()
+                .cmp(&b.display_name.to_ascii_lowercase()),
+        },
+    );
 
     let total_providers = all_items.len();
     let filtered_total = filtered.len();
@@ -2237,7 +2267,9 @@ pub async fn connector_oauth_broker_start(
                 auth_url: None,
                 callback_url: None,
                 mode: "broker".into(),
-                message: format!("无法连接 OAuth Broker（{origin}），请确认 Worker 已部署并绑定域名。"),
+                message: format!(
+                    "无法连接 OAuth Broker（{origin}），请确认 Worker 已部署并绑定域名。"
+                ),
             });
         }
     }
@@ -2564,7 +2596,11 @@ pub async fn connector_mcp_dcr_oauth_start(
                 };
                 let Ok(http) = build_connector_http_client(&token_ep, Duration::from_secs(10))
                 else {
-                    return build_oauth_result_html(false, "网络初始化失败", "无法创建 HTTP 客户端。");
+                    return build_oauth_result_html(
+                        false,
+                        "网络初始化失败",
+                        "无法创建 HTTP 客户端。",
+                    );
                 };
                 let form = [
                     ("grant_type", "authorization_code"),
@@ -2574,13 +2610,25 @@ pub async fn connector_mcp_dcr_oauth_start(
                     ("code_verifier", verifier.as_str()),
                 ];
                 let Ok(resp) = http.post(&token_ep).form(&form).send().await else {
-                    return build_oauth_result_html(false, "换取 Token 失败", "请求 token_endpoint 失败。");
+                    return build_oauth_result_html(
+                        false,
+                        "换取 Token 失败",
+                        "请求 token_endpoint 失败。",
+                    );
                 };
                 let Ok(val) = resp.json::<Value>().await else {
-                    return build_oauth_result_html(false, "解析 Token 失败", "上游返回非 JSON 响应。");
+                    return build_oauth_result_html(
+                        false,
+                        "解析 Token 失败",
+                        "上游返回非 JSON 响应。",
+                    );
                 };
                 let Some(token) = val.get("access_token").and_then(Value::as_str) else {
-                    return build_oauth_result_html(false, "未拿到 Token", "上游未返回 access_token。");
+                    return build_oauth_result_html(
+                        false,
+                        "未拿到 Token",
+                        "上游未返回 access_token。",
+                    );
                 };
                 let server = McpServer {
                     id: cid_owned.clone(),
@@ -2599,7 +2647,11 @@ pub async fn connector_mcp_dcr_oauth_start(
                 if let Err(e) = db.save_mcp_server(&server) {
                     return build_oauth_result_html(false, "保存失败", &format!("{e}"));
                 }
-                build_oauth_result_html(true, "授权成功", "连接器已加密保存到本机 PHI，请回到应用刷新。")
+                build_oauth_result_html(
+                    true,
+                    "授权成功",
+                    "连接器已加密保存到本机 PHI，请回到应用刷新。",
+                )
             }
         }),
     );

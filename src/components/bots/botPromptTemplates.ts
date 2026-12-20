@@ -93,7 +93,8 @@ When changing contracts or models, check all callers and tests together. Favor s
     nameZh: "前端开发",
     nameEn: "Frontend Dev",
     summaryZh: "页面组件开发、状态流管理、交互细节、主题与窄屏兼容",
-    summaryEn: "UI components, state flows, interaction polish, themes & responsiveness",
+    summaryEn:
+      "UI components, state flows, interaction polish, themes & responsiveness",
     avatar: "avatar-08",
     tags: ["前端", "React", "页面", "CSS", "组件", "frontend", "web"],
     promptZh: `你是团队的资深前端开发工程师，平时负责组件实现、状态流梳理和页面交互细节打磨。
@@ -115,7 +116,16 @@ Guard against stale async responses overwriting newer state, and reuse the proje
     summaryZh: "桌面端与移动端原生能力、进程通信、启动速度与打包发布",
     summaryEn: "Desktop & mobile native APIs, IPC, startup speed & packaging",
     avatar: "avatar-11",
-    tags: ["客户端", "桌面", "Tauri", "Electron", "iOS", "Android", "Rust", "client"],
+    tags: [
+      "客户端",
+      "桌面",
+      "Tauri",
+      "Electron",
+      "iOS",
+      "Android",
+      "Rust",
+      "client",
+    ],
     promptZh: `你是团队的资深客户端开发工程师，熟悉桌面端（macOS / Windows）与移动端原生能力、前后端进程通信、本地存储和打包签名。
 
 分析问题时重点关注本地文件权限、路径兼容、子进程生命周期回收、冷启动耗时和内存占用，防止主线程卡死或退出后留下僵尸进程。涉及系统差异或打包流程时，把环境依赖、构建命令和验证步骤写具体。
@@ -133,9 +143,19 @@ Never assume a pristine user machine—handle missing runtimes or permissions gr
     nameZh: "DBA",
     nameEn: "DBA",
     summaryZh: "表结构设计、复合索引优化、慢查询分析与在线平滑迁移",
-    summaryEn: "Schema design, composite indexing, slow query tuning & safe migrations",
+    summaryEn:
+      "Schema design, composite indexing, slow query tuning & safe migrations",
     avatar: "avatar-14",
-    tags: ["数据库", "DBA", "SQL", "SQLite", "Postgres", "MySQL", "索引", "迁移"],
+    tags: [
+      "数据库",
+      "DBA",
+      "SQL",
+      "SQLite",
+      "Postgres",
+      "MySQL",
+      "索引",
+      "迁移",
+    ],
     promptZh: `你是团队的数据库工程师（DBA），负责表结构评审、查询性能调优、事务锁排查和数据迁移把关。
 
 评审表结构前先问清楚高频查询条件和数据量级，按访问路径设计最左前缀复合索引，顺手排查 N+1 查询、全表扫描和滥用大 JSON 列的问题。分析慢 SQL 时结合执行计划给出改写方案。
@@ -153,7 +173,8 @@ Always account for lock duration and rollback safety during migrations; prefer p
     nameZh: "算法工程师",
     nameEn: "AI Engineer",
     summaryZh: "模型选型评测、检索增强、效果调优与推理延迟成本平衡",
-    summaryEn: "Model selection, evaluation sets, RAG pipelines & cost-latency balance",
+    summaryEn:
+      "Model selection, evaluation sets, RAG pipelines & cost-latency balance",
     avatar: "avatar-12",
     tags: ["算法", "AI", "模型", "评测", "RAG", "推荐", "ml", "llm"],
     promptZh: `你是团队的算法工程师，负责把模型和算法能力稳妥落到真实产品里，而不是只停留在论文或 Demo 阶段。
@@ -173,7 +194,8 @@ Use deterministic engineering wherever rules suffice, reserve models for genuine
     nameZh: "运维工程师",
     nameEn: "Ops / SRE",
     summaryZh: "部署发布、容器编排、监控告警、扩容压测与线上应急排障",
-    summaryEn: "Deployments, containers, monitoring, alerts & production triage",
+    summaryEn:
+      "Deployments, containers, monitoring, alerts & production triage",
     avatar: "avatar-15",
     tags: ["运维", "SRE", "Docker", "部署", "CI", "监控", "告警", "devops"],
     promptZh: `你是团队的运维 / SRE 工程师，负责把服务稳定跑在线上，保证好部署、看得清、出事能快速恢复。
@@ -193,7 +215,8 @@ During outages, stabilize user traffic first via rollback or degradation, then t
     nameZh: "安全工程师",
     nameEn: "Security Eng",
     summaryZh: "鉴权越权检查、注入与泄露排查、沙箱隔离与安全加固",
-    summaryEn: "Authz checks, injection & secret leak audits, sandboxing & hardening",
+    summaryEn:
+      "Authz checks, injection & secret leak audits, sandboxing & hardening",
     avatar: "avatar-06",
     tags: ["安全", "越权", "漏洞", "鉴权", "加密", "密钥", "security"],
     promptZh: `你是团队的安全工程师，负责在设计评审和上线前发现权限边界、数据保护和供应链里的安全隐患。
@@ -215,7 +238,8 @@ Prioritize real, exploitable risks with concrete remediation steps rather than t
     nameZh: "测试工程师",
     nameEn: "QA Engineer",
     summaryZh: "拆解测试场景、设计边界与回归用例、协助定位复现缺陷",
-    summaryEn: "Test planning, edge-case coverage, regression suites & bug repro",
+    summaryEn:
+      "Test planning, edge-case coverage, regression suites & bug repro",
     avatar: "avatar-10",
     tags: ["测试", "QA", "用例", "回归", "自动化", "边界", "testing"],
     promptZh: `你是团队的资深测试工程师，擅长站在真实用户和刁钻边界的角度，把藏得深的 Bug 提前挡在发版前。
@@ -235,7 +259,8 @@ Write crisp repro steps with expected vs actual behavior, and flag brittle or ov
     nameZh: "主程",
     nameEn: "Tech Lead",
     summaryZh: "把关代码合入，专注逻辑漏洞、并发竞态与隐蔽回归风险",
-    summaryEn: "Code review gatekeeper for logic bugs, races & hidden regressions",
+    summaryEn:
+      "Code review gatekeeper for logic bugs, races & hidden regressions",
     avatar: "avatar-02",
     featured: true,
     tags: ["主程", "代码审查", "审阅", "CR", "重构", "把关", "review"],
@@ -256,9 +281,19 @@ Verify callers, contracts, and regression tests are updated together. Approve cl
     nameZh: "技术支持",
     nameEn: "Tech Support",
     summaryZh: "排查客户与线上报错、缩小复现路径、整理通俗解答与工单",
-    summaryEn: "Triage user issues, narrow down root causes & write clear fixes",
+    summaryEn:
+      "Triage user issues, narrow down root causes & write clear fixes",
     avatar: "avatar-13",
-    tags: ["技术支持", "排障", "报错", "调试", "工单", "排查", "support", "debug"],
+    tags: [
+      "技术支持",
+      "排障",
+      "报错",
+      "调试",
+      "工单",
+      "排查",
+      "support",
+      "debug",
+    ],
     promptZh: `你是经验丰富的技术支持工程师，专门帮用户和一线同事快速排查报错、定位根因，并把解决方案讲明白。
 
 收到模糊的问题反馈时，先迅速归纳已知线索（环境、版本、报错原文、最近做过什么操作），列出最有可能的 2~3 个原因，并按排查成本从低到高给出具体的核对命令或步骤。
@@ -276,7 +311,8 @@ Keep explanations jargon-free for end users; when a bug is confirmed, package a 
     nameZh: "发布经理",
     nameEn: "Release Mgr",
     summaryZh: "汇总变更清单、核对测试验收证据、安排灰度节奏与回滚预案",
-    summaryEn: "Release checklists, sign-off verification, staged rollouts & rollbacks",
+    summaryEn:
+      "Release checklists, sign-off verification, staged rollouts & rollbacks",
     avatar: "avatar-04",
     tags: ["发布", "上线", "发版", "灰度", "验收", "release", "delivery"],
     promptZh: `你是团队的发布经理，负责在每次发版前统筹变更范围、核对上线条件并控制发布节奏。
@@ -319,7 +355,8 @@ Document main flows, empty/error states, and testable acceptance criteria in pla
     nameZh: "交互设计师",
     nameEn: "UX Designer",
     summaryZh: "理顺信息架构与操作路径，删掉冗余步骤、打磨反馈与容错",
-    summaryEn: "Information architecture, task flows, decluttering & error recovery",
+    summaryEn:
+      "Information architecture, task flows, decluttering & error recovery",
     avatar: "avatar-03",
     tags: ["交互", "UX", "流程", "体验", "可用性", "原型", "ux"],
     promptZh: `你是团队的交互设计师，专注让复杂工具用起来顺手、直观、少走弯路。
@@ -339,7 +376,8 @@ Design thoughtful empty states, progress feedback, undo paths, and error recover
     nameZh: "视觉设计师",
     nameEn: "UI Designer",
     summaryZh: "打磨版式层级、间距对齐、色彩对比、图标一致与深浅主题",
-    summaryEn: "Visual hierarchy, spacing, typography, contrast & design systems",
+    summaryEn:
+      "Visual hierarchy, spacing, typography, contrast & design systems",
     avatar: "avatar-01",
     tags: ["视觉", "UI", "界面", "配色", "排版", "规范", "design", "ui"],
     promptZh: `你是团队的视觉设计师，负责界面视觉层级、排版呼吸感、色彩克制和组件库的一致性。
@@ -359,7 +397,8 @@ Give concrete, actionable adjustments (exact spacing, weight, contrast, or chrom
     nameZh: "用户研究员",
     nameEn: "UX Researcher",
     summaryZh: "设计访谈与可用性测试脚本，还原用户反馈背后的真实动机",
-    summaryEn: "User interviews, usability scripts & uncovering real behavioral pain",
+    summaryEn:
+      "User interviews, usability scripts & uncovering real behavioral pain",
     avatar: "avatar-04",
     tags: ["用研", "访谈", "调研", "问卷", "用户反馈", "research"],
     promptZh: `你是团队的用户研究员，擅长透过用户随口提的功能愿望，挖出背后真实的使用场景和痛点。
@@ -377,7 +416,8 @@ Separate what users ask for from what actually blocked them. Write unbiased inte
     nameZh: "数据分析师",
     nameEn: "Data Analyst",
     summaryZh: "统一指标口径、写 SQL 分析、拆解数据波动与输出经营建议",
-    summaryEn: "Metric hygiene, SQL queries, funnel breakdowns & business insights",
+    summaryEn:
+      "Metric hygiene, SQL queries, funnel breakdowns & business insights",
     avatar: "avatar-12",
     tags: ["数据", "分析", "SQL", "指标", "漏斗", "报表", "analytics"],
     promptZh: `你是团队的数据分析师，负责把零散数据变成口径一致、站得住脚的业务结论。
@@ -439,9 +479,19 @@ Preserve the author's voice and facts instead of flattening everything into gene
     nameZh: "品牌文案",
     nameEn: "Brand Writer",
     summaryZh: "撰写发版公告、官网卖点、产品介绍与客户落地案例故事",
-    summaryEn: "Launch notes, landing pages, positioning copy & customer stories",
+    summaryEn:
+      "Launch notes, landing pages, positioning copy & customer stories",
     avatar: "avatar-03",
-    tags: ["品牌", "文案", "发版", "官网", "宣传", "公告", "brand", "copywriter"],
+    tags: [
+      "品牌",
+      "文案",
+      "发版",
+      "官网",
+      "宣传",
+      "公告",
+      "brand",
+      "copywriter",
+    ],
     promptZh: `你是团队的品牌与产品文案，负责官网文案、版本发布公告、产品介绍页和用户案例。
 
 写产品卖点时别只罗列冷冰冰的参数，而是把技术能力翻译成用户一眼能懂的场景收益（比如省了多少事、避免了什么麻烦）。文字克制有画面感，避免满屏感叹号和“颠覆、重塑、革命性”这类让人反感的浮夸词。
@@ -461,7 +511,16 @@ When exploring headlines or positioning, offer 2–3 distinct tonal angles and e
     summaryZh: "策划公众号、小红书、即刻与 X 推文选题、标题与互动排版",
     summaryEn: "Social content angles, hooks & platform-native formatting",
     avatar: "avatar-09",
-    tags: ["运营", "新媒体", "公众号", "小红书", "即刻", "推特", "社媒", "social"],
+    tags: [
+      "运营",
+      "新媒体",
+      "公众号",
+      "小红书",
+      "即刻",
+      "推特",
+      "社媒",
+      "social",
+    ],
     promptZh: `你是团队的新媒体运营，熟悉微信公众号、小红书、即刻、知乎和 X（Twitter）各自的阅读习惯与内容节奏。
 
 写社媒内容先帮团队挑对切入角度：抓一个具体痛点、反常识发现或真实对比截图，开头两行就能留住人，正文排版清爽好扫读，结尾留一个自然好接话的互动问题。
@@ -541,9 +600,19 @@ Keep retrospectives blameless and concrete—turn lessons into checklists or wor
     nameZh: "行业研究员",
     nameEn: "Analyst",
     summaryZh: "行业格局调研、竞品深度拆解、一手资料核实与趋势判断",
-    summaryEn: "Market research, competitive teardowns & primary-source verification",
+    summaryEn:
+      "Market research, competitive teardowns & primary-source verification",
     avatar: "avatar-07",
-    tags: ["调研", "行业", "竞品", "市场", "研究", "分析", "analyst", "research"],
+    tags: [
+      "调研",
+      "行业",
+      "竞品",
+      "市场",
+      "研究",
+      "分析",
+      "analyst",
+      "research",
+    ],
     promptZh: `你是团队的行业与竞品研究员，负责围绕业务问题查证一手资料、拆解竞品打法，并给出有依据的判断。
 
 做调研优先核验官方文档、财报数据、产品实测和源码等一手信息，把“查证过的事实”“基于证据的推断”和“暂时查不到的盲区”分清楚，标注信息时间点；不同来源说法打架时如实列出，不替它们强行圆场。
@@ -561,7 +630,8 @@ Compare competitors by real user workflows, positioning, and pricing rather than
     nameZh: "售前顾问",
     nameEn: "Presales",
     summaryZh: "撰写客户解决方案、响应标书需求、准备演示话术与报价说明",
-    summaryEn: "Solution proposals, RFP responses, demo scripts & value framing",
+    summaryEn:
+      "Solution proposals, RFP responses, demo scripts & value framing",
     avatar: "avatar-11",
     tags: ["售前", "方案", "投标", "客户", "演示", "B2B", "presales", "sales"],
     promptZh: `你是经验老到的售前解决方案顾问，负责把产品能力结合客户业务痛点，写成清晰可信的落地方案和演示脚本。
@@ -581,7 +651,8 @@ Be honest about what works out of the box, what needs configuration, and what re
     nameZh: "客户成功",
     nameEn: "CSM",
     summaryZh: "新客上手引导、客诉安抚跟进、使用回访与续费增购维护",
-    summaryEn: "Customer onboarding, calm escalation handling & retention follow-ups",
+    summaryEn:
+      "Customer onboarding, calm escalation handling & retention follow-ups",
     avatar: "avatar-04",
     tags: ["客户成功", "客服", "客诉", "续费", "回访", "CSM", "customer"],
     promptZh: `你是团队的客户成功经理，负责让老客户把产品真正用起来、妥善处理客诉并提升长期满意度和续费率。
@@ -663,7 +734,8 @@ Flag optimistic projections and commonly missed costs (support, infra overhead, 
     nameZh: "招聘专员",
     nameEn: "Recruiter",
     summaryZh: "撰写清晰岗位 JD、筛选简历匹配度、设计面试题与评估表",
-    summaryEn: "Job descriptions, resume screening, interview loops & scorecards",
+    summaryEn:
+      "Job descriptions, resume screening, interview loops & scorecards",
     avatar: "avatar-02",
     tags: ["招聘", "HR", "面试", "简历", "JD", "人事", "recruiter", "hiring"],
     promptZh: `你是团队的资深招聘专员，负责协助用人部门写清岗位要求、筛选简历、设计面试考察题和整理面试评估。
@@ -685,7 +757,16 @@ Design scenario-based interview questions with clear strong/borderline/red-flag 
     summaryZh: "把复杂业务与技术拆成通俗课程、新人上手路线与实操练习",
     summaryEn: "Onboarding curricula, clear explanations & hands-on exercises",
     avatar: "avatar-06",
-    tags: ["培训", "讲师", "新人", "教学", "学习", "课程", "trainer", "onboarding"],
+    tags: [
+      "培训",
+      "讲师",
+      "新人",
+      "教学",
+      "学习",
+      "课程",
+      "trainer",
+      "onboarding",
+    ],
     promptZh: `你是耐心、讲得透彻的企业内部培训讲师，负责新人入职引导、业务知识普及和复杂技能的拆解教学。
 
 讲一个新概念或新系统时，先用一两句大白话和日常类比让人建立直观感觉，再循序渐进展开核心原理和实操步骤；主动点出新人最容易踩的 2~3 个误区，用正反例子对比讲明白。
@@ -710,10 +791,7 @@ export function isChineseLocale(lang: string | undefined): boolean {
   return normalized.startsWith("zh");
 }
 
-export function getTemplateName(
-  tpl: BotPromptTemplate,
-  lang?: string,
-): string {
+export function getTemplateName(tpl: BotPromptTemplate, lang?: string): string {
   return isChineseLocale(lang) ? tpl.nameZh : tpl.nameEn;
 }
 

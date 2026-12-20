@@ -1647,12 +1647,12 @@ fn apply(
                         // 应用退出，人不必等到会话不见了才知道。`auto` 也写：它虽然不算降级，
                         // 但「跑着的活会随窗口一起没」这件事必须有人看见。
                         let note = if let Some(reason) = outcome.degraded.clone() {
-                            let target = if backend == crate::super_agent::model::WORKER_BACKEND_PROCESS
-                            {
-                                "后台子进程"
-                            } else {
-                                "托管终端"
-                            };
+                            let target =
+                                if backend == crate::super_agent::model::WORKER_BACKEND_PROCESS {
+                                    "后台子进程"
+                                } else {
+                                    "托管终端"
+                                };
                             Some(format!("降级到{target}（{reason}）：应用退出即结束"))
                         } else if backend == crate::super_agent::model::WORKER_BACKEND_ZELLIJ {
                             None

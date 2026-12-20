@@ -1,7 +1,5 @@
 use phi_lib::super_agent::model::{RunEvidence, VerifyCommand};
-use phi_lib::super_agent::review::{
-    draft_delivery, DeliveryDraftInput, DiffFile, RunDiff,
-};
+use phi_lib::super_agent::review::{draft_delivery, DeliveryDraftInput, DiffFile, RunDiff};
 
 #[test]
 fn draft_delivery_infers_fix_strips_prefix_sanitizes_and_caps_subject() {

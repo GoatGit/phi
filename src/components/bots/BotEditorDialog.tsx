@@ -82,7 +82,9 @@ function mergeLegacyPrompt(bot: RouterAgent): string {
     ...bot.constraints.filter((c) => c.trim()),
   ];
   if (boundaries.length > 0) {
-    sections.push(`边界与约束：\n${boundaries.map((b) => `- ${b}`).join("\n")}`);
+    sections.push(
+      `边界与约束：\n${boundaries.map((b) => `- ${b}`).join("\n")}`,
+    );
   }
   return sections.join("\n\n");
 }
@@ -141,7 +143,10 @@ export function BotEditorDialog({
         }
       >();
       const canonical = (id: string) =>
-        id.replace(/^connector-/, "").trim().toLowerCase();
+        id
+          .replace(/^connector-/, "")
+          .trim()
+          .toLowerCase();
 
       if (mcpResult.status === "fulfilled" && mcpResult.value) {
         for (const srv of Object.values(mcpResult.value)) {
@@ -178,9 +183,7 @@ export function BotEditorDialog({
               featured: existing.featured || Boolean(item.featured),
             });
           } else {
-            const def = CONNECTOR_CATALOG.find(
-              (c) => canonical(c.id) === slug,
-            );
+            const def = CONNECTOR_CATALOG.find((c) => canonical(c.id) === slug);
             bySlug.set(slug, {
               id: item.service,
               label: def
@@ -257,9 +260,13 @@ export function BotEditorDialog({
         setEngineModels(direct);
         return;
       }
-      if (catalogRes.status === "fulfilled" && Array.isArray(catalogRes.value)) {
+      if (
+        catalogRes.status === "fulfilled" &&
+        Array.isArray(catalogRes.value)
+      ) {
         const entry = catalogRes.value.find((e) => e.id === engineId);
-        const fromCatalog = entry?.availableModels.filter((m) => m.trim().length > 0) ?? [];
+        const fromCatalog =
+          entry?.availableModels.filter((m) => m.trim().length > 0) ?? [];
         if (fromCatalog.length > 0) {
           setEngineModels(fromCatalog);
         } else if (entry?.activeModel?.trim()) {
@@ -373,7 +380,9 @@ export function BotEditorDialog({
         <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
           <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-fg-1">
             <span>
-              {isEditing ? t("bots.editor.editTitle") : t("bots.editor.newTitle")}
+              {isEditing
+                ? t("bots.editor.editTitle")
+                : t("bots.editor.newTitle")}
             </span>
             {isLeadBot(draft) && (
               <span className="inline-flex items-center gap-1 rounded-full bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action">

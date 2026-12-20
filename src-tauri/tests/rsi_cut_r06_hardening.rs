@@ -92,7 +92,8 @@ fn daemon_stop_guards_against_pid_reuse_and_cli_rejects_extra_args() {
     )
     .expect("write lock with mismatched start_time");
 
-    let stopped = stop_daemon(&state_dir).expect("mismatched start_time must self-heal without killing");
+    let stopped =
+        stop_daemon(&state_dir).expect("mismatched start_time must self-heal without killing");
     assert!(!stopped.running);
     assert!(!state_dir.join(DAEMON_STATE_FILENAME).exists());
 
@@ -146,7 +147,11 @@ fn arena_manifest_does_not_dirty_main_repo_or_block_squash_delivery_and_blocks_d
     assert!(dup.is_err(), "active arena must reject duplicate start");
 
     let winner = &session.candidates[0];
-    fs::write(Path::new(&winner.worktree).join("feature.txt"), "winner code\n").expect("write");
+    fs::write(
+        Path::new(&winner.worktree).join("feature.txt"),
+        "winner code\n",
+    )
+    .expect("write");
 
     let picked = pick_winner(&root, "TASK-55", "claude").expect("pick_winner");
     assert_eq!(picked.winner_base, winner.base);

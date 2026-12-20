@@ -146,7 +146,16 @@ fn arena_summary_surfaces_real_errors_when_all_candidates_fail() {
     ];
 
     let summary = format_arena_summary(&failed, true);
-    assert!(summary.contains("bot-model-missing"), "missing error 1: {summary}");
-    assert!(summary.contains("sidecar timeout"), "missing error 2: {summary}");
-    assert!(!summary.contains("请选择要采纳"), "must not claim success: {summary}");
+    assert!(
+        summary.contains("bot-model-missing"),
+        "missing error 1: {summary}"
+    );
+    assert!(
+        summary.contains("sidecar timeout"),
+        "missing error 2: {summary}"
+    );
+    assert!(
+        !summary.contains("请选择要采纳"),
+        "must not claim success: {summary}"
+    );
 }

@@ -182,7 +182,13 @@ export function WorkspacePage({
     setSplitState((prev) =>
       prev.activePaneByRoot[selectedSplitOwner] === activeWorkspaceTerminalId
         ? prev
-        : { ...prev, activePaneByRoot: { ...prev.activePaneByRoot, [selectedSplitOwner]: activeWorkspaceTerminalId } },
+        : {
+            ...prev,
+            activePaneByRoot: {
+              ...prev.activePaneByRoot,
+              [selectedSplitOwner]: activeWorkspaceTerminalId,
+            },
+          },
     );
   }, [selectedSplitOwner, activeWorkspaceTerminalId]);
 
@@ -198,10 +204,10 @@ export function WorkspacePage({
   }, [rootSessions, selectedSplitOwner, activeWorkspaceTerminalId]);
 
   const activeTree = activeTerminal
-    ? splitState.trees[activeTerminal.id] ?? null
+    ? (splitState.trees[activeTerminal.id] ?? null)
     : null;
   const focusedPaneId = activeTerminal
-    ? splitState.activePaneByRoot[activeTerminal.id] ?? activeTerminal.id
+    ? (splitState.activePaneByRoot[activeTerminal.id] ?? activeTerminal.id)
     : null;
 
   useEffect(() => {
@@ -318,7 +324,8 @@ export function WorkspacePage({
       if (action.startsWith("split:")) {
         const dir = action.slice(6) as SplitDirection;
         const splitApp = target?.appId ?? ctx.supportedApps?.[0];
-        if (splitApp && ctx.activeTerminal) void ctx.handleSplitCli(splitApp, dir);
+        if (splitApp && ctx.activeTerminal)
+          void ctx.handleSplitCli(splitApp, dir);
         return true;
       }
       if (action === "focus" && target) {
@@ -334,7 +341,11 @@ export function WorkspacePage({
         ctx.onSelectWorkspaceTerminal(target.id);
         return true;
       }
-      if ((action === "pane-previous" || action === "pane-next") && ctx.activeTree && target) {
+      if (
+        (action === "pane-previous" || action === "pane-next") &&
+        ctx.activeTree &&
+        target
+      ) {
         const nextId = navigatePane(
           ctx.activeTree,
           target.id,
@@ -352,10 +363,19 @@ export function WorkspacePage({
         }
         return true;
       }
-      if ((action === "previous" || action === "next") && ctx.rootSessions.length > 1) {
-        const idx = ctx.rootSessions.findIndex((s) => s.id === ctx.activeTerminal?.id);
+      if (
+        (action === "previous" || action === "next") &&
+        ctx.rootSessions.length > 1
+      ) {
+        const idx = ctx.rootSessions.findIndex(
+          (s) => s.id === ctx.activeTerminal?.id,
+        );
         const delta = action === "next" ? 1 : -1;
-        const next = ctx.rootSessions[(Math.max(idx, 0) + delta + ctx.rootSessions.length) % ctx.rootSessions.length];
+        const next =
+          ctx.rootSessions[
+            (Math.max(idx, 0) + delta + ctx.rootSessions.length) %
+              ctx.rootSessions.length
+          ];
         if (next) ctx.onSelectWorkspaceTerminal(next.id);
         return true;
       }

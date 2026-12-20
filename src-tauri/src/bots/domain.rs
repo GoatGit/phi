@@ -97,10 +97,7 @@ pub fn write_text_atomic(path: &Path, content: &str) -> Result<(), AppError> {
             source: e,
         })?;
     }
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp_name = format!(
         ".{file_name}.tmp-{}-{}",
         std::process::id(),
@@ -142,7 +139,10 @@ pub fn local_node_identity() -> Result<LocalNodeIdentity, AppError> {
 }
 
 pub fn load_or_create_node_identity_in(config_root: &Path) -> Result<LocalNodeIdentity, AppError> {
-    let _guard = NODE_IDENTITY_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = NODE_IDENTITY_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let path = config_root.join(NODE_IDENTITY_FILE);
     let mut corrupt = false;
     match std::fs::read_to_string(&path) {
@@ -154,7 +154,12 @@ pub fn load_or_create_node_identity_in(config_root: &Path) -> Result<LocalNodeId
             corrupt = true;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(AppError::IoContext { context: format!("读取节点身份文件 {}", path.display()), source: e }),
+        Err(e) => {
+            return Err(AppError::IoContext {
+                context: format!("读取节点身份文件 {}", path.display()),
+                source: e,
+            })
+        }
     }
 
     let identity = LocalNodeIdentity {
@@ -169,22 +174,36 @@ pub fn load_or_create_node_identity_in(config_root: &Path) -> Result<LocalNodeId
     let payload = format!("{json}\n");
     if !corrupt {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|e| AppError::IoContext { context: format!("创建目录 {}", parent.display()), source: e })?;
+            std::fs::create_dir_all(parent).map_err(|e| AppError::IoContext {
+                context: format!("创建目录 {}", parent.display()),
+                source: e,
+            })?;
         }
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
                 if let Err(e) = f.write_all(payload.as_bytes()).and_then(|_| f.sync_all()) {
                     let _ = std::fs::remove_file(&path);
-                    return Err(AppError::IoContext { context: format!("写入节点身份文件 {}", path.display()), source: e });
+                    return Err(AppError::IoContext {
+                        context: format!("写入节点身份文件 {}", path.display()),
+                        source: e,
+                    });
                 }
                 return Ok(identity);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if let Some(existing) = std::fs::read_to_string(&path).ok().and_then(|r| parse_valid_node_identity(&r)) {
+                if let Some(existing) = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|r| parse_valid_node_identity(&r))
+                {
                     return Ok(existing);
                 }
             }
-            Err(e) => return Err(AppError::IoContext { context: format!("创建节点身份文件 {}", path.display()), source: e }),
+            Err(e) => {
+                return Err(AppError::IoContext {
+                    context: format!("创建节点身份文件 {}", path.display()),
+                    source: e,
+                })
+            }
         }
     }
     write_text_atomic(&path, &payload)?;
@@ -232,8 +251,17 @@ fn sanitize_git_remote_key(raw: &str) -> Option<String> {
             _ => return None, // 显式拒绝 file:// 等本地路径协议
         };
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let host_port = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority).trim();
-        (default_port.and_then(|p| host_port.strip_suffix(p)).unwrap_or(host_port), path)
+        let host_port = authority
+            .rsplit_once('@')
+            .map(|(_, h)| h)
+            .unwrap_or(authority)
+            .trim();
+        (
+            default_port
+                .and_then(|p| host_port.strip_suffix(p))
+                .unwrap_or(host_port),
+            path,
+        )
     } else if let Some((lhs, path)) = without_qf.split_once(':') {
         let host = lhs.rsplit_once('@').map(|(_, h)| h).unwrap_or(lhs).trim();
         if host.len() <= 1 || host.contains('/') || host.contains('\\') {
@@ -248,8 +276,14 @@ fn sanitize_git_remote_key(raw: &str) -> Option<String> {
     if host.is_empty() || host.contains('@') || host.chars().any(char::is_whitespace) {
         return None;
     }
-    let path_lower = path_raw.trim_start_matches('/').trim_end_matches('/').to_ascii_lowercase();
-    let path = path_lower.strip_suffix(".git").unwrap_or(&path_lower).trim_end_matches('/');
+    let path_lower = path_raw
+        .trim_start_matches('/')
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    let path = path_lower
+        .strip_suffix(".git")
+        .unwrap_or(&path_lower)
+        .trim_end_matches('/');
     (!path.is_empty()).then(|| format!("git:{host}/{path}"))
 }
 
@@ -350,10 +384,7 @@ fn non_empty_json_str(value: Option<&serde_json::Value>) -> Option<String> {
 /// 从当前启用供应商的原生 `settings_config` 中提取该引擎真实配置的模型列表。
 ///
 /// 仅反映该引擎自身配置，绝不借用全局 `router_settings.episode_model` 冒充未配置引擎。
-pub fn extract_provider_models(
-    app: &AppType,
-    provider: &crate::provider::Provider,
-) -> Vec<String> {
+pub fn extract_provider_models(app: &AppType, provider: &crate::provider::Provider) -> Vec<String> {
     let cfg = &provider.settings_config;
     let mut out = Vec::new();
     let mut push_unique = |candidate: Option<String>| {

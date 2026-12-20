@@ -50,7 +50,11 @@ fn inspect_workspace_status_reports_branch_dirty_and_open_tasks_without_parent_l
     let status = inspect_workspace_status(repo.path().to_str().unwrap());
     assert!(status.is_git_repo);
     assert_eq!(status.branch.as_deref(), Some("feat/ui-polish"));
-    assert!(status.dirty_count >= 2, "expected >=2 dirty files, got {}", status.dirty_count);
+    assert!(
+        status.dirty_count >= 2,
+        "expected >=2 dirty files, got {}",
+        status.dirty_count
+    );
     assert_eq!(status.open_tasks, 1);
 
     // 父 Git 仓库内的普通非 Git 子目录不得泄露父分支或脏文件

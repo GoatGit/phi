@@ -187,7 +187,9 @@ export const connectorsApi = {
     });
   },
 
-  async openConnectorStatus(endpointUrl?: string): Promise<OpenConnectorStatus> {
+  async openConnectorStatus(
+    endpointUrl?: string,
+  ): Promise<OpenConnectorStatus> {
     return await invoke("openconnector_status", {
       endpointUrl: endpointUrl ?? null,
     });

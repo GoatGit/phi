@@ -305,9 +305,7 @@ function SidebarTopBar({
         style={NO_DRAG}
         className={cn(
           "flex h-7 w-7 items-center justify-center rounded-control text-fg-3 transition-[background-color,box-shadow,color] hover:text-fg-1",
-          usageSelected
-            ? "phi-glass-pill text-fg-1"
-            : "phi-glass-nav-item",
+          usageSelected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
         )}
       >
         <ChartColumn aria-hidden className="h-[18px] w-[18px]" />
@@ -440,8 +438,7 @@ function MainDirectory({
     const pinnedGroups = botGroups.filter((g) => g.pinned !== false);
     const otherGroups = botGroups.filter((g) => g.pinned === false);
     const items: Array<
-      | { kind: "group"; group: BotGroup }
-      | { kind: "bot"; bot: RouterAgent }
+      { kind: "group"; group: BotGroup } | { kind: "bot"; bot: RouterAgent }
     > = [
       ...leadBots.map((bot) => ({ kind: "bot" as const, bot })),
       ...pinnedBots.map((bot) => ({ kind: "bot" as const, bot })),
@@ -528,13 +525,9 @@ function MainDirectory({
                 collapsed={collapsed}
                 selected={activeGroupId === item.group.id}
                 onSelect={() => onSelectGroup?.(item.group.id)}
-                onEdit={
-                  onEditGroup ? () => onEditGroup(item.group) : undefined
-                }
+                onEdit={onEditGroup ? () => onEditGroup(item.group) : undefined}
                 onDelete={
-                  onDeleteGroup
-                    ? () => onDeleteGroup(item.group.id)
-                    : undefined
+                  onDeleteGroup ? () => onDeleteGroup(item.group.id) : undefined
                 }
               />
             ) : (
@@ -1267,7 +1260,9 @@ function WorkspaceNavItem({
                 type="button"
                 onClick={() => onSelectActivity(item)}
                 title={
-                  item.sublabel ? `${item.label} · ${item.sublabel}` : item.label
+                  item.sublabel
+                    ? `${item.label} · ${item.sublabel}`
+                    : item.label
                 }
                 className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
               >

@@ -52,7 +52,9 @@ pub struct DaemonLock {
 }
 
 impl DaemonLock {
-    pub fn record(&self) -> &DaemonRecord { &self.record }
+    pub fn record(&self) -> &DaemonRecord {
+        &self.record
+    }
 }
 
 impl Drop for DaemonLock {
@@ -73,7 +75,10 @@ pub fn default_state_dir() -> PathBuf {
             return PathBuf::from(raw.trim());
         }
     }
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".phi").join("daemon")
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".phi")
+        .join("daemon")
 }
 
 fn process_start_time(pid: u32) -> Option<u64> {
@@ -115,7 +120,9 @@ fn is_lock_live(lock_path: &Path) -> bool {
 }
 
 fn matches_live_daemon(state_dir: &Path, pid: u32) -> bool {
-    let Some(actual) = process_start_time(pid) else { return false };
+    let Some(actual) = process_start_time(pid) else {
+        return false;
+    };
     if let Some((lp, Some(exp))) = parse_lock_meta(&state_dir.join(DAEMON_LOCK_FILENAME)) {
         if lp == pid && exp != actual {
             log::warn!("daemon pid={pid} start_time mismatch ({exp} != {actual}), reused pid");
@@ -138,7 +145,11 @@ fn read_record(path: &Path) -> Result<Option<DaemonRecord>, String> {
 #[cfg(unix)]
 fn open_private_new(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
 }
 
 #[cfg(not(unix))]
@@ -164,7 +175,10 @@ fn write_state_atomic(state_dir: &Path, record: &DaemonRecord) -> Result<(), Str
     let tmp_path = state_dir.join(format!("{DAEMON_STATE_FILENAME}.tmp.{}", record.pid));
     let _ = fs::remove_file(&tmp_path);
     let mut tmp = open_private_new(&tmp_path).map_err(|e| format!("daemon-state-tmp:{e}"))?;
-    if let Err(err) = tmp.write_all(payload.as_bytes()).and_then(|_| tmp.sync_all()) {
+    if let Err(err) = tmp
+        .write_all(payload.as_bytes())
+        .and_then(|_| tmp.sync_all())
+    {
         let _ = fs::remove_file(&tmp_path);
         return Err(format!("daemon-state-write:{err}"));
     }
@@ -196,7 +210,10 @@ pub fn acquire_lock(state_dir: &Path, port: u16) -> Result<DaemonLock, String> {
                     existing.pid, existing.port
                 ));
             }
-            log::warn!("daemon stale pid={} detected, self-healing lock", existing.pid);
+            log::warn!(
+                "daemon stale pid={} detected, self-healing lock",
+                existing.pid
+            );
             clean_files(state_dir);
         }
         Err(err) => {
@@ -217,12 +234,16 @@ pub fn acquire_lock(state_dir: &Path, port: u16) -> Result<DaemonLock, String> {
     }
 
     let pid = std::process::id();
-    let mut lock_file = open_private_new(&lock_path).map_err(|e| format!("daemon-lock-busy:{e}"))?;
+    let mut lock_file =
+        open_private_new(&lock_path).map_err(|e| format!("daemon-lock-busy:{e}"))?;
     let lock_line = match process_start_time(pid) {
         Some(start) => format!("{pid}:{start}\n"),
         None => format!("{pid}\n"),
     };
-    if let Err(err) = lock_file.write_all(lock_line.as_bytes()).and_then(|_| lock_file.sync_all()) {
+    if let Err(err) = lock_file
+        .write_all(lock_line.as_bytes())
+        .and_then(|_| lock_file.sync_all())
+    {
         let _ = fs::remove_file(&lock_path);
         return Err(format!("daemon-lock-write:{err}"));
     }
@@ -346,7 +367,10 @@ impl HealthServerHandle {
     }
 }
 
-async fn health_handler() -> ([(axum::http::header::HeaderName, &'static str); 1], Json<Value>) {
+async fn health_handler() -> (
+    [(axum::http::header::HeaderName, &'static str); 1],
+    Json<Value>,
+) {
     (
         [(CONNECTION, "close")],
         Json(json!({
@@ -362,15 +386,23 @@ pub async fn spawn_health_server(port: u16) -> Result<HealthServerHandle, String
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .map_err(|e| format!("daemon-bind-failed:{e}"))?;
-    let addr = listener.local_addr().map_err(|e| format!("daemon-addr-failed:{e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("daemon-addr-failed:{e}"))?;
     let app = Router::new().route("/health", get(health_handler));
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app)
-            .with_graceful_shutdown(async move { let _ = shutdown_rx.await; })
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.await;
+            })
             .await;
     });
-    Ok(HealthServerHandle { addr, shutdown_tx, task })
+    Ok(HealthServerHandle {
+        addr,
+        shutdown_tx,
+        task,
+    })
 }
 
 /// 前台运行独立守护进程：先绑定回环端口就绪，再落盘 `daemon.json` 宣告运行，避免假阳性就绪。
@@ -389,7 +421,10 @@ pub fn run_foreground(state_dir: &Path, port: u16) -> Result<(), String> {
             }
         };
         let lock_path = state_dir.join(DAEMON_LOCK_FILENAME);
-        log::info!("phi headless daemon listening on http://{}/health", handle.addr);
+        log::info!(
+            "phi headless daemon listening on http://{}/health",
+            handle.addr
+        );
         let mut ticker = tokio::time::interval(Duration::from_millis(LOCK_WATCH_INTERVAL_MS));
         while lock_path.exists() {
             ticker.tick().await;
@@ -410,7 +445,13 @@ pub fn start_detached(state_dir: &Path, port: u16) -> Result<DaemonStatus, Strin
     }
     let exe = std::env::current_exe().map_err(|e| format!("daemon-exe:{e}"))?;
     Command::new(exe)
-        .args(["daemon", "start", "--port", &port.to_string(), "--foreground"])
+        .args([
+            "daemon",
+            "start",
+            "--port",
+            &port.to_string(),
+            "--foreground",
+        ])
         .env("PHI_DAEMON_DIR", state_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

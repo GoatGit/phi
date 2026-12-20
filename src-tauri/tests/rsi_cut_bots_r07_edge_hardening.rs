@@ -119,7 +119,10 @@ fn purge_bot_references_cascades_threads_repoints_lead_downgrades_arena_and_drop
     assert_eq!(updated_arena.lead_bot_id.as_deref(), Some("eng"));
 
     // 3. 空群被彻底删除
-    assert!(db.get_bot_group(&solo_group.id).expect("get solo").is_none());
+    assert!(db
+        .get_bot_group(&solo_group.id)
+        .expect("get solo")
+        .is_none());
 }
 
 #[test]

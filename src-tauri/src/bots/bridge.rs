@@ -64,8 +64,8 @@ pub fn promote_message_to_task(
         return Err(AppError::InvalidInput("promote-content-empty".into()));
     }
 
-    let workspace = crate::tasks::commands::open_in(db, workspace_root)
-        .map_err(AppError::InvalidInput)?;
+    let workspace =
+        crate::tasks::commands::open_in(db, workspace_root).map_err(AppError::InvalidInput)?;
 
     let clean_title = derive_title(title, body);
     let clipped_body: String = body.chars().take(MAX_PROMOTED_BODY_CHARS).collect();

@@ -126,7 +126,10 @@ pub fn collect_workspace_context(workspace_root: Option<&str>) -> Option<String>
                     } else {
                         String::new()
                     };
-                    sections.push(format!("未提交变更（{} 项）：\n{shown}{extra}", lines.len()));
+                    sections.push(format!(
+                        "未提交变更（{} 项）：\n{shown}{extra}",
+                        lines.len()
+                    ));
                 } else {
                     sections.push("工作区状态：干净（无未提交变更）".into());
                 }

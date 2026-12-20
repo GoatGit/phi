@@ -671,7 +671,10 @@ impl Database {
 
         let mut updated_meta = false;
         for attachment in &mut msg.attachments {
-            if let BotAttachment::ExecutionMeta { engine_id, model, .. } = attachment {
+            if let BotAttachment::ExecutionMeta {
+                engine_id, model, ..
+            } = attachment
+            {
                 *engine_id = winner_engine.clone();
                 *model = winner_model.clone();
                 updated_meta = true;
@@ -684,7 +687,13 @@ impl Database {
                     .ok()
                     .flatten()
                     .and_then(|t| t.workspace_root)
-                    .map(|r| crate::bots::domain::resolve_workspace_ref(&node.node_id, std::path::Path::new(&r)).portable_key);
+                    .map(|r| {
+                        crate::bots::domain::resolve_workspace_ref(
+                            &node.node_id,
+                            std::path::Path::new(&r),
+                        )
+                        .portable_key
+                    });
                 msg.attachments.push(BotAttachment::ExecutionMeta {
                     node_id: node.node_id,
                     node_name: node.display_name,
@@ -808,11 +817,10 @@ fn write_optional_file(path: &Path, text: &str) -> Result<(), AppError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         if path.exists() {
-            std::fs::remove_file(path)
-                .map_err(|e| AppError::IoContext {
-                    context: format!("删除空记忆文件 {}", path.display()),
-                    source: e,
-                })?;
+            std::fs::remove_file(path).map_err(|e| AppError::IoContext {
+                context: format!("删除空记忆文件 {}", path.display()),
+                source: e,
+            })?;
         }
         return Ok(());
     }
@@ -1013,11 +1021,15 @@ pub(crate) fn compose_dual_memory_prompt_in(
     }
     if let Some(root) = dual.workspace_root.as_deref() {
         if !dual.workspace_persona.is_empty() {
-            out.push_str(&format!("\n\n[工作区叠加 persona.md（当前工作区: {root}）]\n"));
+            out.push_str(&format!(
+                "\n\n[工作区叠加 persona.md（当前工作区: {root}）]\n"
+            ));
             out.push_str(&clip_tail(&dual.workspace_persona, BOT_MEMORY_INJECT_LIMIT));
         }
         if !dual.workspace_memory.is_empty() {
-            out.push_str(&format!("\n\n[工作区叠加 memory.md（当前工作区: {root}）]\n"));
+            out.push_str(&format!(
+                "\n\n[工作区叠加 memory.md（当前工作区: {root}）]\n"
+            ));
             out.push_str(&clip_tail(&dual.workspace_memory, BOT_MEMORY_INJECT_LIMIT));
         }
     }

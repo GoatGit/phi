@@ -451,7 +451,9 @@ export function RoutingStatus({
             routeAppRequest={routeAppRequest}
             onRouteAppRequestHandled={onRouteAppRequestHandled}
           />
-          {query.data.summary && <RoutingSummary summary={query.data.summary} />}
+          {query.data.summary && (
+            <RoutingSummary summary={query.data.summary} />
+          )}
           {!!query.data.active?.length && (
             <div className="flex flex-col gap-3">
               <h3 className="text-strong text-fg-1">

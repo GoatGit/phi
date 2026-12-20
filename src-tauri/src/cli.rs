@@ -49,8 +49,12 @@ pub fn parse_daemon_command(args: &[String]) -> Result<DaemonCommand, String> {
                         i += 1;
                     }
                     "--port" => {
-                        let raw = args.get(i + 1).ok_or_else(|| "missing-port-value".to_string())?;
-                        let parsed: u16 = raw.parse().map_err(|_| format!("invalid-daemon-port:{raw}"))?;
+                        let raw = args
+                            .get(i + 1)
+                            .ok_or_else(|| "missing-port-value".to_string())?;
+                        let parsed: u16 = raw
+                            .parse()
+                            .map_err(|_| format!("invalid-daemon-port:{raw}"))?;
                         if parsed == 0 {
                             return Err("invalid-daemon-port:0".into());
                         }
@@ -69,7 +73,10 @@ pub fn parse_daemon_command(args: &[String]) -> Result<DaemonCommand, String> {
 /// 处理一次命令行调用。返回 `None` 表示「这不是命令行参数，照常开窗口」。
 pub fn dispatch(args: &[String]) -> Option<i32> {
     let command = args.first()?.as_str();
-    if !matches!(command, "task" | "run" | "control" | "mcp" | "tools" | "daemon") {
+    if !matches!(
+        command,
+        "task" | "run" | "control" | "mcp" | "tools" | "daemon"
+    ) {
         return None;
     }
     let code = match command {
@@ -155,14 +162,20 @@ fn run_daemon_cli(args: &[String]) -> i32 {
     match cmd {
         DaemonCommand::Status => to_json(inspect_status(&dir)),
         DaemonCommand::Stop => to_json(stop_daemon(&dir)),
-        DaemonCommand::Start { port, foreground: true } => match run_foreground(&dir, port) {
+        DaemonCommand::Start {
+            port,
+            foreground: true,
+        } => match run_foreground(&dir, port) {
             Ok(()) => 0,
             Err(error) => {
                 eprintln!("{error}");
                 1
             }
         },
-        DaemonCommand::Start { port, foreground: false } => to_json(start_detached(&dir, port)),
+        DaemonCommand::Start {
+            port,
+            foreground: false,
+        } => to_json(start_detached(&dir, port)),
     }
 }
 

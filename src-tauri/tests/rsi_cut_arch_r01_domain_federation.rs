@@ -80,7 +80,10 @@ fn normalize_bot_enforces_engine_bound_model_and_lead_invariants() {
     normalize_bot_for_save(&mut bot);
     assert_eq!(bot.name, "Lead");
     assert_eq!(bot.app_id, "claude");
-    assert_eq!(bot.model, "", "model must strictly follow underlying engine");
+    assert_eq!(
+        bot.model, "",
+        "model must strictly follow underlying engine"
+    );
     assert!(bot.pinned, "lead bot must always remain pinned");
 }
 
@@ -90,6 +93,9 @@ fn engine_catalog_returns_all_five_canonical_engines_bound_to_node() {
     let db = Database::memory().expect("db");
     let catalog = list_engine_catalog_in(cfg.path(), &db).expect("catalog");
     let ids: Vec<&str> = catalog.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, vec!["claude", "codex", "gemini", "antigravity", "opencode"]);
+    assert_eq!(
+        ids,
+        vec!["claude", "codex", "gemini", "antigravity", "opencode"]
+    );
     assert!(catalog.iter().all(|e| e.node_id.starts_with("node-")));
 }
