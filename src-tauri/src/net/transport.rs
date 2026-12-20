@@ -187,6 +187,41 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
+        "bot.list" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let node_id = current_node_id().await.unwrap_or_default();
+            let node_name = local_display_name();
+            let bots: Vec<Value> = db
+                .router_settings()
+                .map(|s| s.agents)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|b| {
+                    json!({
+                        "nodeId": node_id,
+                        "nodeName": node_name,
+                        "id": b.id,
+                        "name": b.name,
+                        "avatar": b.avatar,
+                        "appId": b.app_id,
+                        "description": b.description,
+                    })
+                })
+                .collect();
+            MeshResponse {
+                id: req.id,
+                ok: true,
+                payload: json!({ "bots": bots }),
+                error: None,
+            }
+        }
         "bot.invoke" => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {

@@ -154,3 +154,25 @@ pub struct RemoteWorkspaceList {
     pub workspaces: Vec<RemoteWorkspaceItem>,
     pub error: Option<String>,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteBotItem {
+    pub node_id: String,
+    pub node_name: String,
+    pub id: String,
+    pub name: String,
+    pub avatar: String,
+    pub app_id: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteBotList {
+    pub node_id: String,
+    pub display_name: String,
+    pub ok: bool,
+    pub bots: Vec<RemoteBotItem>,
+    pub error: Option<String>,
+}

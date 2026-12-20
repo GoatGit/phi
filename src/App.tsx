@@ -36,7 +36,7 @@ import {
   Settings2,
   SlidersHorizontal,
   SquareTerminal,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Provider, Settings, VisibleApps } from "@/types";
 import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
@@ -79,6 +79,10 @@ import {
   type WorkspaceActivityItem,
 } from "@/hooks/useWorkspaces";
 import { WorkspacePage } from "@/components/workspace/WorkspacePage";
+import { useRemoteNodes } from "@/hooks/useRemoteNodes";
+import { RemoteBotChatView } from "@/components/net/RemoteBotChatView";
+import { RemoteWorkspaceView } from "@/components/net/RemoteWorkspaceView";
+import type { RemoteBotItem, RemoteWorkspaceItem } from "@/lib/api/net";
 import { useBots } from "@/hooks/useBots";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
@@ -235,6 +239,17 @@ function App() {
   const [routeAppRequest, setRouteAppRequest] =
     useState<RouteAppRequest | null>(null);
   const [currentView, setCurrentView] = useState<View>(readStoredView);
+  const remoteNodes = useRemoteNodes();
+  const [selectedRemote, setSelectedRemote] = useState<
+    | { kind: "bot"; bot: RemoteBotItem }
+    | { kind: "workspace"; workspace: RemoteWorkspaceItem }
+    | null
+  >(null);
+  const selectedRemoteKey = selectedRemote
+    ? selectedRemote.kind === "bot"
+      ? `bot:${selectedRemote.bot.nodeId}:${selectedRemote.bot.id}`
+      : `ws:${selectedRemote.workspace.nodeId}:${selectedRemote.workspace.root}`
+    : null;
   // 钉在侧栏一级导航的插件：纯本地偏好，不进后端配置
   const [pinnedPlugins, setPinnedPlugins] =
     useState<string[]>(readPinnedPlugins);
@@ -1017,6 +1032,7 @@ function App() {
 
   // 侧栏、⌘K 进用量统计看全部应用；只有应用页 ⋯ 进来时带应用筛选
   const openPageFromNav = (page: GlobalPage | "settings") => {
+    setSelectedRemote(null);
     setDrillInReturn(null);
     // 「设置」上的绿点说的是 PHI 有新版本，点进去直接到「关于」里的更新按钮
     if (page === "settings" && hasUpdate) {
@@ -2399,11 +2415,20 @@ function App() {
           view={currentView}
           bots={botsStore.bots}
           botGroups={botsStore.groups}
+          remoteBots={remoteNodes.bots}
+          remoteWorkspaces={remoteNodes.workspaces}
+          selectedRemoteKey={selectedRemoteKey}
+          onSelectRemoteBot={(rb) => setSelectedRemote({ kind: "bot", bot: rb })}
+          onSelectRemoteWorkspace={(rws) =>
+            setSelectedRemote({ kind: "workspace", workspace: rws })
+          }
           onSelectBot={(id) => {
+            setSelectedRemote(null);
             setPreferredBotThreadId(null);
             openPageFromNav(botView(id));
           }}
           onSelectGroup={(id) => {
+            setSelectedRemote(null);
             setPreferredBotThreadId(null);
             openPageFromNav(groupView(id));
           }}
@@ -2494,17 +2519,24 @@ function App() {
           )}
           <div
             key={
-              currentView === "settings"
+              selectedRemoteKey ??
+              (currentView === "settings"
                 ? "settings"
                 : isAppPage(currentView)
                   ? "app"
                   : workspaceTabFromView(currentView) !== null
                     ? "workspace"
-                    : currentView
+                    : currentView)
             }
             className="flex min-h-0 flex-1 flex-col"
           >
-            {renderContent()}
+            {selectedRemote?.kind === "bot" ? (
+              <RemoteBotChatView bot={selectedRemote.bot} />
+            ) : selectedRemote?.kind === "workspace" ? (
+              <RemoteWorkspaceView workspace={selectedRemote.workspace} />
+            ) : (
+              renderContent()
+            )}
           </div>
         </main>
       </div>

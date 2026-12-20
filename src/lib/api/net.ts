@@ -92,6 +92,24 @@ export interface RemoteWorkspaceList {
   error: string | null;
 }
 
+export interface RemoteBotItem {
+  nodeId: string;
+  nodeName: string;
+  id: string;
+  name: string;
+  avatar: string;
+  appId: string;
+  description: string;
+}
+
+export interface RemoteBotList {
+  nodeId: string;
+  displayName: string;
+  ok: boolean;
+  bots: RemoteBotItem[];
+  error: string | null;
+}
+
 export const netApi = {
   async status(): Promise<NetStatus> {
     return await invoke("net_status");
@@ -149,6 +167,9 @@ export const netApi = {
   },
   async remoteWorkspaces(nodeId: string): Promise<RemoteWorkspaceList> {
     return await invoke("net_remote_workspaces", { nodeId });
+  },
+  async allRemoteBots(): Promise<RemoteBotList[]> {
+    return await invoke("net_all_remote_bots");
   },
   async allRemoteWorkspaces(): Promise<RemoteWorkspaceList[]> {
     return await invoke("net_all_remote_workspaces");

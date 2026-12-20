@@ -1,7 +1,7 @@
 use super::identity::{current_platform, local_display_name};
 use super::protocol::{
     NetStatus, NodePermissions, PairCreateResult, PairPollResult, PingResult,
-    RemoteBotInvokeResult, RemoteEngineCatalog, RemoteWorkspaceList, TrustedNode,
+    RemoteBotInvokeResult, RemoteBotList, RemoteEngineCatalog, RemoteWorkspaceList, TrustedNode,
     DEFAULT_NET_BROKER_ORIGIN,
 };
 use super::transport::{
@@ -606,4 +606,57 @@ pub async fn net_remote_terminal_exec(
         return Err(resp.error.unwrap_or_else(|| "远端命令执行失败".into()));
     }
     Ok(resp.payload)
+}
+
+#[tauri::command]
+pub async fn net_all_remote_bots(
+    state: State<'_, AppState>,
+) -> Result<Vec<RemoteBotList>, String> {
+    let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
+        .into_iter()
+        .filter(|n| n.permissions.chat)
+        .collect();
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let res = call_peer(
+            state.db.clone(),
+            &node.node_id,
+            "bot.list",
+            json!({}),
+            Duration::from_secs(8),
+        )
+        .await;
+        match res {
+            Ok((resp, _)) if resp.ok => {
+                let bots = resp
+                    .payload
+                    .get("bots")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                out.push(RemoteBotList {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    ok: true,
+                    bots,
+                    error: None,
+                });
+            }
+            Ok((resp, _)) => out.push(RemoteBotList {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                ok: false,
+                bots: Vec::new(),
+                error: resp.error,
+            }),
+            Err(err) => out.push(RemoteBotList {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                ok: false,
+                bots: Vec::new(),
+                error: Some(err),
+            }),
+        }
+    }
+    Ok(out)
 }

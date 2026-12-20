@@ -9,30 +9,32 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import {
-  Blocks,
-  Bot,
-  ChartColumn,
   ChevronDown,
   ChevronRight,
-  Crown,
-  Folder,
-  FolderGit2,
-  FolderOpen,
-  FolderPlus,
   FolderX,
-  GitPullRequest,
   MoreHorizontal,
   Pencil,
   Play,
-  Plus,
-  Route,
-  Settings,
-  Terminal as TerminalIcon,
-  ToolCase,
   Trash2,
-  Users,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
+import {
+  PhiBlocks as Blocks,
+  PhiBot as Bot,
+  PhiChartColumn as ChartColumn,
+  PhiCrown as Crown,
+  PhiFolder as Folder,
+  PhiFolderGit as FolderGit2,
+  PhiFolderOpen as FolderOpen,
+  PhiFolderPlus as FolderPlus,
+  PhiPlus as Plus,
+  PhiPullRequest as GitPullRequest,
+  PhiRoute as Route,
+  PhiSettings as Settings,
+  PhiTerminal as TerminalIcon,
+  PhiToolCase as ToolCase,
+  PhiUsers as Users,
+} from "@/components/icons/PhiIcons";
 import type { GlobalPage, View } from "@/lib/navigation";
 import {
   botIdFromView,
@@ -65,6 +67,8 @@ import {
   type PluginCenterEntry,
 } from "@/hooks/usePluginCatalog";
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
+import { shortMachineName } from "@/hooks/useRemoteNodes";
+import type { RemoteBotItem, RemoteWorkspaceItem } from "@/lib/api/net";
 import { fmtUsd } from "@/components/usage/format";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
@@ -83,6 +87,14 @@ interface SidebarProps {
   bots?: RouterAgent[];
   /** 全局 Bot 群组列表。 */
   botGroups?: BotGroup[];
+  /** 已配对在线设备的远端 Bots（同级展示并带机器名徽章）。 */
+  remoteBots?: RemoteBotItem[];
+  /** 已配对在线设备的远端工作区（同级展示并带机器名徽章）。 */
+  remoteWorkspaces?: RemoteWorkspaceItem[];
+  /** 当前选中的远端 Bot / 工作区 key（`bot:${nodeId}:${id}` / `ws:${nodeId}:${root}`）。 */
+  selectedRemoteKey?: string | null;
+  onSelectRemoteBot?: (bot: RemoteBotItem) => void;
+  onSelectRemoteWorkspace?: (workspace: RemoteWorkspaceItem) => void;
   /** 点击某个全局 Bot：进入该 Bot 的原生对话工作台。 */
   onSelectBot?: (botId: string) => void;
   /** 点击某个 Bot 群组：进入该群组的协作对话工作台。 */
@@ -383,6 +395,11 @@ function MainDirectory({
   view,
   bots = EMPTY_BOTS,
   botGroups = EMPTY_GROUPS,
+  remoteBots = [],
+  remoteWorkspaces = [],
+  selectedRemoteKey = null,
+  onSelectRemoteBot,
+  onSelectRemoteWorkspace,
   onSelectBot,
   onSelectGroup,
   onCreateBot,
@@ -566,6 +583,44 @@ function MainDirectory({
               </span>
             </button>
           )}
+          {remoteBots.map((rb) => {
+            const key = `bot:${rb.nodeId}:${rb.id}`;
+            const machine = shortMachineName(rb.nodeName);
+            const selected = selectedRemoteKey === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onSelectRemoteBot?.(rb)}
+                title={`${rb.name} · ${rb.nodeName}`}
+                className={cn(
+                  "mx-2.5 flex h-11 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-[background-color,box-shadow]",
+                  selected
+                    ? "phi-glass-pill font-medium text-fg-1"
+                    : "phi-glass-nav-item text-fg-1",
+                )}
+              >
+                <span className="flex w-[38px] shrink-0 items-center">
+                  <AgentAvatar
+                    agentId={rb.id}
+                    avatar={rb.avatar}
+                    size={32}
+                    className="rounded-[24%]"
+                  />
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="min-w-0 flex-1 truncate text-[13px]">
+                      {rb.name}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                      {machine}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {/* ── 中下区：工作区（目录）列表 ────────────────────────────── */}
@@ -619,6 +674,41 @@ function MainDirectory({
               }
             />
           ))}
+          {remoteWorkspaces.map((rws) => {
+            const key = `ws:${rws.nodeId}:${rws.root}`;
+            const machine = shortMachineName(rws.nodeName);
+            const selected = selectedRemoteKey === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onSelectRemoteWorkspace?.(rws)}
+                title={`${rws.name} · ${rws.nodeName}`}
+                className={cn(
+                  "mx-2.5 flex h-11 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-[background-color,box-shadow]",
+                  selected
+                    ? "phi-glass-pill font-medium text-fg-1"
+                    : "phi-glass-nav-item text-fg-1",
+                )}
+              >
+                <span className="flex w-[38px] shrink-0 items-center">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle text-fg-2">
+                    <FolderGit2 className="h-4 w-4" strokeWidth={1.6} />
+                  </span>
+                </span>
+                {!collapsed && (
+                  <>
+                    <span className="min-w-0 flex-1 truncate text-[13px]">
+                      {rws.name}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                      {machine}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {(workspaces.length === 0 || collapsed) && (
@@ -1248,45 +1338,47 @@ function WorkspaceNavItem({
       </div>
       {canExpand && expanded && (
         <div className="ms-5 me-2 mt-0.5 flex flex-col gap-0.5 border-s border-border ps-2">
-          {(showAllActivities ? activities : activities.slice(0, 4)).map((item) => {
-            const SubIcon =
-              item.kind === "terminal"
-                ? TerminalIcon
-                : item.kind === "review"
-                  ? GitPullRequest
-                  : Play;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectActivity(item)}
-                title={
-                  item.sublabel
-                    ? `${item.label} · ${item.sublabel}`
-                    : item.label
-                }
-                className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-              >
-                <SubIcon
-                  aria-hidden
-                  className={cn(
-                    "h-3 w-3 shrink-0",
-                    item.kind === "run"
-                      ? "text-success-text"
-                      : item.kind === "review"
-                        ? "text-warning-text"
-                        : "text-fg-3",
+          {(showAllActivities ? activities : activities.slice(0, 4)).map(
+            (item) => {
+              const SubIcon =
+                item.kind === "terminal"
+                  ? TerminalIcon
+                  : item.kind === "review"
+                    ? GitPullRequest
+                    : Play;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectActivity(item)}
+                  title={
+                    item.sublabel
+                      ? `${item.label} · ${item.sublabel}`
+                      : item.label
+                  }
+                  className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                >
+                  <SubIcon
+                    aria-hidden
+                    className={cn(
+                      "h-3 w-3 shrink-0",
+                      item.kind === "run"
+                        ? "text-success-text"
+                        : item.kind === "review"
+                          ? "text-warning-text"
+                          : "text-fg-3",
+                    )}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.sublabel && (
+                    <span className="shrink-0 text-[10px] text-fg-3">
+                      {item.sublabel}
+                    </span>
                   )}
-                />
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                {item.sublabel && (
-                  <span className="shrink-0 text-[10px] text-fg-3">
-                    {item.sublabel}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                </button>
+              );
+            },
+          )}
           {activities.length > 4 && (
             <button
               type="button"
