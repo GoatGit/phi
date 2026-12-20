@@ -119,6 +119,20 @@ fn peer_can_tasks(db: &Database, remote_id: &str) -> bool {
         .is_some_and(|n| n.permissions.tasks)
 }
 
+fn peer_can_terminal(db: &Database, remote_id: &str) -> bool {
+    list_trusted_nodes(db)
+        .into_iter()
+        .find(|n| n.node_id == remote_id)
+        .is_some_and(|n| n.permissions.terminal)
+}
+
+fn peer_can_connectors(db: &Database, remote_id: &str) -> bool {
+    list_trusted_nodes(db)
+        .into_iter()
+        .find(|n| n.node_id == remote_id)
+        .is_some_and(|n| n.permissions.connectors)
+}
+
 async fn handle_connection(
     conn: Connection,
     remote_id: String,
@@ -442,6 +456,138 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
+        "connector.list" => {
+            if !peer_can_connectors(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:connectors".into()),
+                };
+            }
+            // 仅返回脱敏元信息，绝不跨机返回 Token / Headers / 凭据
+            let list: Vec<Value> = db
+                .get_all_mcp_servers()
+                .unwrap_or_default()
+                .into_values()
+                .filter(|s| {
+                    s.id.starts_with("connector-") || s.tags.iter().any(|t| t == "connector")
+                })
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "name": s.name,
+                        "tags": s.tags,
+                        "homepage": s.homepage,
+                    })
+                })
+                .collect();
+            MeshResponse {
+                id: req.id,
+                ok: true,
+                payload: json!({ "connectors": list }),
+                error: None,
+            }
+        }
+        "terminal.exec" => {
+            if !peer_can_terminal(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:terminal".into()),
+                };
+            }
+            let command = req
+                .payload
+                .get("command")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if command.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("empty-command".into()),
+                };
+            }
+            let cwd_raw = req
+                .payload
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let cwd_path = if let Some(cwd) = cwd_raw {
+                match crate::tasks::commands::open_in(db, cwd) {
+                    Ok(ws) => ws.root,
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(e),
+                        };
+                    }
+                }
+            } else if let Some(home) = std::env::var_os("HOME") {
+                std::path::PathBuf::from(home)
+            } else {
+                std::path::PathBuf::from(".")
+            };
+            let started = Instant::now();
+            let shell = if cfg!(windows) { "cmd" } else { "sh" };
+            let flag = if cfg!(windows) { "/C" } else { "-lc" };
+            let run = tokio::time::timeout(
+                Duration::from_secs(30),
+                tokio::process::Command::new(shell)
+                    .arg(flag)
+                    .arg(command)
+                    .current_dir(&cwd_path)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .output(),
+            )
+            .await;
+            let elapsed_ms = started.elapsed().as_millis() as i64;
+            match run {
+                Ok(Ok(out)) => {
+                    let cap = 64 * 1024;
+                    let stdout: String = String::from_utf8_lossy(&out.stdout)
+                        .chars()
+                        .take(cap)
+                        .collect();
+                    let stderr: String = String::from_utf8_lossy(&out.stderr)
+                        .chars()
+                        .take(cap)
+                        .collect();
+                    MeshResponse {
+                        id: req.id,
+                        ok: true,
+                        payload: json!({
+                            "exitCode": out.status.code(),
+                            "stdout": stdout,
+                            "stderr": stderr,
+                            "elapsedMs": elapsed_ms,
+                        }),
+                        error: None,
+                    }
+                }
+                Ok(Err(e)) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(format!("terminal-spawn-failed:{e}")),
+                },
+                Err(_) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("terminal-timeout".into()),
+                },
+            }
+        }
         other => MeshResponse {
             id: req.id,
             ok: false,
@@ -615,5 +761,41 @@ mod tests {
             assert!(!resp.ok);
             assert_eq!(resp.error.as_deref(), Some("permission-denied:tasks"));
         }
+    }
+
+    #[tokio::test]
+    async fn connector_and_terminal_rpcs_deny_by_default() {
+        let db = Database::memory().expect("mem db");
+        let conn_resp = dispatch_rpc(
+            "untrusted-peer",
+            MeshRequest {
+                id: "rc".into(),
+                op: "connector.list".into(),
+                payload: json!({}),
+            },
+            &db,
+        )
+        .await;
+        assert!(!conn_resp.ok);
+        assert_eq!(
+            conn_resp.error.as_deref(),
+            Some("permission-denied:connectors")
+        );
+
+        let term_resp = dispatch_rpc(
+            "untrusted-peer",
+            MeshRequest {
+                id: "rt".into(),
+                op: "terminal.exec".into(),
+                payload: json!({ "command": "echo hi" }),
+            },
+            &db,
+        )
+        .await;
+        assert!(!term_resp.ok);
+        assert_eq!(
+            term_resp.error.as_deref(),
+            Some("permission-denied:terminal")
+        );
     }
 }

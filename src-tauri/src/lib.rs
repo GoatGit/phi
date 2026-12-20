@@ -1616,6 +1616,8 @@ pub fn run() {
             net::commands::net_all_remote_workspaces,
             net::commands::net_remote_task_list,
             net::commands::net_remote_task_create,
+            net::commands::net_remote_connectors,
+            net::commands::net_remote_terminal_exec,
             connectors::connector_list_remote_tools,
             connectors::openconnector_ensure_embedded,
             connectors::openconnector_catalog,

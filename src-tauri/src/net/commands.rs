@@ -560,3 +560,50 @@ pub async fn net_remote_task_create(
     }
     Ok(resp.payload.get("task").cloned().unwrap_or_else(|| json!({})))
 }
+
+#[tauri::command]
+pub async fn net_remote_connectors(
+    state: State<'_, AppState>,
+    node_id: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "connector.list",
+        json!({}),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "拉取远端连接器失败".into()));
+    }
+    Ok(resp
+        .payload
+        .get("connectors")
+        .cloned()
+        .unwrap_or_else(|| json!([])))
+}
+
+#[tauri::command]
+pub async fn net_remote_terminal_exec(
+    state: State<'_, AppState>,
+    node_id: String,
+    cwd: Option<String>,
+    command: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "terminal.exec",
+        json!({
+            "cwd": cwd,
+            "command": command,
+        }),
+        Duration::from_secs(35),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "远端命令执行失败".into()));
+    }
+    Ok(resp.payload)
+}

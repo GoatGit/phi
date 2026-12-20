@@ -171,4 +171,18 @@ export const netApi = {
       assignees: params.assignees ?? null,
     });
   },
+  async remoteConnectors(nodeId: string): Promise<Array<{ id: string; name: string; tags: string[]; homepage: string | null }>> {
+    return await invoke("net_remote_connectors", { nodeId });
+  },
+  async remoteTerminalExec(params: {
+    nodeId: string;
+    cwd?: string;
+    command: string;
+  }): Promise<{ exitCode: number | null; stdout: string; stderr: string; elapsedMs: number }> {
+    return await invoke("net_remote_terminal_exec", {
+      nodeId: params.nodeId,
+      cwd: params.cwd ?? null,
+      command: params.command,
+    });
+  },
 };
