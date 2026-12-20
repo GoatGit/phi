@@ -258,15 +258,17 @@ pub async fn export_session_markdown<R: tauri::Runtime>(
     #[allow(non_snake_case)] defaultName: String,
     content: String,
 ) -> Result<Option<String>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .add_filter("Markdown", &["md"])
-            .set_file_name(&defaultName)
-            .blocking_save_file()
-    })
-    .await
-    .map_err(|e| format!("打开保存对话框失败: {e}"))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Markdown", &["md"])
+        .set_file_name(&defaultName)
+        .save_file(move |file| {
+            let _ = tx.send(file);
+        });
+    let picked = rx
+        .await
+        .map_err(|e| format!("打开保存对话框失败: {e}"))?;
 
     let Some(picked) = picked else {
         return Ok(None);

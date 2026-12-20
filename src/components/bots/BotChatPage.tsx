@@ -84,9 +84,37 @@ interface InFlightThreadState {
   mode: GroupMode | null;
   startedAt: number;
 }
+interface CapturedThreadStep {
+  botId: string;
+  stepIndex: number;
+  state: string;
+  toolName: string;
+  summary: string;
+  output?: string | null;
+  durationMs?: number | null;
+}
 const inFlightThreads = new Map<string, InFlightThreadState>();
+const pendingOptimisticByThread = new Map<string, BotMessage>();
+const stepsByThread = new Map<string, CapturedThreadStep[]>();
 const inFlightListeners = new Set<() => void>();
 const completedThreadListeners = new Set<(threadId: string) => void>();
+
+function mergePendingOptimistic(threadId: string, rows: BotMessage[]): BotMessage[] {
+  const pending = pendingOptimisticByThread.get(threadId);
+  if (!pending) return rows;
+  if (rows.some((m) => m.id === pending.id)) return rows;
+  if (
+    rows.some(
+      (m) =>
+        m.senderKind === "user" &&
+        m.content === pending.content &&
+        Math.abs(m.createdAt - pending.createdAt) < 120_000,
+    )
+  ) {
+    return rows;
+  }
+  return [...rows, pending];
+}
 
 function notifyInFlightChange() {
   for (const fn of inFlightListeners) fn();
@@ -174,6 +202,42 @@ interface MentionCandidate {
   avatar?: string;
 }
 
+const BOT_STEPS_STORAGE_KEY = "phi-bot-steps-v1";
+const MAX_PERSISTED_STEP_MESSAGES = 60;
+
+interface PersistedStep {
+  stepIndex: number;
+  state: string;
+  toolName: string;
+  summary: string;
+  output?: string | null;
+  durationMs?: number | null;
+}
+
+function readPersistedSteps(): Record<string, PersistedStep[]> {
+  try {
+    const raw = localStorage.getItem(BOT_STEPS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, PersistedStep[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedSteps(map: Record<string, PersistedStep[]>) {
+  try {
+    const keys = Object.keys(map);
+    const trimmed =
+      keys.length > MAX_PERSISTED_STEP_MESSAGES
+        ? Object.fromEntries(
+            keys.slice(-MAX_PERSISTED_STEP_MESSAGES).map((k) => [k, map[k]]),
+          )
+        : map;
+    localStorage.setItem(BOT_STEPS_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function BotChatPage({
   targetKind,
   bot,
@@ -219,7 +283,7 @@ export function BotChatPage({
         .listMessages(completedId)
         .then((rows) => {
           if (activeThreadIdRef.current === completedId) {
-            setMessages(rows);
+            setMessages(mergePendingOptimistic(completedId, rows));
           }
         })
         .catch(() => {});
@@ -250,6 +314,13 @@ export function BotChatPage({
     }>
   >([]);
   const [expandedStepIdx, setExpandedStepIdx] = useState<number | null>(null);
+  const [stepsDrawerOpen, setStepsDrawerOpen] = useState(false);
+  const [persistedStepsMap, setPersistedStepsMap] = useState<
+    Record<string, PersistedStep[]>
+  >(readPersistedSteps);
+  const [expandedMsgStepsId, setExpandedMsgStepsId] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -289,7 +360,27 @@ export function BotChatPage({
     }>("bot:stream-step", (ev) => {
       if (disposed) return;
       const p = ev.payload;
-      if (!p || p.threadId !== activeThreadIdRef.current) return;
+      if (!p) return;
+      // 跨线程缓存步骤，避免用户切换会话后丢失运行中线程的工具过程记录
+      const existing = stepsByThread.get(p.threadId) ?? [];
+      const nextStep: CapturedThreadStep = {
+        botId: p.botId,
+        stepIndex: p.stepIndex,
+        state: p.state,
+        toolName: p.toolName,
+        summary: p.summary,
+        output: p.output,
+        durationMs: p.durationMs,
+      };
+      const existingIdx = existing.findIndex(
+        (s) => s.botId === p.botId && s.stepIndex === p.stepIndex,
+      );
+      const updatedList =
+        existingIdx >= 0
+          ? existing.map((item, i) => (i === existingIdx ? nextStep : item))
+          : [...existing.slice(-79), nextStep];
+      stepsByThread.set(p.threadId, updatedList);
+      if (p.threadId !== activeThreadIdRef.current) return;
       setStreamSteps((prev) => {
         const filtered = prev.filter((s) => s.threadId === p.threadId);
         const idx = filtered.findIndex((s) => s.stepIndex === p.stepIndex);
@@ -592,6 +683,7 @@ export function BotChatPage({
       setStreamingReply(null);
       setStreamSteps([]);
       setExpandedStepIdx(null);
+      setStepsDrawerOpen(false);
     }
   }, [sending]);
   const sendingMode: GroupMode | null = activeInFlight?.mode ?? null;
@@ -708,6 +800,49 @@ export function BotChatPage({
     };
   }, [activeThread?.workspaceRoot, refreshLiveStatus]);
 
+  // 监听远端/后台写入的线程更新事件（例如其他设备通过远程对话写入本机 Bot/群组），实时刷新线程与当前消息
+  useEffect(() => {
+    if (!isTauri() || !targetId) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<{
+      threadId: string;
+      targetKind: ThreadTargetKind;
+      targetId: string;
+    }>("bot:thread-updated", (ev) => {
+      if (disposed) return;
+      const p = ev.payload;
+      if (!p || p.targetKind !== targetKind || p.targetId !== targetId) return;
+      void botsApi
+        .listThreads(targetKind, targetId)
+        .then((rows) => {
+          if (disposed) return;
+          setThreads(rows);
+          if (!activeThreadIdRef.current && rows[0]?.id) {
+            setActiveThreadId(rows[0].id);
+          }
+        })
+        .catch(() => {});
+      if (p.threadId && p.threadId === activeThreadIdRef.current) {
+        void botsApi
+          .listMessages(p.threadId)
+          .then((rows) => {
+            if (!disposed && activeThreadIdRef.current === p.threadId) {
+              setMessages(mergePendingOptimistic(p.threadId, rows));
+            }
+          })
+          .catch(() => {});
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [targetKind, targetId]);
+
   // 加载当前线程的消息
   useEffect(() => {
     if (!activeThread?.id) return;
@@ -715,7 +850,9 @@ export function BotChatPage({
     void botsApi
       .listMessages(activeThread.id)
       .then((list) => {
-        if (!cancelled) setMessages(list);
+        if (!cancelled) {
+          setMessages(mergePendingOptimistic(activeThread.id, list));
+        }
       })
       .catch((err) => {
         if (!cancelled) toast.error(String(err));
@@ -892,6 +1029,27 @@ export function BotChatPage({
       setMentionQuery(null);
       setModePickerOpen(null);
 
+      // 乐观插入用户问题气泡，并写入模块级 map，避免切走再切回或思考期间问题「消失」
+      const optimisticId = text && !continueRelay ? `optimistic-${Date.now()}` : null;
+      stepsByThread.delete(sentThreadId);
+      if (optimisticId && !continueRelay) {
+        const optimisticMsg: BotMessage = {
+          id: optimisticId,
+          threadId: sentThreadId,
+          senderKind: "user",
+          senderBotId: null,
+          senderName: "你",
+          content: text,
+          attachments: [],
+          status: "done",
+          hopIndex: 0,
+          durationMs: null,
+          createdAt: Date.now(),
+        };
+        pendingOptimisticByThread.set(sentThreadId, optimisticMsg);
+        setMessages((prev) => [...prev, optimisticMsg]);
+      }
+
       try {
         const sendOptions: {
           mode?: GroupMode;
@@ -942,7 +1100,10 @@ export function BotChatPage({
                     : m,
                 )
               : prev;
-            const seenIds = new Set(clearedPrev.map((m) => m.id));
+            const basePrev = optimisticId
+              ? clearedPrev.filter((m) => m.id !== optimisticId)
+              : clearedPrev;
+            const seenIds = new Set(basePrev.map((m) => m.id));
             const additions: BotMessage[] = [];
             if (res.userMessage && !seenIds.has(res.userMessage.id)) {
               seenIds.add(res.userMessage.id);
@@ -954,22 +1115,82 @@ export function BotChatPage({
                 additions.push(reply);
               }
             }
-            return [...clearedPrev, ...additions];
+            return [...basePrev, ...additions];
           });
+        }
+        // 将本轮实时工具过程步骤按助手消息 id 持久化到本地；群聊按 senderBotId 精确归属
+        const threadCaptured = stepsByThread.get(sentThreadId) ?? [];
+        stepsByThread.delete(sentThreadId);
+        if (threadCaptured.length > 0 && res.replies.length > 0) {
+          const patch: Record<string, PersistedStep[]> = {};
+          for (const reply of res.replies) {
+            const matched = reply.senderBotId
+              ? threadCaptured.filter((s) => s.botId === reply.senderBotId)
+              : [];
+            const chosen =
+              matched.length > 0
+                ? matched
+                : res.replies.length === 1
+                  ? threadCaptured
+                  : [];
+            if (chosen.length > 0) {
+              patch[reply.id] = chosen.map(
+                ({ stepIndex, state, toolName, summary, output, durationMs }) => ({
+                  stepIndex,
+                  state,
+                  toolName,
+                  summary,
+                  output,
+                  durationMs,
+                }),
+              );
+            }
+          }
+          if (Object.keys(patch).length > 0) {
+            setPersistedStepsMap((prev) => {
+              const next = { ...prev, ...patch };
+              writePersistedSteps(next);
+              return next;
+            });
+          }
         }
         if (res.thread.workspaceRoot) {
           refreshLiveStatus(res.thread.workspaceRoot, false);
         }
       } catch (err) {
-        toast.error(String(err));
+        const isCancelled = String(err).toLowerCase().includes("cancelled");
+        stepsByThread.delete(sentThreadId);
+        if (optimisticId) {
+          pendingOptimisticByThread.delete(sentThreadId);
+        }
+        if (isCancelled) {
+          if (activeThreadIdRef.current === sentThreadId) {
+            void botsApi
+              .listMessages(sentThreadId)
+              .then((rows) => {
+                if (activeThreadIdRef.current === sentThreadId) {
+                  setMessages(rows);
+                }
+              })
+              .catch(() => {});
+          }
+        } else {
+          toast.error(String(err));
+          if (optimisticId && activeThreadIdRef.current === sentThreadId) {
+            setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+          }
+        }
         if (
           !overrideText &&
           !continueRelay &&
           activeThreadIdRef.current === sentThreadId
         ) {
-          setDraft(text);
+          setDraft((prev) => (prev.trim() ? prev : text));
         }
       } finally {
+        if (optimisticId) {
+          pendingOptimisticByThread.delete(sentThreadId);
+        }
         inFlightThreads.delete(sentThreadId);
         notifyInFlightChange();
         notifyThreadCompleted(sentThreadId);
@@ -1679,10 +1900,61 @@ export function BotChatPage({
                 </div>
               </div>
             ) : (
-              messages.map((msg, msgIdx) => (
-                <MessageBubble
-                  key={msg.id}
-                  message={msg}
+              messages.map((msg, msgIdx) => {
+                const savedSteps = persistedStepsMap[msg.id];
+                const savedOpen = expandedMsgStepsId === msg.id;
+                return (
+                  <div key={msg.id} className="space-y-1.5">
+                    {savedSteps && savedSteps.length > 0 && (
+                      <div className="ps-9">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedMsgStepsId(savedOpen ? null : msg.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-surface hover:text-fg-1"
+                        >
+                          <span>过程步骤 · {savedSteps.length} 步</span>
+                          <ChevronDown
+                            className={cn(
+                              "h-3 w-3 shrink-0 transition-transform",
+                              savedOpen && "rotate-180",
+                            )}
+                          />
+                        </button>
+                        {savedOpen && (
+                          <div className="mt-1.5 space-y-1 rounded-card border border-border/80 bg-subtle/50 px-3 py-2 text-[11.5px]">
+                            {savedSteps.map((step) => (
+                              <div key={step.stepIndex} className="space-y-1">
+                                <div className="flex items-center gap-1.5 text-fg-2">
+                                  <Check className="h-3 w-3 shrink-0 text-success" />
+                                  <span className="shrink-0 font-mono text-[11px] text-fg-1">
+                                    {step.toolName}
+                                  </span>
+                                  {step.summary && (
+                                    <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-fg-3">
+                                      {step.summary}
+                                    </span>
+                                  )}
+                                  {step.durationMs != null && (
+                                    <span className="shrink-0 tabular-nums text-[10.5px] text-fg-3">
+                                      {(step.durationMs / 1000).toFixed(1)}s
+                                    </span>
+                                  )}
+                                </div>
+                                {step.output && (
+                                  <pre className="max-h-32 overflow-auto rounded border border-border bg-surface p-2 font-mono text-[10.5px] text-fg-2">
+                                    {step.output}
+                                  </pre>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <MessageBubble
+                      message={msg}
                   allBots={allBots}
                   mountedWorkspaceRoot={activeThread?.workspaceRoot ?? null}
                   sending={sending}
@@ -1724,135 +1996,176 @@ export function BotChatPage({
                   }}
                   onOpenWorkspaceBoard={onOpenWorkspaceBoard}
                 />
-              ))
+                  </div>
+                );
+              })
             )}
 
-            {sending && (
-              <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
-                {targetKind === "group" &&
-                sendingMode === "arena" &&
-                activeArenaContenders.length >= 2 ? (
-                  <>
-                    <span className="flex shrink-0 items-center -space-x-1.5">
-                      {activeArenaContenders.map((m) => (
-                        <AgentAvatar
-                          key={m.id}
-                          agentId={m.id}
-                          avatar={m.avatar}
-                          size={20}
-                          className="animate-pulse rounded-full ring-1 ring-surface"
-                        />
-                      ))}
-                    </span>
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
-                    <span>
-                      {t("bots.thinkingArena", {
-                        count: activeArenaContenders.length,
-                      })}
-                    </span>
-                  </>
-                ) : targetKind === "group" && sendingMode === "relay" ? (
-                  <>
-                    <Workflow className="h-4 w-4 shrink-0 text-action" />
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
-                    <span>
-                      {t("bots.thinkingRelay", { hops: composerMaxHops })}
-                    </span>
-                  </>
-                ) : (streamingReply &&
+            {sending &&
+              (() => {
+                const threadSteps = streamSteps.filter(
+                  (s) => s.threadId === activeThreadId,
+                );
+                const hasStreamText = Boolean(
+                  streamingReply &&
                     streamingReply.threadId === activeThreadId &&
-                    streamingReply.text) ||
-                  streamSteps.some((s) => s.threadId === activeThreadId) ? (
-                  <div className="flex w-full min-w-0 items-start gap-2.5">
+                    streamingReply.text,
+                );
+                const hasProcessOrStream =
+                  hasStreamText || threadSteps.length > 0;
+                const latestStep = threadSteps[threadSteps.length - 1];
+                const activeCount = threadSteps.filter(
+                  (s) => s.state !== "DONE",
+                ).length;
+
+                if (
+                  targetKind === "group" &&
+                  sendingMode === "arena" &&
+                  activeArenaContenders.length >= 2
+                ) {
+                  return (
+                    <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
+                      <span className="flex shrink-0 items-center -space-x-1.5">
+                        {activeArenaContenders.map((m) => (
+                          <AgentAvatar
+                            key={m.id}
+                            agentId={m.id}
+                            avatar={m.avatar}
+                            size={20}
+                            className="animate-pulse rounded-full ring-1 ring-surface"
+                          />
+                        ))}
+                      </span>
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                      <span>
+                        {t("bots.thinkingArena", {
+                          count: activeArenaContenders.length,
+                        })}
+                      </span>
+                    </div>
+                  );
+                }
+                if (targetKind === "group" && sendingMode === "relay") {
+                  return (
+                    <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
+                      <Workflow className="h-4 w-4 shrink-0 text-action" />
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                      <span>
+                        {t("bots.thinkingRelay", { hops: composerMaxHops })}
+                      </span>
+                    </div>
+                  );
+                }
+                if (!hasProcessOrStream) {
+                  return (
+                    <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
+                      {bot && (
+                        <AgentAvatar
+                          agentId={bot.id}
+                          avatar={bot.avatar}
+                          size={24}
+                          className="shrink-0 rounded-[24%]"
+                        />
+                      )}
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
+                      <span>{t("bots.thinking")}</span>
+                    </div>
+                  );
+                }
+                return (
+                  <div className="flex items-start gap-2.5">
                     {bot && (
                       <AgentAvatar
                         agentId={streamingReply?.botId || bot.id}
                         avatar={bot.avatar}
-                        size={24}
+                        size={28}
                         className="mt-0.5 shrink-0 rounded-[24%]"
                       />
                     )}
                     <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex items-center gap-2 text-[11px] text-fg-3">
+                      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-fg-3">
                         <span className="font-medium text-fg-2">
                           {streamingReply?.botName || bot?.name}
                         </span>
                         <Loader2 className="h-3 w-3 animate-spin text-action" />
+                        {threadSteps.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setStepsDrawerOpen((v) => !v)}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-surface hover:text-fg-1"
+                          >
+                            <span className="truncate">
+                              {activeCount > 0 && latestStep
+                                ? `执行中 · ${latestStep.toolName}`
+                                : `过程步骤 · ${threadSteps.length} 步`}
+                            </span>
+                            <ChevronDown
+                              className={cn(
+                                "h-3 w-3 shrink-0 transition-transform",
+                                stepsDrawerOpen && "rotate-180",
+                              )}
+                            />
+                          </button>
+                        )}
                       </div>
-                      {streamSteps.some((s) => s.threadId === activeThreadId) && (
-                        <div className="space-y-1 rounded-lg border border-border bg-subtle/60 p-2 text-[11.5px]">
-                          {streamSteps
-                            .filter((s) => s.threadId === activeThreadId)
-                            .map((step) => {
-                              const done = step.state === "DONE";
-                              const expanded = expandedStepIdx === step.stepIndex;
-                              return (
-                                <div key={step.stepIndex} className="space-y-1">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      step.output
-                                        ? setExpandedStepIdx(
-                                            expanded ? null : step.stepIndex,
-                                          )
-                                        : undefined
-                                    }
-                                    className="flex w-full items-center gap-1.5 text-start text-fg-2 hover:text-fg-1"
-                                  >
-                                    {done ? (
-                                      <Check className="h-3 w-3 shrink-0 text-success" />
-                                    ) : (
-                                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-action" />
-                                    )}
-                                    <span className="shrink-0 font-mono text-[11px] text-fg-1">
-                                      {step.toolName}
-                                    </span>
-                                    {step.summary && (
-                                      <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-fg-3">
-                                        {step.summary}
-                                      </span>
-                                    )}
-                                    {step.durationMs != null && (
-                                      <span className="shrink-0 tabular-nums text-[10.5px] text-fg-3">
-                                        {(step.durationMs / 1000).toFixed(1)}s
-                                      </span>
-                                    )}
-                                  </button>
-                                  {expanded && step.output && (
-                                    <pre className="max-h-36 overflow-auto rounded border border-border bg-surface p-2 font-mono text-[10.5px] text-fg-2">
-                                      {step.output}
-                                    </pre>
+
+                      {stepsDrawerOpen && threadSteps.length > 0 && (
+                        <div className="space-y-1 rounded-card border border-border/80 bg-subtle/50 px-3 py-2 text-[11.5px]">
+                          {threadSteps.map((step) => {
+                            const done = step.state === "DONE";
+                            const expanded = expandedStepIdx === step.stepIndex;
+                            return (
+                              <div key={step.stepIndex} className="space-y-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    step.output
+                                      ? setExpandedStepIdx(
+                                          expanded ? null : step.stepIndex,
+                                        )
+                                      : undefined
+                                  }
+                                  className="flex w-full items-center gap-1.5 text-start text-fg-2 hover:text-fg-1"
+                                >
+                                  {done ? (
+                                    <Check className="h-3 w-3 shrink-0 text-success" />
+                                  ) : (
+                                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-action" />
                                   )}
-                                </div>
-                              );
-                            })}
+                                  <span className="shrink-0 font-mono text-[11px] text-fg-1">
+                                    {step.toolName}
+                                  </span>
+                                  {step.summary && (
+                                    <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-fg-3">
+                                      {step.summary}
+                                    </span>
+                                  )}
+                                  {step.durationMs != null && (
+                                    <span className="shrink-0 tabular-nums text-[10.5px] text-fg-3">
+                                      {(step.durationMs / 1000).toFixed(1)}s
+                                    </span>
+                                  )}
+                                </button>
+                                {expanded && step.output && (
+                                  <pre className="max-h-36 overflow-auto rounded border border-border bg-surface p-2 font-mono text-[10.5px] text-fg-2">
+                                    {step.output}
+                                  </pre>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
-                      {streamingReply &&
-                        streamingReply.threadId === activeThreadId &&
-                        streamingReply.text && (
-                          <div className="text-body text-fg-1">
-                            <BotMarkdown content={streamingReply.text} />
-                          </div>
-                        )}
+
+                      {hasStreamText && (
+                        <div className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1">
+                          <BotMarkdown content={streamingReply!.text} />
+                        </div>
+                      )}
                     </div>
                   </div>
-                ) : (
-                  <>
-                    {bot && (
-                      <AgentAvatar
-                        agentId={bot.id}
-                        avatar={bot.avatar}
-                        size={24}
-                        className="shrink-0 rounded-[24%]"
-                      />
-                    )}
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-action" />
-                    <span>{t("bots.thinking")}</span>
-                  </>
-                )}
-              </div>
-            )}
+                );
+              })()}
             <div ref={streamEndRef} />
           </div>
         </div>

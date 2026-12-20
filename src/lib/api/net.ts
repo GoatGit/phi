@@ -72,6 +72,7 @@ export interface RemoteBotInvokeResult {
   model: string;
   text: string;
   elapsedMs: number;
+  threadId?: string | null;
 }
 
 export interface RemoteWorkspaceItem {
@@ -196,6 +197,7 @@ export const netApi = {
     system?: string;
     prompt: string;
     requestId?: string;
+    threadId?: string | null;
   }): Promise<RemoteBotInvokeResult> {
     return await invoke("net_remote_bot_invoke", {
       nodeId: params.nodeId,
@@ -204,6 +206,7 @@ export const netApi = {
       system: params.system ?? null,
       prompt: params.prompt,
       requestId: params.requestId ?? null,
+      threadId: params.threadId ?? null,
     });
   },
   async remoteWorkspaces(nodeId: string): Promise<RemoteWorkspaceList> {
@@ -390,5 +393,22 @@ export const netApi = {
       command: params.command,
       streamId: params.streamId,
     });
+  },
+  async remotePtyOpen(params: {
+    nodeId: string;
+    cwd?: string;
+    sessionId: string;
+  }): Promise<boolean> {
+    return await invoke("net_remote_pty_open", {
+      nodeId: params.nodeId,
+      cwd: params.cwd ?? null,
+      sessionId: params.sessionId,
+    });
+  },
+  async remotePtyWrite(sessionId: string, data: string): Promise<boolean> {
+    return await invoke("net_remote_pty_write", { sessionId, data });
+  },
+  async remotePtyClose(sessionId: string): Promise<boolean> {
+    return await invoke("net_remote_pty_close", { sessionId });
   },
 };

@@ -102,12 +102,15 @@ pub async fn save_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     #[allow(non_snake_case)] defaultName: String,
 ) -> Result<Option<String>, String> {
-    let dialog = app.dialog();
-    let result = dialog
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
         .file()
         .add_filter("SQL", &["sql"])
         .set_file_name(&defaultName)
-        .blocking_save_file();
+        .save_file(move |file| {
+            let _ = tx.send(file);
+        });
+    let result = rx.await.map_err(|e| format!("打开保存对话框失败: {e}"))?;
 
     Ok(result.map(|p| p.to_string()))
 }
@@ -117,11 +120,14 @@ pub async fn save_file_dialog<R: tauri::Runtime>(
 pub async fn open_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<Option<String>, String> {
-    let dialog = app.dialog();
-    let result = dialog
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
         .file()
         .add_filter("SQL", &["sql"])
-        .blocking_pick_file();
+        .pick_file(move |file| {
+            let _ = tx.send(file);
+        });
+    let result = rx.await.map_err(|e| format!("打开文件对话框失败: {e}"))?;
 
     Ok(result.map(|p| p.to_string()))
 }
@@ -131,11 +137,14 @@ pub async fn open_file_dialog<R: tauri::Runtime>(
 pub async fn open_zip_file_dialog<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<Option<String>, String> {
-    let dialog = app.dialog();
-    let result = dialog
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
         .file()
         .add_filter("ZIP / Skill", &["zip", "skill"])
-        .blocking_pick_file();
+        .pick_file(move |file| {
+            let _ = tx.send(file);
+        });
+    let result = rx.await.map_err(|e| format!("打开文件对话框失败: {e}"))?;
 
     Ok(result.map(|p| p.to_string()))
 }

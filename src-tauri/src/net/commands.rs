@@ -416,6 +416,7 @@ pub async fn net_remote_bot_invoke(
     system: Option<String>,
     prompt: String,
     request_id: Option<String>,
+    thread_id: Option<String>,
 ) -> Result<RemoteBotInvokeResult, String> {
     attach_app_handle(app).await;
     let req_id = request_id
@@ -432,6 +433,7 @@ pub async fn net_remote_bot_invoke(
             "botId": bot_id,
             "system": system.unwrap_or_default(),
             "prompt": prompt,
+            "threadId": thread_id,
         }),
         Duration::from_secs(120),
     )
@@ -1118,21 +1120,96 @@ pub async fn workspace_fs_read(
 }
 
 #[tauri::command]
+pub async fn net_remote_pty_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    node_id: String,
+    cwd: Option<String>,
+    session_id: String,
+) -> Result<bool, String> {
+    use tauri::Emitter;
+    let emitter_app = app.clone();
+    let emit_node = node_id.clone();
+    let emit_sid = session_id.clone();
+    super::transport::open_remote_pty(
+        state.db.clone(),
+        &node_id,
+        session_id,
+        cwd,
+        move |chunk| {
+            let _ = emitter_app.emit(
+                "net:pty-data",
+                json!({
+                    "sessionId": emit_sid,
+                    "nodeId": emit_node,
+                    "ok": chunk.ok,
+                    "payload": chunk.payload,
+                    "error": chunk.error,
+                }),
+            );
+        },
+    )
+    .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn net_remote_pty_write(session_id: String, data: String) -> Result<bool, String> {
+    super::transport::write_remote_pty(&session_id, data).await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn net_remote_pty_close(session_id: String) -> Result<bool, String> {
+    Ok(super::transport::close_remote_pty(&session_id).await)
+}
+
+#[tauri::command]
 pub async fn workspace_fs_write(
     state: State<'_, AppState>,
     root: String,
     path: String,
     content: String,
 ) -> Result<bool, String> {
+    const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
+    if content.len() > MAX_WRITE_BYTES {
+        return Err("文件内容超过 2MB 写入上限".into());
+    }
     let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
     let rel = path.trim().to_string();
     tokio::task::spawn_blocking(move || {
+        use std::io::Write;
         let target = super::transport::resolve_workspace_subpath(&ws.root, &rel)?;
+        let raw_joined = ws.root.join(rel.trim_start_matches(['/', '\\']));
+        if let Ok(sym_meta) = std::fs::symlink_metadata(&raw_joined) {
+            if sym_meta.file_type().is_symlink() {
+                return Err("拒绝覆写符号链接文件".into());
+            }
+        }
         let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
         if !meta.is_file() {
             return Err("target-is-not-file".into());
         }
-        std::fs::write(&target, content.as_bytes()).map_err(|e| format!("保存文件失败：{e}"))?;
+        // 原子写入：先写同目录临时文件并 sync_all，再 rename 替换，防半写入损坏原文件
+        let parent = target
+            .parent()
+            .ok_or_else(|| "无法解析父目录".to_string())?;
+        let tmp_path = parent.join(format!(".phi-tmp-{}", uuid::Uuid::new_v4()));
+        let write_res = (|| -> Result<(), String> {
+            let mut file =
+                std::fs::File::create(&tmp_path).map_err(|e| format!("创建临时文件失败：{e}"))?;
+            file.write_all(content.as_bytes())
+                .map_err(|e| format!("写入临时文件失败：{e}"))?;
+            file.sync_all()
+                .map_err(|e| format!("刷新临时文件失败：{e}"))?;
+            drop(file);
+            std::fs::rename(&tmp_path, &target).map_err(|e| format!("替换目标文件失败：{e}"))?;
+            Ok(())
+        })();
+        if write_res.is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+        write_res?;
         Ok::<bool, String>(true)
     })
     .await

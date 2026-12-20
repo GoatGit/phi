@@ -4,6 +4,7 @@ import { Check, ChevronLeft, Copy, FileText, Folder, RefreshCw, Save } from "luc
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CodeFileEditor } from "./CodeFileEditor";
 
 interface FsEntry {
   name: string;
@@ -254,17 +255,11 @@ export function RepoFilesBrowser({ root }: { root: string }) {
                 </div>
               </div>
               {editDraft !== null ? (
-                <textarea
+                <CodeFileEditor
+                  path={preview.path}
                   value={editDraft}
-                  onChange={(e) => setEditDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-                      e.preventDefault();
-                      void handleSave();
-                    }
-                  }}
-                  spellCheck={false}
-                  className="min-h-0 flex-1 resize-none bg-surface p-3 font-mono text-[11.5px] leading-relaxed text-fg-1 focus:outline-none"
+                  onChange={setEditDraft}
+                  onSave={() => void handleSave()}
                 />
               ) : (
                 <pre className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">

@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { netApi, type RemoteWorkspaceItem } from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { cn } from "@/lib/utils";
+import { RemotePtyPanel } from "./RemotePtyPanel";
 
 interface RemoteTaskRow {
   id: string;
@@ -103,6 +104,7 @@ export function RemoteWorkspaceView({
   } | null>(null);
 
   // Streaming terminal state
+  const [termMode, setTermMode] = useState<"stream" | "pty">("stream");
   const [cmd, setCmd] = useState("");
   const [runningStreamId, setRunningStreamId] = useState<string | null>(null);
   const [streamLines, setStreamLines] = useState<
@@ -814,6 +816,37 @@ export function RemoteWorkspaceView({
             </section>
           ) : (
             <section className="space-y-3">
+              <div className="flex items-center gap-1 rounded-full border border-border bg-subtle p-0.5 w-fit">
+                {(
+                  [
+                    { id: "stream", label: "命令行" },
+                    { id: "pty", label: "交互 PTY" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTermMode(item.id)}
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] transition-colors",
+                      termMode === item.id
+                        ? "bg-surface font-medium text-fg-1 shadow-v7-xs"
+                        : "text-fg-3 hover:text-fg-1",
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {termMode === "pty" ? (
+                <RemotePtyPanel
+                  key={wsKey}
+                  nodeId={workspace.nodeId}
+                  cwd={workspace.root}
+                  workspaceName={workspace.name}
+                />
+              ) : (
+                <>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
                   <Terminal className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
@@ -897,6 +930,8 @@ export function RemoteWorkspaceView({
                     <div ref={termBottomRef} />
                   </pre>
                 </div>
+              )}
+                </>
               )}
             </section>
           )}

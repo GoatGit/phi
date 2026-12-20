@@ -25,21 +25,34 @@ use crate::Database;
 /// 单次 Bot 回复等待上限。
 const BOT_REPLY_DEADLINE: Duration = Duration::from_secs(600);
 
-fn active_bot_runs() -> &'static tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>> {
+fn active_bot_runs() -> &'static tokio::sync::Mutex<
+    std::collections::HashMap<String, Vec<(u64, tokio::sync::oneshot::Sender<()>)>>,
+> {
     static RUNS: std::sync::OnceLock<
-        tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+        tokio::sync::Mutex<
+            std::collections::HashMap<String, Vec<(u64, tokio::sync::oneshot::Sender<()>)>>,
+        >,
     > = std::sync::OnceLock::new();
     RUNS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+fn next_bot_run_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    COUNTER.fetch_add(1, Ordering::Relaxed)
+}
+
 pub async fn cancel_run(thread_id: &str) -> bool {
-    let tx = {
+    let entries = {
         let mut guard = active_bot_runs().lock().await;
         guard.remove(thread_id.trim())
     };
-    if let Some(tx) = tx {
-        let _ = tx.send(());
-        true
+    if let Some(list) = entries {
+        let had = !list.is_empty();
+        for (_, tx) in list {
+            let _ = tx.send(());
+        }
+        had
     } else {
         false
     }
@@ -1280,7 +1293,17 @@ pub async fn send_message(
     let settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
     let workspace_root = thread.workspace_root.as_deref();
 
-    let (replies, awaiting_user) = match thread.target_kind {
+    let thread_key = thread_id.trim().to_string();
+    let run_id = next_bot_run_id();
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    {
+        let mut runs = active_bot_runs().lock().await;
+        runs.entry(thread_key.clone())
+            .or_default()
+            .push((run_id, cancel_tx));
+    }
+    let work_fut = async {
+        Ok::<_, AppError>(match thread.target_kind {
         ThreadTargetKind::Bot => {
             let bot = settings
                 .agent(&thread.target_id)
@@ -1295,24 +1318,7 @@ pub async fn send_message(
             );
             let prompt = compose_user_prompt(&history_before, &user_text);
 
-            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
-            {
-                let mut runs = active_bot_runs().lock().await;
-                runs.insert(thread_id.to_string(), cancel_tx);
-            }
-            let invoke_fut = invoke_bot_chat_with_stream(app, &bot, &sys, &prompt, Some(thread_id));
-            let invoke_outcome = tokio::select! {
-                res = invoke_fut => Some(res),
-                Ok(()) = cancel_rx => None,
-            };
-            {
-                let mut runs = active_bot_runs().lock().await;
-                runs.remove(thread_id);
-            }
-            let Some(invoke_res) = invoke_outcome else {
-                return Err(AppError::InvalidInput("cancelled".into()));
-            };
-            let reply_msg = match invoke_res {
+            let reply_msg = match invoke_bot_chat_with_stream(app, &bot, &sys, &prompt, Some(thread_id)).await {
                 Ok((text, duration_ms, model)) => {
                     let mut attachments = Vec::new();
                     if let Some(node) = &node_ident {
@@ -1684,7 +1690,25 @@ pub async fn send_message(
                 }
             }
         }
+        })
     };
+    let work_outcome = tokio::select! {
+        res = work_fut => Some(res),
+        Ok(()) = cancel_rx => None,
+    };
+    {
+        let mut runs = active_bot_runs().lock().await;
+        if let Some(list) = runs.get_mut(&thread_key) {
+            list.retain(|(id, _)| *id != run_id);
+            if list.is_empty() {
+                runs.remove(&thread_key);
+            }
+        }
+    }
+    let Some(work_res) = work_outcome else {
+        return Err(AppError::InvalidInput("cancelled".into()));
+    };
+    let (replies, awaiting_user) = work_res?;
 
     let updated_thread = db.get_bot_thread(thread_id)?.unwrap_or(thread);
     Ok(SendMessageResult {

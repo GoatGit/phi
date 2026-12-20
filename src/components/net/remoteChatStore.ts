@@ -22,6 +22,7 @@ export interface RemoteGroupTurn {
 
 interface RemoteBotState {
   messages: RemoteBotTurn[];
+  threadId: string | null;
   sending: boolean;
   activeRequestId: string | null;
 }
@@ -81,8 +82,10 @@ export function getBotState(key: string): RemoteBotState {
   let state = botStates.get(key);
   if (!state) {
     const saved = readJson<RemoteBotTurn[]>(`${BOT_STORAGE_PREFIX}${key}`);
+    const savedThread = readJson<string>(`${BOT_STORAGE_PREFIX}${key}:thread`);
     state = {
       messages: Array.isArray(saved) ? saved : [],
+      threadId: typeof savedThread === "string" && savedThread ? savedThread : null,
       sending: false,
       activeRequestId: null,
     };
@@ -104,6 +107,13 @@ export function patchBotState(
       removeKey(`${BOT_STORAGE_PREFIX}${key}`);
     } else {
       writeJson(`${BOT_STORAGE_PREFIX}${key}`, trimmed);
+    }
+  }
+  if (next.threadId !== prev.threadId) {
+    if (!next.threadId) {
+      removeKey(`${BOT_STORAGE_PREFIX}${key}:thread`);
+    } else {
+      writeJson(`${BOT_STORAGE_PREFIX}${key}:thread`, next.threadId);
     }
   }
   notify(botListeners, key);

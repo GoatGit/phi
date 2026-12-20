@@ -24,7 +24,8 @@ import {
 
 export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
   const storeKey = `${bot.nodeId}:${bot.id}`;
-  const { messages, sending, activeRequestId } = useRemoteBotState(storeKey);
+  const { messages, threadId, sending, activeRequestId } =
+    useRemoteBotState(storeKey);
   const [draft, setDraft] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -58,6 +59,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     if (sending) return;
     patchBotState(storeKey, () => ({
       messages: [],
+      threadId: null,
       sending: false,
       activeRequestId: null,
     }));
@@ -85,6 +87,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
         ? prev.messages.filter((m) => m.id !== opts.removeErrorId)
         : prev.messages;
       return {
+        ...prev,
         sending: true,
         activeRequestId: reqId,
         messages:
@@ -104,8 +107,11 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
         botId: bot.id,
         prompt: clean,
         requestId: reqId,
+        threadId,
       });
       patchBotState(storeKey, (prev) => ({
+        ...prev,
+        threadId: res.threadId ?? prev.threadId,
         sending: false,
         activeRequestId: null,
         messages: [
@@ -132,6 +138,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
       }
       toast.error(errMsg);
       patchBotState(storeKey, (prev) => ({
+        ...prev,
         sending: false,
         activeRequestId: null,
         messages: [

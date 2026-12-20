@@ -52,6 +52,17 @@ fn idempotency_inflight() -> &'static Mutex<HashMap<String, Instant>> {
     INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn next_pty_conn_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn active_pty_sessions() -> &'static Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>> {
+    static PTYS: OnceLock<Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>>> =
+        OnceLock::new();
+    PTYS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn active_runs() -> &'static Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>> {
     static RUNS: OnceLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> =
         OnceLock::new();
@@ -468,6 +479,12 @@ async fn handle_connection(
                 let _ = send.finish();
                 return;
             }
+            if req.op == "terminal.pty" {
+                handle_terminal_pty(&remote_owned, req, db_inner.as_ref(), &mut send, recv)
+                    .await;
+                let _ = send.finish();
+                return;
+            }
             let resp = dispatch_rpc(&remote_owned, req, db_inner.as_ref()).await;
             let _ = write_frame(&mut send, &resp).await;
             let _ = send.finish();
@@ -743,6 +760,225 @@ async fn handle_terminal_stream(
                 "cancelled": cancelled,
             }),
             error: err_msg,
+        },
+    )
+    .await;
+}
+
+/// 全双工交互式远程 PTY 会话：同一条 iroh 双向流上同时收发 `stdin` 与 `stdout`/`stderr`。
+async fn handle_terminal_pty(
+    remote_id: &str,
+    req: MeshRequest,
+    db: &Database,
+    send: &mut iroh::endpoint::SendStream,
+    mut recv: iroh::endpoint::RecvStream,
+) {
+    if !peer_can_terminal(db, remote_id) {
+        let _ = write_frame(
+            send,
+            &MeshResponse {
+                id: req.id,
+                ok: false,
+                payload: json!({ "stream": "exit", "exitCode": Value::Null }),
+                error: Some("permission-denied:terminal".into()),
+            },
+        )
+        .await;
+        return;
+    }
+    let cwd_raw = req
+        .payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let cwd_path = if let Some(cwd) = cwd_raw {
+        match crate::tasks::commands::open_in(db, cwd) {
+            Ok(ws) => ws.root,
+            Err(e) => {
+                let _ = write_frame(
+                    send,
+                    &MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({ "stream": "exit", "exitCode": Value::Null }),
+                        error: Some(e),
+                    },
+                )
+                .await;
+                return;
+            }
+        }
+    } else if let Some(home) = std::env::var_os("HOME") {
+        std::path::PathBuf::from(home)
+    } else {
+        std::path::PathBuf::from(".")
+    };
+
+    let started = Instant::now();
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = tokio::process::Command::new("script");
+        c.args(["-q", "/dev/null", "/bin/sh", "-i"]);
+        c
+    } else if cfg!(unix) {
+        let mut c = tokio::process::Command::new("script");
+        c.args(["-qfc", "/bin/sh -i", "/dev/null"]);
+        c
+    } else {
+        tokio::process::Command::new("cmd")
+    };
+    cmd.current_dir(&cwd_path)
+        .env("TERM", "xterm-256color")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = write_frame(
+                send,
+                &MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({ "stream": "exit", "exitCode": Value::Null }),
+                    error: Some(format!("pty-spawn-failed:{e}")),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut child_stdin = child.stdin.take();
+    let (tx_out, mut rx_out) = tokio::sync::mpsc::channel::<(&'static str, String)>(128);
+    let spawn_pump = |reader_opt: Option<tokio::process::ChildStdout>, kind: &'static str, tx: tokio::sync::mpsc::Sender<(&'static str, String)>| {
+        if let Some(mut reader) = reader_opt {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = reader.read(&mut buf).await {
+                    if n == 0 {
+                        break;
+                    }
+                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    if tx.send((kind, text)).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    };
+    spawn_pump(child.stdout.take(), "stdout", tx_out.clone());
+    // Note: spawn separate reader for stderr because concrete pipe types differ
+    if let Some(mut err_reader) = child.stderr.take() {
+        let tx = tx_out.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = err_reader.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                if tx.send(("stderr", text)).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx_out);
+
+    // 单独的 reader task 保证 read_frame 在 select! 中不会被半帧取消导致流错位
+    let (tx_in, mut rx_in) = tokio::sync::mpsc::channel::<Result<MeshRequest, String>>(64);
+    let reader_task = tokio::spawn(async move {
+        loop {
+            match read_frame::<MeshRequest>(&mut recv).await {
+                Ok(msg) => {
+                    if tx_in.send(Ok(msg)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx_in.send(Err(e)).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut seq = 0u64;
+    let deadline = tokio::time::sleep(Duration::from_secs(1800));
+    tokio::pin!(deadline);
+
+    loop {
+        tokio::select! {
+            maybe_out = rx_out.recv() => {
+                match maybe_out {
+                    Some((kind, data)) => {
+                        seq += 1;
+                        if write_frame(
+                            send,
+                            &MeshResponse {
+                                id: req.id.clone(),
+                                ok: true,
+                                payload: json!({ "seq": seq, "stream": kind, "data": data }),
+                                error: None,
+                            },
+                        ).await.is_err() {
+                            kill_child_group(&mut child).await;
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+            maybe_in = rx_in.recv() => {
+                match maybe_in {
+                    Some(Ok(msg)) if msg.op == "pty.stdin" => {
+                        if let Some(data) = msg.payload.get("data").and_then(Value::as_str) {
+                            if let Some(ref mut stdin) = child_stdin {
+                                if stdin.write_all(data.as_bytes()).await.is_err() {
+                                    kill_child_group(&mut child).await;
+                                    break;
+                                }
+                                let _ = stdin.flush().await;
+                            }
+                        }
+                    }
+                    Some(Ok(msg)) if msg.op == "pty.close" => {
+                        kill_child_group(&mut child).await;
+                        break;
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => {
+                        kill_child_group(&mut child).await;
+                        break;
+                    }
+                }
+            }
+            _ = &mut deadline => {
+                kill_child_group(&mut child).await;
+                break;
+            }
+        }
+    }
+    reader_task.abort();
+
+    let exit_code = child.wait().await.ok().and_then(|s| s.code());
+    let _ = write_frame(
+        send,
+        &MeshResponse {
+            id: req.id,
+            ok: true,
+            payload: json!({
+                "seq": seq + 1,
+                "stream": "exit",
+                "exitCode": exit_code,
+                "elapsedMs": started.elapsed().as_millis() as i64,
+            }),
+            error: None,
         },
     )
     .await;
@@ -1192,6 +1428,15 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("cancelled".into()),
                 },
                 Some(Ok(result)) => {
+                    use tauri::Emitter;
+                    let _ = app_handle.emit(
+                        "bot:thread-updated",
+                        json!({
+                            "threadId": thread_id,
+                            "targetKind": "group",
+                            "targetId": group.id,
+                        }),
+                    );
                     let node_id = current_node_id().await.unwrap_or_default();
                     let replies: Vec<Value> = result
                         .replies
@@ -1302,6 +1547,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .ok()
                     .and_then(|s| s.agents.into_iter().find(|a| a.id == bid))
             });
+            let is_real_bot = real_bot.is_some();
             let (probe_bot, effective_system, effective_app_id) = if let Some(b) = real_bot {
                 let sys = if system.trim().is_empty() {
                     b.prompt.clone()
@@ -1326,6 +1572,67 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             }
 
+            let incoming_thread_id = req
+                .payload
+                .get("threadId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let persisted_thread_id = if is_real_bot {
+                if let Some(tid) = incoming_thread_id {
+                    match db.get_bot_thread(tid) {
+                        Ok(Some(t))
+                            if t.target_kind == crate::bots::model::ThreadTargetKind::Bot
+                                && t.target_id == probe_bot.id =>
+                        {
+                            Some(tid.to_string())
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    let title: String = prompt.trim().chars().take(28).collect();
+                    db.create_bot_thread(
+                        crate::bots::model::ThreadTargetKind::Bot,
+                        &probe_bot.id,
+                        if title.is_empty() { None } else { Some(title) },
+                        probe_bot.default_workspace.clone(),
+                    )
+                    .ok()
+                    .map(|t| t.id)
+                })
+            } else {
+                None
+            };
+
+            if let Some(ref tid) = persisted_thread_id {
+                use tauri::Emitter;
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let _ = db.insert_bot_message(crate::bots::model::BotMessage {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    thread_id: tid.clone(),
+                    sender_kind: crate::bots::model::MessageSenderKind::User,
+                    sender_bot_id: None,
+                    sender_name: "远程".into(),
+                    content: prompt.to_string(),
+                    attachments: Vec::new(),
+                    status: crate::bots::model::MessageStatus::Done,
+                    hop_index: 0,
+                    duration_ms: None,
+                    created_at: now_ms,
+                });
+                let _ = app_handle.emit(
+                    "bot:thread-updated",
+                    json!({
+                        "threadId": tid,
+                        "targetKind": "bot",
+                        "targetId": probe_bot.id,
+                    }),
+                );
+            }
+
             let raw_req_id = req
                 .payload
                 .get("requestId")
@@ -1345,11 +1652,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let outcome = if early_cancelled {
                 None
             } else {
-                let invoke_fut = crate::bots::engine::invoke_bot_chat(
+                let invoke_fut = crate::bots::engine::invoke_bot_chat_with_stream(
                     &app_handle,
                     &probe_bot,
                     &effective_system,
                     prompt,
+                    persisted_thread_id.as_deref(),
                 );
                 if let Some(rx) = cancel_rx {
                     tokio::select! {
@@ -1372,6 +1680,30 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("cancelled".into()),
                 },
                 Some(Ok((text, elapsed_ms, model))) => {
+                    if let Some(ref tid) = persisted_thread_id {
+                        use tauri::Emitter;
+                        let _ = db.insert_bot_message(crate::bots::model::BotMessage {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            thread_id: tid.clone(),
+                            sender_kind: crate::bots::model::MessageSenderKind::Bot,
+                            sender_bot_id: Some(probe_bot.id.clone()),
+                            sender_name: probe_bot.name.clone(),
+                            content: text.clone(),
+                            attachments: Vec::new(),
+                            status: crate::bots::model::MessageStatus::Done,
+                            hop_index: 0,
+                            duration_ms: Some(elapsed_ms),
+                            created_at: chrono::Utc::now().timestamp_millis(),
+                        });
+                        let _ = app_handle.emit(
+                            "bot:thread-updated",
+                            json!({
+                                "threadId": tid,
+                                "targetKind": "bot",
+                                "targetId": probe_bot.id,
+                            }),
+                        );
+                    }
                     let node_id = current_node_id().await.unwrap_or_default();
                     MeshResponse {
                         id: req.id,
@@ -1383,16 +1715,43 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                             "model": model,
                             "text": text,
                             "elapsedMs": elapsed_ms,
+                            "threadId": persisted_thread_id,
                         }),
                         error: None,
                     }
                 }
-                Some(Err(err)) => MeshResponse {
-                    id: req.id,
-                    ok: false,
-                    payload: json!({}),
-                    error: Some(err),
-                },
+                Some(Err(err)) => {
+                    if let Some(ref tid) = persisted_thread_id {
+                        use tauri::Emitter;
+                        let _ = db.insert_bot_message(crate::bots::model::BotMessage {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            thread_id: tid.clone(),
+                            sender_kind: crate::bots::model::MessageSenderKind::Bot,
+                            sender_bot_id: Some(probe_bot.id.clone()),
+                            sender_name: probe_bot.name.clone(),
+                            content: err.clone(),
+                            attachments: Vec::new(),
+                            status: crate::bots::model::MessageStatus::Error,
+                            hop_index: 0,
+                            duration_ms: None,
+                            created_at: chrono::Utc::now().timestamp_millis(),
+                        });
+                        let _ = app_handle.emit(
+                            "bot:thread-updated",
+                            json!({
+                                "threadId": tid,
+                                "targetKind": "bot",
+                                "targetId": probe_bot.id,
+                            }),
+                        );
+                    }
+                    MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(err),
+                    }
+                }
             };
             if let Some(key) = request_id {
                 if was_cancelled {
@@ -2297,6 +2656,149 @@ where
             evict_peer_connection(target_clean).await;
             Err("远端流响应超时".to_string())
         }
+    }
+}
+
+pub async fn open_remote_pty<F>(
+    db: Arc<Database>,
+    target_node_id: &str,
+    session_id: String,
+    cwd: Option<String>,
+    mut on_chunk: F,
+) -> Result<(), String>
+where
+    F: FnMut(&MeshResponse) + Send + 'static,
+{
+    let target_clean = target_node_id.trim();
+    if !is_trusted(db.as_ref(), target_clean) {
+        return Err("设备不在受信任列表中".into());
+    }
+    let init_req = MeshRequest {
+        id: session_id.clone(),
+        op: "terminal.pty".into(),
+        payload: json!({ "cwd": cwd }),
+    };
+    let (mut send, mut recv) = {
+        let mut last_err = String::new();
+        let mut opened = None;
+        for attempt in 0..2 {
+            let conn = match get_or_connect_peer(&db, target_clean, Duration::from_secs(8)).await {
+                Ok(c) => c,
+                Err(e) => {
+                    last_err = e;
+                    break;
+                }
+            };
+            match conn.open_bi().await {
+                Ok(streams) => {
+                    opened = Some(streams);
+                    break;
+                }
+                Err(e) => {
+                    last_err = format!("打开 PTY 流失败：{e}");
+                    evict_peer_connection(target_clean).await;
+                    if attempt == 1 {
+                        break;
+                    }
+                }
+            }
+        }
+        match opened {
+            Some(s) => s,
+            None => return Err(last_err),
+        }
+    };
+    if let Err(e) = write_frame(&mut send, &init_req).await {
+        evict_peer_connection(target_clean).await;
+        return Err(e);
+    }
+
+    let my_conn_id = next_pty_conn_id();
+    let (tx_in, mut rx_in) = tokio::sync::mpsc::channel::<MeshRequest>(64);
+    let replaced_tx = {
+        let mut sessions = active_pty_sessions().lock().await;
+        sessions
+            .insert(session_id.clone(), (my_conn_id, tx_in))
+            .map(|(_, old_tx)| old_tx)
+    };
+    if let Some(old_tx) = replaced_tx {
+        let _ = old_tx
+            .send(MeshRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                op: "pty.close".into(),
+                payload: json!({}),
+            })
+            .await;
+    }
+
+    let sid_writer = session_id.clone();
+    tokio::spawn(async move {
+        while let Some(msg) = rx_in.recv().await {
+            let is_close = msg.op == "pty.close";
+            if write_frame(&mut send, &msg).await.is_err() || is_close {
+                break;
+            }
+        }
+        let _ = send.finish();
+        let mut sessions = active_pty_sessions().lock().await;
+        if sessions.get(&sid_writer).is_some_and(|(id, _)| *id == my_conn_id) {
+            sessions.remove(&sid_writer);
+        }
+    });
+
+    let sid_reader = session_id.clone();
+    tokio::spawn(async move {
+        while let Ok(chunk) = read_frame::<MeshResponse>(&mut recv).await {
+            let is_exit = chunk
+                .payload
+                .get("stream")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s == "exit");
+            on_chunk(&chunk);
+            if is_exit {
+                break;
+            }
+        }
+        let mut sessions = active_pty_sessions().lock().await;
+        if sessions.get(&sid_reader).is_some_and(|(id, _)| *id == my_conn_id) {
+            sessions.remove(&sid_reader);
+        }
+    });
+
+    Ok(())
+}
+
+pub async fn write_remote_pty(session_id: &str, data: String) -> Result<(), String> {
+    let tx = {
+        let sessions = active_pty_sessions().lock().await;
+        sessions.get(session_id.trim()).map(|(_, tx)| tx.clone())
+    }
+    .ok_or_else(|| "PTY 会话不存在或已关闭".to_string())?;
+    tx.send(MeshRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        op: "pty.stdin".into(),
+        payload: json!({ "data": data }),
+    })
+    .await
+    .map_err(|_| "写入 PTY 失败：会话已断开".to_string())
+}
+
+pub async fn close_remote_pty(session_id: &str) -> bool {
+    let tx = {
+        let mut sessions = active_pty_sessions().lock().await;
+        sessions.remove(session_id.trim()).map(|(_, tx)| tx)
+    };
+    if let Some(tx) = tx {
+        let _ = tx
+            .send(MeshRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                op: "pty.close".into(),
+                payload: json!({}),
+            })
+            .await;
+        true
+    } else {
+        false
     }
 }
 

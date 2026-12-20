@@ -131,6 +131,8 @@ pub struct RemoteBotInvokeResult {
     pub model: String,
     pub text: String,
     pub elapsed_ms: i64,
+    #[serde(default)]
+    pub thread_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

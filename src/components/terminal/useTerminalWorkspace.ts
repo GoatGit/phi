@@ -77,14 +77,19 @@ export function useTerminalWorkspace(
   >({});
   const treesRef = useRef<TreeMap>({});
   treesRef.current = trees;
-  const layoutHydratedRef = useRef(false);
+  const [hasSavedLayout, setHasSavedLayout] = useState(
+    () => loadTerminalLayout().length > 0,
+  );
+  // 只有本次会话里实际创建/恢复过分屏树后，才允许持久化或清空 localStorage，避免启动水合阶段误删上次布局
+  const treesEverNonEmptyRef = useRef(false);
   useEffect(() => {
     if (!isTauri()) return;
-    if (!layoutHydratedRef.current) {
-      layoutHydratedRef.current = true;
-      return;
+    if (Object.keys(trees).length > 0) {
+      treesEverNonEmptyRef.current = true;
     }
+    if (!treesEverNonEmptyRef.current) return;
     saveTerminalLayout(trees, sessions);
+    setHasSavedLayout(loadTerminalLayout().length > 0);
   }, [trees, sessions]);
   const [defaultDirectory, setDefaultDirectory] = useState("");
   const [launchDraft, setLaunchDraft] = useState<TerminalLaunchDraft | null>(
@@ -640,7 +645,7 @@ export function useTerminalWorkspace(
     supported: supportedApps.includes(app),
     supportedApps,
     restoreSavedLayout,
-    hasSavedLayout: loadTerminalLayout().length > 0,
+    hasSavedLayout,
     sessions,
     current,
     select,
