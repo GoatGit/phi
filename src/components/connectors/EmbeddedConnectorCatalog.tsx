@@ -25,11 +25,27 @@ import { ConnectorLogo } from "./ConnectorLogo";
 const FILTERS = [
   { id: "all", labelZh: "全部", labelEn: "All" },
   { id: "featured", labelZh: "精选", labelEn: "Featured" },
-  { id: "connected", labelZh: "已激活", labelEn: "Active" },
+  { id: "connected", labelZh: "已连接", labelEn: "Connected" },
   { id: "no_auth", labelZh: "免授权", labelEn: "No Auth" },
   { id: "api_key", labelZh: "API Key", labelEn: "API Key" },
   { id: "oauth", labelZh: "OAuth", labelEn: "OAuth" },
 ] as const;
+
+function formatAuthBadge(authType: string | undefined, zh: boolean): string {
+  switch (authType) {
+    case "api_key":
+      return "API Key";
+    case "custom_credential":
+      return zh ? "凭证" : "Key";
+    case "oauth2":
+    case "oauth":
+      return "OAuth";
+    case "no_auth":
+      return zh ? "免授权" : "Free";
+    default:
+      return zh ? "自定义" : "Custom";
+  }
+}
 
 const PAGE_SIZE = 30;
 
@@ -268,11 +284,7 @@ export function EmbeddedConnectorCatalog({
               setOffset(0);
               setQuery(e.target.value);
             }}
-            placeholder={
-              zh
-                ? "搜索 1,500+ 应用，如 github、gmail、notion、slack…"
-                : "Search 1,500+ apps (github, gmail, notion…)"
-            }
+            placeholder={zh ? "搜索连接器…" : "Search connectors…"}
             className="h-8 bg-subtle ps-8 text-[12px]"
           />
         </div>
@@ -332,7 +344,7 @@ export function EmbeddedConnectorCatalog({
                     </span>
                     {item.connected ? (
                       <span className="shrink-0 rounded-full bg-success-soft px-1.5 py-px text-[10px] font-medium text-success-text">
-                        {zh ? "已激活" : "Active"}
+                        {zh ? "已连接" : "Connected"}
                       </span>
                     ) : item.featured ? (
                       <span className="shrink-0 rounded-full bg-action-soft px-1.5 py-px text-[10px] font-medium text-action">
@@ -340,7 +352,7 @@ export function EmbeddedConnectorCatalog({
                       </span>
                     ) : (
                       <span className="shrink-0 rounded-full bg-surface px-1.5 py-px text-[10px] text-fg-3">
-                        {item.authTypes[0] || "custom"}
+                        {formatAuthBadge(item.authTypes[0], zh)}
                       </span>
                     )}
                   </div>

@@ -1606,6 +1606,14 @@ async fn fetch_embedded_connected_services(port: u16, runtime_token: &str) -> Ha
     let mut set = HashSet::new();
     if let Some(arr) = val.get("data").and_then(Value::as_array) {
         for entry in arr {
+            // 免授权（no_auth）的公共工具只是虚拟条目，不算用户「已连接」的连接器
+            let is_no_auth = entry
+                .get("authType")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t == "no_auth");
+            if is_no_auth {
+                continue;
+            }
             if let Some(svc) = entry.get("service").and_then(Value::as_str) {
                 set.insert(svc.to_string());
             }

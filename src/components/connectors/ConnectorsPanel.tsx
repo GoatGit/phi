@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
@@ -39,7 +39,6 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { MCP_APP_IDS, type McpAppId } from "@/config/appConfig";
 import {
-  CONNECTOR_CATALOG,
   buildDefaultConnectorApps,
   countEnabledApps,
   getConnectorBadge,
@@ -267,16 +266,6 @@ export function ConnectorsPanel({
       setOcBusy(false);
     }
   };
-
-  const [embeddedConnectedCount, setEmbeddedConnectedCount] = useState<
-    number | null
-  >(null);
-  const connectedCount = useMemo(
-    () =>
-      embeddedConnectedCount ??
-      CONNECTOR_CATALOG.filter((item) => Boolean(servers[item.id])).length,
-    [embeddedConnectedCount, servers],
-  );
 
   // 旧的独立列表渲染已合并进 EmbeddedConnectorCatalog，这里保留声明供后续弹窗复用
   void [
@@ -558,22 +547,15 @@ export function ConnectorsPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <AppPageHeader
-        title={tabs ?? t("connectors.title")}
+        title={tabs ? null : t("connectors.title")}
+        tabs={tabs}
         leading={onBack ? <PageHeaderBackButton onClick={onBack} /> : undefined}
-        actions={
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1 text-[11.5px] font-medium tabular-nums text-fg-2">
-            <Plug className="h-3.5 w-3.5 text-action" />
-            {t("connectors.connectedSummary", { count: connectedCount })}
-          </span>
-        }
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-5xl flex-col gap-5">
           {/* 统一连接器列表（精选 24 款置顶 + 内嵌 1,788 个全量目录，统一走新方式一键授权） */}
-          <EmbeddedConnectorCatalog
-            onConnectedCountChange={setEmbeddedConnectedCount}
-          />
+          <EmbeddedConnectorCatalog />
 
           {/* 双向入站消息路由（Telegram / 飞书 / GitHub → 指定 Bot / 群组） */}
           <InboundRoutingSection

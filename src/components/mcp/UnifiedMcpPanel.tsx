@@ -672,23 +672,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   : ""
               }
             />
-            <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums">
-              <span className="text-strong font-medium text-fg-1">
-                {normalizedSearchQuery
-                  ? filteredServerEntries.length
-                  : serverEntries.length}
-              </span>
-              <span className="text-caption text-fg-3">
-                {normalizedSearchQuery
-                  ? t("mcpPage.countFiltered", {
-                      shown: filteredServerEntries.length,
-                      count: serverEntries.length,
-                    })
-                  : t("mcpPage.count", { count: serverEntries.length })}
-              </span>
-            </span>
-            <span className="ms-auto min-w-0 truncate text-caption text-fg-2">
-              {t("mcpPage.overwriteNote")}
+            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-3">
+              {normalizedSearchQuery
+                ? t("mcpPage.countFiltered", {
+                    shown: filteredServerEntries.length,
+                    count: serverEntries.length,
+                  })
+                : t("mcpPage.count", { count: serverEntries.length })}
             </span>
           </div>
         )}
