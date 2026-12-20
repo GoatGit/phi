@@ -116,13 +116,57 @@ fn arm_schedule(db: &Database, root: &str, task: &Task) {
     }
 }
 
+/// 默认工作区目录路径（`~/.phi/workspace/default`），用于承接未绑定具体代码仓库的全局任务与定时/信号规则。
+pub(crate) fn default_workspace_path() -> PathBuf {
+    crate::config::get_app_config_dir()
+        .join("workspace")
+        .join("default")
+}
+
+/// 若默认工作区已存在（且已初始化），返回其规范路径字符串。
+pub(crate) fn default_workspace_root_if_exists() -> Option<String> {
+    let dir = default_workspace_path();
+    if dir.join("backlog").join("config.yml").is_file() {
+        let resolved = std::fs::canonicalize(&dir).unwrap_or(dir);
+        Some(resolved.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
+/// 启动时确保默认工作区存在、已初始化最小 `backlog/` 结构，并登记进 SQLite（幂等）。
+pub(crate) fn ensure_default_workspace(db: &Database) -> Option<String> {
+    let dir = default_workspace_path();
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("create default workspace dir failed: {e}");
+        return None;
+    }
+    if !dir.join("backlog").join("config.yml").is_file() {
+        if let Err(e) = document::initialize(&dir, "默认") {
+            log::warn!("init default workspace backlog failed: {e}");
+            return None;
+        }
+    }
+    let resolved = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let key = resolved.to_string_lossy().into_owned();
+    if let Err(e) = db.add_task_workspace(&key) {
+        log::warn!("register default workspace failed: {e}");
+    }
+    Some(key)
+}
+
 #[tauri::command]
 pub fn task_workspaces(state: State<'_, AppState>) -> Result<Vec<WorkspaceInfo>, String> {
+    let default_key = ensure_default_workspace(&state.db);
     let roots = state.db.task_workspaces().map_err(|e| e.to_string())?;
-    Ok(roots
+    let mut infos: Vec<WorkspaceInfo> = roots
         .iter()
         .map(|root| board::info(Path::new(root)))
-        .collect())
+        .collect();
+    if let Some(def) = default_key {
+        infos.sort_by_key(|info| if info.root == def { 0 } else { 1 });
+    }
+    Ok(infos)
 }
 
 /// 登记任意本地目录为工作区（不强制要求已有 `backlog/`）：
@@ -179,6 +223,11 @@ pub fn task_workspace_init(
 
 #[tauri::command]
 pub fn task_workspace_remove(state: State<'_, AppState>, root: String) -> Result<(), String> {
+    if let Some(def) = default_workspace_root_if_exists() {
+        if root.trim() == def {
+            return Err("默认工作区不可移除".into());
+        }
+    }
     // 目录被删掉后也要能移除登记，所以先按原字符串比对；对不上再走规范化校验。
     let roots = state.db.task_workspaces().map_err(|e| e.to_string())?;
     let matched = roots

@@ -506,7 +506,8 @@ impl Database {
         let workspace_root = input
             .workspace_root
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .or_else(crate::tasks::commands::default_workspace_root_if_exists);
         let thread_policy = match input.thread_policy.as_deref() {
             Some("new") => "new",
             Some("reuse") => "reuse",

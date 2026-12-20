@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import {
   DndContext,
@@ -31,7 +33,6 @@ import {
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { taskSpecsApi, type TaskSpec } from "@/lib/api/taskSpecs";
 import { patternLabel, triggerLabel } from "@/components/bots/taskCommands";
-import { TaskRulesSheet } from "@/components/bots/TaskRulesSheet";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -167,13 +168,14 @@ export function TaskBoardPage({
     controlledRoot !== undefined ? controlledRoot : readStoredRoot(),
   );
   const [board, setBoard] = useState<TaskBoard | null>(null);
+  const [allTaskSpecs, setAllTaskSpecs] = useState<TaskSpec[]>([]);
+  const [specBusyId, setSpecBusyId] = useState<string | null>(null);
   const [specsByBoardTask, setSpecsByBoardTask] = useState<
     Map<string, TaskSpec>
   >(() => new Map());
   const [boardFilter, setBoardFilter] = useState<
     "all" | "needs_you" | "timer" | "signal" | "arena" | "relay"
   >("all");
-  const [rulesOpen, setRulesOpen] = useState(false);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -227,12 +229,11 @@ export function TaskBoardPage({
     return list;
   }, []);
 
-  const loadBoard = useCallback(async (root: string) => {
-    const next = await tasksApi.board(root);
-    setBoard(next);
+  const refreshTaskSpecs = useCallback(() => {
     void taskSpecsApi
       .list()
       .then((specs) => {
+        setAllTaskSpecs(specs);
         const map = new Map<string, TaskSpec>();
         for (const s of specs) {
           if (s.boardTaskId) map.set(s.boardTaskId, s);
@@ -240,8 +241,33 @@ export function TaskBoardPage({
         setSpecsByBoardTask(map);
       })
       .catch(() => {});
-    return next;
   }, []);
+
+  const loadBoard = useCallback(
+    async (root: string) => {
+      const next = await tasksApi.board(root);
+      setBoard(next);
+      refreshTaskSpecs();
+      return next;
+    },
+    [refreshTaskSpecs],
+  );
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen("taskspec:updated", () => {
+      if (!disposed) refreshTaskSpecs();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [refreshTaskSpecs]);
 
   useEffect(() => {
     let disposed = false;
@@ -790,6 +816,87 @@ export function TaskBoardPage({
       });
     };
 
+    const isDefaultWs = Boolean(
+      activeRoot && activeRoot.replace(/\\/g, "/").endsWith("/workspace/default"),
+    );
+    const visibleSpecs = allTaskSpecs.filter((spec) => {
+      // 只集中展示属于当前工作区的自动化/协作任务（未绑定目录的旧规则归入默认工作区）
+      const matchesWs = spec.workspaceRoot
+        ? spec.workspaceRoot === activeRoot
+        : isDefaultWs;
+      if (!matchesWs) return false;
+      if (boardFilter === "all") return true;
+      if (boardFilter === "needs_you") {
+        return (
+          spec.lastStatus === "awaiting_user" ||
+          spec.lastStatus === "interrupted" ||
+          spec.lastStatus === "error"
+        );
+      }
+      if (boardFilter === "timer" || boardFilter === "signal") {
+        return spec.triggerKind === boardFilter;
+      }
+      return spec.pattern === boardFilter;
+    });
+
+    const handleSpecRunNow = async (spec: TaskSpec) => {
+      setSpecBusyId(spec.id);
+      try {
+        const run = await taskSpecsApi.runNow(spec.id);
+        toast.success(
+          run.status === "awaiting_user" ? "已暂停待确认" : "已触发执行",
+        );
+        refreshTaskSpecs();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSpecBusyId(null);
+      }
+    };
+
+    const handleSpecResume = async (spec: TaskSpec) => {
+      setSpecBusyId(spec.id);
+      try {
+        const runs = await taskSpecsApi.runs(spec.id, 1);
+        const latest = runs[0];
+        if (!latest) {
+          await handleSpecRunNow(spec);
+          return;
+        }
+        await taskSpecsApi.resumeRun(latest.id);
+        toast.success("已从断点续做");
+        refreshTaskSpecs();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSpecBusyId(null);
+      }
+    };
+
+    const handleSpecToggle = async (spec: TaskSpec) => {
+      setSpecBusyId(spec.id);
+      try {
+        await taskSpecsApi.toggle(spec.id, !spec.enabled);
+        refreshTaskSpecs();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSpecBusyId(null);
+      }
+    };
+
+    const handleSpecDelete = async (spec: TaskSpec) => {
+      setSpecBusyId(spec.id);
+      try {
+        await taskSpecsApi.remove(spec.id);
+        refreshTaskSpecs();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSpecBusyId(null);
+      }
+    };
+
     const filterChips: Array<{
       id: typeof boardFilter;
       label: string;
@@ -826,6 +933,118 @@ export function TaskBoardPage({
             </button>
           ))}
         </div>
+        {visibleSpecs.length > 0 && (
+          <div
+            className={cn(
+              "flex flex-wrap gap-2",
+              embedded ? "px-0.5" : "px-4",
+            )}
+          >
+            {visibleSpecs.map((spec) => {
+              const busySpec = specBusyId === spec.id;
+              const status = spec.activeRunId ? "running" : spec.lastStatus;
+              const canResume =
+                status === "interrupted" ||
+                status === "awaiting_user" ||
+                status === "error" ||
+                status === "cancelled";
+              return (
+                <div
+                  key={spec.id}
+                  className="flex min-w-[240px] max-w-[360px] flex-1 flex-col gap-1.5 rounded-control border border-border bg-surface p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-body font-medium text-fg-1">
+                        {spec.title}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-fg-3">
+                        <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">
+                          {triggerLabel(spec.triggerKind)} ·{" "}
+                          {patternLabel(spec.pattern)}
+                        </span>
+                        {spec.scheduleExpr && (
+                          <span className="font-mono text-fg-2">
+                            {spec.scheduleExpr}
+                          </span>
+                        )}
+                        {spec.signalSource && (
+                          <span className="font-mono text-fg-2">
+                            {spec.signalSource}
+                            {spec.signalFilter ? `:${spec.signalFilter}` : ""}
+                          </span>
+                        )}
+                        <span>{spec.runCount} 次</span>
+                      </div>
+                    </div>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded px-1.5 py-0.5 text-[10px]",
+                        status === "running"
+                          ? "bg-accent/15 text-accent"
+                          : status === "awaiting_user"
+                            ? "bg-warning/15 text-warning"
+                            : status === "interrupted" || status === "error"
+                              ? "bg-danger/15 text-danger-text"
+                              : spec.enabled
+                                ? "bg-success/15 text-success"
+                                : "bg-subtle text-fg-3",
+                      )}
+                    >
+                      {status === "running"
+                        ? "运行中"
+                        : status === "awaiting_user"
+                          ? "待确认"
+                          : status === "interrupted"
+                            ? "已中断"
+                            : status === "error"
+                              ? "失败"
+                              : spec.enabled
+                                ? "启用"
+                                : "暂停"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busySpec || Boolean(spec.activeRunId)}
+                      onClick={() => void handleSpecRunNow(spec)}
+                      className="rounded border border-border bg-subtle px-2 py-0.5 text-[10.5px] text-fg-1 hover:bg-surface-alt disabled:opacity-50"
+                    >
+                      立即触发
+                    </button>
+                    {canResume && (
+                      <button
+                        type="button"
+                        disabled={busySpec}
+                        onClick={() => void handleSpecResume(spec)}
+                        className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10.5px] text-accent hover:bg-accent/20 disabled:opacity-50"
+                      >
+                        续做
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busySpec}
+                      onClick={() => void handleSpecToggle(spec)}
+                      className="rounded px-2 py-0.5 text-[10.5px] text-fg-2 hover:bg-subtle disabled:opacity-50"
+                    >
+                      {spec.enabled ? "暂停" : "启用"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busySpec}
+                      onClick={() => void handleSpecDelete(spec)}
+                      className="ms-auto rounded px-1.5 py-0.5 text-[10.5px] text-danger-text hover:bg-subtle disabled:opacity-50"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
         <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
@@ -1250,16 +1469,6 @@ export function TaskBoardPage({
             ))}
           </div>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setRulesOpen(true)}
-          className="h-8 gap-1.5 px-2.5 text-caption"
-        >
-          <Repeat className="h-3.5 w-3.5" />
-          <span>规则</span>
-        </Button>
         <AutoRouterPanel
           status={router.status}
           statuses={board?.statuses ?? []}
@@ -1386,11 +1595,6 @@ export function TaskBoardPage({
         </div>
       )}
 
-      <TaskRulesSheet
-        open={rulesOpen}
-        onOpenChange={setRulesOpen}
-        targetName={active?.name ?? "全部"}
-      />
       <TaskDetailSheet
         key={detail?.task.id ?? "closed"}
         detail={detail}

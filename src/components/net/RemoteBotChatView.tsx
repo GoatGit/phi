@@ -30,7 +30,6 @@ import {
   TaskConfirmCard,
   type TaskConfirmResult,
 } from "@/components/bots/TaskConfirmCard";
-import { TaskRulesSheet } from "@/components/bots/TaskRulesSheet";
 import {
   formatAttachmentsForPrompt,
   parseSlashTaskInput,
@@ -50,7 +49,6 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
   const [pendingTaskDraft, setPendingTaskDraft] =
     useState<ParsedTaskDraft | null>(null);
   const [taskSubmitting, setTaskSubmitting] = useState(false);
-  const [rulesOpen, setRulesOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -211,7 +209,6 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
         });
       } else {
         toast.success(`已在 ${machineLabel} 启用任务规则`);
-        setRulesOpen(true);
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -269,30 +266,19 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
           </span>
         }
         actions={
-          <div className="flex items-center gap-1">
+          messages.length > 0 ? (
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              onClick={() => setRulesOpen(true)}
+              disabled={sending}
+              onClick={handleReset}
               className="h-7 px-2 text-[11.5px] text-fg-2"
             >
-              规则
+              <SquarePen className="me-1 h-3.5 w-3.5" />
+              新对话
             </Button>
-            {messages.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={sending}
-                onClick={handleReset}
-                className="h-7 px-2 text-[11.5px] text-fg-2"
-              >
-                <SquarePen className="me-1 h-3.5 w-3.5" />
-                新对话
-              </Button>
-            )}
-          </div>
+          ) : undefined
         }
       />
 
@@ -536,15 +522,6 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
           </div>
         </div>
       </div>
-
-      <TaskRulesSheet
-        open={rulesOpen}
-        onOpenChange={setRulesOpen}
-        targetKind="bot"
-        targetId={bot.id}
-        targetName={`${bot.name} · ${machineLabel}`}
-        nodeId={bot.nodeId}
-      />
     </div>
   );
 }

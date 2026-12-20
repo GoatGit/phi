@@ -38,7 +38,6 @@ import {
   TaskConfirmCard,
   type TaskConfirmResult,
 } from "@/components/bots/TaskConfirmCard";
-import { TaskRulesSheet } from "@/components/bots/TaskRulesSheet";
 import {
   formatAttachmentsForPrompt,
   groupModeForSlashCommand,
@@ -76,7 +75,6 @@ export function RemoteGroupChatView({
   const [pendingTaskDraft, setPendingTaskDraft] =
     useState<ParsedTaskDraft | null>(null);
   const [taskSubmitting, setTaskSubmitting] = useState(false);
-  const [rulesOpen, setRulesOpen] = useState(false);
   const [mode, setMode] = useState<"mention" | "arena" | "relay">(
     group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
   );
@@ -348,7 +346,6 @@ export function RemoteGroupChatView({
         });
       } else {
         toast.success(`已在 ${machineLabel} 启用群组任务规则`);
-        setRulesOpen(true);
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -418,15 +415,6 @@ export function RemoteGroupChatView({
         }
         actions={
           <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setRulesOpen(true)}
-              className="h-7 px-2 text-[11.5px] text-fg-2"
-            >
-              规则
-            </Button>
             <Button
               type="button"
               size="sm"
@@ -783,15 +771,6 @@ export function RemoteGroupChatView({
           </div>
         </div>
       </div>
-
-      <TaskRulesSheet
-        open={rulesOpen}
-        onOpenChange={setRulesOpen}
-        targetKind="group"
-        targetId={group.id}
-        targetName={`${group.name} · ${machineLabel}`}
-        nodeId={group.nodeId}
-      />
     </div>
   );
 }

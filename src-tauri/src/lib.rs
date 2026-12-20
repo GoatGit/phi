@@ -1342,6 +1342,9 @@ pub fn run() {
                     state.inner().clone(),
                 );
 
+                // 确保默认工作区（~/.phi/workspace/default）就绪，用于承接未绑定代码仓库的全局任务
+                let _ = crate::tasks::commands::ensure_default_workspace(&state.db);
+
                 // 启动多机 P2P 监听与断线自动重连守护任务（重启后无需手动打开设备页）
                 crate::net::transport::attach_app_handle(app_handle.clone()).await;
                 crate::net::transport::start_background_supervisor(state.db.clone());

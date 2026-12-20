@@ -64,7 +64,6 @@ import {
 } from "./ComposerPlusMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
-import { TaskRulesSheet } from "./TaskRulesSheet";
 import {
   formatAttachmentsForPrompt,
   groupModeForSlashCommand,
@@ -430,7 +429,6 @@ export function BotChatPage({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
-  const [rulesOpen, setRulesOpen] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const [pendingTaskDraft, setPendingTaskDraft] =
@@ -1451,7 +1449,6 @@ export function BotChatPage({
           });
         } else {
           toast.success(`已启用${res.triggerKind === "timer" ? "定时" : "信号"}任务规则`);
-          setRulesOpen(true);
         }
       } catch (e) {
         toast.error(e instanceof Error ? e.message : String(e));
@@ -1662,18 +1659,6 @@ export function BotChatPage({
           <span>{t("bots.openTerminal")}</span>
         </Button>
       )}
-
-      {/* 定时/信号/协同任务规则管理 */}
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1 px-2 text-caption"
-        onClick={() => setRulesOpen(true)}
-      >
-        <ListChecks className="h-3.5 w-3.5" />
-        <span>规则</span>
-      </Button>
 
       {/* 双层记忆按钮（单 Bot 直接开，群组选成员开） */}
       {targetKind === "bot" && bot ? (
@@ -2968,13 +2953,6 @@ export function BotChatPage({
         botName={memoryBotName}
         workspaceRoot={activeThread?.workspaceRoot ?? null}
         onOpenChange={setMemoryOpen}
-      />
-      <TaskRulesSheet
-        open={rulesOpen}
-        onOpenChange={setRulesOpen}
-        targetKind={targetKind}
-        targetId={targetId}
-        targetName={pageTitle}
       />
     </div>
   );
