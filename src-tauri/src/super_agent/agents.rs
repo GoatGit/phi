@@ -59,7 +59,7 @@ fn text_ok(value: &str, max: usize) -> bool {
     value.chars().count() <= max && !value.contains('\0')
 }
 
-/// 头像只能是空（按 id 派生）或 `avatar-01`…`avatar-16` 里的一张。
+/// 头像只能是空（按 id 派生）或 `avatar-01`…`avatar-25` 里的一张。
 ///
 /// 键名会原样落盘并决定显示哪张图：认不出来的值在前端会静默退回哈希，存进库
 /// 就成了「设置了但看不出效果」的错，所以在保存时就拦住。

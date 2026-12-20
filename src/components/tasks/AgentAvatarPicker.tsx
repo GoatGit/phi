@@ -28,7 +28,7 @@ interface AgentAvatarPickerProps {
 /**
  * 点开头像换一张。
  *
- * 换一张是配置动作，就地完成：弹出十六张、点一张即保存，不绕进编辑弹窗——
+ * 换一张是配置动作，就地完成：弹出二十五张、点一张即保存，不绕进编辑弹窗——
  * 那里面躺着十几个文本字段，只为换张脸翻一遍表不划算。
  */
 export function AgentAvatarPicker({
@@ -66,11 +66,11 @@ export function AgentAvatarPicker({
           />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="bottom" className="w-[212px] p-2">
+      <PopoverContent align="start" side="bottom" className="w-[280px] p-2">
         <p className="m-0 px-1 pb-1.5 text-[11px] text-fg-3">
           {t("tasks.agentView.avatarTitle")}
         </p>
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-5 gap-1.5">
           {AGENT_AVATAR_KEYS.map((key) => (
             <button
               key={key}

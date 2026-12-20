@@ -29,7 +29,9 @@ import {
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
+import { connectorsApi } from "@/lib/api/connectors";
 import { mcpApi } from "@/lib/api/mcp";
+import { ConnectorLogo } from "@/components/connectors/ConnectorLogo";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 import { CONNECTOR_CATALOG, getConnectorName } from "@/config/connectors";
 import type { TaskWorkspace } from "@/lib/api/tasks";
@@ -108,9 +110,16 @@ export function BotEditorDialog({
   const [templateCategory, setTemplateCategory] =
     useState<BotPromptCategoryId>("all");
   const [templateQuery, setTemplateQuery] = useState("");
+  const [connectorQuery, setConnectorQuery] = useState("");
   const [engineModels, setEngineModels] = useState<string[]>([]);
   const [connectedConnectors, setConnectedConnectors] = useState<
-    Array<{ id: string; label: string }>
+    Array<{
+      id: string;
+      label: string;
+      category?: string;
+      homepageUrl?: string | null;
+      featured?: boolean;
+    }>
   >([]);
   const [saving, setSaving] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -118,33 +127,98 @@ export function BotEditorDialog({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void mcpApi
-      .getAllServers()
-      .then((map) => {
-        if (!active || !map) return;
-        const list = Object.values(map)
-          .filter(
-            (srv) =>
-              srv.source === "connector" || srv.id.startsWith("connector-"),
-          )
-          .map((srv) => {
-            const def = CONNECTOR_CATALOG.find((c) => c.id === srv.id);
-            return {
-              id: srv.id,
+    void Promise.allSettled([
+      mcpApi.getAllServers(),
+      connectorsApi.openConnectorCatalog({ filter: "connected", limit: 200 }),
+    ]).then(([mcpResult, catalogResult]) => {
+      if (!active) return;
+      const bySlug = new Map<
+        string,
+        {
+          id: string;
+          label: string;
+          category?: string;
+          homepageUrl?: string | null;
+          featured?: boolean;
+        }
+      >();
+      const canonical = (id: string) =>
+        id.replace(/^connector-/, "").trim().toLowerCase();
+
+      if (mcpResult.status === "fulfilled" && mcpResult.value) {
+        for (const srv of Object.values(mcpResult.value)) {
+          if (srv.source !== "connector" && !srv.id.startsWith("connector-")) {
+            continue;
+          }
+          const def = CONNECTOR_CATALOG.find((c) => c.id === srv.id);
+          const slug = canonical(srv.id);
+          bySlug.set(slug, {
+            id: srv.id,
+            label: def
+              ? getConnectorName(def, i18n.language)
+              : srv.name || srv.id,
+            homepageUrl: srv.homepage ?? null,
+            featured: Boolean(def),
+          });
+        }
+      }
+
+      if (
+        catalogResult.status === "fulfilled" &&
+        Array.isArray(catalogResult.value?.items)
+      ) {
+        for (const item of catalogResult.value.items) {
+          const slug = canonical(item.service);
+          const existing = bySlug.get(slug);
+          if (existing) {
+            // 保留已有的 connector-* ID，补齐分类/官网/精选信息
+            bySlug.set(slug, {
+              ...existing,
+              label: existing.label || item.displayName || item.service,
+              category: item.categories?.[0] ?? existing.category,
+              homepageUrl: item.homepageUrl ?? existing.homepageUrl,
+              featured: existing.featured || Boolean(item.featured),
+            });
+          } else {
+            const def = CONNECTOR_CATALOG.find(
+              (c) => canonical(c.id) === slug,
+            );
+            bySlug.set(slug, {
+              id: item.service,
               label: def
                 ? getConnectorName(def, i18n.language)
-                : srv.name || srv.id,
-            };
-          });
-        setConnectedConnectors(list);
-      })
-      .catch(() => {
-        if (active) setConnectedConnectors([]);
+                : item.displayName || item.service,
+              category: item.categories?.[0],
+              homepageUrl: item.homepageUrl ?? null,
+              featured: Boolean(item.featured) || Boolean(def),
+            });
+          }
+        }
+      }
+
+      const sorted = Array.from(bySlug.values()).sort((a, b) => {
+        if (Boolean(a.featured) !== Boolean(b.featured)) {
+          return a.featured ? -1 : 1;
+        }
+        return a.label.localeCompare(b.label, "zh-Hans-CN");
       });
+      setConnectedConnectors(sorted);
+    });
     return () => {
       active = false;
     };
   }, [open, i18n.language]);
+
+  const filteredConnectors = useMemo(() => {
+    const q = connectorQuery.trim().toLowerCase();
+    if (!q) return connectedConnectors;
+    return connectedConnectors.filter(
+      (conn) =>
+        conn.label.toLowerCase().includes(q) ||
+        conn.id.toLowerCase().includes(q) ||
+        (conn.category?.toLowerCase().includes(q) ?? false),
+    );
+  }, [connectedConnectors, connectorQuery]);
 
   useEffect(() => {
     if (!open) {
@@ -152,6 +226,7 @@ export function BotEditorDialog({
       setTemplateLibraryOpen(false);
       setTemplateCategory("all");
       setTemplateQuery("");
+      setConnectorQuery("");
       return;
     }
     if (initialBot) {
@@ -339,9 +414,9 @@ export function BotEditorDialog({
                 <div
                   role="listbox"
                   aria-label={t("bots.editor.avatar")}
-                  className="phi-glass-popover absolute start-0 top-full z-30 mt-2 w-[236px] rounded-[16px] p-2.5"
+                  className="phi-glass-popover absolute start-0 top-full z-30 mt-2 w-[280px] rounded-[16px] p-2.5"
                 >
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-5 gap-2">
                     {AGENT_AVATAR_KEYS.map((key) => {
                       const selected = activeAvatarKey === key;
                       return (
@@ -610,7 +685,7 @@ export function BotEditorDialog({
             />
           </div>
 
-          {/* 4. Bot 级连接器权限（仅在已连接连接器或该 Bot 已有显式授权策略时展示，保持极简） */}
+          {/* 4. Bot 级连接器权限（可搜索、可多选列表，汇总 MCP + 内嵌 + 托管池所有已激活连接器） */}
           {(connectedConnectors.length > 0 ||
             Array.isArray(draft.allowedConnectorIds)) && (
             <div className="space-y-2">
@@ -622,6 +697,13 @@ export function BotEditorDialog({
                       ? "可用连接器"
                       : "Allowed Connectors"}
                   </span>
+                  {connectedConnectors.length > 0 && (
+                    <span className="rounded-md bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-3">
+                      {draft.allowedConnectorIds == null
+                        ? `${connectedConnectors.length}`
+                        : `${draft.allowedConnectorIds.length}/${connectedConnectors.length}`}
+                    </span>
+                  )}
                 </span>
                 <div className="flex items-center gap-1">
                   <button
@@ -671,41 +753,112 @@ export function BotEditorDialog({
                 </div>
               </div>
               {connectedConnectors.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {connectedConnectors.map((conn) => {
-                    const inheritedAll = draft.allowedConnectorIds == null;
-                    const checked =
-                      inheritedAll ||
-                      (draft.allowedConnectorIds?.includes(conn.id) ?? false);
-                    return (
+                <div className="space-y-2 rounded-xl border border-border bg-subtle/50 p-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+                    <input
+                      type="text"
+                      value={connectorQuery}
+                      onChange={(e) => setConnectorQuery(e.target.value)}
+                      placeholder={
+                        i18n.language.toLowerCase().startsWith("zh")
+                          ? `搜索已激活连接器（共 ${connectedConnectors.length} 个）...`
+                          : `Search active connectors (${connectedConnectors.length})...`
+                      }
+                      aria-label={
+                        i18n.language.toLowerCase().startsWith("zh")
+                          ? "搜索可用连接器"
+                          : "Search allowed connectors"
+                      }
+                      className="h-8 w-full rounded-lg border border-border bg-surface pl-8 pr-7 text-[12px] text-fg-1 placeholder:text-fg-3 focus:border-action focus:outline-none"
+                    />
+                    {connectorQuery && (
                       <button
-                        key={conn.id}
                         type="button"
-                        aria-pressed={checked}
-                        onClick={() =>
-                          setDraft((prev) => {
-                            const current =
-                              prev.allowedConnectorIds == null
-                                ? connectedConnectors.map((c) => c.id)
-                                : prev.allowedConnectorIds;
-                            const next = current.includes(conn.id)
-                              ? current.filter((id) => id !== conn.id)
-                              : [...current, conn.id];
-                            return { ...prev, allowedConnectorIds: next };
-                          })
+                        onClick={() => setConnectorQuery("")}
+                        aria-label={
+                          i18n.language.toLowerCase().startsWith("zh")
+                            ? "清空搜索"
+                            : "Clear search"
                         }
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
-                          checked
-                            ? "border-action bg-action-soft text-action"
-                            : "border-border bg-subtle text-fg-3 hover:text-fg-1",
-                        )}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
                       >
-                        {checked && <Check className="h-3 w-3" />}
-                        <span>{conn.label}</span>
+                        <X className="h-3.5 w-3.5" />
                       </button>
-                    );
-                  })}
+                    )}
+                  </div>
+                  {filteredConnectors.length === 0 ? (
+                    <div className="py-4 text-center text-[12px] text-fg-3">
+                      {i18n.language.toLowerCase().startsWith("zh")
+                        ? "未找到匹配的连接器"
+                        : "No matching connectors"}
+                    </div>
+                  ) : (
+                    <div className="grid max-h-[168px] grid-cols-1 gap-1.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
+                      {filteredConnectors.map((conn) => {
+                        const inheritedAll = draft.allowedConnectorIds == null;
+                        const checked =
+                          inheritedAll ||
+                          (draft.allowedConnectorIds?.includes(conn.id) ??
+                            false);
+                        return (
+                          <button
+                            key={conn.id}
+                            type="button"
+                            aria-pressed={checked}
+                            onClick={() =>
+                              setDraft((prev) => {
+                                const current =
+                                  prev.allowedConnectorIds == null
+                                    ? connectedConnectors.map((c) => c.id)
+                                    : prev.allowedConnectorIds;
+                                const next = current.includes(conn.id)
+                                  ? current.filter((id) => id !== conn.id)
+                                  : [...current, conn.id];
+                                return { ...prev, allowedConnectorIds: next };
+                              })
+                            }
+                            className={cn(
+                              "flex min-w-0 items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
+                              checked
+                                ? "border-action/70 bg-action-soft text-fg-1"
+                                : "border-border bg-surface text-fg-2 hover:border-border-strong hover:text-fg-1",
+                            )}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <ConnectorLogo
+                                id={conn.id}
+                                name={conn.label}
+                                homepageUrl={conn.homepageUrl}
+                                size="sm"
+                                className="h-6 w-6 rounded-md text-[9px]"
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate text-[12px] font-medium leading-tight">
+                                  {conn.label}
+                                </span>
+                                {conn.category && (
+                                  <span className="block truncate text-[10px] leading-tight text-fg-3">
+                                    {conn.category}
+                                  </span>
+                                )}
+                              </span>
+                            </span>
+                            <span
+                              className={cn(
+                                "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
+                                checked
+                                  ? "border-action bg-action text-white"
+                                  : "border-border-strong bg-transparent",
+                              )}
+                            >
+                              {checked && <Check className="h-3 w-3" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

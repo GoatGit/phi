@@ -472,7 +472,7 @@ function MainDirectory({
       >
         {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
         {!collapsed && (
-          <div className="mb-1.5 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
+          <div className="mb-1 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
             <span className="text-[11px] font-medium text-fg-3">
               {t("nav.botsGroup")}
             </span>
@@ -512,7 +512,7 @@ function MainDirectory({
           id={botsListId}
           role="group"
           aria-label={t("nav.botsGroup")}
-          className="flex shrink-0 flex-col gap-1"
+          className="flex shrink-0 flex-col gap-0.5"
         >
           {orderedEntities.length === 0 && !collapsed && (
             <p className="mx-3 mb-1.5 mt-0.5 whitespace-normal text-caption leading-relaxed text-fg-3">
@@ -578,7 +578,7 @@ function MainDirectory({
         {/* ── 中下区：工作区（目录）列表 ────────────────────────────── */}
         <div className="mx-[18px] my-2.5 shrink-0 border-t border-border" />
         {!collapsed && (
-          <div className="mb-1.5 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
+          <div className="mb-1 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
             <span className="text-[11px] font-medium text-fg-3">
               {t("nav.workspacesGroup")}
             </span>
@@ -599,7 +599,7 @@ function MainDirectory({
           id={workspaceListId}
           role="group"
           aria-label={t("nav.workspacesGroup")}
-          className="flex shrink-0 flex-col gap-1"
+          className="flex shrink-0 flex-col gap-0.5"
         >
           {workspaces.length === 0 && !collapsed && (
             <p className="mx-3 mb-2 mt-1 whitespace-normal text-caption leading-relaxed text-fg-3">
@@ -814,7 +814,7 @@ function BotNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2.5 flex h-12 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -823,7 +823,7 @@ function BotNavItem({
         onClick={onSelect}
         title={title}
         aria-current={selected ? "page" : undefined}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-start"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
       >
         <span className="flex w-[38px] shrink-0 items-center">
           <AgentAvatar
@@ -934,7 +934,7 @@ function BotGroupNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2.5 flex h-12 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -943,7 +943,7 @@ function BotGroupNavItem({
         onClick={onSelect}
         title={tip}
         aria-current={selected ? "page" : undefined}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-start"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
       >
         <span className="flex w-[38px] shrink-0 items-center">
           {memberAvatars.length > 0 ? (

@@ -25,10 +25,10 @@ pub const AGENT_CONSTRAINTS_LIMIT: usize = 8;
 /// 「完工自查」最多几条。
 pub const AGENT_EVIDENCE_LIMIT: usize = 8;
 
-/// 可选头像的数量，与前端 `src/assets/bot-avatars/avatar-01…16.webp` 一一对应。
+/// 可选头像的数量，与前端 `src/assets/bot-avatars/avatar-01…25.webp` 一一对应。
 ///
 /// 设置里存的是键名（`avatar-07`），不是路径：换文件名等于换一批素材，键名不能随便改。
-pub const AGENT_AVATAR_COUNT: usize = 16;
+pub const AGENT_AVATAR_COUNT: usize = 25;
 
 /// 一次 tick 最多走过的候选任务数（超过就交给注意力分桶收窄）。
 pub const DEFAULT_ATTENTION_THRESHOLD: usize = 8;
@@ -97,7 +97,7 @@ fn default_bot_pinned() -> bool {
 pub struct RouterAgent {
     pub id: String,
     pub name: String,
-    /// 选过的头像键（`avatar-01`…`avatar-16`）。
+    /// 选过的头像键（`avatar-01`…`avatar-25`）。
     ///
     /// 空 = 没选过，前端按 id 哈希派生一张，所以老设置不需要迁移。它只影响显示，
     /// 不参与编译 harness，也不进派发参数。
@@ -185,7 +185,7 @@ pub struct RouterSettings {
     /// 升级后不需要重新配置，也不会因为智能体列表为空而停派。
     pub worker_apps: Vec<String>,
     pub agents: Vec<RouterAgent>,
-    /// Router 自己的头像键（`avatar-01`…`avatar-16`），空 = 按固定 id 派生一张。
+    /// Router 自己的头像键（`avatar-01`…`avatar-25`），空 = 按固定 id 派生一张。
     ///
     /// 它不是智能体：只决定讨论区那一行画哪张脸，不进派发、不进允许名单。
     pub router_avatar: String,

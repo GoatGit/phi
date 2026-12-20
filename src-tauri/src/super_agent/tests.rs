@@ -3815,12 +3815,12 @@ fn an_agent_avatar_must_be_one_of_the_shipped_keys() {
     // 没选过：空串合法，前端按 id 派生一张。
     assert!(settings.validate_agents().is_ok());
 
-    settings.agents[0].avatar = "avatar-16".into();
+    settings.agents[0].avatar = "avatar-25".into();
     assert!(settings.validate_agents().is_ok());
 
     for bad in [
         "avatar-00",
-        "avatar-17",
+        "avatar-26",
         // 非规范写法：界面上只有 `avatar-07` 这一个键。
         "avatar-7",
         "avatar16",
@@ -3858,7 +3858,7 @@ fn a_router_avatar_must_be_one_of_the_shipped_keys() {
     settings.router_avatar = "avatar-09".into();
     assert!(settings.validate_agents().is_ok());
 
-    for bad in ["avatar-00", "avatar-17", "avatar-9", "avatar16", "router"] {
+    for bad in ["avatar-00", "avatar-26", "avatar-9", "avatar16", "router"] {
         settings.router_avatar = bad.into();
         assert_eq!(
             settings.validate_agents(),

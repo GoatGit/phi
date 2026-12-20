@@ -14,10 +14,19 @@ import avatar13 from "@/assets/bot-avatars/avatar-13.webp";
 import avatar14 from "@/assets/bot-avatars/avatar-14.webp";
 import avatar15 from "@/assets/bot-avatars/avatar-15.webp";
 import avatar16 from "@/assets/bot-avatars/avatar-16.webp";
+import avatar17 from "@/assets/bot-avatars/avatar-17.webp";
+import avatar18 from "@/assets/bot-avatars/avatar-18.webp";
+import avatar19 from "@/assets/bot-avatars/avatar-19.webp";
+import avatar20 from "@/assets/bot-avatars/avatar-20.webp";
+import avatar21 from "@/assets/bot-avatars/avatar-21.webp";
+import avatar22 from "@/assets/bot-avatars/avatar-22.webp";
+import avatar23 from "@/assets/bot-avatars/avatar-23.webp";
+import avatar24 from "@/assets/bot-avatars/avatar-24.webp";
+import avatar25 from "@/assets/bot-avatars/avatar-25.webp";
 import { cn } from "@/lib/utils";
 
 /**
- * Bot 头像：16 张 256×256 角色插画，键名 `avatar-01`…`avatar-16` 与文件名一致。
+ * Bot 头像：25 张 256×256 角色插画，键名 `avatar-01`…`avatar-25` 与文件名一致。
  *
  * 头像只表达「是它」，不表达状态——状态靠徽标。智能体上存的是键名而不是路径，
  * 换文件名等于换一批素材，所以键名一旦有用例或设置引用就不能随便改。
@@ -40,6 +49,15 @@ const AVATAR_SOURCES = [
   avatar14,
   avatar15,
   avatar16,
+  avatar17,
+  avatar18,
+  avatar19,
+  avatar20,
+  avatar21,
+  avatar22,
+  avatar23,
+  avatar24,
+  avatar25,
 ];
 
 /**
@@ -61,7 +79,7 @@ export function isAgentAvatarKey(value: string): boolean {
 }
 
 /**
- * 用 FNV-1a 把 id 折进 16 个头像里。
+ * 用 FNV-1a 把 id 折进 25 个头像里。
  *
  * 没显式选过头像的 Bot 按这个哈希取脸：同一个 id 重启、改名后都还是同一张，
  * 也不依赖名字。

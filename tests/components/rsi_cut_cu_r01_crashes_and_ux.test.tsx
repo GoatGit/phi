@@ -286,15 +286,15 @@ describe("Super RSI CU Audit R01: P0 崩溃防护、极简顶栏、无双线侧�
     }
   });
 
-  it("P1-3: 16 套原版 Bot 头像完整可用，AgentAvatar 默认呈现圆角方形（rounded-[24%]），群组堆叠显式传入 rounded-full 时呈圆形", () => {
-    expect(AGENT_AVATAR_KEYS).toHaveLength(16);
+  it("P1-3: 25 套原版 Bot 头像完整可用，AgentAvatar 默认呈现圆角方形（rounded-[24%]），群组堆叠显式传入 rounded-full 时呈圆形", () => {
+    expect(AGENT_AVATAR_KEYS).toHaveLength(25);
     const uniqueSources = new Set<string>();
     for (const key of AGENT_AVATAR_KEYS) {
       const src = agentAvatarSource(key);
       expect(src.length).toBeGreaterThan(0);
       uniqueSources.add(src);
     }
-    expect(uniqueSources.size).toBe(16);
+    expect(uniqueSources.size).toBe(25);
 
     const { container: botBox } = render(
       <AgentAvatar agentId="lead" avatar="avatar-05" size={34} />,
