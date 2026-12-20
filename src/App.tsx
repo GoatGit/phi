@@ -81,8 +81,13 @@ import {
 import { WorkspacePage } from "@/components/workspace/WorkspacePage";
 import { useRemoteNodes } from "@/hooks/useRemoteNodes";
 import { RemoteBotChatView } from "@/components/net/RemoteBotChatView";
+import { RemoteGroupChatView } from "@/components/net/RemoteGroupChatView";
 import { RemoteWorkspaceView } from "@/components/net/RemoteWorkspaceView";
-import type { RemoteBotItem, RemoteWorkspaceItem } from "@/lib/api/net";
+import type {
+  RemoteBotItem,
+  RemoteGroupItem,
+  RemoteWorkspaceItem,
+} from "@/lib/api/net";
 import { useBots } from "@/hooks/useBots";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
@@ -242,13 +247,16 @@ function App() {
   const remoteNodes = useRemoteNodes();
   const [selectedRemote, setSelectedRemote] = useState<
     | { kind: "bot"; bot: RemoteBotItem }
+    | { kind: "group"; group: RemoteGroupItem }
     | { kind: "workspace"; workspace: RemoteWorkspaceItem }
     | null
   >(null);
   const selectedRemoteKey = selectedRemote
     ? selectedRemote.kind === "bot"
       ? `bot:${selectedRemote.bot.nodeId}:${selectedRemote.bot.id}`
-      : `ws:${selectedRemote.workspace.nodeId}:${selectedRemote.workspace.root}`
+      : selectedRemote.kind === "group"
+        ? `grp:${selectedRemote.group.nodeId}:${selectedRemote.group.id}`
+        : `ws:${selectedRemote.workspace.nodeId}:${selectedRemote.workspace.root}`
     : null;
   // 钉在侧栏一级导航的插件：纯本地偏好，不进后端配置
   const [pinnedPlugins, setPinnedPlugins] =
@@ -849,6 +857,7 @@ function App() {
   const selectWorkspace = (root: string) => {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => selectWorkspace(root))) return;
+    setSelectedRemote(null);
     closeProviderPanels();
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
@@ -864,6 +873,7 @@ function App() {
   ) => {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => selectWorkspaceActivity(root, item))) return;
+    setSelectedRemote(null);
     closeProviderPanels();
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
@@ -2416,9 +2426,13 @@ function App() {
           bots={botsStore.bots}
           botGroups={botsStore.groups}
           remoteBots={remoteNodes.bots}
+          remoteGroups={remoteNodes.groups}
           remoteWorkspaces={remoteNodes.workspaces}
           selectedRemoteKey={selectedRemoteKey}
           onSelectRemoteBot={(rb) => setSelectedRemote({ kind: "bot", bot: rb })}
+          onSelectRemoteGroup={(rg) =>
+            setSelectedRemote({ kind: "group", group: rg })
+          }
           onSelectRemoteWorkspace={(rws) =>
             setSelectedRemote({ kind: "workspace", workspace: rws })
           }
@@ -2532,6 +2546,11 @@ function App() {
           >
             {selectedRemote?.kind === "bot" ? (
               <RemoteBotChatView bot={selectedRemote.bot} />
+            ) : selectedRemote?.kind === "group" ? (
+              <RemoteGroupChatView
+                group={selectedRemote.group}
+                remoteBots={remoteNodes.bots}
+              />
             ) : selectedRemote?.kind === "workspace" ? (
               <RemoteWorkspaceView workspace={selectedRemote.workspace} />
             ) : (

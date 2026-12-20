@@ -176,3 +176,50 @@ pub struct RemoteBotList {
     pub bots: Vec<RemoteBotItem>,
     pub error: Option<String>,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteGroupItem {
+    pub node_id: String,
+    pub node_name: String,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub avatar: String,
+    pub mode: String,
+    pub member_bot_ids: Vec<String>,
+    pub lead_bot_id: Option<String>,
+    pub max_hops: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteGroupList {
+    pub node_id: String,
+    pub display_name: String,
+    pub ok: bool,
+    pub groups: Vec<RemoteGroupItem>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteGroupReply {
+    pub id: String,
+    pub sender_bot_id: Option<String>,
+    pub sender_name: String,
+    pub content: String,
+    pub status: String,
+    pub duration_ms: Option<i64>,
+    pub hop_index: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteGroupSendResult {
+    pub node_id: String,
+    pub node_name: String,
+    pub thread_id: String,
+    pub replies: Vec<RemoteGroupReply>,
+    pub awaiting_user: bool,
+}

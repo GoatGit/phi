@@ -68,7 +68,11 @@ import {
 } from "@/hooks/usePluginCatalog";
 import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
-import type { RemoteBotItem, RemoteWorkspaceItem } from "@/lib/api/net";
+import type {
+  RemoteBotItem,
+  RemoteGroupItem,
+  RemoteWorkspaceItem,
+} from "@/lib/api/net";
 import { fmtUsd } from "@/components/usage/format";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
@@ -89,11 +93,14 @@ interface SidebarProps {
   botGroups?: BotGroup[];
   /** 已配对在线设备的远端 Bots（同级展示并带机器名徽章）。 */
   remoteBots?: RemoteBotItem[];
+  /** 已配对在线设备的远端群组（同级展示并带机器名徽章）。 */
+  remoteGroups?: RemoteGroupItem[];
   /** 已配对在线设备的远端工作区（同级展示并带机器名徽章）。 */
   remoteWorkspaces?: RemoteWorkspaceItem[];
-  /** 当前选中的远端 Bot / 工作区 key（`bot:${nodeId}:${id}` / `ws:${nodeId}:${root}`）。 */
+  /** 当前选中的远端 Bot / 群组 / 工作区 key。 */
   selectedRemoteKey?: string | null;
   onSelectRemoteBot?: (bot: RemoteBotItem) => void;
+  onSelectRemoteGroup?: (group: RemoteGroupItem) => void;
   onSelectRemoteWorkspace?: (workspace: RemoteWorkspaceItem) => void;
   /** 点击某个全局 Bot：进入该 Bot 的原生对话工作台。 */
   onSelectBot?: (botId: string) => void;
@@ -396,9 +403,11 @@ function MainDirectory({
   bots = EMPTY_BOTS,
   botGroups = EMPTY_GROUPS,
   remoteBots = [],
+  remoteGroups = [],
   remoteWorkspaces = [],
   selectedRemoteKey = null,
   onSelectRemoteBot,
+  onSelectRemoteGroup,
   onSelectRemoteWorkspace,
   onSelectBot,
   onSelectGroup,
@@ -587,38 +596,144 @@ function MainDirectory({
             const key = `bot:${rb.nodeId}:${rb.id}`;
             const machine = shortMachineName(rb.nodeName);
             const selected = selectedRemoteKey === key;
+            const title = `${rb.name} · ${machine}`;
+            if (collapsed) {
+              return (
+                <HoverTip
+                  key={key}
+                  content={title}
+                  side="right"
+                  disableHoverableContent
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectRemoteBot?.(rb)}
+                    aria-label={title}
+                    aria-current={selected ? "page" : undefined}
+                    className={cn(
+                      "mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+                      selected ? "phi-glass-pill" : "phi-glass-nav-item",
+                    )}
+                  >
+                    <AgentAvatar
+                      agentId={rb.id}
+                      avatar={rb.avatar}
+                      size={30}
+                      className="rounded-[24%]"
+                    />
+                  </button>
+                </HoverTip>
+              );
+            }
             return (
-              <button
+              <div
                 key={key}
-                type="button"
-                onClick={() => onSelectRemoteBot?.(rb)}
-                title={`${rb.name} · ${rb.nodeName}`}
                 className={cn(
-                  "mx-2.5 flex h-11 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-[background-color,box-shadow]",
-                  selected
-                    ? "phi-glass-pill font-medium text-fg-1"
-                    : "phi-glass-nav-item text-fg-1",
+                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
                 )}
               >
-                <span className="flex w-[38px] shrink-0 items-center">
-                  <AgentAvatar
-                    agentId={rb.id}
-                    avatar={rb.avatar}
-                    size={32}
-                    className="rounded-[24%]"
-                  />
-                </span>
-                {!collapsed && (
-                  <>
-                    <span className="min-w-0 flex-1 truncate text-[13px]">
-                      {rb.name}
-                    </span>
-                    <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
-                      {machine}
-                    </span>
-                  </>
+                <button
+                  type="button"
+                  onClick={() => onSelectRemoteBot?.(rb)}
+                  title={title}
+                  aria-current={selected ? "page" : undefined}
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
+                >
+                  <span className="flex w-[38px] shrink-0 items-center">
+                    <AgentAvatar
+                      agentId={rb.id}
+                      avatar={rb.avatar}
+                      size={32}
+                      className="shrink-0 rounded-[24%]"
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
+                    {rb.name}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                    {machine}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+          {remoteGroups.map((rg) => {
+            const key = `grp:${rg.nodeId}:${rg.id}`;
+            const machine = shortMachineName(rg.nodeName);
+            const selected = selectedRemoteKey === key;
+            const title = `${rg.name} (${rg.memberBotIds.length}) · ${machine}`;
+            const memberAvatars = rg.memberBotIds
+              .map((id) =>
+                remoteBots.find((b) => b.nodeId === rg.nodeId && b.id === id),
+              )
+              .filter((b): b is RemoteBotItem => Boolean(b))
+              .slice(0, 3);
+            if (collapsed) {
+              return (
+                <HoverTip
+                  key={key}
+                  content={title}
+                  side="right"
+                  disableHoverableContent
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectRemoteGroup?.(rg)}
+                    aria-label={title}
+                    aria-current={selected ? "page" : undefined}
+                    className={cn(
+                      "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
+                      selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+                    )}
+                  >
+                    <Users aria-hidden className="h-[18px] w-[18px]" />
+                  </button>
+                </HoverTip>
+              );
+            }
+            return (
+              <div
+                key={key}
+                className={cn(
+                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
                 )}
-              </button>
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectRemoteGroup?.(rg)}
+                  title={title}
+                  aria-current={selected ? "page" : undefined}
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
+                >
+                  <span className="flex w-[38px] shrink-0 items-center">
+                    {memberAvatars.length > 0 ? (
+                      <span className="flex shrink-0 items-center -space-x-[14px]">
+                        {memberAvatars.map((m) => (
+                          <AgentAvatar
+                            key={m.id}
+                            agentId={m.id}
+                            avatar={m.avatar}
+                            size={22}
+                            className="rounded-full ring-[1.5px] ring-surface"
+                          />
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2">
+                        <Users aria-hidden className="h-4 w-4" />
+                      </span>
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
+                    {rg.name}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                    {machine}
+                  </span>
+                </button>
+              </div>
             );
           })}
         </div>
@@ -678,35 +793,58 @@ function MainDirectory({
             const key = `ws:${rws.nodeId}:${rws.root}`;
             const machine = shortMachineName(rws.nodeName);
             const selected = selectedRemoteKey === key;
+            const title = `${rws.name} · ${machine}`;
+            if (collapsed) {
+              return (
+                <HoverTip
+                  key={key}
+                  content={title}
+                  side="right"
+                  disableHoverableContent
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectRemoteWorkspace?.(rws)}
+                    aria-label={title}
+                    aria-current={selected ? "page" : undefined}
+                    className={cn(
+                      "mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
+                      selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+                    )}
+                  >
+                    <FolderGit2 className="h-4 w-4" strokeWidth={1.6} />
+                  </button>
+                </HoverTip>
+              );
+            }
             return (
-              <button
+              <div
                 key={key}
-                type="button"
-                onClick={() => onSelectRemoteWorkspace?.(rws)}
-                title={`${rws.name} · ${rws.nodeName}`}
                 className={cn(
-                  "mx-2.5 flex h-11 shrink-0 items-center gap-2 rounded-control px-2 text-start transition-[background-color,box-shadow]",
-                  selected
-                    ? "phi-glass-pill font-medium text-fg-1"
-                    : "phi-glass-nav-item text-fg-1",
+                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
                 )}
               >
-                <span className="flex w-[38px] shrink-0 items-center">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle text-fg-2">
-                    <FolderGit2 className="h-4 w-4" strokeWidth={1.6} />
+                <button
+                  type="button"
+                  onClick={() => onSelectRemoteWorkspace?.(rws)}
+                  title={title}
+                  aria-current={selected ? "page" : undefined}
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
+                >
+                  <span className="flex w-[38px] shrink-0 items-center">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle text-fg-2">
+                      <FolderGit2 className="h-4 w-4" strokeWidth={1.6} />
+                    </span>
                   </span>
-                </span>
-                {!collapsed && (
-                  <>
-                    <span className="min-w-0 flex-1 truncate text-[13px]">
-                      {rws.name}
-                    </span>
-                    <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
-                      {machine}
-                    </span>
-                  </>
-                )}
-              </button>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
+                    {rws.name}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                    {machine}
+                  </span>
+                </button>
+              </div>
             );
           })}
         </div>

@@ -65,9 +65,13 @@ pub async fn runtime_snapshot() -> (bool, Option<String>, Option<String>) {
 /// 幂等启动本机 iroh QUIC P2P 端点并拉起受信任节点监听循环。
 pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
     {
-        let guard = runtime_slot().lock().await;
-        if let (Some(_ep), Some(ref id)) = (&guard.endpoint, &guard.node_id) {
-            return Ok(id.clone());
+        let mut guard = runtime_slot().lock().await;
+        if let (Some(ep), Some(ref id)) = (&guard.endpoint, &guard.node_id) {
+            if !ep.is_closed() {
+                return Ok(id.clone());
+            }
+            // 端点已关闭（网络切换/休眠异常等），清理后重新绑定
+            guard.endpoint = None;
         }
     }
 
@@ -96,6 +100,15 @@ pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
                 }
             });
         }
+        // accept 循环结束说明端点已关闭：清理全局槽位，便于后续自动重连重新绑定
+        let mut guard = runtime_slot().lock().await;
+        if guard
+            .endpoint
+            .as_ref()
+            .is_some_and(|ep| ep.is_closed())
+        {
+            guard.endpoint = None;
+        }
     });
 
     let mut guard = runtime_slot().lock().await;
@@ -103,6 +116,45 @@ pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
     guard.node_id = Some(node_id.clone());
     guard.last_error = None;
     Ok(node_id)
+}
+
+/// 后台自动启动与断线自愈守护任务：
+/// - 启动即拉起 P2P 监听，失败时按指数退避重试
+/// - 定期检测端点是否存活并自动重新绑定
+/// - 对已配对设备做轻量保活探测，更新在线状态与延迟
+pub fn start_background_supervisor(db: Arc<Database>) {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut retry_delay_secs = 2u64;
+        loop {
+            match ensure_started(db.clone()).await {
+                Ok(_) => {
+                    retry_delay_secs = 2;
+                    let nodes = list_trusted_nodes(db.as_ref());
+                    for node in nodes {
+                        let db_ping = db.clone();
+                        let nid = node.node_id;
+                        tokio::spawn(async move {
+                            let _ = ping_peer(db_ping, &nid).await;
+                        });
+                    }
+                    tokio::time::sleep(Duration::from_secs(45)).await;
+                }
+                Err(err) => {
+                    {
+                        let mut guard = runtime_slot().lock().await;
+                        guard.last_error = Some(err.clone());
+                    }
+                    log::warn!("[phi-net] 自动启动/重连 P2P 节点失败，{retry_delay_secs}s 后重试: {err}");
+                    tokio::time::sleep(Duration::from_secs(retry_delay_secs)).await;
+                    retry_delay_secs = (retry_delay_secs * 2).min(60);
+                }
+            }
+        }
+    });
 }
 
 fn peer_can_chat(db: &Database, remote_id: &str) -> bool {
@@ -222,6 +274,237 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
+        "group.list" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let node_id = current_node_id().await.unwrap_or_default();
+            let node_name = local_display_name();
+            let groups: Vec<Value> = db
+                .list_bot_groups()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|g| {
+                    json!({
+                        "nodeId": node_id,
+                        "nodeName": node_name,
+                        "id": g.id,
+                        "name": g.name,
+                        "description": g.description,
+                        "avatar": g.avatar,
+                        "mode": g.mode.as_str(),
+                        "memberBotIds": g.member_bot_ids,
+                        "leadBotId": g.lead_bot_id,
+                        "maxHops": g.clamped_max_hops(),
+                    })
+                })
+                .collect();
+            MeshResponse {
+                id: req.id,
+                ok: true,
+                payload: json!({ "groups": groups }),
+                error: None,
+            }
+        }
+        "group.send" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let request_id = req
+                .payload
+                .get("requestId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if let Some(ref key) = request_id {
+                let mut cache = idempotency_cache().lock().await;
+                cache.retain(|_, (ts, _)| ts.elapsed() < IDEMPOTENCY_TTL);
+                if let Some((_, cached)) = cache.get(key) {
+                    let mut out = cached.clone();
+                    out.id = req.id;
+                    return out;
+                }
+            }
+            let Some(app_handle) = ({
+                let guard = runtime_slot().lock().await;
+                guard.app_handle.clone()
+            }) else {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("remote-app-not-ready".into()),
+                };
+            };
+            let group_id = req
+                .payload
+                .get("groupId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if group_id.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-group-id".into()),
+                };
+            }
+            let Some(group) = db.get_bot_group(group_id).ok().flatten() else {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("group-not-found".into()),
+                };
+            };
+            let continue_relay = req
+                .payload
+                .get("continueRelay")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let content = req
+                .payload
+                .get("content")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if !continue_relay
+                && content.as_deref().unwrap_or("").trim().is_empty()
+            {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("empty-content".into()),
+                };
+            }
+            let mode_override = req
+                .payload
+                .get("mode")
+                .and_then(Value::as_str)
+                .and_then(|s| match s {
+                    "mention" => Some(crate::bots::model::GroupMode::Mention),
+                    "arena" => Some(crate::bots::model::GroupMode::Arena),
+                    "relay" => Some(crate::bots::model::GroupMode::Relay),
+                    _ => None,
+                });
+            let max_hops_override = req
+                .payload
+                .get("maxHops")
+                .and_then(Value::as_u64)
+                .map(|n| n as u32);
+            let incoming_thread_id = req
+                .payload
+                .get("threadId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let thread_id = if let Some(tid) = incoming_thread_id {
+                if db.get_bot_thread(tid).ok().flatten().is_some() {
+                    tid.to_string()
+                } else {
+                    match db.create_bot_thread(
+                        crate::bots::model::ThreadTargetKind::Group,
+                        &group.id,
+                        None,
+                        group.default_workspace.clone(),
+                    ) {
+                        Ok(t) => t.id,
+                        Err(e) => {
+                            return MeshResponse {
+                                id: req.id,
+                                ok: false,
+                                payload: json!({}),
+                                error: Some(e.to_string()),
+                            };
+                        }
+                    }
+                }
+            } else {
+                match db.create_bot_thread(
+                    crate::bots::model::ThreadTargetKind::Group,
+                    &group.id,
+                    None,
+                    group.default_workspace.clone(),
+                ) {
+                    Ok(t) => t.id,
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(e.to_string()),
+                        };
+                    }
+                }
+            };
+
+            let resp = match crate::bots::engine::send_message(
+                &app_handle,
+                db,
+                &thread_id,
+                content,
+                continue_relay,
+                mode_override,
+                max_hops_override,
+                None,
+            )
+            .await
+            {
+                Ok(result) => {
+                    let node_id = current_node_id().await.unwrap_or_default();
+                    let replies: Vec<Value> = result
+                        .replies
+                        .into_iter()
+                        .map(|m| {
+                            json!({
+                                "id": m.id,
+                                "senderBotId": m.sender_bot_id,
+                                "senderName": m.sender_name,
+                                "content": m.content,
+                                "status": m.status.as_str(),
+                                "durationMs": m.duration_ms,
+                                "hopIndex": m.hop_index,
+                            })
+                        })
+                        .collect();
+                    MeshResponse {
+                        id: req.id,
+                        ok: true,
+                        payload: json!({
+                            "nodeId": node_id,
+                            "nodeName": local_display_name(),
+                            "threadId": thread_id,
+                            "replies": replies,
+                            "awaitingUser": result.awaiting_user,
+                        }),
+                        error: None,
+                    }
+                }
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err.to_string()),
+                },
+            };
+            if let Some(key) = request_id {
+                let mut cache = idempotency_cache().lock().await;
+                cache.insert(key, (Instant::now(), resp.clone()));
+            }
+            resp
+        }
         "bot.invoke" => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
@@ -265,6 +548,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .unwrap_or("antigravity")
                 .trim()
                 .to_string();
+            let bot_id = req
+                .payload
+                .get("botId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let system = req
                 .payload
                 .get("system")
@@ -283,15 +572,32 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("empty-prompt".into()),
                 };
             }
-            let mut probe_bot = crate::super_agent::model::RouterAgent::default();
-            probe_bot.id = "remote-invoke".into();
-            probe_bot.name = "Remote Bot".into();
-            probe_bot.app_id = app_id.clone();
+            // 优先使用远端真实的 Bot 配置（包含其真实人设、模型、连接器权限）
+            let real_bot = bot_id.and_then(|bid| {
+                db.router_settings()
+                    .ok()
+                    .and_then(|s| s.agents.into_iter().find(|a| a.id == bid))
+            });
+            let (probe_bot, effective_system, effective_app_id) = if let Some(b) = real_bot {
+                let sys = if system.trim().is_empty() {
+                    b.prompt.clone()
+                } else {
+                    system.to_string()
+                };
+                let aid = b.app_id.clone();
+                (b, sys, aid)
+            } else {
+                let mut fallback = crate::super_agent::model::RouterAgent::default();
+                fallback.id = "remote-invoke".into();
+                fallback.name = "Remote Bot".into();
+                fallback.app_id = app_id.clone();
+                (fallback, system.to_string(), app_id.clone())
+            };
 
             let resp = match crate::bots::engine::invoke_bot_chat(
                 &app_handle,
                 &probe_bot,
-                system,
+                &effective_system,
                 prompt,
             )
             .await
@@ -304,7 +610,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         payload: json!({
                             "nodeId": node_id,
                             "nodeName": local_display_name(),
-                            "engineId": app_id,
+                            "engineId": effective_app_id,
                             "model": model,
                             "text": text,
                             "elapsedMs": elapsed_ms,
@@ -832,5 +1138,24 @@ mod tests {
             term_resp.error.as_deref(),
             Some("permission-denied:terminal")
         );
+    }
+
+    #[tokio::test]
+    async fn group_rpcs_deny_peer_without_chat_permission() {
+        let db = Database::memory().expect("mem db");
+        for op in ["group.list", "group.send"] {
+            let resp = dispatch_rpc(
+                "untrusted-peer",
+                MeshRequest {
+                    id: format!("rg-{op}"),
+                    op: op.into(),
+                    payload: json!({ "groupId": "g1", "content": "hi" }),
+                },
+                &db,
+            )
+            .await;
+            assert!(!resp.ok);
+            assert_eq!(resp.error.as_deref(), Some("permission-denied:chat"));
+        }
     }
 }

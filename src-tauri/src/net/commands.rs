@@ -1,8 +1,8 @@
 use super::identity::{current_platform, local_display_name};
 use super::protocol::{
     NetStatus, NodePermissions, PairCreateResult, PairPollResult, PingResult,
-    RemoteBotInvokeResult, RemoteBotList, RemoteEngineCatalog, RemoteWorkspaceList, TrustedNode,
-    DEFAULT_NET_BROKER_ORIGIN,
+    RemoteBotInvokeResult, RemoteBotList, RemoteEngineCatalog, RemoteGroupList,
+    RemoteGroupSendResult, RemoteWorkspaceList, TrustedNode, DEFAULT_NET_BROKER_ORIGIN,
 };
 use super::transport::{
     attach_app_handle, call_peer, current_node_id, ensure_started, ping_peer, runtime_snapshot,
@@ -382,6 +382,7 @@ pub async fn net_remote_bot_invoke(
     state: State<'_, AppState>,
     node_id: String,
     app_id: String,
+    bot_id: Option<String>,
     system: Option<String>,
     prompt: String,
     request_id: Option<String>,
@@ -398,6 +399,7 @@ pub async fn net_remote_bot_invoke(
         json!({
             "requestId": req_id,
             "appId": app_id,
+            "botId": bot_id,
             "system": system.unwrap_or_default(),
             "prompt": prompt,
         }),
@@ -659,4 +661,97 @@ pub async fn net_all_remote_bots(
         }
     }
     Ok(out)
+}
+
+#[tauri::command]
+pub async fn net_all_remote_groups(
+    state: State<'_, AppState>,
+) -> Result<Vec<RemoteGroupList>, String> {
+    let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
+        .into_iter()
+        .filter(|n| n.permissions.chat)
+        .collect();
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let res = call_peer(
+            state.db.clone(),
+            &node.node_id,
+            "group.list",
+            json!({}),
+            Duration::from_secs(8),
+        )
+        .await;
+        match res {
+            Ok((resp, _)) if resp.ok => {
+                let groups = resp
+                    .payload
+                    .get("groups")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                out.push(RemoteGroupList {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    ok: true,
+                    groups,
+                    error: None,
+                });
+            }
+            Ok((resp, _)) => out.push(RemoteGroupList {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                ok: false,
+                groups: Vec::new(),
+                error: resp.error,
+            }),
+            Err(err) => out.push(RemoteGroupList {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                ok: false,
+                groups: Vec::new(),
+                error: Some(err),
+            }),
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn net_remote_group_send(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    node_id: String,
+    group_id: String,
+    thread_id: Option<String>,
+    content: Option<String>,
+    mode: Option<String>,
+    max_hops: Option<u32>,
+    continue_relay: Option<bool>,
+    request_id: Option<String>,
+) -> Result<RemoteGroupSendResult, String> {
+    attach_app_handle(app).await;
+    let req_id = request_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "group.send",
+        json!({
+            "requestId": req_id,
+            "groupId": group_id,
+            "threadId": thread_id,
+            "content": content,
+            "mode": mode,
+            "maxHops": max_hops,
+            "continueRelay": continue_relay.unwrap_or(false),
+        }),
+        Duration::from_secs(180),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "远端群组执行失败".into()));
+    }
+    serde_json::from_value(resp.payload).map_err(|e| format!("解析远端群组回复失败：{e}"))
 }

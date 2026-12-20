@@ -110,6 +110,45 @@ export interface RemoteBotList {
   error: string | null;
 }
 
+export interface RemoteGroupItem {
+  nodeId: string;
+  nodeName: string;
+  id: string;
+  name: string;
+  description: string;
+  avatar: string;
+  mode: "mention" | "arena" | "relay" | string;
+  memberBotIds: string[];
+  leadBotId: string | null;
+  maxHops: number;
+}
+
+export interface RemoteGroupList {
+  nodeId: string;
+  displayName: string;
+  ok: boolean;
+  groups: RemoteGroupItem[];
+  error: string | null;
+}
+
+export interface RemoteGroupReply {
+  id: string;
+  senderBotId: string | null;
+  senderName: string;
+  content: string;
+  status: string;
+  durationMs: number | null;
+  hopIndex: number;
+}
+
+export interface RemoteGroupSendResult {
+  nodeId: string;
+  nodeName: string;
+  threadId: string;
+  replies: RemoteGroupReply[];
+  awaitingUser: boolean;
+}
+
 export const netApi = {
   async status(): Promise<NetStatus> {
     return await invoke("net_status");
@@ -153,6 +192,7 @@ export const netApi = {
   async remoteBotInvoke(params: {
     nodeId: string;
     appId: string;
+    botId?: string;
     system?: string;
     prompt: string;
     requestId?: string;
@@ -160,6 +200,7 @@ export const netApi = {
     return await invoke("net_remote_bot_invoke", {
       nodeId: params.nodeId,
       appId: params.appId,
+      botId: params.botId ?? null,
       system: params.system ?? null,
       prompt: params.prompt,
       requestId: params.requestId ?? null,
@@ -170,6 +211,30 @@ export const netApi = {
   },
   async allRemoteBots(): Promise<RemoteBotList[]> {
     return await invoke("net_all_remote_bots");
+  },
+  async allRemoteGroups(): Promise<RemoteGroupList[]> {
+    return await invoke("net_all_remote_groups");
+  },
+  async remoteGroupSend(params: {
+    nodeId: string;
+    groupId: string;
+    threadId?: string | null;
+    content?: string | null;
+    mode?: string | null;
+    maxHops?: number | null;
+    continueRelay?: boolean;
+    requestId?: string;
+  }): Promise<RemoteGroupSendResult> {
+    return await invoke("net_remote_group_send", {
+      nodeId: params.nodeId,
+      groupId: params.groupId,
+      threadId: params.threadId ?? null,
+      content: params.content ?? null,
+      mode: params.mode ?? null,
+      maxHops: params.maxHops ?? null,
+      continueRelay: params.continueRelay ?? false,
+      requestId: params.requestId ?? null,
+    });
   },
   async allRemoteWorkspaces(): Promise<RemoteWorkspaceList[]> {
     return await invoke("net_all_remote_workspaces");

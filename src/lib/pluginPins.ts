@@ -24,7 +24,7 @@ export const DEFAULT_PINNED_PLUGINS: readonly string[] = [];
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 /** 已退役的独立插件 ID：读取旧本地偏好时自动过滤，不再占侧栏位置。 */
-const RETIRED_PLUGIN_IDS = new Set(["task-board"]);
+const RETIRED_PLUGIN_IDS = new Set(["task-board", "mcp-router"]);
 
 function normalize(ids: unknown): string[] {
   if (!Array.isArray(ids)) return [];

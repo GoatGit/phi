@@ -1342,6 +1342,10 @@ pub fn run() {
                     state.inner().clone(),
                 );
 
+                // 启动多机 P2P 监听与断线自动重连守护任务（重启后无需手动打开设备页）
+                crate::net::transport::attach_app_handle(app_handle.clone()).await;
+                crate::net::transport::start_background_supervisor(state.db.clone());
+
                 // Periodic backup check (on startup)
                 if let Err(e) = state.db.periodic_backup_if_needed() {
                     log::warn!("Periodic backup failed on startup: {e}");
@@ -1619,6 +1623,8 @@ pub fn run() {
             net::commands::net_remote_connectors,
             net::commands::net_remote_terminal_exec,
             net::commands::net_all_remote_bots,
+            net::commands::net_all_remote_groups,
+            net::commands::net_remote_group_send,
             connectors::connector_list_remote_tools,
             connectors::openconnector_ensure_embedded,
             connectors::openconnector_catalog,
