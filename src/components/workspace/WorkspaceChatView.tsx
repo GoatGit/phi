@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, Check, ChevronDown, Plus, Users } from "lucide-react";
+import { Bot, Check, ChevronDown, Plus, Users } from "@/components/icons/phiIconSet";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import { Button } from "@/components/ui/button";
@@ -193,9 +193,6 @@ export function WorkspaceChatView({
 
   const targetPicker = (
     <div className="flex items-center gap-2">
-      <span className="text-[11px] text-fg-3">
-        {t("workspace.chat.targetLabel")}
-      </span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -207,8 +204,8 @@ export function WorkspaceChatView({
               <AgentAvatar
                 agentId={activeBot.id}
                 avatar={activeBot.avatar}
-                size={16}
-                className="shrink-0 rounded-full"
+                size={18}
+                className="shrink-0 rounded-[24%]"
               />
             ) : (
               <Users className="h-3.5 w-3.5 shrink-0 text-fg-2" />

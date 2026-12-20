@@ -13,30 +13,32 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
-  AtSign,
-  BookOpen,
   Check,
   ChevronDown,
   Copy,
-  Crown,
-  Folder,
   GitBranch,
   Globe,
   ListChecks,
   ListPlus,
   Loader2,
-  MessageSquarePlus,
   Pencil,
   Play,
   Quote,
   RotateCcw,
-  Swords,
-  Terminal as TerminalIcon,
   Trash2,
-  Users,
-  Workflow,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
+import {
+  PhiArena as Swords,
+  PhiAtSign as AtSign,
+  PhiBookOpen as BookOpen,
+  PhiCrown as Crown,
+  PhiFolder as Folder,
+  PhiRelay as Workflow,
+  PhiTerminal as TerminalIcon,
+  PhiTopic as MessageSquarePlus,
+  PhiUsers as Users,
+} from "@/components/icons/PhiIcons";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -290,6 +292,11 @@ export function BotChatPage({
   const messageListRef = useRef<HTMLDivElement>(null);
   const isPinnedToBottomRef = useRef(true);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
+  const [editingThreadTitle, setEditingThreadTitle] = useState("");
+  const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<
+    string | null
+  >(null);
   const activeThreadIdRef = useRef<string | null>(null);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
@@ -648,8 +655,27 @@ export function BotChatPage({
     streamEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
   }, []);
 
+  const formatThreadTime = useCallback(
+    (updatedAt: number) => {
+      const diffMs = Math.max(0, Date.now() - updatedAt);
+      const mins = Math.floor(diffMs / 60_000);
+      if (mins < 1) return t("bots.threadTimeJustNow");
+      if (mins < 60) return t("bots.threadTimeMinutes", { count: mins });
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return t("bots.threadTimeHours", { count: hours });
+      const days = Math.floor(hours / 24);
+      return t("bots.threadTimeDays", { count: days });
+    },
+    [t],
+  );
+
   const handleNewThread = useCallback(async () => {
     if (!targetId) return;
+    if (activeThread && messages.length === 0) {
+      toast.info(t("bots.threadReused"));
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
     try {
       const created = await botsApi.createThread(
         targetKind,
@@ -660,6 +686,7 @@ export function BotChatPage({
       setThreads((prev) => [created, ...prev]);
       setActiveThreadId(created.id);
       setMessages([]);
+      requestAnimationFrame(() => textareaRef.current?.focus());
     } catch (err) {
       toast.error(String(err));
     }
@@ -667,9 +694,32 @@ export function BotChatPage({
     targetId,
     targetKind,
     lockedWorkspaceRoot,
-    activeThread?.workspaceRoot,
+    activeThread,
+    messages.length,
     defaultWorkspace,
+    t,
   ]);
+
+  const handleRenameThread = useCallback(
+    async (threadId: string, rawTitle: string) => {
+      const title = rawTitle.trim();
+      if (!title) {
+        setEditingThreadId(null);
+        return;
+      }
+      try {
+        const updated = await botsApi.renameThread(threadId, title);
+        setThreads((prev) =>
+          prev.map((th) => (th.id === threadId ? updated : th)),
+        );
+        setEditingThreadId(null);
+        toast.success(t("bots.threadRenamed"));
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [t],
+  );
 
   const handleDeleteThread = useCallback(
     async (threadId: string) => {
@@ -1196,8 +1246,15 @@ export function BotChatPage({
         </DropdownMenu>
       ) : null}
 
-      {/* 线程切换 / 新建线程 */}
-      <DropdownMenu>
+      {/* 话题切换 / 新建 / 重命名 / 安全删除 */}
+      <DropdownMenu
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingThreadId(null);
+            setConfirmDeleteThreadId(null);
+          }
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <Button
             type="button"
@@ -1209,40 +1266,152 @@ export function BotChatPage({
             <span>{t("bots.threads")}</span>
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuContent
+          align="end"
+          className="max-h-80 w-72 overflow-y-auto"
+        >
           <DropdownMenuItem onSelect={() => void handleNewThread()}>
             <MessageSquarePlus className="h-3.5 w-3.5" />
             <span>{t("bots.newThread")}</span>
           </DropdownMenuItem>
           {threads.length > 0 && <DropdownMenuSeparator />}
-          {threads.map((th) => (
-            <div key={th.id} role="none" className="flex items-center gap-1">
-              <DropdownMenuItem
-                onSelect={() => setActiveThreadId(th.id)}
-                className="flex min-w-0 flex-1 items-center gap-2"
+          {threads.map((th) => {
+            const isRenaming = editingThreadId === th.id;
+            const isConfirmingDelete = confirmDeleteThreadId === th.id;
+            const wsLabel = th.workspaceRoot
+              ? workspaceBasename(th.workspaceRoot)
+              : null;
+            return (
+              <div
+                key={th.id}
+                role="none"
+                className="flex items-center gap-0.5 rounded-sm px-1"
               >
-                <span className="min-w-0 flex-1 truncate">
-                  {th.title || t("bots.untitledThread")}
-                </span>
-                {th.id === activeThread?.id && (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                {isRenaming ? (
+                  <div
+                    className="flex min-w-0 flex-1 items-center gap-1 py-1"
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    <Input
+                      autoFocus
+                      value={editingThreadTitle}
+                      placeholder={t("bots.renameThreadPlaceholder")}
+                      onChange={(e) => setEditingThreadTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleRenameThread(th.id, editingThreadTitle);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditingThreadId(null);
+                        }
+                      }}
+                      className="h-7 flex-1 px-2 text-caption"
+                    />
+                    <button
+                      type="button"
+                      aria-label={t("common.save")}
+                      onClick={() =>
+                        void handleRenameThread(th.id, editingThreadTitle)
+                      }
+                      className="rounded p-1 text-action hover:bg-subtle"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("common.cancel")}
+                      onClick={() => setEditingThreadId(null)}
+                      className="rounded p-1 text-fg-3 hover:bg-subtle hover:text-fg-1"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setConfirmDeleteThreadId(null);
+                        setActiveThreadId(th.id);
+                      }}
+                      className="flex min-w-0 flex-1 flex-col items-start gap-0.5 py-1.5"
+                    >
+                      <div className="flex w-full min-w-0 items-center gap-1.5">
+                        <span className="min-w-0 flex-1 truncate text-caption font-medium text-fg-1">
+                          {th.title || t("bots.untitledThread")}
+                        </span>
+                        {th.id === activeThread?.id && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                        )}
+                      </div>
+                      <div className="flex w-full min-w-0 items-center gap-1.5 text-[10px] text-fg-3">
+                        {wsLabel && (
+                          <span className="inline-flex max-w-[120px] items-center gap-0.5 truncate rounded bg-subtle px-1 py-px text-fg-2">
+                            <Folder className="h-2.5 w-2.5 shrink-0" />
+                            <span className="truncate">{wsLabel}</span>
+                          </span>
+                        )}
+                        <span className="shrink-0 tabular-nums">
+                          {formatThreadTime(th.updatedAt)}
+                        </span>
+                      </div>
+                    </DropdownMenuItem>
+                    <button
+                      type="button"
+                      aria-label={t("bots.renameThread")}
+                      title={t("bots.renameThread")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteThreadId(null);
+                        setEditingThreadId(th.id);
+                        setEditingThreadTitle(th.title);
+                      }}
+                      className="rounded p-1 text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    {threads.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={
+                          isConfirmingDelete
+                            ? t("bots.deleteThreadConfirm")
+                            : t("common.delete")
+                        }
+                        title={
+                          isConfirmingDelete
+                            ? t("bots.deleteThreadConfirm")
+                            : t("common.delete")
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isConfirmingDelete) {
+                            setConfirmDeleteThreadId(null);
+                            void handleDeleteThread(th.id);
+                          } else {
+                            setConfirmDeleteThreadId(th.id);
+                          }
+                        }}
+                        className={cn(
+                          "me-0.5 rounded p-1 transition-colors",
+                          isConfirmingDelete
+                            ? "bg-danger-soft text-danger-text"
+                            : "text-fg-3 hover:bg-subtle hover:text-danger-text",
+                        )}
+                      >
+                        {isConfirmingDelete ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Trash2 className="h-3 w-3" />
+                        )}
+                      </button>
+                    )}
+                  </>
                 )}
-              </DropdownMenuItem>
-              {threads.length > 1 && (
-                <button
-                  type="button"
-                  aria-label={t("common.delete")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleDeleteThread(th.id);
-                  }}
-                  className="me-1 rounded p-1 text-fg-3 transition-colors hover:bg-subtle hover:text-danger-text"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -1283,7 +1452,7 @@ export function BotChatPage({
             {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
           </span>
         )}
-        {liveStatus.openTasks > 0 && (
+        {!embedded && liveStatus.openTasks > 0 && (
           <button
             type="button"
             onClick={() => onOpenWorkspaceBoard?.(activeThread.workspaceRoot!)}
@@ -1299,11 +1468,13 @@ export function BotChatPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {embedded ? (
-        <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-border/60 px-6">
+          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
             {toolbarLeading}
             {modeBadge}
-            {liveStatusPills}
+            {liveStatusPills && (
+              <div className="hidden min-w-0 lg:flex">{liveStatusPills}</div>
+            )}
           </div>
           {headerActions}
         </div>
