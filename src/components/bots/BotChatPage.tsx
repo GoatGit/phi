@@ -30,7 +30,6 @@ import {
   Play,
   Quote,
   RotateCcw,
-  Sparkles,
   Swords,
   Terminal as TerminalIcon,
   Trash2,
@@ -1399,7 +1398,6 @@ export function BotChatPage({
                     }}
                     className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-3 py-1 text-[12px] text-fg-2 transition-colors hover:border-action hover:text-fg-1"
                   >
-                    <Sparkles className="h-3 w-3 text-fg-3" />
                     <span>{starter}</span>
                   </button>
                 ))}

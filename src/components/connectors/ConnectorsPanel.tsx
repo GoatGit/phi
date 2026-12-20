@@ -562,12 +562,6 @@ export function ConnectorsPanel({
             open={inboundOpen}
             onToggle={() => setInboundOpen((v) => !v)}
           />
-
-          <p className="pb-2 text-[11.5px] leading-relaxed text-fg-3">
-            {zh
-              ? "提示：所有连接器底层与「MCP」页签共享同一配置数据源，启用后会自动同步至所选引擎；凭据仅存储在本地配置中，不会进入搜索索引。"
-              : "Note: Connectors share the same configuration store as the MCP tab and sync automatically to selected engines. Credentials stay local and are never indexed."}
-          </p>
         </div>
       </div>
 
@@ -1288,7 +1282,7 @@ function InboundRoutingSection({
                   advancedOpen && "rotate-180",
                 )}
               />
-              <span>{zh ? "高级设置（端口与验签密钥）" : "Advanced (Port & Secret)"}</span>
+              <span>{zh ? "高级设置" : "Advanced"}</span>
             </button>
             {advancedOpen && (
               <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1310,7 +1304,7 @@ function InboundRoutingSection({
                 <div className="space-y-1 sm:col-span-2">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] font-medium text-fg-2">
-                      {zh ? "Webhook 验签密钥（≥ 8 位）" : "Webhook Secret (≥ 8 chars)"}
+                      {zh ? "验签密钥" : "Webhook Secret"}
                     </label>
                     <button
                       type="button"

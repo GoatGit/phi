@@ -3,12 +3,10 @@ import { useTranslation } from "react-i18next";
 import {
   Check,
   ChevronDown,
-  Cpu,
   Crown,
   Pencil,
   Plug,
   Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -483,7 +481,6 @@ export function BotEditorDialog({
                 {t("bots.editor.engine")}
               </span>
               <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-fg-3">
-                <Cpu className="h-3 w-3 shrink-0 text-action" />
                 <span className="truncate">
                   {resolvedEngineModel
                     ? t("bots.editor.modelFollowsEngine", {
@@ -558,7 +555,6 @@ export function BotEditorDialog({
                       : "border-border bg-subtle text-fg-1 hover:border-action",
                   )}
                 >
-                  <Sparkles className="h-3 w-3 text-action" />
                   <span>
                     {t("bots.editor.templateLibrary", {
                       count: BOT_PROMPT_TEMPLATES.length,

@@ -8,8 +8,6 @@ import {
   KeyRound,
   RefreshCw,
   Search,
-  ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { Input } from "@/components/ui/input";
@@ -237,20 +235,16 @@ export function EmbeddedConnectorCatalog({
     <section className="space-y-3 rounded-panel border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Sparkles className="h-4 w-4 text-action" />
-          <h2 className="text-[13.5px] font-semibold text-fg-1">
-            {zh ? "内嵌全量连接器（免 Docker）" : "Built-in Connector Catalog"}
-          </h2>
           {page?.ready ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success-text">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-0.5 text-[11px] font-medium text-success-text">
               <span className="h-1.5 w-1.5 rounded-full bg-success" />
               {zh
-                ? `已自动启动 · ${page.totalProviders} 个可用 / ${page.connectedCount} 个已激活`
-                : `Running · ${page.totalProviders} available / ${page.connectedCount} active`}
+                ? `${page.totalProviders} 个可用 · ${page.connectedCount} 已连接`
+                : `${page.totalProviders} available · ${page.connectedCount} connected`}
             </span>
           ) : loading ? (
-            <span className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] text-fg-3">
-              {zh ? "正在自动拉起内嵌运行时…" : "Starting built-in runtime…"}
+            <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] text-fg-3">
+              {zh ? "正在启动…" : "Starting…"}
             </span>
           ) : null}
         </div>
@@ -263,7 +257,7 @@ export function EmbeddedConnectorCatalog({
           onClick={() => void loadCatalog({ q: query, f: filter, off: offset })}
         >
           <RefreshCw className={cn("me-1 h-3 w-3", loading && "animate-spin")} />
-          {zh ? "刷新目录" : "Refresh"}
+          {zh ? "刷新" : "Refresh"}
         </Button>
       </div>
 
@@ -312,9 +306,7 @@ export function EmbeddedConnectorCatalog({
         </div>
       ) : loading && !page ? (
         <div className="py-10 text-center text-[12px] text-fg-3">
-          {zh
-            ? "正在通过内置 phi-node 启动 OpenConnector 并加载连接器目录…"
-            : "Starting embedded OpenConnector via phi-node…"}
+          {zh ? "正在加载连接器…" : "Loading connectors…"}
         </div>
       ) : page && page.items.length > 0 ? (
         <>
@@ -449,7 +441,6 @@ export function EmbeddedConnectorCatalog({
                   className="h-6 px-2.5 text-[11px]"
                   onClick={() => void handleAuthorizeViaBroker(selected.service)}
                 >
-                  <ShieldCheck className="me-1 h-3 w-3" />
                   {selected.connected
                     ? zh
                       ? "重新授权"
@@ -481,8 +472,8 @@ export function EmbeddedConnectorCatalog({
           </div>
           <p className="mt-1 text-[11.5px] text-fg-2">
             {zh
-              ? `支持认证方式：${selected.authTypes.join(" / ") || "无"} · 内置 ${selected.actionCount} 个动作`
-              : `Auth: ${selected.authTypes.join(" / ") || "none"} · ${selected.actionCount} actions`}
+              ? `${selected.authTypes.join(" / ") || "免授权"} · ${selected.actionCount} 个动作`
+              : `${selected.authTypes.join(" / ") || "No auth"} · ${selected.actionCount} actions`}
           </p>
           {selected.auth.length > 0 && (
             <div className="mt-2 space-y-2">
@@ -749,8 +740,8 @@ export function EmbeddedConnectorCatalog({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11.5px] font-semibold text-fg-1">
                 {zh
-                  ? `内置动作 (${actions.length || selected.actionCount})`
-                  : `Built-in Actions (${actions.length || selected.actionCount})`}
+                  ? `动作 (${actions.length || selected.actionCount})`
+                  : `Actions (${actions.length || selected.actionCount})`}
               </span>
               {actions.length > 6 && (
                 <div className="relative w-48">
