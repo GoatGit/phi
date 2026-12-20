@@ -758,7 +758,7 @@ export function BotEditorDialog({
                 </div>
               </div>
               {connectedConnectors.length > 0 && (
-                <div className="space-y-2 rounded-xl border border-border bg-subtle/50 p-2">
+                <div className="space-y-2 rounded-xl border border-border bg-subtle p-2">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
                     <input
@@ -826,7 +826,7 @@ export function BotEditorDialog({
                             className={cn(
                               "flex min-w-0 items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
                               checked
-                                ? "border-action/70 bg-action-soft text-fg-1"
+                                ? "border-action bg-action-soft text-fg-1"
                                 : "border-border bg-surface text-fg-2 hover:border-border-strong hover:text-fg-1",
                             )}
                           >

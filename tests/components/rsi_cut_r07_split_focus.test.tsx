@@ -42,6 +42,7 @@ vi.mock("@/components/terminal/TerminalPane", () => ({
 
 vi.mock("@/components/terminal/TerminalThemeMenu", () => ({
   TerminalThemeMenu: () => null,
+  TerminalThemeButton: () => null,
 }));
 
 vi.mock("@/components/tasks/TaskBoardPage", () => ({

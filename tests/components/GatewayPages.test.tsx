@@ -436,10 +436,11 @@ describe("routing overview", () => {
     expect(
       await screen.findByRole("region", { name: "gateway.flow.title" }),
     ).toBeInTheDocument();
-    // 供应商页并进了同一个页面：页签只有「路由」与「供应商」两个。
+    // 供应商页与应用页并进了同一个页面：页签有「路由」「供应商」「应用」三个。
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "gateway.routing",
       "gateway.providers",
+      "nav.apps",
     ]);
     fireEvent.click(
       await screen.findByRole("button", { name: "gateway.flow.moreApps" }),
@@ -1257,7 +1258,7 @@ describe("route groups and routing data", () => {
     expect(
       await screen.findByRole("region", { name: "gateway.flow.title" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
     // 筛选收进弹层：默认只露出入口，打开后才能选择路由组。
     await user.click(
       screen.getByRole("button", { name: /gateway.routingStatus.filter/ }),

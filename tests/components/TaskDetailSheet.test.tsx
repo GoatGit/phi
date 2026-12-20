@@ -828,7 +828,7 @@ describe("TaskDetailSheet — 需求讨论", () => {
       name: zh.tasks.discussion.formSubmit,
     });
     expect(submit.className).toContain("border-border-strong");
-    expect(submit.className).toContain("bg-surface");
+    expect(submit.className).toContain("phi-glass-btn-outline");
   });
 
   it("表单里 Ctrl+回车就提交，回车本身不会", async () => {

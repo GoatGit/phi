@@ -57,9 +57,10 @@ describe("ToolboxPage", () => {
 
     const tablist = screen.getByRole("tablist", { name: "nav.toolbox" });
     const tabs = within(tablist).getAllByRole("tab");
-    // MCP / Skills 是产品名，提示词与会话走 nav.* 文案
+    // MCP / Skills 是产品名，连接器、提示词与会话走 nav.* 文案
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       "MCP",
+      "nav.connectors",
       "Skills",
       "nav.prompts",
       "nav.sessions",

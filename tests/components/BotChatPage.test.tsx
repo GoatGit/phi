@@ -249,8 +249,24 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
       },
     ];
 
+    const replyHop3: BotMessage = {
+      id: "msg-hop-3",
+      threadId: "thr-1",
+      senderKind: "bot",
+      senderBotId: "eng",
+      senderName: "工程师",
+      content: "已承接并完成实现",
+      attachments: [],
+      status: "done",
+      hopIndex: 1,
+      durationMs: 400,
+      createdAt: 4,
+    };
+    let persistedMessages: BotMessage[] = [...initialMessages];
     vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
-    vi.spyOn(botsApi, "listMessages").mockResolvedValue(initialMessages);
+    vi.spyOn(botsApi, "listMessages").mockImplementation(async () => [
+      ...persistedMessages,
+    ]);
     const winnerSpy = vi
       .spyOn(botsApi, "selectArenaWinner")
       .mockResolvedValue({
@@ -270,26 +286,17 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
           },
         ],
       });
-    const sendSpy = vi.spyOn(botsApi, "sendMessage").mockResolvedValue({
-      thread,
-      userMessage: null,
-      replies: [
-        {
-          id: "msg-hop-3",
-          threadId: "thr-1",
-          senderKind: "bot",
-          senderBotId: "eng",
-          senderName: "工程师",
-          content: "已承接并完成实现",
-          attachments: [],
-          status: "done",
-          hopIndex: 1,
-          durationMs: 400,
-          createdAt: 4,
-        },
-      ],
-      awaitingUser: false,
-    });
+    const sendSpy = vi
+      .spyOn(botsApi, "sendMessage")
+      .mockImplementation(async () => {
+        persistedMessages = [...persistedMessages, replyHop3];
+        return {
+          thread,
+          userMessage: null,
+          replies: [replyHop3],
+          awaitingUser: false,
+        };
+      });
 
     renderWithProviders(
       <BotChatPage
@@ -323,7 +330,10 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
       name: zh.bots.relay.continue,
     });
     await userEvent.click(continueBtn);
-    expect(sendSpy).toHaveBeenCalledWith("thr-1", null, true);
+    expect(sendSpy).toHaveBeenCalledWith("thr-1", null, true, {
+      maxHops: 2,
+      mode: "relay",
+    });
     await waitFor(() => {
       expect(screen.getByText("已承接并完成实现")).toBeTruthy();
     });

@@ -395,9 +395,9 @@ jobs:
         with:
           tool: cargo-nextest
 
-      - name: Create frontend dist placeholder
+      - name: Create frontend dist and sidecar resource placeholders
         shell: bash
-        run: mkdir -p dist
+        run: mkdir -p dist sidecar-connectors/node_modules
 
       - name: Check Rust formatting
         run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
@@ -489,9 +489,9 @@ jobs:
           shared-key: backend
           save-if: false
 
-      - name: Create frontend dist placeholder
+      - name: Create frontend dist and sidecar resource placeholders
         shell: bash
-        run: mkdir -p dist
+        run: mkdir -p dist sidecar-connectors/node_modules
 
       - name: Prepare WSL2-backed test environment
         shell: pwsh
