@@ -1,9 +1,11 @@
 use super::identity::{current_platform, local_display_name};
 use super::protocol::{
-    NetStatus, NodePermissions, PairCreateResult, PairPollResult, PingResult, TrustedNode,
-    DEFAULT_NET_BROKER_ORIGIN,
+    NetStatus, NodePermissions, PairCreateResult, PairPollResult, PingResult,
+    RemoteBotInvokeResult, RemoteEngineCatalog, TrustedNode, DEFAULT_NET_BROKER_ORIGIN,
 };
-use super::transport::{current_node_id, ensure_started, ping_peer, runtime_snapshot};
+use super::transport::{
+    attach_app_handle, call_peer, current_node_id, ensure_started, ping_peer, runtime_snapshot,
+};
 use super::trust::{
     list_trusted_nodes, rename_trusted_node, revoke_trusted_node, update_node_permissions,
     upsert_trusted_node,
@@ -12,7 +14,7 @@ use crate::store::AppState;
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 fn broker_origin(input: Option<String>) -> String {
     input
@@ -83,7 +85,8 @@ pub async fn net_status(state: State<'_, AppState>) -> Result<NetStatus, String>
 }
 
 #[tauri::command]
-pub async fn net_start(state: State<'_, AppState>) -> Result<NetStatus, String> {
+pub async fn net_start(app: AppHandle, state: State<'_, AppState>) -> Result<NetStatus, String> {
+    attach_app_handle(app).await;
     let node_id = ensure_started(state.db.clone()).await?;
     let trusted_count = list_trusted_nodes(state.db.as_ref()).len();
     Ok(NetStatus {
@@ -261,4 +264,147 @@ pub async fn net_ping_node(
     node_id: String,
 ) -> Result<PingResult, String> {
     Ok(ping_peer(state.db.clone(), &node_id).await)
+}
+
+#[tauri::command]
+pub async fn net_remote_engines(
+    state: State<'_, AppState>,
+    node_id: String,
+) -> Result<RemoteEngineCatalog, String> {
+    let node = list_trusted_nodes(state.db.as_ref())
+        .into_iter()
+        .find(|n| n.node_id == node_id.trim())
+        .ok_or_else(|| "未找到该受信任设备".to_string())?;
+    match call_peer(
+        state.db.clone(),
+        &node.node_id,
+        "engine.list",
+        json!({}),
+        Duration::from_secs(12),
+    )
+    .await
+    {
+        Ok((resp, _)) if resp.ok => {
+            let engines = resp
+                .payload
+                .get("engines")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            Ok(RemoteEngineCatalog {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                platform: node.platform,
+                ok: true,
+                engines,
+                error: None,
+            })
+        }
+        Ok((resp, _)) => Ok(RemoteEngineCatalog {
+            node_id: node.node_id,
+            display_name: node.display_name,
+            platform: node.platform,
+            ok: false,
+            engines: Vec::new(),
+            error: resp.error,
+        }),
+        Err(err) => Ok(RemoteEngineCatalog {
+            node_id: node.node_id,
+            display_name: node.display_name,
+            platform: node.platform,
+            ok: false,
+            engines: Vec::new(),
+            error: Some(err),
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn net_all_remote_engines(
+    state: State<'_, AppState>,
+) -> Result<Vec<RemoteEngineCatalog>, String> {
+    let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
+        .into_iter()
+        .filter(|n| n.permissions.chat)
+        .collect();
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let res = call_peer(
+            state.db.clone(),
+            &node.node_id,
+            "engine.list",
+            json!({}),
+            Duration::from_secs(8),
+        )
+        .await;
+        match res {
+            Ok((resp, _)) if resp.ok => {
+                let engines = resp
+                    .payload
+                    .get("engines")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                out.push(RemoteEngineCatalog {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    platform: node.platform,
+                    ok: true,
+                    engines,
+                    error: None,
+                });
+            }
+            Ok((resp, _)) => out.push(RemoteEngineCatalog {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                platform: node.platform,
+                ok: false,
+                engines: Vec::new(),
+                error: resp.error,
+            }),
+            Err(err) => out.push(RemoteEngineCatalog {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                platform: node.platform,
+                ok: false,
+                engines: Vec::new(),
+                error: Some(err),
+            }),
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn net_remote_bot_invoke(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    node_id: String,
+    app_id: String,
+    system: Option<String>,
+    prompt: String,
+    request_id: Option<String>,
+) -> Result<RemoteBotInvokeResult, String> {
+    attach_app_handle(app).await;
+    let req_id = request_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "bot.invoke",
+        json!({
+            "requestId": req_id,
+            "appId": app_id,
+            "system": system.unwrap_or_default(),
+            "prompt": prompt,
+        }),
+        Duration::from_secs(120),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "远端执行失败".into()));
+    }
+    serde_json::from_value(resp.payload).map_err(|e| format!("解析远端回复失败：{e}"))
 }

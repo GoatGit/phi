@@ -110,3 +110,25 @@ pub struct MeshResponse {
     #[serde(default)]
     pub error: Option<String>,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteEngineCatalog {
+    pub node_id: String,
+    pub display_name: String,
+    pub platform: String,
+    pub ok: bool,
+    pub engines: Vec<crate::bots::domain::EngineCatalogEntry>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteBotInvokeResult {
+    pub node_id: String,
+    pub node_name: String,
+    pub engine_id: String,
+    pub model: String,
+    pub text: String,
+    pub elapsed_ms: i64,
+}

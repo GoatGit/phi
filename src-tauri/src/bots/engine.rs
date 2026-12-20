@@ -928,7 +928,7 @@ async fn invoke_antigravity_cli(
     Ok((text, elapsed_ms, normalized_model))
 }
 
-async fn invoke_bot_chat(
+pub(crate) async fn invoke_bot_chat(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
     system: &str,

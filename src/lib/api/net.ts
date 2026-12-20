@@ -47,6 +47,33 @@ export interface PingResult {
   error: string | null;
 }
 
+export interface RemoteEngineEntry {
+  id: string;
+  label: string;
+  activeModel: string | null;
+  availableModels: string[];
+  configured: boolean;
+  nodeId: string;
+}
+
+export interface RemoteEngineCatalog {
+  nodeId: string;
+  displayName: string;
+  platform: string;
+  ok: boolean;
+  engines: RemoteEngineEntry[];
+  error: string | null;
+}
+
+export interface RemoteBotInvokeResult {
+  nodeId: string;
+  nodeName: string;
+  engineId: string;
+  model: string;
+  text: string;
+  elapsedMs: number;
+}
+
 export const netApi = {
   async status(): Promise<NetStatus> {
     return await invoke("net_status");
@@ -80,5 +107,26 @@ export const netApi = {
   },
   async pingNode(nodeId: string): Promise<PingResult> {
     return await invoke("net_ping_node", { nodeId });
+  },
+  async remoteEngines(nodeId: string): Promise<RemoteEngineCatalog> {
+    return await invoke("net_remote_engines", { nodeId });
+  },
+  async allRemoteEngines(): Promise<RemoteEngineCatalog[]> {
+    return await invoke("net_all_remote_engines");
+  },
+  async remoteBotInvoke(params: {
+    nodeId: string;
+    appId: string;
+    system?: string;
+    prompt: string;
+    requestId?: string;
+  }): Promise<RemoteBotInvokeResult> {
+    return await invoke("net_remote_bot_invoke", {
+      nodeId: params.nodeId,
+      appId: params.appId,
+      system: params.system ?? null,
+      prompt: params.prompt,
+      requestId: params.requestId ?? null,
+    });
   },
 };
