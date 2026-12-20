@@ -1,7 +1,14 @@
 use super::protocol::{NodePermissions, TrustedNode};
 use crate::database::Database;
+use std::sync::{Mutex, OnceLock};
 
 const TRUSTED_NODES_KEY: &str = "mesh_trusted_nodes";
+
+/// 串行化受信任设备 JSON 数组的读-改-写，防止并发心跳覆盖撤销或权限更新。
+fn trust_mutation_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 pub fn list_trusted_nodes(db: &Database) -> Vec<TrustedNode> {
     db.get_setting(TRUSTED_NODES_KEY)
@@ -23,6 +30,9 @@ pub fn is_trusted(db: &Database, node_id: &str) -> bool {
 }
 
 pub fn upsert_trusted_node(db: &Database, node: TrustedNode) -> Result<TrustedNode, String> {
+    let _guard = trust_mutation_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut nodes = list_trusted_nodes(db);
     if let Some(existing) = nodes.iter_mut().find(|n| n.node_id == node.node_id) {
         existing.display_name = node.display_name.clone();
@@ -44,6 +54,9 @@ pub fn rename_trusted_node(db: &Database, node_id: &str, name: &str) -> Result<T
     if clean.is_empty() {
         return Err("设备名称不能为空".into());
     }
+    let _guard = trust_mutation_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut nodes = list_trusted_nodes(db);
     let target = nodes
         .iter_mut()
@@ -60,6 +73,9 @@ pub fn update_node_permissions(
     node_id: &str,
     permissions: NodePermissions,
 ) -> Result<TrustedNode, String> {
+    let _guard = trust_mutation_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut nodes = list_trusted_nodes(db);
     let target = nodes
         .iter_mut()
@@ -77,6 +93,9 @@ pub fn record_node_ping(
     rtt_ms: u64,
     path: &str,
 ) -> Result<(), String> {
+    let _guard = trust_mutation_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut nodes = list_trusted_nodes(db);
     if let Some(target) = nodes.iter_mut().find(|n| n.node_id == node_id.trim()) {
         target.last_seen_ms = Some(chrono::Utc::now().timestamp_millis());
@@ -88,6 +107,9 @@ pub fn record_node_ping(
 }
 
 pub fn revoke_trusted_node(db: &Database, node_id: &str) -> Result<bool, String> {
+    let _guard = trust_mutation_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut nodes = list_trusted_nodes(db);
     let before = nodes.len();
     nodes.retain(|n| n.node_id != node_id.trim());

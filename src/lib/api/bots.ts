@@ -191,6 +191,9 @@ export const botsApi = {
       workspaceRoot: workspaceRoot ?? null,
     });
   },
+  renameThread(threadId: string, title: string): Promise<BotThread> {
+    return invoke("bot_threads_rename", { threadId, title });
+  },
   deleteThread(threadId: string): Promise<void> {
     return invoke("bot_threads_delete", { threadId });
   },
@@ -202,6 +205,9 @@ export const botsApi = {
   },
   listMessages(threadId: string): Promise<BotMessage[]> {
     return invoke("bot_messages_list", { threadId });
+  },
+  cancelRun(threadId: string): Promise<boolean> {
+    return invoke("bot_cancel", { threadId });
   },
   sendMessage(
     threadId: string,

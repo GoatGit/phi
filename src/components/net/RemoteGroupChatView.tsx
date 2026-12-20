@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Check, Copy, Loader2, RotateCcw, Users } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  Copy,
+  History,
+  Loader2,
+  Play,
+  RotateCcw,
+  Square,
+  SquarePen,
+  Users,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -12,20 +23,12 @@ import {
 } from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { cn } from "@/lib/utils";
-
-interface RemoteGroupTurn {
-  id: string;
-  role: "user" | "assistant" | "error";
-  senderBotId?: string | null;
-  senderName: string;
-  content: string;
-  durationMs?: number | null;
-  promptForRetry?: string;
-}
-
-const groupHistoryStore = new Map<string, RemoteGroupTurn[]>();
-const groupThreadStore = new Map<string, string>();
-const groupInFlight = new Set<string>();
+import {
+  getGroupState,
+  patchGroupState,
+  useRemoteGroupState,
+  type RemoteGroupTurn,
+} from "@/components/net/remoteChatStore";
 
 const MODE_LABELS: Array<{ id: "mention" | "arena" | "relay"; label: string }> = [
   { id: "mention", label: "@点名" },
@@ -41,17 +44,21 @@ export function RemoteGroupChatView({
   remoteBots: RemoteBotItem[];
 }) {
   const storeKey = `${group.nodeId}:${group.id}`;
-  const [messages, setMessages] = useState<RemoteGroupTurn[]>(
-    () => groupHistoryStore.get(storeKey) ?? [],
-  );
+  const { messages, threadId, awaitingUser, sending, activeRequestId } =
+    useRemoteGroupState(storeKey);
+  const [threadsOpen, setThreadsOpen] = useState(false);
+  const [remoteThreads, setRemoteThreads] = useState<
+    Array<{ id: string; title: string; updatedAt: number }>
+  >([]);
   const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<"mention" | "arena" | "relay">(
     group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
   );
-  const [sending, setSending] = useState(() => groupInFlight.has(storeKey));
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const threadReqRef = useRef(0);
 
   const members = useMemo(
     () =>
@@ -64,8 +71,11 @@ export function RemoteGroupChatView({
   );
 
   useEffect(() => {
-    setMessages(groupHistoryStore.get(storeKey) ?? []);
-    setSending(groupInFlight.has(storeKey));
+    threadReqRef.current += 1;
+    setThreadsOpen(false);
+    setRemoteThreads([]);
+    setDraft("");
+    setCopiedId(null);
     setMode(
       group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
     );
@@ -95,68 +105,187 @@ export function RemoteGroupChatView({
     }
   };
 
-  const sendMessage = async (text: string, appendUserTurn = true) => {
-    const clean = text.trim();
-    if (!clean || groupInFlight.has(storeKey)) return;
-    groupInFlight.add(storeKey);
-    setSending(true);
+  const handleNewTopic = () => {
+    if (sending) return;
+    patchGroupState(storeKey, () => ({
+      messages: [],
+      threadId: null,
+      awaitingUser: false,
+      sending: false,
+      activeRequestId: null,
+    }));
+  };
 
-    const current = groupHistoryStore.get(storeKey) ?? [];
-    const nextWithUser: RemoteGroupTurn[] = appendUserTurn
-      ? [
-          ...current,
-          {
-            id: `u-${Date.now()}`,
-            role: "user",
-            senderName: "你",
-            content: clean,
-          },
-        ]
-      : current;
-    groupHistoryStore.set(storeKey, nextWithUser);
-    setMessages(nextWithUser);
+  const handleStop = () => {
+    if (!activeRequestId) return;
+    void netApi
+      .remoteRunCancel(group.nodeId, activeRequestId)
+      .catch((err) =>
+        toast.error(err instanceof Error ? err.message : "停止失败"),
+      );
+  };
+
+  const handleOpenThreads = async () => {
+    const next = !threadsOpen;
+    setThreadsOpen(next);
+    if (!next) return;
+    const seq = ++threadReqRef.current;
+    try {
+      const list = await netApi.remoteThreadList(
+        group.nodeId,
+        "group",
+        group.id,
+      );
+      if (seq !== threadReqRef.current) return;
+      setRemoteThreads(Array.isArray(list) ? list : []);
+    } catch (err) {
+      if (seq !== threadReqRef.current) return;
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleLoadThread = async (tid: string) => {
+    const seq = ++threadReqRef.current;
+    try {
+      const rows = await netApi.remoteThreadMessages(group.nodeId, tid);
+      if (seq !== threadReqRef.current) return;
+      const turns: RemoteGroupTurn[] = (Array.isArray(rows) ? rows : []).map(
+        (r) => ({
+          id: r.id,
+          role:
+            r.senderKind === "user"
+              ? "user"
+              : r.status === "error"
+                ? "error"
+                : "assistant",
+          senderBotId: r.senderBotId,
+          senderName: r.senderName || "Bot",
+          content: r.content,
+          durationMs: r.durationMs,
+        }),
+      );
+      patchGroupState(storeKey, () => ({
+        messages: turns,
+        threadId: tid,
+        awaitingUser: false,
+        sending: false,
+        activeRequestId: null,
+      }));
+      setThreadsOpen(false);
+    } catch (err) {
+      if (seq !== threadReqRef.current) return;
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const insertMention = (name: string) => {
+    setDraft((prev) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`@${escaped}(?:\\s|$)`).test(prev)) return prev;
+      const token = `@${name} `;
+      return prev.length === 0 || /\s$/.test(prev)
+        ? `${prev}${token}`
+        : `${prev} ${token}`;
+    });
+    inputRef.current?.focus();
+  };
+
+  const sendMessage = async (
+    text: string,
+    opts?: {
+      appendUserTurn?: boolean;
+      continueRelay?: boolean;
+      modeOverride?: "mention" | "arena" | "relay";
+      removeErrorId?: string;
+    },
+  ) => {
+    const clean = text.trim();
+    const isContinue = Boolean(opts?.continueRelay);
+    if ((!isContinue && !clean) || getGroupState(storeKey).sending) return;
+    const effectiveMode = isContinue ? "relay" : (opts?.modeOverride ?? mode);
+    const reqId = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    patchGroupState(storeKey, (prev) => {
+      const base = opts?.removeErrorId
+        ? prev.messages.filter((m) => m.id !== opts.removeErrorId)
+        : prev.messages;
+      return {
+        ...prev,
+        sending: true,
+        activeRequestId: reqId,
+        awaitingUser: false,
+        messages:
+          isContinue || opts?.appendUserTurn === false
+            ? base
+            : [
+                ...base,
+                {
+                  id: `u-${Date.now()}`,
+                  role: "user",
+                  senderName: "你",
+                  content: clean,
+                },
+              ],
+      };
+    });
 
     try {
       const res = await netApi.remoteGroupSend({
         nodeId: group.nodeId,
         groupId: group.id,
-        threadId: groupThreadStore.get(storeKey) ?? null,
-        content: clean,
-        mode,
+        threadId: getGroupState(storeKey).threadId,
+        content: isContinue ? null : clean,
+        mode: effectiveMode,
         maxHops: group.maxHops,
+        continueRelay: isContinue,
+        requestId: reqId,
       });
-      if (res.threadId) {
-        groupThreadStore.set(storeKey, res.threadId);
-      }
       const replyTurns: RemoteGroupTurn[] = (res.replies ?? []).map((r) => ({
-        id: r.id || `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id:
+          r.id || `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: r.status === "error" ? "error" : "assistant",
         senderBotId: r.senderBotId,
         senderName: r.senderName || "Bot",
         content: r.content,
         durationMs: r.durationMs,
       }));
-      const updated = [...nextWithUser, ...replyTurns];
-      groupHistoryStore.set(storeKey, updated);
-      setMessages(updated);
+      patchGroupState(storeKey, (prev) => ({
+        sending: false,
+        activeRequestId: null,
+        threadId: res.threadId || prev.threadId,
+        awaitingUser: Boolean(res.awaitingUser),
+        messages: [...prev.messages, ...replyTurns],
+      }));
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg === "cancelled") {
+        patchGroupState(storeKey, (prev) => ({
+          ...prev,
+          sending: false,
+          activeRequestId: null,
+          awaitingUser: isContinue ? true : prev.awaitingUser,
+        }));
+        toast("已停止协作");
+        return;
+      }
       toast.error(errMsg);
-      const updated: RemoteGroupTurn[] = [
-        ...nextWithUser,
-        {
-          id: `e-${Date.now()}`,
-          role: "error",
-          senderName: group.name,
-          content: errMsg,
-          promptForRetry: clean,
-        },
-      ];
-      groupHistoryStore.set(storeKey, updated);
-      setMessages(updated);
-    } finally {
-      groupInFlight.delete(storeKey);
-      setSending(false);
+      patchGroupState(storeKey, (prev) => ({
+        ...prev,
+        sending: false,
+        activeRequestId: null,
+        awaitingUser: isContinue ? true : prev.awaitingUser,
+        messages: [
+          ...prev.messages,
+          {
+            id: `e-${Date.now()}`,
+            role: "error",
+            senderName: group.name,
+            content: errMsg,
+            promptForRetry: isContinue ? undefined : clean,
+            modeForRetry: effectiveMode,
+          },
+        ],
+      }));
     }
   };
 
@@ -164,7 +293,7 @@ export function RemoteGroupChatView({
     const text = draft.trim();
     if (!text || sending) return;
     setDraft("");
-    void sendMessage(text, true);
+    void sendMessage(text, { appendUserTurn: true });
   };
 
   const avatarFor = (botId?: string | null) =>
@@ -194,15 +323,69 @@ export function RemoteGroupChatView({
               </span>
             )}
             <span className="truncate">{group.name}</span>
-            <span className="shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] font-normal tabular-nums text-fg-3">
+            <span className="inline-flex h-[20px] shrink-0 items-center rounded-full bg-subtle px-2 text-[11px] font-normal tabular-nums text-fg-3">
               {group.memberBotIds.length} 人
             </span>
-            <span className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] font-normal text-fg-2">
+            <span className="inline-flex h-[20px] shrink-0 items-center rounded-full border border-border bg-subtle px-2 text-[11px] font-normal text-fg-2">
               {machineLabel}
             </span>
           </span>
         }
+        actions={
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={sending}
+              onClick={() => void handleOpenThreads()}
+              className="h-7 px-2 text-[11.5px] text-fg-2"
+            >
+              <History className="me-1 h-3.5 w-3.5" />
+              话题
+            </Button>
+            {(messages.length > 0 || threadId) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={sending}
+                onClick={handleNewTopic}
+                className="h-7 px-2 text-[11.5px] text-fg-2"
+              >
+                <SquarePen className="me-1 h-3.5 w-3.5" />
+                新话题
+              </Button>
+            )}
+          </div>
+        }
       />
+
+      {threadsOpen && (
+        <div className="border-b border-border bg-subtle px-6 py-2.5">
+          <div className="mx-auto flex max-w-3xl flex-wrap gap-1.5">
+            {remoteThreads.length === 0 ? (
+              <span className="text-[12px] text-fg-3">暂无历史话题</span>
+            ) : (
+              remoteThreads.slice(0, 12).map((th) => (
+                <button
+                  key={th.id}
+                  type="button"
+                  onClick={() => void handleLoadThread(th.id)}
+                  className={cn(
+                    "max-w-[220px] truncate rounded-full border px-2.5 py-1 text-[11.5px] transition-colors",
+                    threadId === th.id
+                      ? "border-action bg-action-soft text-action"
+                      : "border-border bg-surface text-fg-2 hover:text-fg-1",
+                  )}
+                >
+                  {th.title || "新话题"}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
@@ -292,7 +475,11 @@ export function RemoteGroupChatView({
                             variant="outline"
                             disabled={sending}
                             onClick={() =>
-                              void sendMessage(m.promptForRetry!, false)
+                              void sendMessage(m.promptForRetry!, {
+                                appendUserTurn: false,
+                                modeOverride: m.modeForRetry,
+                                removeErrorId: m.id,
+                              })
                             }
                             className="h-7 shrink-0 px-2 text-[11.5px]"
                           >
@@ -312,6 +499,21 @@ export function RemoteGroupChatView({
             )
           )}
 
+          {awaitingUser && !sending && (
+            <div className="flex items-center justify-between gap-3 rounded-card border border-action/30 bg-action-soft px-3.5 py-2.5 text-[12.5px] text-fg-1">
+              <span>接力已暂停，等待你的确认或补充。</span>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void sendMessage("", { continueRelay: true })}
+                className="h-7 shrink-0 rounded-full px-3 text-[11.5px]"
+              >
+                <Play className="me-1 h-3 w-3" />
+                继续接力
+              </Button>
+            </div>
+          )}
+
           {sending && (
             <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
@@ -324,7 +526,29 @@ export function RemoteGroupChatView({
 
       <div className="shrink-0 px-6 pb-5 pt-2">
         <div className="mx-auto max-w-3xl rounded-2xl border border-border bg-surface p-3 shadow-v7-xs">
+          {members.length > 0 && mode === "mention" && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              {members.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={sending}
+                  onClick={() => insertMention(m.name)}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-surface hover:text-fg-1 disabled:opacity-50"
+                >
+                  <AgentAvatar
+                    agentId={m.id}
+                    avatar={m.avatar}
+                    size={14}
+                    className="rounded-full"
+                  />
+                  <span>@{m.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <textarea
+            ref={inputRef}
             rows={2}
             value={draft}
             disabled={sending}
@@ -356,16 +580,29 @@ export function RemoteGroupChatView({
                 </button>
               ))}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              disabled={sending || !draft.trim()}
-              onClick={handleSend}
-              className="h-7 rounded-full px-3 text-[12px]"
-            >
-              <ArrowUp className="me-1 h-3 w-3" />
-              发送
-            </Button>
+            {sending ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleStop}
+                className="h-7 rounded-full px-3 text-[12px]"
+              >
+                <Square className="me-1 h-3 w-3 fill-current" />
+                停止
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                disabled={!draft.trim()}
+                onClick={handleSend}
+                className="h-7 rounded-full px-3 text-[12px]"
+              >
+                <ArrowUp className="me-1 h-3 w-3" />
+                发送
+              </Button>
+            )}
           </div>
         </div>
       </div>

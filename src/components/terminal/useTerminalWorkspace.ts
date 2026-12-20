@@ -9,6 +9,11 @@ import type { AppId } from "@/lib/api";
 import { hideNativeTerminal } from "./TerminalPane";
 import { useTerminalTheme } from "./TerminalThemeMenu";
 import {
+  loadTerminalLayout,
+  saveTerminalLayout,
+  type SavedSplitNode,
+} from "./layoutPersistence";
+import {
   childPaneIds,
   contains,
   navigatePane,
@@ -72,6 +77,15 @@ export function useTerminalWorkspace(
   >({});
   const treesRef = useRef<TreeMap>({});
   treesRef.current = trees;
+  const layoutHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!isTauri()) return;
+    if (!layoutHydratedRef.current) {
+      layoutHydratedRef.current = true;
+      return;
+    }
+    saveTerminalLayout(trees, sessions);
+  }, [trees, sessions]);
   const [defaultDirectory, setDefaultDirectory] = useState("");
   const [launchDraft, setLaunchDraft] = useState<TerminalLaunchDraft | null>(
     null,
@@ -564,9 +578,69 @@ export function useTerminalWorkspace(
     currentTree && activePanes[app] && contains(currentTree, activePanes[app]!)
       ? activePanes[app]!
       : (currentTreeSessions[0]?.id ?? null);
+  const restoreSavedLayout = useCallback(async () => {
+    if (!isTauri() || launching.current) return 0;
+    const savedTabs = loadTerminalLayout();
+    if (savedTabs.length === 0) return 0;
+    launching.current = true;
+    let restoredCount = 0;
+    const materialize = async (
+      node: SavedSplitNode,
+    ): Promise<SplitNode | null> => {
+      if (node.kind === "pane") {
+        if (!supportedApps.includes(node.appId)) return null;
+        const session = await terminalApi.create(
+          node.appId,
+          node.cwd,
+          node.args,
+          {
+            theme: terminalTheme,
+            dark: document.documentElement.classList.contains("dark"),
+          },
+        );
+        upsert(session);
+        restoredCount += 1;
+        return { kind: "pane", id: session.id };
+      }
+      const first = await materialize(node.first);
+      const second = await materialize(node.second);
+      if (!first && !second) return null;
+      if (!first) return second;
+      if (!second) return first;
+      return {
+        kind: "split",
+        axis: node.axis,
+        ratio: node.ratio,
+        first,
+        second,
+      };
+    };
+    try {
+      for (const tab of savedTabs) {
+        const tree = await materialize(tab.tree);
+        if (!tree) continue;
+        const ids = paneIds(tree);
+        if (ids.length === 0) continue;
+        const rootId = ids[0];
+        setTrees((prev) => ({
+          ...prev,
+          [treeKey(tab.appId, rootId)]: tree,
+        }));
+        setSelected((prev) => ({ ...prev, [tab.appId]: rootId }));
+      }
+    } catch {
+      toast.error(t("terminal.createFailed"));
+    } finally {
+      launching.current = false;
+    }
+    return restoredCount;
+  }, [supportedApps, t, terminalTheme, upsert]);
+
   return {
     supported: supportedApps.includes(app),
     supportedApps,
+    restoreSavedLayout,
+    hasSavedLayout: loadTerminalLayout().length > 0,
     sessions,
     current,
     select,

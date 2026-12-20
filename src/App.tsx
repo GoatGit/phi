@@ -80,6 +80,7 @@ import {
 } from "@/hooks/useWorkspaces";
 import { WorkspacePage } from "@/components/workspace/WorkspacePage";
 import { useRemoteNodes } from "@/hooks/useRemoteNodes";
+import { DevicesHubPage } from "@/components/net/DevicesHubPage";
 import { RemoteBotChatView } from "@/components/net/RemoteBotChatView";
 import { RemoteGroupChatView } from "@/components/net/RemoteGroupChatView";
 import { RemoteWorkspaceView } from "@/components/net/RemoteWorkspaceView";
@@ -2148,6 +2149,23 @@ function App() {
       );
     }
 
+    if (currentView === "devices") {
+      return (
+        <DevicesHubPage
+          remoteNodes={remoteNodes}
+          onSelectRemoteBot={(rb) =>
+            setSelectedRemote({ kind: "bot", bot: rb })
+          }
+          onSelectRemoteGroup={(rg) =>
+            setSelectedRemote({ kind: "group", group: rg })
+          }
+          onSelectRemoteWorkspace={(rws) =>
+            setSelectedRemote({ kind: "workspace", workspace: rws })
+          }
+        />
+      );
+    }
+
     const activeBotId = botIdFromView(currentView);
     if (activeBotId) {
       const targetBot =
@@ -2497,6 +2515,7 @@ function App() {
           }
           onRevealWorkspace={handleRevealWorkspace}
           onSelectPage={openPageFromNav}
+          onlineDeviceCount={remoteNodes.onlineNodeIds.length}
           pinnedPlugins={pinnedPlugins}
           appsUpdateAvailable={
             checkToolUpdatesOnStartup && toolUpdatesAvailable

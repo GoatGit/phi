@@ -13,6 +13,7 @@ use tokio::sync::Mutex;
 
 const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
 const IDEMPOTENCY_TTL: Duration = Duration::from_secs(600);
+const IDEMPOTENCY_MAX_ENTRIES: usize = 512;
 
 #[derive(Default)]
 struct MeshRuntimeState {
@@ -27,9 +28,271 @@ fn runtime_slot() -> &'static Mutex<MeshRuntimeState> {
     SLOT.get_or_init(|| Mutex::new(MeshRuntimeState::default()))
 }
 
+fn startup_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn connection_pool() -> &'static Mutex<HashMap<String, Connection>> {
+    static POOL: OnceLock<Mutex<HashMap<String, Connection>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn idempotency_cache() -> &'static Mutex<HashMap<String, (Instant, MeshResponse)>> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, MeshResponse)>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn scoped_idempotency_key(remote_id: &str, op: &str, request_id: &str) -> String {
+    format!("{remote_id}\0{op}\0{request_id}")
+}
+
+fn idempotency_inflight() -> &'static Mutex<HashMap<String, Instant>> {
+    static INFLIGHT: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn active_runs() -> &'static Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>> {
+    static RUNS: OnceLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> =
+        OnceLock::new();
+    RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pending_cancels() -> &'static Mutex<HashMap<String, Instant>> {
+    static PENDING: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+async fn register_run_cancel(key: String) -> (tokio::sync::oneshot::Receiver<()>, bool) {
+    let early_cancelled = {
+        let mut pending = pending_cancels().lock().await;
+        pending.retain(|_, ts| ts.elapsed() < Duration::from_secs(30));
+        pending.remove(&key).is_some()
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if early_cancelled {
+        let _ = tx.send(());
+        return (rx, true);
+    }
+    let mut runs = active_runs().lock().await;
+    runs.insert(key, tx);
+    (rx, false)
+}
+
+async fn clear_run_cancel(key: &str) {
+    let mut runs = active_runs().lock().await;
+    runs.remove(key);
+}
+
+async fn trigger_run_cancel(key: &str) -> bool {
+    let tx = {
+        let mut runs = active_runs().lock().await;
+        runs.remove(key)
+    };
+    if let Some(tx) = tx {
+        let _ = tx.send(());
+        true
+    } else {
+        // 早到取消先记录短 TTL tombstone，防止注册前取消信号丢失
+        let mut pending = pending_cancels().lock().await;
+        pending.retain(|_, ts| ts.elapsed() < Duration::from_secs(30));
+        pending.insert(key.to_string(), Instant::now());
+        true
+    }
+}
+
+/// 杀掉子进程及其进程组（Unix 上通过 `kill -9 -<pid>` 清理孙进程）。
+async fn kill_child_group(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        let _ = tokio::process::Command::new("kill")
+            .args(["-KILL", &format!("-{pid}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await;
+    }
+    let _ = child.kill().await;
+}
+
+/// 真实探测 iroh QUIC 连接当前选中的路径是直连 UDP（direct）还是 Relay 中继（relay）。
+fn detect_connection_path(conn: &Connection) -> String {
+    let paths = conn.paths();
+    if let Some(selected) = paths.iter().find(|p| p.is_selected()) {
+        if selected.is_ip() {
+            return "direct".to_string();
+        }
+        if selected.is_relay() {
+            return "relay".to_string();
+        }
+    }
+    "unknown".to_string()
+}
+
+/// 在 UTF-8 合法边界处按字节上限截断，避免从多字节字符中间劈开。
+fn truncate_utf8_bytes(bytes: &[u8], cap: usize) -> (String, bool) {
+    if bytes.len() <= cap {
+        return (String::from_utf8_lossy(bytes).to_string(), false);
+    }
+    let slice = &bytes[..cap];
+    let text = match std::str::from_utf8(slice) {
+        Ok(s) => s.to_string(),
+        Err(e) => {
+            let valid = e.valid_up_to();
+            if e.error_len().is_none() {
+                String::from_utf8_lossy(&slice[..valid]).to_string()
+            } else {
+                String::from_utf8_lossy(slice).to_string()
+            }
+        }
+    };
+    (text, true)
+}
+
+/// 安全列举工作区目录：不跟随符号链接，先按「目录优先 + 名称」排序再截断到 300 项。
+pub(crate) fn list_workspace_dir_safe(
+    ws_root: &std::path::Path,
+    rel: &str,
+) -> Result<(Vec<Value>, bool), String> {
+    let target = resolve_workspace_subpath(ws_root, rel)?;
+    let canonical_root = ws_root
+        .canonicalize()
+        .map_err(|e| format!("无法访问工作区：{e}"))?;
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&target).map_err(|e| format!("读取目录失败：{e}"))? {
+        let Ok(entry) = entry else { continue };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == ".git" || name == "node_modules" || name == "target" {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
+        let is_dir = ft.is_dir();
+        let size = if ft.is_file() {
+            entry.metadata().map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        };
+        let rel_path = entry
+            .path()
+            .strip_prefix(&canonical_root)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| name.clone());
+        entries.push(json!({
+            "name": name,
+            "path": rel_path,
+            "isDir": is_dir,
+            "size": size,
+        }));
+    }
+    entries.sort_by(|a, b| {
+        let ad = a.get("isDir").and_then(Value::as_bool).unwrap_or(false);
+        let bd = b.get("isDir").and_then(Value::as_bool).unwrap_or(false);
+        bd.cmp(&ad).then_with(|| {
+            let an = a.get("name").and_then(Value::as_str).unwrap_or("");
+            let bn = b.get("name").and_then(Value::as_str).unwrap_or("");
+            an.to_lowercase().cmp(&bn.to_lowercase())
+        })
+    });
+    let truncated = entries.len() > 300;
+    if truncated {
+        entries.truncate(300);
+    }
+    Ok((entries, truncated))
+}
+
+/// 安全读取工作区文件：使用 `File::take(cap + 1)` 杜绝大文件 OOM，并检测二进制 NUL 字节。
+pub(crate) fn read_workspace_file_safe(
+    ws_root: &std::path::Path,
+    rel: &str,
+) -> Result<(String, u64, bool, bool), String> {
+    use std::io::Read;
+    let target = resolve_workspace_subpath(ws_root, rel)?;
+    let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
+    if !meta.is_file() {
+        return Err("target-is-not-file".into());
+    }
+    let cap: usize = 256 * 1024;
+    let file = std::fs::File::open(&target).map_err(|e| format!("打开文件失败：{e}"))?;
+    let mut buf = Vec::with_capacity(cap.min(meta.len() as usize) + 1);
+    file.take(cap as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("读取文件失败：{e}"))?;
+    let truncated = buf.len() > cap;
+    let is_binary = buf.iter().take(8192).any(|&b| b == 0);
+    if is_binary {
+        return Ok((String::new(), meta.len(), truncated, true));
+    }
+    let (content, _) = truncate_utf8_bytes(&buf, cap);
+    Ok((content, meta.len(), truncated, false))
+}
+
+/// 解析并校验工作区内相对路径，严格禁止 `..` 或符号链接逃逸出工作区根目录。
+pub(crate) fn resolve_workspace_subpath(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, String> {
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("无法访问工作区目录：{e}"))?;
+    let clean = rel.trim().trim_start_matches('/').trim_start_matches('\\');
+    if clean.is_empty() || clean == "." {
+        return Ok(canonical_root);
+    }
+    let joined = canonical_root.join(clean);
+    let canonical = joined
+        .canonicalize()
+        .map_err(|e| format!("路径不存在或不可访问：{e}"))?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err("path-outside-workspace".into());
+    }
+    Ok(canonical)
+}
+
+/// 原子检查缓存或占位进行中请求：
+/// - `Some(resp)` 表示命中已完成的幂等缓存；
+/// - `None` 表示当前调用已获得执行权。
+async fn check_or_reserve_idempotency(key: &str, req_id: &str) -> Result<Option<MeshResponse>, MeshResponse> {
+    {
+        let mut cache = idempotency_cache().lock().await;
+        cache.retain(|_, (ts, _)| ts.elapsed() < IDEMPOTENCY_TTL);
+        if let Some((_, cached)) = cache.get(key) {
+            let mut out = cached.clone();
+            out.id = req_id.to_string();
+            return Ok(Some(out));
+        }
+    }
+    let mut inflight = idempotency_inflight().lock().await;
+    inflight.retain(|_, ts| ts.elapsed() < Duration::from_secs(300));
+    if inflight.contains_key(key) {
+        return Err(MeshResponse {
+            id: req_id.to_string(),
+            ok: false,
+            payload: json!({}),
+            error: Some("request-in-flight".into()),
+        });
+    }
+    inflight.insert(key.to_string(), Instant::now());
+    Ok(None)
+}
+
+async fn finish_idempotency(key: String, resp: MeshResponse) {
+    {
+        let mut cache = idempotency_cache().lock().await;
+        cache.retain(|_, (ts, _)| ts.elapsed() < IDEMPOTENCY_TTL);
+        if cache.len() >= IDEMPOTENCY_MAX_ENTRIES {
+            if let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, (ts, _))| *ts)
+                .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest_key);
+            }
+        }
+        cache.insert(key.clone(), (Instant::now(), resp));
+    }
+    let mut inflight = idempotency_inflight().lock().await;
+    inflight.remove(&key);
 }
 
 pub async fn attach_app_handle(app: AppHandle) {
@@ -55,15 +318,13 @@ pub async fn current_node_id() -> Result<String, String> {
 
 pub async fn runtime_snapshot() -> (bool, Option<String>, Option<String>) {
     let guard = runtime_slot().lock().await;
-    (
-        guard.endpoint.is_some(),
-        guard.node_id.clone(),
-        guard.last_error.clone(),
-    )
+    let running = guard.endpoint.as_ref().is_some_and(|ep| !ep.is_closed());
+    (running, guard.node_id.clone(), guard.last_error.clone())
 }
 
 /// 幂等启动本机 iroh QUIC P2P 端点并拉起受信任节点监听循环。
 pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
+    let _start_guard = startup_lock().lock().await;
     {
         let mut guard = runtime_slot().lock().await;
         if let (Some(ep), Some(ref id)) = (&guard.endpoint, &guard.node_id) {
@@ -195,26 +456,321 @@ async fn handle_connection(
             .accept_bi()
             .await
             .map_err(|e| format!("accept_bi 结束：{e}"))?;
-        let req = read_frame::<MeshRequest>(&mut recv).await?;
-        let resp = dispatch_rpc(&remote_id, req, db.as_ref()).await;
-        write_frame(&mut send, &resp).await?;
-        let _ = send.finish();
+        let remote_owned = remote_id.clone();
+        let db_inner = db.clone();
+        // 每个流独立处理，防止慢请求（如 180s 群聊）队头阻塞 ping / 任务查询
+        tokio::spawn(async move {
+            let Ok(req) = read_frame::<MeshRequest>(&mut recv).await else {
+                return;
+            };
+            if req.op == "terminal.stream" {
+                handle_terminal_stream(&remote_owned, req, db_inner.as_ref(), &mut send).await;
+                let _ = send.finish();
+                return;
+            }
+            let resp = dispatch_rpc(&remote_owned, req, db_inner.as_ref()).await;
+            let _ = write_frame(&mut send, &resp).await;
+            let _ = send.finish();
+        });
     }
+}
+
+/// 流式执行远端命令，逐行推送 `stdout`/`stderr`/`exit` 帧并支持 `run.cancel` 实时中止。
+async fn handle_terminal_stream(
+    remote_id: &str,
+    req: MeshRequest,
+    db: &Database,
+    send: &mut iroh::endpoint::SendStream,
+) {
+    if !peer_can_terminal(db, remote_id) {
+        let _ = write_frame(
+            send,
+            &MeshResponse {
+                id: req.id,
+                ok: false,
+                payload: json!({ "stream": "exit", "exitCode": Value::Null }),
+                error: Some("permission-denied:terminal".into()),
+            },
+        )
+        .await;
+        return;
+    }
+    let command = req
+        .payload
+        .get("command")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if command.is_empty() {
+        let _ = write_frame(
+            send,
+            &MeshResponse {
+                id: req.id,
+                ok: false,
+                payload: json!({ "stream": "exit", "exitCode": Value::Null }),
+                error: Some("empty-command".into()),
+            },
+        )
+        .await;
+        return;
+    }
+    let cwd_raw = req
+        .payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let cwd_path = if let Some(cwd) = cwd_raw {
+        match crate::tasks::commands::open_in(db, cwd) {
+            Ok(ws) => ws.root,
+            Err(e) => {
+                let _ = write_frame(
+                    send,
+                    &MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({ "stream": "exit", "exitCode": Value::Null }),
+                        error: Some(e),
+                    },
+                )
+                .await;
+                return;
+            }
+        }
+    } else if let Some(home) = std::env::var_os("HOME") {
+        std::path::PathBuf::from(home)
+    } else {
+        std::path::PathBuf::from(".")
+    };
+
+    let stream_key = req
+        .payload
+        .get("requestId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| scoped_idempotency_key(remote_id, "run", s));
+    let (mut cancel_rx, early_cancelled) = if let Some(ref k) = stream_key {
+        let (rx, early) = register_run_cancel(k.clone()).await;
+        (Some(rx), early)
+    } else {
+        (None, false)
+    };
+    if early_cancelled {
+        let _ = write_frame(
+            send,
+            &MeshResponse {
+                id: req.id,
+                ok: false,
+                payload: json!({
+                    "seq": 1,
+                    "stream": "exit",
+                    "exitCode": Value::Null,
+                    "elapsedMs": 0,
+                    "cancelled": true,
+                }),
+                error: Some("cancelled".into()),
+            },
+        )
+        .await;
+        return;
+    }
+
+    let shell = if cfg!(windows) { "cmd" } else { "sh" };
+    let flag = if cfg!(windows) { "/C" } else { "-lc" };
+    let started = Instant::now();
+    let mut cmd = tokio::process::Command::new(shell);
+    cmd.arg(flag)
+        .arg(&command)
+        .current_dir(&cwd_path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = match cmd.spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(ref k) = stream_key {
+                clear_run_cancel(k).await;
+            }
+            let _ = write_frame(
+                send,
+                &MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({ "stream": "exit", "exitCode": Value::Null }),
+                    error: Some(format!("terminal-spawn-failed:{e}")),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+
+    // 使用固定字节缓冲分块读取（兼容非 UTF-8 输出，杜绝超长无换行 OOM）
+    async fn pump_stream<R: tokio::io::AsyncRead + Unpin>(
+        mut reader: R,
+        kind: &'static str,
+        tx: tokio::sync::mpsc::Sender<(&'static str, String)>,
+    ) {
+        use tokio::io::AsyncReadExt;
+        const READ_BUF: usize = 8 * 1024;
+        const MAX_LINE_BYTES: usize = 16 * 1024;
+        let mut chunk = [0u8; READ_BUF];
+        let mut line_buf: Vec<u8> = Vec::with_capacity(1024);
+        loop {
+            match reader.read(&mut chunk).await {
+                Ok(0) => {
+                    if !line_buf.is_empty() {
+                        let s = String::from_utf8_lossy(&line_buf).to_string();
+                        let _ = tx.send((kind, s)).await;
+                    }
+                    break;
+                }
+                Ok(n) => {
+                    for &b in &chunk[..n] {
+                        if b == b'\n' {
+                            let s = String::from_utf8_lossy(&line_buf).to_string();
+                            line_buf.clear();
+                            if tx.send((kind, s)).await.is_err() {
+                                return;
+                            }
+                        } else if line_buf.len() < MAX_LINE_BYTES {
+                            line_buf.push(b);
+                        } else {
+                            let s = String::from_utf8_lossy(&line_buf).to_string();
+                            line_buf.clear();
+                            if tx.send((kind, s)).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    let (tx_line, mut rx_line) = tokio::sync::mpsc::channel::<(&'static str, String)>(128);
+    if let Some(out) = child.stdout.take() {
+        tokio::spawn(pump_stream(out, "stdout", tx_line.clone()));
+    }
+    if let Some(err) = child.stderr.take() {
+        tokio::spawn(pump_stream(err, "stderr", tx_line.clone()));
+    }
+    drop(tx_line);
+
+    let mut seq = 0u64;
+    let mut cancelled = false;
+    let mut timed_out = false;
+    let deadline = tokio::time::sleep(Duration::from_secs(120));
+    tokio::pin!(deadline);
+
+    loop {
+        tokio::select! {
+            maybe = rx_line.recv() => {
+                match maybe {
+                    Some((kind, line)) => {
+                        seq += 1;
+                        if write_frame(
+                            send,
+                            &MeshResponse {
+                                id: req.id.clone(),
+                                ok: true,
+                                payload: json!({
+                                    "seq": seq,
+                                    "stream": kind,
+                                    "data": line,
+                                }),
+                                error: None,
+                            },
+                        )
+                        .await
+                        .is_err()
+                        {
+                            kill_child_group(&mut child).await;
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+            Ok(()) = async {
+                if let Some(rx) = cancel_rx.as_mut() {
+                    rx.await
+                } else {
+                    std::future::pending::<Result<(), tokio::sync::oneshot::error::RecvError>>().await
+                }
+            } => {
+                cancelled = true;
+                kill_child_group(&mut child).await;
+                break;
+            }
+            _ = &mut deadline => {
+                timed_out = true;
+                kill_child_group(&mut child).await;
+                break;
+            }
+        }
+    }
+
+    if let Some(ref k) = stream_key {
+        clear_run_cancel(k).await;
+    }
+    let exit_code = child.wait().await.ok().and_then(|s| s.code());
+    let elapsed_ms = started.elapsed().as_millis() as i64;
+    let err_msg = if cancelled {
+        Some("cancelled".to_string())
+    } else if timed_out {
+        Some("terminal-timeout".to_string())
+    } else {
+        None
+    };
+    let _ = write_frame(
+        send,
+        &MeshResponse {
+            id: req.id,
+            ok: err_msg.is_none(),
+            payload: json!({
+                "seq": seq + 1,
+                "stream": "exit",
+                "exitCode": exit_code,
+                "elapsedMs": elapsed_ms,
+                "cancelled": cancelled,
+            }),
+            error: err_msg,
+        },
+    )
+    .await;
 }
 
 async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshResponse {
     match req.op.as_str() {
-        "node.hello" | "node.ping" => MeshResponse {
-            id: req.id,
-            ok: true,
-            payload: json!({
-                "protocolVersion": 1,
-                "displayName": local_display_name(),
-                "platform": current_platform(),
-                "timestampMs": chrono::Utc::now().timestamp_millis(),
-            }),
-            error: None,
-        },
+        "node.hello" | "node.ping" => {
+            if !is_trusted(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("untrusted-node".into()),
+                };
+            }
+            MeshResponse {
+                id: req.id,
+                ok: true,
+                payload: json!({
+                    "protocolVersion": 1,
+                    "displayName": local_display_name(),
+                    "platform": current_platform(),
+                    "timestampMs": chrono::Utc::now().timestamp_millis(),
+                }),
+                error: None,
+            }
+        }
         "engine.list" => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
@@ -274,6 +830,131 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
+        "run.cancel" => {
+            if !is_trusted(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("untrusted-node".into()),
+                };
+            }
+            let target_req_id = req
+                .payload
+                .get("requestId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if target_req_id.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-request-id".into()),
+                };
+            }
+            let run_key = scoped_idempotency_key(remote_id, "run", target_req_id);
+            let cancelled = trigger_run_cancel(&run_key).await;
+            MeshResponse {
+                id: req.id,
+                ok: true,
+                payload: json!({ "cancelled": cancelled }),
+                error: None,
+            }
+        }
+        "thread.list" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let kind = match req
+                .payload
+                .get("targetKind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+            {
+                "bot" => crate::bots::model::ThreadTargetKind::Bot,
+                "group" => crate::bots::model::ThreadTargetKind::Group,
+                _ => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some("invalid-target-kind".into()),
+                    };
+                }
+            };
+            let target_id = req
+                .payload
+                .get("targetId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if target_id.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-target-id".into()),
+                };
+            }
+            match db.list_bot_threads(kind, target_id) {
+                Ok(threads) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "threads": threads }),
+                    error: None,
+                },
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
+        "thread.messages" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let thread_id = req
+                .payload
+                .get("threadId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if thread_id.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-thread-id".into()),
+                };
+            }
+            match db.list_bot_messages(thread_id) {
+                Ok(messages) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "messages": messages }),
+                    error: None,
+                },
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
         "group.list" => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
@@ -326,16 +1007,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            if let Some(ref key) = request_id {
-                let mut cache = idempotency_cache().lock().await;
-                cache.retain(|_, (ts, _)| ts.elapsed() < IDEMPOTENCY_TTL);
-                if let Some((_, cached)) = cache.get(key) {
-                    let mut out = cached.clone();
-                    out.id = req.id;
-                    return out;
-                }
-            }
+                .map(|s| scoped_idempotency_key(remote_id, "group.send", s));
             let Some(app_handle) = ({
                 let guard = runtime_slot().lock().await;
                 guard.app_handle.clone()
@@ -403,7 +1075,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .payload
                 .get("maxHops")
                 .and_then(Value::as_u64)
-                .map(|n| n as u32);
+                .and_then(|n| u32::try_from(n).ok());
             let incoming_thread_id = req
                 .payload
                 .get("threadId")
@@ -411,24 +1083,36 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             let thread_id = if let Some(tid) = incoming_thread_id {
-                if db.get_bot_thread(tid).ok().flatten().is_some() {
-                    tid.to_string()
-                } else {
-                    match db.create_bot_thread(
-                        crate::bots::model::ThreadTargetKind::Group,
-                        &group.id,
-                        None,
-                        group.default_workspace.clone(),
-                    ) {
-                        Ok(t) => t.id,
-                        Err(e) => {
-                            return MeshResponse {
-                                id: req.id,
-                                ok: false,
-                                payload: json!({}),
-                                error: Some(e.to_string()),
-                            };
-                        }
+                match db.get_bot_thread(tid) {
+                    Ok(Some(t))
+                        if t.target_kind == crate::bots::model::ThreadTargetKind::Group
+                            && t.target_id == group.id =>
+                    {
+                        tid.to_string()
+                    }
+                    Ok(Some(_)) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some("thread-target-mismatch".into()),
+                        };
+                    }
+                    Ok(None) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some("thread-not-found".into()),
+                        };
+                    }
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(e.to_string()),
+                        };
                     }
                 }
             } else {
@@ -450,19 +1134,64 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             };
 
-            let resp = match crate::bots::engine::send_message(
-                &app_handle,
-                db,
-                &thread_id,
-                content,
-                continue_relay,
-                mode_override,
-                max_hops_override,
-                None,
-            )
-            .await
-            {
-                Ok(result) => {
+            if let Some(ref key) = request_id {
+                match check_or_reserve_idempotency(key, &req.id).await {
+                    Ok(Some(cached)) => return cached,
+                    Ok(None) => {}
+                    Err(in_flight) => return in_flight,
+                }
+            }
+
+            let raw_req_id = req
+                .payload
+                .get("requestId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let run_key = raw_req_id
+                .as_deref()
+                .map(|s| scoped_idempotency_key(remote_id, "run", s));
+            let (cancel_rx, early_cancelled) = if let Some(ref k) = run_key {
+                let (rx, early) = register_run_cancel(k.clone()).await;
+                (Some(rx), early)
+            } else {
+                (None, false)
+            };
+            let outcome = if early_cancelled {
+                None
+            } else {
+                let send_fut = crate::bots::engine::send_message(
+                    &app_handle,
+                    db,
+                    &thread_id,
+                    content,
+                    continue_relay,
+                    mode_override,
+                    max_hops_override,
+                    None,
+                );
+                if let Some(rx) = cancel_rx {
+                    tokio::select! {
+                        res = send_fut => Some(res),
+                        Ok(()) = rx => None,
+                    }
+                } else {
+                    Some(send_fut.await)
+                }
+            };
+            if let Some(ref k) = run_key {
+                clear_run_cancel(k).await;
+            }
+            let was_cancelled = outcome.is_none();
+            let resp = match outcome {
+                None => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("cancelled".into()),
+                },
+                Some(Ok(result)) => {
                     let node_id = current_node_id().await.unwrap_or_default();
                     let replies: Vec<Value> = result
                         .replies
@@ -492,7 +1221,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         error: None,
                     }
                 }
-                Err(err) => MeshResponse {
+                Some(Err(err)) => MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
@@ -500,8 +1229,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             };
             if let Some(key) = request_id {
-                let mut cache = idempotency_cache().lock().await;
-                cache.insert(key, (Instant::now(), resp.clone()));
+                if was_cancelled {
+                    let mut inflight = idempotency_inflight().lock().await;
+                    inflight.remove(&key);
+                } else {
+                    finish_idempotency(key, resp.clone()).await;
+                }
             }
             resp
         }
@@ -520,16 +1253,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            if let Some(ref key) = request_id {
-                let mut cache = idempotency_cache().lock().await;
-                cache.retain(|_, (ts, _)| ts.elapsed() < IDEMPOTENCY_TTL);
-                if let Some((_, cached)) = cache.get(key) {
-                    let mut out = cached.clone();
-                    out.id = req.id;
-                    return out;
-                }
-            }
+                .map(|s| scoped_idempotency_key(remote_id, "bot.invoke", s));
             let Some(app_handle) = ({
                 let guard = runtime_slot().lock().await;
                 guard.app_handle.clone()
@@ -594,15 +1318,60 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 (fallback, system.to_string(), app_id.clone())
             };
 
-            let resp = match crate::bots::engine::invoke_bot_chat(
-                &app_handle,
-                &probe_bot,
-                &effective_system,
-                prompt,
-            )
-            .await
-            {
-                Ok((text, elapsed_ms, model)) => {
+            if let Some(ref key) = request_id {
+                match check_or_reserve_idempotency(key, &req.id).await {
+                    Ok(Some(cached)) => return cached,
+                    Ok(None) => {}
+                    Err(in_flight) => return in_flight,
+                }
+            }
+
+            let raw_req_id = req
+                .payload
+                .get("requestId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let run_key = raw_req_id
+                .as_deref()
+                .map(|s| scoped_idempotency_key(remote_id, "run", s));
+            let (cancel_rx, early_cancelled) = if let Some(ref k) = run_key {
+                let (rx, early) = register_run_cancel(k.clone()).await;
+                (Some(rx), early)
+            } else {
+                (None, false)
+            };
+            let outcome = if early_cancelled {
+                None
+            } else {
+                let invoke_fut = crate::bots::engine::invoke_bot_chat(
+                    &app_handle,
+                    &probe_bot,
+                    &effective_system,
+                    prompt,
+                );
+                if let Some(rx) = cancel_rx {
+                    tokio::select! {
+                        res = invoke_fut => Some(res),
+                        Ok(()) = rx => None,
+                    }
+                } else {
+                    Some(invoke_fut.await)
+                }
+            };
+            if let Some(ref k) = run_key {
+                clear_run_cancel(k).await;
+            }
+            let was_cancelled = outcome.is_none();
+            let resp = match outcome {
+                None => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("cancelled".into()),
+                },
+                Some(Ok((text, elapsed_ms, model))) => {
                     let node_id = current_node_id().await.unwrap_or_default();
                     MeshResponse {
                         id: req.id,
@@ -618,7 +1387,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         error: None,
                     }
                 }
-                Err(err) => MeshResponse {
+                Some(Err(err)) => MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
@@ -626,8 +1395,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             };
             if let Some(key) = request_id {
-                let mut cache = idempotency_cache().lock().await;
-                cache.insert(key, (Instant::now(), resp.clone()));
+                if was_cancelled {
+                    let mut inflight = idempotency_inflight().lock().await;
+                    inflight.remove(&key);
+                } else {
+                    finish_idempotency(key, resp.clone()).await;
+                }
             }
             resp
         }
@@ -797,6 +1570,377 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
+        "task.update_status" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let task_id = req
+                .payload
+                .get("taskId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let status = req
+                .payload
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if root.is_empty() || task_id.is_empty() || status.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-root-task-or-status".into()),
+                };
+            }
+            let expected_fp = req
+                .payload
+                .get("expectedFingerprint")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let res = crate::tasks::commands::open_in(db, root).and_then(|ws| {
+                let fp = match expected_fp {
+                    Some(f) => f,
+                    None => crate::tasks::repository::read(&ws, task_id)?.task.fingerprint,
+                };
+                crate::tasks::repository::set_status(&ws, task_id, status, &fp)
+            });
+            match res {
+                Ok(detail) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "task": detail.task }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
+        }
+        "task.read" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let task_id = req
+                .payload
+                .get("taskId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if root.is_empty() || task_id.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-root-or-task-id".into()),
+                };
+            }
+            match crate::tasks::commands::open_in(db, root)
+                .and_then(|ws| crate::tasks::repository::read(&ws, task_id))
+            {
+                Ok(detail) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "detail": detail }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
+        }
+        "task.delete" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let task_id = req
+                .payload
+                .get("taskId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if root.is_empty() || task_id.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-root-or-task-id".into()),
+                };
+            }
+            let res = crate::tasks::commands::open_in(db, root)
+                .and_then(|ws| crate::tasks::repository::find_file(&ws, task_id))
+                .and_then(|path| {
+                    std::fs::remove_file(&path).map_err(|e| format!("删除任务失败：{e}"))
+                });
+            match res {
+                Ok(()) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "deleted": true, "taskId": task_id }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
+        }
+        "fs.list" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let rel = req
+                .payload
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if root.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-workspace-root".into()),
+                };
+            }
+            let ws_root = match crate::tasks::commands::open_in(db, root) {
+                Ok(ws) => ws.root,
+                Err(e) => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(e),
+                    };
+                }
+            };
+            let rel_owned = rel.to_string();
+            let res = tokio::task::spawn_blocking(move || {
+                list_workspace_dir_safe(&ws_root, &rel_owned)
+            })
+            .await
+            .map_err(|e| format!("目录读取任务失败：{e}"))
+            .and_then(|r| r);
+            match res {
+                Ok((entries, truncated)) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "entries": entries, "truncated": truncated }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
+        }
+        "fs.read" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let rel = req
+                .payload
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if root.is_empty() || rel.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-root-or-path".into()),
+                };
+            }
+            let ws_root = match crate::tasks::commands::open_in(db, root) {
+                Ok(ws) => ws.root,
+                Err(e) => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(e),
+                    };
+                }
+            };
+            let rel_owned = rel.to_string();
+            let res = tokio::task::spawn_blocking(move || {
+                read_workspace_file_safe(&ws_root, &rel_owned)
+            })
+            .await
+            .map_err(|e| format!("文件读取任务失败：{e}"))
+            .and_then(|r| r);
+            match res {
+                Ok((content, size, truncated, is_binary)) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({
+                        "path": rel,
+                        "content": content,
+                        "size": size,
+                        "truncated": truncated,
+                        "isBinary": is_binary,
+                    }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
+        }
+        "git.diff" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if root.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-workspace-root".into()),
+                };
+            }
+            let ws_root = match crate::tasks::commands::open_in(db, root) {
+                Ok(ws) => ws.root,
+                Err(e) => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(e),
+                    };
+                }
+            };
+            let run_git = |args: &[&str]| {
+                let mut cmd = tokio::process::Command::new("git");
+                cmd.args(args)
+                    .current_dir(&ws_root)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .kill_on_drop(true);
+                async move {
+                    tokio::time::timeout(Duration::from_secs(15), cmd.output()).await
+                }
+            };
+            let status_out = run_git(&["status", "--short", "--branch"]).await;
+            let (is_repo, status_text) = match status_out {
+                Ok(Ok(o)) if o.status.success() => {
+                    (true, String::from_utf8_lossy(&o.stdout).to_string())
+                }
+                _ => (false, String::new()),
+            };
+            if !is_repo {
+                return MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({
+                        "isRepo": false,
+                        "status": "",
+                        "diff": "",
+                        "truncated": false,
+                    }),
+                    error: None,
+                };
+            }
+            let diff_out = run_git(&["diff", "--no-color"]).await;
+            let (diff_text, truncated) = match diff_out {
+                Ok(Ok(o)) if o.status.success() => truncate_utf8_bytes(&o.stdout, 256 * 1024),
+                _ => (String::new(), false),
+            };
+            MeshResponse {
+                id: req.id,
+                ok: true,
+                payload: json!({
+                    "isRepo": true,
+                    "status": status_text,
+                    "diff": diff_text,
+                    "truncated": truncated,
+                }),
+                error: None,
+            }
+        }
         "connector.list" => {
             if !peer_can_connectors(db, remote_id) {
                 return MeshResponse {
@@ -879,30 +2023,37 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let started = Instant::now();
             let shell = if cfg!(windows) { "cmd" } else { "sh" };
             let flag = if cfg!(windows) { "/C" } else { "-lc" };
-            let run = tokio::time::timeout(
-                Duration::from_secs(30),
-                tokio::process::Command::new(shell)
-                    .arg(flag)
-                    .arg(command)
-                    .current_dir(&cwd_path)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .output(),
-            )
-            .await;
+            let child = match tokio::process::Command::new(shell)
+                .arg(flag)
+                .arg(command)
+                .current_dir(&cwd_path)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(format!("terminal-spawn-failed:{e}")),
+                    };
+                }
+            };
+            let run = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output()).await;
             let elapsed_ms = started.elapsed().as_millis() as i64;
             match run {
                 Ok(Ok(out)) => {
                     let cap = 64 * 1024;
-                    let stdout: String = String::from_utf8_lossy(&out.stdout)
-                        .chars()
-                        .take(cap)
-                        .collect();
-                    let stderr: String = String::from_utf8_lossy(&out.stderr)
-                        .chars()
-                        .take(cap)
-                        .collect();
+                    let raw_stdout = String::from_utf8_lossy(&out.stdout);
+                    let raw_stderr = String::from_utf8_lossy(&out.stderr);
+                    let truncated =
+                        raw_stdout.chars().count() > cap || raw_stderr.chars().count() > cap;
+                    let stdout: String = raw_stdout.chars().take(cap).collect();
+                    let stderr: String = raw_stderr.chars().take(cap).collect();
                     MeshResponse {
                         id: req.id,
                         ok: true,
@@ -911,6 +2062,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                             "stdout": stdout,
                             "stderr": stderr,
                             "elapsedMs": elapsed_ms,
+                            "truncated": truncated,
                         }),
                         error: None,
                     }
@@ -938,7 +2090,61 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
     }
 }
 
-/// 向受信任远端节点发起单次 P2P QUIC RPC 调用。
+/// 获取或建立到目标节点的复用 QUIC 连接。
+async fn get_or_connect_peer(
+    db: &Arc<Database>,
+    target_clean: &str,
+    connect_timeout: Duration,
+) -> Result<Connection, String> {
+    {
+        let mut pool = connection_pool().lock().await;
+        if let Some(conn) = pool.get(target_clean) {
+            if conn.close_reason().is_none() {
+                return Ok(conn.clone());
+            }
+            pool.remove(target_clean);
+        }
+    }
+    ensure_started(db.clone()).await?;
+    let endpoint = {
+        let guard = runtime_slot().lock().await;
+        guard.endpoint.clone()
+    }
+    .ok_or_else(|| "P2P 节点未就绪".to_string())?;
+    let endpoint_id = target_clean
+        .parse::<EndpointId>()
+        .map_err(|_| "节点 ID 格式无效".to_string())?;
+    let conn = tokio::time::timeout(connect_timeout, endpoint.connect(endpoint_id, MESH_ALPN))
+        .await
+        .map_err(|_| "连接超时，对方可能离线".to_string())?
+        .map_err(|e| format!("连接失败：{e}"))?;
+    let mut pool = connection_pool().lock().await;
+    pool.insert(target_clean.to_string(), conn.clone());
+    Ok(conn)
+}
+
+pub async fn evict_peer_connection(target_clean: &str) {
+    let mut pool = connection_pool().lock().await;
+    if let Some(conn) = pool.remove(target_clean) {
+        conn.close(0u32.into(), b"evicted");
+    }
+}
+
+fn is_safe_retry_op(op: &str) -> bool {
+    matches!(
+        op,
+        "node.hello"
+            | "node.ping"
+            | "engine.list"
+            | "bot.list"
+            | "group.list"
+            | "workspace.list"
+            | "task.list"
+            | "connector.list"
+    )
+}
+
+/// 向受信任远端节点发起单次 P2P QUIC RPC 调用（仅对建立流前失败或幂等只读操作自动重连重试）。
 pub async fn call_peer(
     db: Arc<Database>,
     target_node_id: &str,
@@ -950,56 +2156,164 @@ pub async fn call_peer(
     if !is_trusted(db.as_ref(), target_clean) {
         return Err("设备不在受信任列表中".into());
     }
-    ensure_started(db.clone()).await?;
-    let endpoint = {
-        let guard = runtime_slot().lock().await;
-        guard.endpoint.clone()
-    }
-    .ok_or_else(|| "P2P 节点未就绪".to_string())?;
-    let endpoint_id = target_clean
-        .parse::<EndpointId>()
-        .map_err(|_| "节点 ID 格式无效".to_string())?;
-
-    let started = Instant::now();
-    let conn = tokio::time::timeout(
-        Duration::from_secs(12),
-        endpoint.connect(endpoint_id, MESH_ALPN),
-    )
-    .await
-    .map_err(|_| "连接超时，对方可能离线".to_string())?
-    .map_err(|e| format!("连接失败：{e}"))?;
+    let connect_budget = timeout.min(Duration::from_secs(8));
+    let conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
 
     let req = MeshRequest {
         id: uuid::Uuid::new_v4().to_string(),
         op: op.to_string(),
         payload,
     };
-    let resp = tokio::time::timeout(timeout, async {
+    let started = Instant::now();
+    // 仅在 open_bi 失败（请求尚未发出）或操作本身幂等只读时才重连重试，防止重复执行非幂等操作
+    enum SendError {
+        BeforeSend(String),
+        AfterSend(String),
+    }
+    let attempt = tokio::time::timeout(timeout, async {
         let (mut send, mut recv) = conn
             .open_bi()
             .await
-            .map_err(|e| format!("打开流失败：{e}"))?;
-        write_frame(&mut send, &req).await?;
+            .map_err(|e| SendError::BeforeSend(format!("打开流失败：{e}")))?;
+        write_frame(&mut send, &req)
+            .await
+            .map_err(SendError::AfterSend)?;
         let _ = send.finish();
-        read_frame::<MeshResponse>(&mut recv).await
+        read_frame::<MeshResponse>(&mut recv)
+            .await
+            .map_err(SendError::AfterSend)
     })
-    .await
-    .map_err(|_| "远端响应超时".to_string())??;
+    .await;
+    match attempt {
+        Ok(Ok(resp)) => Ok((resp, started.elapsed().as_millis() as u64)),
+        Ok(Err(SendError::BeforeSend(err))) => {
+            evict_peer_connection(target_clean).await;
+            let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+            let retry_start = Instant::now();
+            let resp = tokio::time::timeout(timeout, async {
+                let (mut send, mut recv) = retry_conn
+                    .open_bi()
+                    .await
+                    .map_err(|e| format!("打开流失败：{e}"))?;
+                write_frame(&mut send, &req).await?;
+                let _ = send.finish();
+                read_frame::<MeshResponse>(&mut recv).await
+            })
+            .await
+            .map_err(|_| "远端响应超时".to_string())?
+            .map_err(|_| err)?;
+            Ok((resp, retry_start.elapsed().as_millis() as u64))
+        }
+        Ok(Err(SendError::AfterSend(err))) => {
+            evict_peer_connection(target_clean).await;
+            if is_safe_retry_op(op) {
+                let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+                let retry_start = Instant::now();
+                let resp = tokio::time::timeout(timeout, async {
+                    let (mut send, mut recv) = retry_conn
+                        .open_bi()
+                        .await
+                        .map_err(|e| format!("打开流失败：{e}"))?;
+                    write_frame(&mut send, &req).await?;
+                    let _ = send.finish();
+                    read_frame::<MeshResponse>(&mut recv).await
+                })
+                .await
+                .map_err(|_| "远端响应超时".to_string())?
+                .map_err(|_| err)?;
+                return Ok((resp, retry_start.elapsed().as_millis() as u64));
+            }
+            Err(err)
+        }
+        Err(_) => {
+            evict_peer_connection(target_clean).await;
+            Err("远端响应超时".to_string())
+        }
+    }
+}
 
-    let rtt_ms = started.elapsed().as_millis() as u64;
-    conn.close(0u32.into(), b"rpc-done");
-    Ok((resp, rtt_ms))
+/// 流式调用远端 `terminal.stream`，逐帧回调 `on_chunk` 并返回最终退出帧。
+pub async fn call_peer_stream<F>(
+    db: Arc<Database>,
+    target_node_id: &str,
+    op: &str,
+    payload: Value,
+    timeout: Duration,
+    mut on_chunk: F,
+) -> Result<MeshResponse, String>
+where
+    F: FnMut(&MeshResponse) + Send,
+{
+    let target_clean = target_node_id.trim();
+    if !is_trusted(db.as_ref(), target_clean) {
+        return Err("设备不在受信任列表中".into());
+    }
+    let connect_budget = timeout.min(Duration::from_secs(8));
+    let conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+    let req = MeshRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        op: op.to_string(),
+        payload,
+    };
+    let (mut send, mut recv) = match conn.open_bi().await {
+        Ok(pair) => pair,
+        Err(_) => {
+            evict_peer_connection(target_clean).await;
+            let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+            retry_conn
+                .open_bi()
+                .await
+                .map_err(|e| format!("打开流失败：{e}"))?
+        }
+    };
+    if let Err(e) = write_frame(&mut send, &req).await {
+        evict_peer_connection(target_clean).await;
+        return Err(e);
+    }
+    let _ = send.finish();
+
+    let res = tokio::time::timeout(timeout, async {
+        loop {
+            let chunk = read_frame::<MeshResponse>(&mut recv).await?;
+            let is_exit = chunk
+                .payload
+                .get("stream")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s == "exit");
+            on_chunk(&chunk);
+            if is_exit {
+                return Ok::<MeshResponse, String>(chunk);
+            }
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok(exit)) => Ok(exit),
+        Ok(Err(e)) => {
+            evict_peer_connection(target_clean).await;
+            Err(e)
+        }
+        Err(_) => {
+            evict_peer_connection(target_clean).await;
+            Err("远端流响应超时".to_string())
+        }
+    }
 }
 
 pub async fn ping_peer(db: Arc<Database>, target_node_id: &str) -> PingResult {
-    match call_peer(db.clone(), target_node_id, "node.ping", json!({}), Duration::from_secs(8))
-        .await
+    let target_clean = target_node_id.trim();
+    match call_peer(db.clone(), target_clean, "node.ping", json!({}), Duration::from_secs(8)).await
     {
         Ok((resp, rtt_ms)) if resp.ok => {
-            let path = "direct".to_string();
-            let _ = record_node_ping(db.as_ref(), target_node_id, rtt_ms, &path);
+            let path = {
+                let pool = connection_pool().lock().await;
+                pool.get(target_clean)
+                    .map(detect_connection_path)
+                    .unwrap_or_else(|| "unknown".to_string())
+            };
+            let _ = record_node_ping(db.as_ref(), target_clean, rtt_ms, &path);
             PingResult {
-                node_id: target_node_id.trim().to_string(),
+                node_id: target_clean.to_string(),
                 ok: true,
                 rtt_ms: Some(rtt_ms),
                 path,
@@ -1150,6 +2464,146 @@ mod tests {
                     id: format!("rg-{op}"),
                     op: op.into(),
                     payload: json!({ "groupId": "g1", "content": "hi" }),
+                },
+                &db,
+            )
+            .await;
+            assert!(!resp.ok);
+            assert_eq!(resp.error.as_deref(), Some("permission-denied:chat"));
+        }
+    }
+
+    #[test]
+    fn idempotency_cache_key_is_scoped_by_peer_and_op() {
+        let a_group = scoped_idempotency_key("peer-a", "group.send", "req-1");
+        let b_group = scoped_idempotency_key("peer-b", "group.send", "req-1");
+        let a_bot = scoped_idempotency_key("peer-a", "bot.invoke", "req-1");
+        assert_ne!(a_group, b_group);
+        assert_ne!(a_group, a_bot);
+        assert_ne!(b_group, a_bot);
+    }
+
+    #[tokio::test]
+    async fn node_ping_denies_untrusted_peer() {
+        let db = Database::memory().expect("mem db");
+        let resp = dispatch_rpc(
+            "revoked-peer",
+            MeshRequest {
+                id: "rp-1".into(),
+                op: "node.ping".into(),
+                payload: json!({}),
+            },
+            &db,
+        )
+        .await;
+        assert!(!resp.ok);
+        assert_eq!(resp.error.as_deref(), Some("untrusted-node"));
+    }
+
+    #[tokio::test]
+    async fn task_update_status_denies_peer_without_tasks_permission() {
+        let db = Database::memory().expect("mem db");
+        let resp = dispatch_rpc(
+            "untrusted-peer",
+            MeshRequest {
+                id: "rtu-1".into(),
+                op: "task.update_status".into(),
+                payload: json!({ "root": "/tmp", "taskId": "T1", "status": "done" }),
+            },
+            &db,
+        )
+        .await;
+        assert!(!resp.ok);
+        assert_eq!(resp.error.as_deref(), Some("permission-denied:tasks"));
+    }
+
+    #[tokio::test]
+    async fn idempotency_inflight_blocks_duplicate_concurrent_request() {
+        let key = scoped_idempotency_key("peer-x", "group.send", "dup-test-1");
+        assert!(check_or_reserve_idempotency(&key, "r1")
+            .await
+            .expect("first ok")
+            .is_none());
+        let dup = check_or_reserve_idempotency(&key, "r2")
+            .await
+            .expect_err("second must be rejected as in-flight");
+        assert_eq!(dup.error.as_deref(), Some("request-in-flight"));
+        finish_idempotency(
+            key.clone(),
+            MeshResponse {
+                id: "r1".into(),
+                ok: true,
+                payload: json!({ "done": true }),
+                error: None,
+            },
+        )
+        .await;
+        let cached = check_or_reserve_idempotency(&key, "r3")
+            .await
+            .expect("cache hit ok")
+            .expect("should return cached response");
+        assert_eq!(cached.id, "r3");
+        assert!(cached.ok);
+    }
+
+    #[test]
+    fn resolve_workspace_subpath_blocks_traversal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("hello.txt"), "ok").expect("write");
+        assert!(resolve_workspace_subpath(dir.path(), "hello.txt").is_ok());
+        assert!(resolve_workspace_subpath(dir.path(), "../etc/passwd").is_err());
+    }
+
+    #[test]
+    fn read_workspace_file_safe_detects_binary_and_truncates_utf8() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("bin.dat"), [0u8, 1, 2, 3]).expect("write bin");
+        let (_, _, _, is_bin) =
+            read_workspace_file_safe(dir.path(), "bin.dat").expect("read bin");
+        assert!(is_bin);
+
+        let big = "中".repeat(100_000); // 300 KB UTF-8
+        std::fs::write(dir.path().join("big.txt"), big.as_bytes()).expect("write big");
+        let (content, _, truncated, is_bin_txt) =
+            read_workspace_file_safe(dir.path(), "big.txt").expect("read big");
+        assert!(!is_bin_txt);
+        assert!(truncated);
+        assert!(content.len() <= 256 * 1024);
+        assert!(content.chars().all(|c| c == '中'));
+    }
+
+    #[test]
+    fn truncate_utf8_bytes_keeps_valid_boundary() {
+        let s = "hello世界";
+        let (out, trunc) = truncate_utf8_bytes(s.as_bytes(), 7);
+        assert!(trunc);
+        assert_eq!(out, "hello");
+    }
+
+    #[tokio::test]
+    async fn new_task_thread_fs_and_diff_rpcs_enforce_permissions() {
+        let db = Database::memory().expect("mem db");
+        for op in ["task.read", "task.delete", "fs.list", "fs.read", "git.diff"] {
+            let resp = dispatch_rpc(
+                "untrusted-peer",
+                MeshRequest {
+                    id: format!("rp-{op}"),
+                    op: op.into(),
+                    payload: json!({ "root": "/tmp", "taskId": "T1", "path": "a.txt" }),
+                },
+                &db,
+            )
+            .await;
+            assert!(!resp.ok);
+            assert_eq!(resp.error.as_deref(), Some("permission-denied:tasks"));
+        }
+        for op in ["thread.list", "thread.messages"] {
+            let resp = dispatch_rpc(
+                "untrusted-peer",
+                MeshRequest {
+                    id: format!("rc-{op}"),
+                    op: op.into(),
+                    payload: json!({ "targetKind": "bot", "targetId": "b1", "threadId": "t1" }),
                 },
                 &db,
             )

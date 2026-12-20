@@ -23,7 +23,11 @@ function shortNodeId(id: string): string {
   return `${id.slice(0, 6)}…${id.slice(-4)}`;
 }
 
-export function DevicesSection() {
+export function DevicesSection({
+  onDevicesChanged,
+}: {
+  onDevicesChanged?: () => void;
+} = {}) {
   const [status, setStatus] = useState<NetStatus | null>(null);
   const [nodes, setNodes] = useState<TrustedNode[]>([]);
   const [loading, setLoading] = useState(true);
@@ -87,6 +91,7 @@ export function DevicesSection() {
             setPairCode(null);
             setExpiresAt(0);
             void refresh();
+            onDevicesChanged?.();
           } else if (res.status === "expired") {
             setPairCode(null);
             setExpiresAt(0);
@@ -140,6 +145,7 @@ export function DevicesSection() {
       setInputCode("");
       toast.success(`已添加设备「${peer.displayName}」`);
       void refresh();
+      onDevicesChanged?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -160,6 +166,7 @@ export function DevicesSection() {
       setNodes((prev) =>
         prev.map((n) => (n.nodeId === updated.nodeId ? updated : n)),
       );
+      onDevicesChanged?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -173,9 +180,23 @@ export function DevicesSection() {
         toast.success(`${node.displayName} 在线 · ${res.rttMs ?? 0}ms`);
         void refresh();
       } else {
+        setNodes((prev) =>
+          prev.map((n) =>
+            n.nodeId === node.nodeId
+              ? { ...n, lastRttMs: null, lastPath: null }
+              : n,
+          ),
+        );
         toast.error(res.error || "连接失败");
       }
     } catch (e) {
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.nodeId === node.nodeId
+            ? { ...n, lastRttMs: null, lastPath: null }
+            : n,
+        ),
+      );
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setPingingId(null);
@@ -186,6 +207,8 @@ export function DevicesSection() {
     try {
       await netApi.revokeNode(node.nodeId);
       setNodes((prev) => prev.filter((n) => n.nodeId !== node.nodeId));
+      void refresh();
+      onDevicesChanged?.();
       toast.success(`已移除「${node.displayName}」`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));

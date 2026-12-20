@@ -257,6 +257,21 @@ export const netApi = {
       assignees: params.assignees ?? null,
     });
   },
+  async remoteTaskUpdateStatus(params: {
+    nodeId: string;
+    root: string;
+    taskId: string;
+    status: string;
+    expectedFingerprint?: string | null;
+  }): Promise<unknown> {
+    return await invoke("net_remote_task_update_status", {
+      nodeId: params.nodeId,
+      root: params.root,
+      taskId: params.taskId,
+      status: params.status,
+      expectedFingerprint: params.expectedFingerprint ?? null,
+    });
+  },
   async remoteConnectors(nodeId: string): Promise<Array<{ id: string; name: string; tags: string[]; homepage: string | null }>> {
     return await invoke("net_remote_connectors", { nodeId });
   },
@@ -264,11 +279,116 @@ export const netApi = {
     nodeId: string;
     cwd?: string;
     command: string;
-  }): Promise<{ exitCode: number | null; stdout: string; stderr: string; elapsedMs: number }> {
+  }): Promise<{
+    exitCode: number | null;
+    stdout: string;
+    stderr: string;
+    elapsedMs: number;
+    truncated?: boolean;
+  }> {
     return await invoke("net_remote_terminal_exec", {
       nodeId: params.nodeId,
       cwd: params.cwd ?? null,
       command: params.command,
+    });
+  },
+  async remoteRunCancel(nodeId: string, requestId: string): Promise<boolean> {
+    return await invoke("net_remote_run_cancel", { nodeId, requestId });
+  },
+  async remoteThreadList(
+    nodeId: string,
+    targetKind: "bot" | "group",
+    targetId: string,
+  ): Promise<Array<{ id: string; title: string; updatedAt: number }>> {
+    return await invoke("net_remote_thread_list", {
+      nodeId,
+      targetKind,
+      targetId,
+    });
+  },
+  async remoteThreadMessages(
+    nodeId: string,
+    threadId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      senderKind: string;
+      senderBotId?: string | null;
+      senderName: string;
+      content: string;
+      status: string;
+      durationMs?: number | null;
+    }>
+  > {
+    return await invoke("net_remote_thread_messages", { nodeId, threadId });
+  },
+  async remoteTaskRead(
+    nodeId: string,
+    root: string,
+    taskId: string,
+  ): Promise<{
+    task?: { id: string; title: string; status: string; priority?: string };
+    body?: string;
+  }> {
+    return await invoke("net_remote_task_read", { nodeId, root, taskId });
+  },
+  async remoteTaskDelete(
+    nodeId: string,
+    root: string,
+    taskId: string,
+  ): Promise<boolean> {
+    return await invoke("net_remote_task_delete", { nodeId, root, taskId });
+  },
+  async remoteFsList(
+    nodeId: string,
+    root: string,
+    path?: string,
+  ): Promise<Array<{ name: string; path: string; isDir: boolean; size: number }>> {
+    return await invoke("net_remote_fs_list", {
+      nodeId,
+      root,
+      path: path ?? null,
+    });
+  },
+  async remoteFsRead(
+    nodeId: string,
+    root: string,
+    path: string,
+  ): Promise<{
+    path: string;
+    content: string;
+    size: number;
+    truncated: boolean;
+    isBinary?: boolean;
+  }> {
+    return await invoke("net_remote_fs_read", { nodeId, root, path });
+  },
+  async remoteGitDiff(
+    nodeId: string,
+    root: string,
+  ): Promise<{
+    status: string;
+    diff: string;
+    truncated: boolean;
+    isRepo?: boolean;
+  }> {
+    return await invoke("net_remote_git_diff", { nodeId, root });
+  },
+  async remoteTerminalStream(params: {
+    nodeId: string;
+    cwd?: string;
+    command: string;
+    streamId: string;
+  }): Promise<{
+    exitCode?: number | null;
+    elapsedMs?: number;
+    cancelled?: boolean;
+  }> {
+    return await invoke("net_remote_terminal_stream", {
+      nodeId: params.nodeId,
+      cwd: params.cwd ?? null,
+      command: params.command,
+      streamId: params.streamId,
     });
   },
 };

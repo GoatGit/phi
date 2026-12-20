@@ -1,11 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   Check,
+  CheckCircle2,
+  ChevronLeft,
+  Circle,
   Copy,
+  FileText,
+  Folder,
   FolderGit2,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Square,
   Terminal,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
@@ -21,6 +30,27 @@ interface RemoteTaskRow {
   status: string;
 }
 
+interface RemoteFsEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+}
+
+interface TerminalChunkEvent {
+  streamId: string;
+  nodeId: string;
+  ok: boolean;
+  payload?: {
+    stream?: string;
+    data?: string;
+    exitCode?: number | null;
+    elapsedMs?: number;
+    cancelled?: boolean;
+  };
+  error?: string | null;
+}
+
 const STATUS_LABEL: Record<string, string> = {
   backlog: "待办",
   todo: "待办",
@@ -30,40 +60,209 @@ const STATUS_LABEL: Record<string, string> = {
   blocked: "阻塞",
 };
 
+type WsTab = "tasks" | "files" | "diff" | "terminal";
+
 export function RemoteWorkspaceView({
   workspace,
 }: {
   workspace: RemoteWorkspaceItem;
 }) {
   const machineLabel = shortMachineName(workspace.nodeName);
-  const [tab, setTab] = useState<"tasks" | "terminal">("tasks");
-  const [tasks, setTasks] = useState<RemoteTaskRow[]>([]);
+  const wsKey = `${workspace.nodeId}:${workspace.root}`;
+  const [tab, setTab] = useState<WsTab>("tasks");
+
+  // Tasks state
+  const [tasks, setTasks] = useState<RemoteTaskRow[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [expandedBody, setExpandedBody] = useState<string>("");
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const [cmd, setCmd] = useState("");
-  const [runningCmd, setRunningCmd] = useState(false);
-  const [copiedOut, setCopiedOut] = useState(false);
-  const [cmdOutput, setCmdOutput] = useState<{
-    exitCode: number | null;
-    stdout: string;
-    stderr: string;
-    elapsedMs: number;
+  // Files state
+  const [cwdRel, setCwdRel] = useState("");
+  const [entries, setEntries] = useState<RemoteFsEntry[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [previewFile, setPreviewFile] = useState<{
+    path: string;
+    content: string;
+    truncated: boolean;
+    isBinary?: boolean;
   } | null>(null);
 
+  // Diff state
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [gitDiff, setGitDiff] = useState<{
+    status: string;
+    diff: string;
+    truncated: boolean;
+    isRepo?: boolean;
+  } | null>(null);
+
+  // Streaming terminal state
+  const [cmd, setCmd] = useState("");
+  const [runningStreamId, setRunningStreamId] = useState<string | null>(null);
+  const [streamLines, setStreamLines] = useState<
+    Array<{ stream: string; data: string }>
+  >([]);
+  const [streamMeta, setStreamMeta] = useState<{
+    exitCode: number | null;
+    elapsedMs?: number;
+    cancelled?: boolean;
+  } | null>(null);
+  const [copiedOut, setCopiedOut] = useState(false);
+
+  const taskReqRef = useRef(0);
+  const detailReqRef = useRef(0);
+  const fsReqRef = useRef(0);
+  const fsReadReqRef = useRef(0);
+  const diffReqRef = useRef(0);
+  const filesLoadedKeyRef = useRef<string | null>(null);
+  const diffLoadedKeyRef = useRef<string | null>(null);
+  const activeStreamRef = useRef<string | null>(null);
+  const termBottomRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  // 订阅实时终端输出流（带 disposed 守卫防止挂载即卸载竞态泄漏监听器）
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<TerminalChunkEvent>("net:terminal-chunk", (ev) => {
+      if (disposed) return;
+      const msg = ev.payload;
+      if (!msg || msg.streamId !== activeStreamRef.current) return;
+      const kind = msg.payload?.stream;
+      if (kind === "stdout" || kind === "stderr") {
+        const line = msg.payload?.data ?? "";
+        setStreamLines((prev) =>
+          prev.length >= 1000
+            ? [...prev.slice(-999), { stream: kind, data: line }]
+            : [...prev, { stream: kind, data: line }],
+        );
+      } else if (kind === "exit") {
+        setStreamMeta({
+          exitCode: msg.payload?.exitCode ?? null,
+          elapsedMs: msg.payload?.elapsedMs,
+          cancelled: Boolean(msg.payload?.cancelled),
+        });
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (tab === "terminal") {
+      termBottomRef.current?.scrollIntoView({ behavior: "auto" });
+    }
+  }, [streamLines, tab]);
+
+  // 切换页签时清除删除二次确认态，防止误触
+  useEffect(() => {
+    setPendingDeleteId(null);
+  }, [tab]);
+
+  // 工作区切换时彻底重置所有本地状态
+  useEffect(() => {
+    taskReqRef.current += 1;
+    detailReqRef.current += 1;
+    fsReqRef.current += 1;
+    fsReadReqRef.current += 1;
+    diffReqRef.current += 1;
+    filesLoadedKeyRef.current = null;
+    diffLoadedKeyRef.current = null;
+    activeStreamRef.current = null;
+    setTasks(null);
+    setLoadError(null);
+    setExpandedTaskId(null);
+    setExpandedBody("");
+    setPendingDeleteId(null);
+    setNewTitle("");
+    setCwdRel("");
+    setEntries([]);
+    setPreviewFile(null);
+    setGitDiff(null);
+    setCmd("");
+    setRunningStreamId(null);
+    setStreamLines([]);
+    setStreamMeta(null);
+    setTab("tasks");
+    setUpdatingTaskId(null);
+    setCreating(false);
+    setCopiedOut(false);
+  }, [wsKey]);
+
   const loadTasks = useCallback(async () => {
+    const seq = ++taskReqRef.current;
     setLoading(true);
+    setLoadError(null);
     try {
       const list = await netApi.remoteTaskList(
         workspace.nodeId,
         workspace.root,
       );
+      if (seq !== taskReqRef.current) return;
       setTasks(Array.isArray(list) ? (list as RemoteTaskRow[]) : []);
     } catch (e) {
+      if (seq !== taskReqRef.current) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      if (seq === taskReqRef.current) setLoading(false);
+    }
+  }, [workspace.nodeId, workspace.root]);
+
+  const loadFiles = useCallback(
+    async (rel: string) => {
+      const seq = ++fsReqRef.current;
+      setFilesLoading(true);
+      try {
+        const list = await netApi.remoteFsList(
+          workspace.nodeId,
+          workspace.root,
+          rel,
+        );
+        if (seq !== fsReqRef.current) return;
+        setCwdRel(rel);
+        setEntries(Array.isArray(list) ? list : []);
+      } catch (e) {
+        if (seq !== fsReqRef.current) return;
+        toast.error(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (seq === fsReqRef.current) setFilesLoading(false);
+      }
+    },
+    [workspace.nodeId, workspace.root],
+  );
+
+  const loadDiff = useCallback(async () => {
+    const seq = ++diffReqRef.current;
+    setDiffLoading(true);
+    try {
+      const res = await netApi.remoteGitDiff(workspace.nodeId, workspace.root);
+      if (seq !== diffReqRef.current) return;
+      setGitDiff(res);
+    } catch (e) {
+      if (seq !== diffReqRef.current) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (seq === diffReqRef.current) setDiffLoading(false);
     }
   }, [workspace.nodeId, workspace.root]);
 
@@ -71,9 +270,25 @@ export function RemoteWorkspaceView({
     void loadTasks();
   }, [loadTasks]);
 
+  useEffect(() => {
+    if (tab === "files") {
+      const key = `${wsKey}:${cwdRel}`;
+      if (filesLoadedKeyRef.current !== key && !filesLoading) {
+        filesLoadedKeyRef.current = key;
+        void loadFiles(cwdRel);
+      }
+    } else if (tab === "diff") {
+      if (diffLoadedKeyRef.current !== wsKey && !diffLoading) {
+        diffLoadedKeyRef.current = wsKey;
+        void loadDiff();
+      }
+    }
+  }, [cwdRel, diffLoading, filesLoading, loadDiff, loadFiles, tab, wsKey]);
+
   const handleCreateTask = async () => {
     const title = newTitle.trim();
     if (!title || creating) return;
+    const seqAtStart = taskReqRef.current;
     setCreating(true);
     try {
       await netApi.remoteTaskCreate({
@@ -81,50 +296,199 @@ export function RemoteWorkspaceView({
         root: workspace.root,
         title,
       });
+      if (seqAtStart !== taskReqRef.current) return;
       setNewTitle("");
       toast.success("已创建任务");
       void loadTasks();
     } catch (e) {
+      if (seqAtStart !== taskReqRef.current) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setCreating(false);
+      if (seqAtStart === taskReqRef.current) setCreating(false);
     }
+  };
+
+  const handleToggleDone = async (task: RemoteTaskRow) => {
+    if (updatingTaskId) return;
+    const seqAtStart = taskReqRef.current;
+    const isDone = task.status.toLowerCase() === "done";
+    const nextStatus = isDone ? "todo" : "done";
+    setUpdatingTaskId(task.id);
+    try {
+      await netApi.remoteTaskUpdateStatus({
+        nodeId: workspace.nodeId,
+        root: workspace.root,
+        taskId: task.id,
+        status: nextStatus,
+      });
+      if (seqAtStart !== taskReqRef.current) return;
+      setTasks((prev) =>
+        prev
+          ? prev.map((t) =>
+              t.id === task.id ? { ...t, status: nextStatus } : t,
+            )
+          : prev,
+      );
+    } catch (e) {
+      if (seqAtStart !== taskReqRef.current) return;
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seqAtStart === taskReqRef.current) setUpdatingTaskId(null);
+    }
+  };
+
+  const handleExpandTask = async (taskId: string) => {
+    if (expandedTaskId === taskId) {
+      detailReqRef.current += 1;
+      setExpandedTaskId(null);
+      return;
+    }
+    const seq = ++detailReqRef.current;
+    setExpandedTaskId(taskId);
+    setExpandedBody("加载中…");
+    try {
+      const detail = await netApi.remoteTaskRead(
+        workspace.nodeId,
+        workspace.root,
+        taskId,
+      );
+      if (seq !== detailReqRef.current) return;
+      setExpandedBody(detail.body?.trim() || "（无详细说明）");
+    } catch (e) {
+      if (seq !== detailReqRef.current) return;
+      setExpandedBody(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    if (pendingDeleteId !== taskId) {
+      setPendingDeleteId(taskId);
+      return;
+    }
+    setPendingDeleteId(null);
+    const seqAtStart = taskReqRef.current;
+    try {
+      await netApi.remoteTaskDelete(workspace.nodeId, workspace.root, taskId);
+      if (seqAtStart !== taskReqRef.current) return;
+      setTasks((prev) => (prev ? prev.filter((t) => t.id !== taskId) : prev));
+      if (expandedTaskId === taskId) setExpandedTaskId(null);
+      toast.success("已删除任务");
+    } catch (e) {
+      if (seqAtStart !== taskReqRef.current) return;
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleOpenFile = async (entry: RemoteFsEntry) => {
+    if (entry.isDir) {
+      fsReadReqRef.current += 1;
+      setPreviewFile(null);
+      filesLoadedKeyRef.current = `${wsKey}:${entry.path}`;
+      void loadFiles(entry.path);
+      return;
+    }
+    const seq = ++fsReadReqRef.current;
+    try {
+      const res = await netApi.remoteFsRead(
+        workspace.nodeId,
+        workspace.root,
+        entry.path,
+      );
+      if (seq !== fsReadReqRef.current) return;
+      setPreviewFile({
+        path: res.path,
+        content: res.content,
+        truncated: res.truncated,
+        isBinary: res.isBinary,
+      });
+    } catch (e) {
+      if (seq !== fsReadReqRef.current) return;
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleGoUp = () => {
+    if (!cwdRel) return;
+    fsReadReqRef.current += 1;
+    const parts = cwdRel.split("/").filter(Boolean);
+    parts.pop();
+    const nextRel = parts.join("/");
+    setPreviewFile(null);
+    filesLoadedKeyRef.current = `${wsKey}:${nextRel}`;
+    void loadFiles(nextRel);
   };
 
   const handleRunCmd = async () => {
     const command = cmd.trim();
-    if (!command || runningCmd) return;
-    setRunningCmd(true);
+    if (!command || runningStreamId) return;
+    const streamId = `term-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    activeStreamRef.current = streamId;
+    setRunningStreamId(streamId);
+    setStreamLines([]);
+    setStreamMeta(null);
     try {
-      const res = await netApi.remoteTerminalExec({
+      await netApi.remoteTerminalStream({
         nodeId: workspace.nodeId,
         cwd: workspace.root,
         command,
+        streamId,
       });
-      setCmdOutput(res);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      if (activeStreamRef.current === streamId) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setRunningCmd(false);
+      if (activeStreamRef.current === streamId) {
+        setRunningStreamId(null);
+      }
     }
   };
 
+  const handleStopCmd = () => {
+    if (!runningStreamId) return;
+    void netApi
+      .remoteRunCancel(workspace.nodeId, runningStreamId)
+      .catch((err) =>
+        toast.error(err instanceof Error ? err.message : "停止命令失败"),
+      );
+  };
+
   const handleCopyOutput = async () => {
-    if (!cmdOutput) return;
-    const text = cmdOutput.stdout || cmdOutput.stderr || "";
+    const text = streamLines.map((l) => l.data).join("\n");
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedOut(true);
-      setTimeout(() => setCopiedOut(false), 1500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedOut(false), 1500);
     } catch {
       toast.error("复制失败");
     }
   };
 
-  const openCount = tasks.filter(
-    (t) => t.status.toLowerCase() !== "done",
-  ).length;
-  const doneCount = tasks.length - openCount;
+  const handleRefresh = () => {
+    if (tab === "tasks") void loadTasks();
+    else if (tab === "files") void loadFiles(cwdRel);
+    else if (tab === "diff") void loadDiff();
+  };
+
+  const diffLinesMemo = useMemo(() => {
+    if (!gitDiff?.diff) return { lines: [] as string[], capped: false };
+    const all = gitDiff.diff.split("\n");
+    const MAX_RENDER_LINES = 1200;
+    return {
+      lines: all.slice(0, MAX_RENDER_LINES),
+      capped: all.length > MAX_RENDER_LINES,
+    };
+  }, [gitDiff?.diff]);
+
+  const taskList = tasks ?? [];
+  const openCount =
+    tasks === null
+      ? workspace.openTasks
+      : taskList.filter((t) => t.status.toLowerCase() !== "done").length;
+  const doneCount =
+    tasks === null ? workspace.doneTasks : taskList.length - openCount;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -134,7 +498,7 @@ export function RemoteWorkspaceView({
           <span className="flex min-w-0 items-center gap-2">
             <FolderGit2 className="h-5 w-5 shrink-0 text-fg-2" />
             <span className="truncate">{workspace.name}</span>
-            <span className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] font-normal text-fg-2">
+            <span className="inline-flex h-[20px] shrink-0 items-center rounded-full border border-border bg-subtle px-2 text-[11px] font-normal text-fg-2">
               {machineLabel}
             </span>
           </span>
@@ -144,6 +508,8 @@ export function RemoteWorkspaceView({
             {(
               [
                 { id: "tasks", label: `任务 (${openCount})` },
+                { id: "files", label: "文件" },
+                { id: "diff", label: "Diff" },
                 { id: "terminal", label: "终端" },
               ] as const
             ).map((item) => (
@@ -167,17 +533,19 @@ export function RemoteWorkspaceView({
           </div>
         }
         actions={
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={loading}
-            onClick={() => void loadTasks()}
-            className="h-7 px-2.5 text-[11.5px]"
-          >
-            <RefreshCw className="me-1 h-3 w-3" />
-            刷新
-          </Button>
+          tab !== "terminal" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={loading || filesLoading || diffLoading}
+              onClick={handleRefresh}
+              className="h-7 px-2.5 text-[11.5px]"
+            >
+              <RefreshCw className="me-1 h-3 w-3" />
+              刷新
+            </Button>
+          ) : undefined
         }
       />
 
@@ -214,46 +582,234 @@ export function RemoteWorkspaceView({
                 </div>
               </div>
 
-              {loading ? (
+              {loading && tasks === null ? (
                 <div className="py-10 text-center text-[12px] text-fg-3">
                   加载中…
                 </div>
-              ) : tasks.length === 0 ? (
+              ) : loadError && tasks === null ? (
+                <div className="flex flex-col items-center gap-2 rounded-panel border border-danger/30 bg-danger-soft py-10 text-center">
+                  <p className="text-[12.5px] text-danger-text">{loadError}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void loadTasks()}
+                    className="h-7 px-2.5 text-[11.5px]"
+                  >
+                    <RotateCcw className="me-1 h-3 w-3" />
+                    重试
+                  </Button>
+                </div>
+              ) : taskList.length === 0 ? (
                 <div className="rounded-panel border border-dashed border-border py-12 text-center text-[12.5px] text-fg-3">
                   暂无任务
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {tasks.map((t) => {
+                  {taskList.map((t) => {
                     const key = t.status.toLowerCase();
+                    const isDone = key === "done";
                     const label = STATUS_LABEL[key] ?? t.status;
+                    const isExpanded = expandedTaskId === t.id;
                     return (
                       <div
                         key={t.id}
-                        className="flex items-center justify-between gap-3 rounded-panel border border-border bg-surface px-3.5 py-2.5 text-[13px]"
+                        className="rounded-panel border border-border bg-surface"
                       >
-                        <span className="min-w-0 flex-1 truncate text-fg-1">
-                          <span className="me-2 font-mono text-[11px] text-fg-3">
-                            {t.id}
+                        <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-[13px]">
+                          <button
+                            type="button"
+                            disabled={updatingTaskId === t.id}
+                            onClick={() => void handleToggleDone(t)}
+                            title={isDone ? "标记为待办" : "标记为已完成"}
+                            className="shrink-0 text-fg-3 transition-colors hover:text-action disabled:opacity-50"
+                          >
+                            {isDone ? (
+                              <CheckCircle2 className="h-4 w-4 text-success" />
+                            ) : (
+                              <Circle className="h-4 w-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleExpandTask(t.id)}
+                            className={cn(
+                              "min-w-0 flex-1 truncate text-start text-fg-1 hover:text-action",
+                              isDone && "text-fg-3 line-through",
+                            )}
+                          >
+                            <span className="me-2 font-mono text-[11px] text-fg-3">
+                              {t.id}
+                            </span>
+                            {t.title}
+                          </button>
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-full px-2 py-0.5 text-[10.5px]",
+                              isDone
+                                ? "bg-success-soft text-success"
+                                : key === "in_progress"
+                                  ? "bg-action-soft text-action"
+                                  : "bg-subtle text-fg-2",
+                            )}
+                          >
+                            {label}
                           </span>
-                          {t.title}
-                        </span>
-                        <span
-                          className={cn(
-                            "shrink-0 rounded-full px-2 py-0.5 text-[10.5px]",
-                            key === "done"
-                              ? "bg-success-soft text-success"
-                              : key === "in_progress"
-                                ? "bg-action-soft text-action"
-                                : "bg-subtle text-fg-2",
-                          )}
-                        >
-                          {label}
-                        </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTask(t.id)}
+                            title={
+                              pendingDeleteId === t.id
+                                ? "再次点击确认删除"
+                                : "删除任务"
+                            }
+                            className={cn(
+                              "shrink-0 rounded p-1 transition-colors",
+                              pendingDeleteId === t.id
+                                ? "bg-danger-soft text-danger-text"
+                                : "text-fg-3 hover:bg-subtle hover:text-danger-text",
+                            )}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        {isExpanded && (
+                          <div className="whitespace-pre-wrap border-t border-border bg-subtle px-4 py-3 text-[12px] leading-relaxed text-fg-2">
+                            {expandedBody}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
+              )}
+            </section>
+          ) : tab === "files" ? (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2 text-[12px] text-fg-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!cwdRel || filesLoading}
+                  onClick={handleGoUp}
+                  className="h-7 px-2 text-[12px]"
+                >
+                  <ChevronLeft className="me-0.5 h-3.5 w-3.5" />
+                  上级
+                </Button>
+                <span className="truncate font-mono text-fg-2">
+                  /{cwdRel || "."}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="space-y-1 rounded-panel border border-border bg-surface p-2 md:col-span-1">
+                  {filesLoading ? (
+                    <div className="py-6 text-center text-[12px] text-fg-3">
+                      加载中…
+                    </div>
+                  ) : entries.length === 0 ? (
+                    <div className="py-6 text-center text-[12px] text-fg-3">
+                      空目录
+                    </div>
+                  ) : (
+                    entries.map((entry) => (
+                      <button
+                        key={entry.path}
+                        type="button"
+                        onClick={() => void handleOpenFile(entry)}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[12.5px] transition-colors hover:bg-subtle",
+                          previewFile?.path === entry.path &&
+                            "bg-subtle font-medium text-fg-1",
+                        )}
+                      >
+                        {entry.isDir ? (
+                          <Folder className="h-3.5 w-3.5 shrink-0 text-action" />
+                        ) : (
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                        )}
+                        <span className="min-w-0 flex-1 truncate">
+                          {entry.name}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+                <div className="rounded-panel border border-border bg-surface md:col-span-2">
+                  {previewFile ? (
+                    <>
+                      <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
+                        <span className="truncate font-mono text-fg-2">
+                          {previewFile.path}
+                        </span>
+                        {previewFile.truncated && <span>已截断（256KB）</span>}
+                      </div>
+                      <pre className="max-h-[460px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
+                        {previewFile.isBinary ||
+                        previewFile.content.includes("\0")
+                          ? "（二进制文件，暂不支持文本预览）"
+                          : previewFile.content || "（空文件）"}
+                      </pre>
+                    </>
+                  ) : (
+                    <div className="py-20 text-center text-[12.5px] text-fg-3">
+                      选择左侧文件查看内容
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          ) : tab === "diff" ? (
+            <section className="space-y-3">
+              {diffLoading && gitDiff === null ? (
+                <div className="py-10 text-center text-[12px] text-fg-3">
+                  加载中…
+                </div>
+              ) : (
+                <>
+                  {gitDiff?.status && (
+                    <pre className="overflow-auto rounded-panel border border-border bg-surface p-3 font-mono text-[11.5px] leading-relaxed text-fg-2">
+                      {gitDiff.status}
+                    </pre>
+                  )}
+                  <div className="overflow-hidden rounded-panel border border-border bg-surface">
+                    <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
+                      <span>工作区改动</span>
+                      {(gitDiff?.truncated || diffLinesMemo.capped) && (
+                        <span>已截断显示</span>
+                      )}
+                    </div>
+                    {gitDiff?.isRepo === false ? (
+                      <div className="py-10 text-center text-[12.5px] text-fg-3">
+                        当前目录不是 Git 仓库
+                      </div>
+                    ) : !gitDiff?.diff ? (
+                      <div className="py-10 text-center text-[12.5px] text-fg-3">
+                        工作区干净，无未提交 Diff
+                      </div>
+                    ) : (
+                      <pre className="max-h-[500px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed">
+                        {diffLinesMemo.lines.map((line, i) => (
+                          <div
+                            key={i}
+                            className={cn(
+                              line.startsWith("+") &&
+                                !line.startsWith("+++") &&
+                                "bg-success-soft/60 text-success",
+                              line.startsWith("-") &&
+                                !line.startsWith("---") &&
+                                "bg-danger-soft/60 text-danger-text",
+                              line.startsWith("@@") && "text-action",
+                            )}
+                          >
+                            {line || " "}
+                          </div>
+                        ))}
+                      </pre>
+                    )}
+                  </div>
+                </>
               )}
             </section>
           ) : (
@@ -263,30 +819,51 @@ export function RemoteWorkspaceView({
                   <Terminal className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
                   <Input
                     value={cmd}
+                    disabled={Boolean(runningStreamId)}
                     onChange={(e) => setCmd(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") void handleRunCmd();
                     }}
-                    placeholder={`在 ${workspace.name} 执行命令…`}
+                    placeholder={`在 ${workspace.name} 实时执行命令…`}
                     className="h-9 ps-8 font-mono text-[12px]"
                   />
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={runningCmd || !cmd.trim()}
-                  onClick={() => void handleRunCmd()}
-                  className="h-9 px-3.5 text-[12px]"
-                >
-                  {runningCmd ? "执行中…" : "运行"}
-                </Button>
+                {runningStreamId ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleStopCmd}
+                    className="h-9 px-3.5 text-[12px]"
+                  >
+                    <Square className="me-1 h-3 w-3 fill-current" />
+                    停止
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!cmd.trim()}
+                    onClick={() => void handleRunCmd()}
+                    className="h-9 px-3.5 text-[12px]"
+                  >
+                    运行
+                  </Button>
+                )}
               </div>
-              {cmdOutput && (
+              {(streamLines.length > 0 || streamMeta || runningStreamId) && (
                 <div className="overflow-hidden rounded-panel border border-border bg-surface">
                   <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
                     <span className="tabular-nums">
-                      exit {cmdOutput.exitCode ?? 0} ·{" "}
-                      {(cmdOutput.elapsedMs / 1000).toFixed(2)}s
+                      {runningStreamId
+                        ? "实时输出中…"
+                        : streamMeta?.cancelled
+                          ? "已中止"
+                          : `exit ${streamMeta?.exitCode ?? 0}${
+                              streamMeta?.elapsedMs != null
+                                ? ` · ${(streamMeta.elapsedMs / 1000).toFixed(2)}s`
+                                : ""
+                            }`}
                     </span>
                     <button
                       type="button"
@@ -307,9 +884,17 @@ export function RemoteWorkspaceView({
                     </button>
                   </div>
                   <pre className="max-h-96 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
-                    {cmdOutput.stdout ||
-                      cmdOutput.stderr ||
-                      `(无输出，exit ${cmdOutput.exitCode ?? 0})`}
+                    {streamLines.map((line, i) => (
+                      <div
+                        key={i}
+                        className={cn(
+                          line.stream === "stderr" && "text-danger-text",
+                        )}
+                      >
+                        {line.data || " "}
+                      </div>
+                    ))}
+                    <div ref={termBottomRef} />
                   </pre>
                 </div>
               )}

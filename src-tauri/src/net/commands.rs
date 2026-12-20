@@ -20,7 +20,17 @@ use tauri::{AppHandle, State};
 fn broker_origin(input: Option<String>) -> String {
     input
         .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+        .filter(|s| {
+            if let Ok(url) = reqwest::Url::parse(s) {
+                match url.scheme() {
+                    "https" => true,
+                    "http" => matches!(url.host_str(), Some("localhost") | Some("127.0.0.1")),
+                    _ => false,
+                }
+            } else {
+                false
+            }
+        })
         .unwrap_or_else(|| DEFAULT_NET_BROKER_ORIGIN.to_string())
 }
 
@@ -188,11 +198,15 @@ pub async fn net_pair_poll(
     code: String,
     origin: Option<String>,
 ) -> Result<PairPollResult, String> {
+    let clean_code = code.trim();
+    if clean_code.len() != 6 || !clean_code.chars().all(|c| c.is_ascii_digit()) {
+        return Err("请输入 6 位数字配对码".into());
+    }
     let node_id = current_node_id().await?;
     let base = broker_origin(origin);
     let resp = http_client()?
         .get(format!("{base}/pair/poll"))
-        .query(&[("code", code.trim()), ("nodeId", node_id.as_str())])
+        .query(&[("code", clean_code), ("nodeId", node_id.as_str())])
         .send()
         .await
         .map_err(|e| format!("轮询配对状态失败：{e}"))?;
@@ -256,7 +270,9 @@ pub async fn net_node_revoke(
     state: State<'_, AppState>,
     node_id: String,
 ) -> Result<bool, String> {
-    revoke_trusted_node(state.db.as_ref(), &node_id)
+    let removed = revoke_trusted_node(state.db.as_ref(), &node_id)?;
+    super::transport::evict_peer_connection(node_id.trim()).await;
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -328,51 +344,65 @@ pub async fn net_all_remote_engines(
         .into_iter()
         .filter(|n| n.permissions.chat)
         .collect();
-    let mut out = Vec::with_capacity(nodes.len());
+    let mut set = tokio::task::JoinSet::new();
     for node in nodes {
-        let res = call_peer(
-            state.db.clone(),
-            &node.node_id,
-            "engine.list",
-            json!({}),
-            Duration::from_secs(8),
-        )
-        .await;
-        match res {
-            Ok((resp, _)) if resp.ok => {
-                let engines = resp
-                    .payload
-                    .get("engines")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok())
-                    .unwrap_or_default();
-                out.push(RemoteEngineCatalog {
+        let db = state.db.clone();
+        set.spawn(async move {
+            let res = call_peer(
+                db,
+                &node.node_id,
+                "engine.list",
+                json!({}),
+                Duration::from_secs(6),
+            )
+            .await;
+            match res {
+                Ok((resp, _)) if resp.ok => {
+                    let engines = resp
+                        .payload
+                        .get("engines")
+                        .cloned()
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default();
+                    RemoteEngineCatalog {
+                        node_id: node.node_id,
+                        display_name: node.display_name,
+                        platform: node.platform,
+                        ok: true,
+                        engines,
+                        error: None,
+                    }
+                }
+                Ok((resp, _)) => RemoteEngineCatalog {
                     node_id: node.node_id,
                     display_name: node.display_name,
                     platform: node.platform,
-                    ok: true,
-                    engines,
-                    error: None,
-                });
+                    ok: false,
+                    engines: Vec::new(),
+                    error: resp.error,
+                },
+                Err(err) => RemoteEngineCatalog {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    platform: node.platform,
+                    ok: false,
+                    engines: Vec::new(),
+                    error: Some(err),
+                },
             }
-            Ok((resp, _)) => out.push(RemoteEngineCatalog {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                platform: node.platform,
-                ok: false,
-                engines: Vec::new(),
-                error: resp.error,
-            }),
-            Err(err) => out.push(RemoteEngineCatalog {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                platform: node.platform,
-                ok: false,
-                engines: Vec::new(),
-                error: Some(err),
-            }),
+        });
+    }
+    let mut out = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(item) = res {
+            out.push(item);
         }
     }
+    out.sort_by(|a, b| {
+        a.display_name
+            .cmp(&b.display_name)
+            .then_with(|| a.node_id.cmp(&b.node_id))
+    });
     Ok(out)
 }
 
@@ -470,48 +500,62 @@ pub async fn net_all_remote_workspaces(
         .into_iter()
         .filter(|n| n.permissions.tasks)
         .collect();
-    let mut out = Vec::with_capacity(nodes.len());
+    let mut set = tokio::task::JoinSet::new();
     for node in nodes {
-        let res = call_peer(
-            state.db.clone(),
-            &node.node_id,
-            "workspace.list",
-            json!({}),
-            Duration::from_secs(8),
-        )
-        .await;
-        match res {
-            Ok((resp, _)) if resp.ok => {
-                let workspaces = resp
-                    .payload
-                    .get("workspaces")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok())
-                    .unwrap_or_default();
-                out.push(RemoteWorkspaceList {
+        let db = state.db.clone();
+        set.spawn(async move {
+            let res = call_peer(
+                db,
+                &node.node_id,
+                "workspace.list",
+                json!({}),
+                Duration::from_secs(6),
+            )
+            .await;
+            match res {
+                Ok((resp, _)) if resp.ok => {
+                    let workspaces = resp
+                        .payload
+                        .get("workspaces")
+                        .cloned()
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default();
+                    RemoteWorkspaceList {
+                        node_id: node.node_id,
+                        display_name: node.display_name,
+                        ok: true,
+                        workspaces,
+                        error: None,
+                    }
+                }
+                Ok((resp, _)) => RemoteWorkspaceList {
                     node_id: node.node_id,
                     display_name: node.display_name,
-                    ok: true,
-                    workspaces,
-                    error: None,
-                });
+                    ok: false,
+                    workspaces: Vec::new(),
+                    error: resp.error,
+                },
+                Err(err) => RemoteWorkspaceList {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    ok: false,
+                    workspaces: Vec::new(),
+                    error: Some(err),
+                },
             }
-            Ok((resp, _)) => out.push(RemoteWorkspaceList {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                ok: false,
-                workspaces: Vec::new(),
-                error: resp.error,
-            }),
-            Err(err) => out.push(RemoteWorkspaceList {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                ok: false,
-                workspaces: Vec::new(),
-                error: Some(err),
-            }),
+        });
+    }
+    let mut out = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(item) = res {
+            out.push(item);
         }
     }
+    out.sort_by(|a, b| {
+        a.display_name
+            .cmp(&b.display_name)
+            .then_with(|| a.node_id.cmp(&b.node_id))
+    });
     Ok(out)
 }
 
@@ -559,6 +603,34 @@ pub async fn net_remote_task_create(
     .await?;
     if !resp.ok {
         return Err(resp.error.unwrap_or_else(|| "创建远端任务失败".into()));
+    }
+    Ok(resp.payload.get("task").cloned().unwrap_or_else(|| json!({})))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_update_status(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+    task_id: String,
+    status: String,
+    expected_fingerprint: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "task.update_status",
+        json!({
+            "root": root,
+            "taskId": task_id,
+            "status": status,
+            "expectedFingerprint": expected_fingerprint,
+        }),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "更新远端任务状态失败".into()));
     }
     Ok(resp.payload.get("task").cloned().unwrap_or_else(|| json!({})))
 }
@@ -618,48 +690,62 @@ pub async fn net_all_remote_bots(
         .into_iter()
         .filter(|n| n.permissions.chat)
         .collect();
-    let mut out = Vec::with_capacity(nodes.len());
+    let mut set = tokio::task::JoinSet::new();
     for node in nodes {
-        let res = call_peer(
-            state.db.clone(),
-            &node.node_id,
-            "bot.list",
-            json!({}),
-            Duration::from_secs(8),
-        )
-        .await;
-        match res {
-            Ok((resp, _)) if resp.ok => {
-                let bots = resp
-                    .payload
-                    .get("bots")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok())
-                    .unwrap_or_default();
-                out.push(RemoteBotList {
+        let db = state.db.clone();
+        set.spawn(async move {
+            let res = call_peer(
+                db,
+                &node.node_id,
+                "bot.list",
+                json!({}),
+                Duration::from_secs(6),
+            )
+            .await;
+            match res {
+                Ok((resp, _)) if resp.ok => {
+                    let bots = resp
+                        .payload
+                        .get("bots")
+                        .cloned()
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default();
+                    RemoteBotList {
+                        node_id: node.node_id,
+                        display_name: node.display_name,
+                        ok: true,
+                        bots,
+                        error: None,
+                    }
+                }
+                Ok((resp, _)) => RemoteBotList {
                     node_id: node.node_id,
                     display_name: node.display_name,
-                    ok: true,
-                    bots,
-                    error: None,
-                });
+                    ok: false,
+                    bots: Vec::new(),
+                    error: resp.error,
+                },
+                Err(err) => RemoteBotList {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    ok: false,
+                    bots: Vec::new(),
+                    error: Some(err),
+                },
             }
-            Ok((resp, _)) => out.push(RemoteBotList {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                ok: false,
-                bots: Vec::new(),
-                error: resp.error,
-            }),
-            Err(err) => out.push(RemoteBotList {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                ok: false,
-                bots: Vec::new(),
-                error: Some(err),
-            }),
+        });
+    }
+    let mut out = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(item) = res {
+            out.push(item);
         }
     }
+    out.sort_by(|a, b| {
+        a.display_name
+            .cmp(&b.display_name)
+            .then_with(|| a.node_id.cmp(&b.node_id))
+    });
     Ok(out)
 }
 
@@ -671,48 +757,62 @@ pub async fn net_all_remote_groups(
         .into_iter()
         .filter(|n| n.permissions.chat)
         .collect();
-    let mut out = Vec::with_capacity(nodes.len());
+    let mut set = tokio::task::JoinSet::new();
     for node in nodes {
-        let res = call_peer(
-            state.db.clone(),
-            &node.node_id,
-            "group.list",
-            json!({}),
-            Duration::from_secs(8),
-        )
-        .await;
-        match res {
-            Ok((resp, _)) if resp.ok => {
-                let groups = resp
-                    .payload
-                    .get("groups")
-                    .cloned()
-                    .and_then(|v| serde_json::from_value(v).ok())
-                    .unwrap_or_default();
-                out.push(RemoteGroupList {
+        let db = state.db.clone();
+        set.spawn(async move {
+            let res = call_peer(
+                db,
+                &node.node_id,
+                "group.list",
+                json!({}),
+                Duration::from_secs(6),
+            )
+            .await;
+            match res {
+                Ok((resp, _)) if resp.ok => {
+                    let groups = resp
+                        .payload
+                        .get("groups")
+                        .cloned()
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default();
+                    RemoteGroupList {
+                        node_id: node.node_id,
+                        display_name: node.display_name,
+                        ok: true,
+                        groups,
+                        error: None,
+                    }
+                }
+                Ok((resp, _)) => RemoteGroupList {
                     node_id: node.node_id,
                     display_name: node.display_name,
-                    ok: true,
-                    groups,
-                    error: None,
-                });
+                    ok: false,
+                    groups: Vec::new(),
+                    error: resp.error,
+                },
+                Err(err) => RemoteGroupList {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    ok: false,
+                    groups: Vec::new(),
+                    error: Some(err),
+                },
             }
-            Ok((resp, _)) => out.push(RemoteGroupList {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                ok: false,
-                groups: Vec::new(),
-                error: resp.error,
-            }),
-            Err(err) => out.push(RemoteGroupList {
-                node_id: node.node_id,
-                display_name: node.display_name,
-                ok: false,
-                groups: Vec::new(),
-                error: Some(err),
-            }),
+        });
+    }
+    let mut out = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(item) = res {
+            out.push(item);
         }
     }
+    out.sort_by(|a, b| {
+        a.display_name
+            .cmp(&b.display_name)
+            .then_with(|| a.node_id.cmp(&b.node_id))
+    });
     Ok(out)
 }
 
@@ -754,4 +854,287 @@ pub async fn net_remote_group_send(
         return Err(resp.error.unwrap_or_else(|| "远端群组执行失败".into()));
     }
     serde_json::from_value(resp.payload).map_err(|e| format!("解析远端群组回复失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn net_remote_run_cancel(
+    state: State<'_, AppState>,
+    node_id: String,
+    request_id: String,
+) -> Result<bool, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "run.cancel",
+        json!({ "requestId": request_id }),
+        Duration::from_secs(6),
+    )
+    .await?;
+    Ok(resp
+        .payload
+        .get("cancelled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false))
+}
+
+#[tauri::command]
+pub async fn net_remote_thread_list(
+    state: State<'_, AppState>,
+    node_id: String,
+    target_kind: String,
+    target_id: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "thread.list",
+        json!({ "targetKind": target_kind, "targetId": target_id }),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "拉取远端话题失败".into()));
+    }
+    Ok(resp
+        .payload
+        .get("threads")
+        .cloned()
+        .unwrap_or_else(|| json!([])))
+}
+
+#[tauri::command]
+pub async fn net_remote_thread_messages(
+    state: State<'_, AppState>,
+    node_id: String,
+    thread_id: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "thread.messages",
+        json!({ "threadId": thread_id }),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "拉取远端消息失败".into()));
+    }
+    Ok(resp
+        .payload
+        .get("messages")
+        .cloned()
+        .unwrap_or_else(|| json!([])))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_read(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+    task_id: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "task.read",
+        json!({ "root": root, "taskId": task_id }),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "读取远端任务详情失败".into()));
+    }
+    Ok(resp
+        .payload
+        .get("detail")
+        .cloned()
+        .unwrap_or_else(|| json!({})))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_delete(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+    task_id: String,
+) -> Result<bool, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "task.delete",
+        json!({ "root": root, "taskId": task_id }),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "删除远端任务失败".into()));
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn net_remote_fs_list(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+    path: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "fs.list",
+        json!({ "root": root, "path": path.unwrap_or_default() }),
+        Duration::from_secs(10),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "读取远端目录失败".into()));
+    }
+    Ok(resp
+        .payload
+        .get("entries")
+        .cloned()
+        .unwrap_or_else(|| json!([])))
+}
+
+#[tauri::command]
+pub async fn net_remote_fs_read(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "fs.read",
+        json!({ "root": root, "path": path }),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "读取远端文件失败".into()));
+    }
+    Ok(resp.payload)
+}
+
+#[tauri::command]
+pub async fn net_remote_git_diff(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "git.diff",
+        json!({ "root": root }),
+        Duration::from_secs(20),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "获取远端 Git Diff 失败".into()));
+    }
+    Ok(resp.payload)
+}
+
+#[tauri::command]
+pub async fn net_remote_terminal_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    node_id: String,
+    cwd: Option<String>,
+    command: String,
+    stream_id: String,
+) -> Result<serde_json::Value, String> {
+    use tauri::Emitter;
+    let emitter_app = app.clone();
+    let emit_node = node_id.clone();
+    let emit_stream = stream_id.clone();
+    let exit = super::transport::call_peer_stream(
+        state.db.clone(),
+        &node_id,
+        "terminal.stream",
+        json!({
+            "cwd": cwd,
+            "command": command,
+            "requestId": stream_id,
+        }),
+        Duration::from_secs(130),
+        move |chunk| {
+            let _ = emitter_app.emit(
+                "net:terminal-chunk",
+                json!({
+                    "streamId": emit_stream,
+                    "nodeId": emit_node,
+                    "ok": chunk.ok,
+                    "payload": chunk.payload,
+                    "error": chunk.error,
+                }),
+            );
+        },
+    )
+    .await?;
+    Ok(exit.payload)
+}
+
+#[tauri::command]
+pub async fn workspace_fs_list(
+    state: State<'_, AppState>,
+    root: String,
+    path: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let rel = path.unwrap_or_default();
+    let (entries, _truncated) = tokio::task::spawn_blocking(move || {
+        super::transport::list_workspace_dir_safe(&ws.root, &rel)
+    })
+    .await
+    .map_err(|e| format!("目录读取任务失败：{e}"))??;
+    Ok(json!(entries))
+}
+
+#[tauri::command]
+pub async fn workspace_fs_read(
+    state: State<'_, AppState>,
+    root: String,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let rel = path.trim().to_string();
+    let rel_for_task = rel.clone();
+    let (content, size, truncated, is_binary) = tokio::task::spawn_blocking(move || {
+        super::transport::read_workspace_file_safe(&ws.root, &rel_for_task)
+    })
+    .await
+    .map_err(|e| format!("文件读取任务失败：{e}"))??;
+    Ok(json!({
+        "path": rel,
+        "content": content,
+        "size": size,
+        "truncated": truncated,
+        "isBinary": is_binary,
+    }))
+}
+
+#[tauri::command]
+pub async fn workspace_fs_write(
+    state: State<'_, AppState>,
+    root: String,
+    path: String,
+    content: String,
+) -> Result<bool, String> {
+    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let rel = path.trim().to_string();
+    tokio::task::spawn_blocking(move || {
+        let target = super::transport::resolve_workspace_subpath(&ws.root, &rel)?;
+        let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
+        if !meta.is_file() {
+            return Err("target-is-not-file".into());
+        }
+        std::fs::write(&target, content.as_bytes()).map_err(|e| format!("保存文件失败：{e}"))?;
+        Ok::<bool, String>(true)
+    })
+    .await
+    .map_err(|e| format!("文件保存任务失败：{e}"))?
 }

@@ -23,6 +23,13 @@ pub fn load_or_create_secret_key_in(config_root: &Path) -> Result<SecretKey, Str
         if let Ok(bytes) = decode_hex_32(trimmed) {
             return Ok(SecretKey::from_bytes(&bytes));
         }
+        // 损坏的密钥先备份再重建，避免静默丢失历史身份线索
+        let backup = config_root.join(format!("{KEY_FILE_NAME}.bak"));
+        let _ = fs::copy(&path, &backup);
+        log::warn!(
+            "[phi-net] 节点密钥文件无法解析，已备份至 {} 并重新生成",
+            backup.display()
+        );
     }
     let key = SecretKey::generate();
     let hex = encode_hex(&key.to_bytes());
@@ -62,8 +69,8 @@ fn encode_hex(bytes: &[u8]) -> String {
 }
 
 fn decode_hex_32(hex: &str) -> Result<[u8; 32], String> {
-    if hex.len() != 64 {
-        return Err("密钥长度无效".into());
+    if !hex.is_ascii() || hex.len() != 64 {
+        return Err("密钥长度或字符集无效".into());
     }
     let mut out = [0u8; 32];
     for i in 0..32 {
@@ -83,5 +90,13 @@ mod tests {
         let k1 = load_or_create_secret_key_in(dir.path()).expect("first key");
         let k2 = load_or_create_secret_key_in(dir.path()).expect("reloaded key");
         assert_eq!(k1.public(), k2.public());
+    }
+
+    #[test]
+    fn decode_hex_32_rejects_multibyte_utf8_without_panic() {
+        // 32 个双字节字符（恰好 64 字节），若未校验 is_ascii 切片将直接 panic
+        let bad = "é".repeat(32);
+        assert_eq!(bad.len(), 64);
+        assert!(decode_hex_32(&bad).is_err());
     }
 }

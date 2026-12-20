@@ -379,7 +379,89 @@ async function replyDiscussion(request) {
     getApiKey: () => channel.apiKey,
   });
 
-  await agent.prompt(request.prompt ?? "");
+  // 订阅流式文本增量与工具执行过程事件，实时推送给宿主（所有底层引擎统一走同一套事件协议）
+  let stepCounter = 0;
+  let accumulated = "";
+  const stepByCallId = new Map();
+  const startedByCallId = new Map();
+  const summarizeArgs = (args) => {
+    if (!args || typeof args !== "object") return "";
+    for (const k of ["command", "CommandLine", "path", "Path", "AbsolutePath", "query", "url", "title", "to"]) {
+      const v = args[k];
+      if (typeof v === "string" && v.trim()) return v.trim().slice(0, 120);
+    }
+    try {
+      const s = JSON.stringify(args);
+      return s === "{}" ? "" : s.slice(0, 120);
+    } catch {
+      return "";
+    }
+  };
+  const summarizeResult = (result) => {
+    if (!result) return null;
+    if (typeof result === "string") return result.trim().slice(0, 600) || null;
+    if (Array.isArray(result.content)) {
+      const txt = result.content
+        .filter((c) => c?.type === "text" && typeof c.text === "string")
+        .map((c) => c.text)
+        .join("\n")
+        .trim();
+      return txt ? txt.slice(0, 600) : null;
+    }
+    try {
+      const s = JSON.stringify(result);
+      return s ? s.slice(0, 600) : null;
+    } catch {
+      return null;
+    }
+  };
+  const unsubscribe = agent.subscribe?.((ev) => {
+    if (!ev || typeof ev !== "object") return;
+    if (ev.type === "message_update") {
+      const ae = ev.assistantMessageEvent;
+      if (ae?.type === "text_delta" && typeof ae.delta === "string" && ae.delta) {
+        accumulated += ae.delta;
+        write({
+          type: "discussion.delta",
+          id: request.id,
+          delta: ae.delta,
+          fullText: accumulated,
+        });
+      }
+    } else if (ev.type === "tool_execution_start") {
+      stepCounter += 1;
+      const idx = stepCounter;
+      stepByCallId.set(ev.toolCallId, idx);
+      startedByCallId.set(ev.toolCallId, Date.now());
+      write({
+        type: "discussion.step",
+        id: request.id,
+        stepIndex: idx,
+        state: "ACTIVE",
+        toolName: String(ev.toolName ?? "tool"),
+        summary: summarizeArgs(ev.args),
+      });
+    } else if (ev.type === "tool_execution_end") {
+      const idx = stepByCallId.get(ev.toolCallId) ?? ++stepCounter;
+      const startAt = startedByCallId.get(ev.toolCallId);
+      write({
+        type: "discussion.step",
+        id: request.id,
+        stepIndex: idx,
+        state: "DONE",
+        toolName: String(ev.toolName ?? "tool"),
+        summary: "",
+        output: summarizeResult(ev.result),
+        durationMs: typeof startAt === "number" ? Date.now() - startAt : null,
+      });
+    }
+  });
+
+  try {
+    await agent.prompt(request.prompt ?? "");
+  } finally {
+    unsubscribe?.();
+  }
 
   // pi 把上游错误收进 state 而不是抛出来，与 episode 那条路同样处理。
   const failure = agent.state?.errorMessage;

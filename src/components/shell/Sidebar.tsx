@@ -1,13 +1,12 @@
 import {
-  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
   type ComponentType,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
+import { MonitorSmartphone } from "lucide-react";
 import {
   ChevronDown,
   ChevronRight,
@@ -142,6 +141,8 @@ interface SidebarProps {
   /** 在系统文件管理器中显示该目录。 */
   onRevealWorkspace?: (root: string) => void;
   onSelectPage: (page: GlobalPage | "settings") => void;
+  /** 在线已配对设备数（用于在左侧一级入口「设备」上显示绿色在线指示点）。 */
+  onlineDeviceCount?: number;
   /** 打开了「启动时检查应用更新」并且查到了新版本 */
   appsUpdateAvailable?: boolean;
   /** 钉在侧栏一级导航的插件 id（顺序即显示顺序） */
@@ -212,38 +213,6 @@ function SidebarTopBar({
   onOpenUsage: () => void;
 }) {
   const { t } = useTranslation();
-  const [controlsCenterY, setControlsCenterY] = useState(22);
-  const TOP_BAR_HEIGHT = 44;
-
-  useEffect(() => {
-    if (!isMac() || collapsed) return;
-    let disposed = false;
-    const alignWithWindowControls = () => {
-      void invoke<number | null>("get_window_controls_center_y")
-        .then((y) => {
-          if (
-            !disposed &&
-            y !== null &&
-            Number.isFinite(y) &&
-            y > 0 &&
-            y <= TOP_BAR_HEIGHT
-          ) {
-            setControlsCenterY(y);
-          }
-        })
-        .catch((error) =>
-          console.warn("Failed to align window controls", error),
-        );
-    };
-    alignWithWindowControls();
-    window.addEventListener("resize", alignWithWindowControls);
-    window.addEventListener("focus", alignWithWindowControls);
-    return () => {
-      disposed = true;
-      window.removeEventListener("resize", alignWithWindowControls);
-      window.removeEventListener("focus", alignWithWindowControls);
-    };
-  }, [collapsed]);
 
   const label = t(collapsed ? "nav.expandSidebar" : "nav.collapseSidebar");
   const toggleButton = (
@@ -286,7 +255,7 @@ function SidebarTopBar({
         draggable={false}
         className="hidden size-[20px] shrink-0 dark:block"
       />
-      <span className="text-[17px] font-bold leading-none tracking-[0.04em] text-fg-1">
+      <span className="text-[16px] font-semibold leading-none tracking-[0.08em] text-fg-1">
         PHI
       </span>
     </span>
@@ -295,23 +264,26 @@ function SidebarTopBar({
   const todayLabel = t("nav.todayCost", { cost: fmtUsd(todayCost, 2) });
   const usageTip = `${t("nav.usage")} · ${todayLabel}`;
 
-  const usageChip = (
-    <button
-      type="button"
-      onClick={onOpenUsage}
-      aria-current={usageSelected ? "page" : undefined}
-      aria-label={usageTip}
-      title={t("nav.usage")}
-      style={NO_DRAG}
-      className={cn(
-        "flex h-[22px] min-w-0 items-center overflow-hidden whitespace-nowrap rounded-full px-2 text-[11px] font-medium tabular-nums transition-[background-color,box-shadow,color]",
-        usageSelected
-          ? "phi-glass-pill text-fg-1"
-          : "phi-glass-nav-item text-fg-3 hover:text-fg-1",
-      )}
+  const usageIconButton = (
+    <HoverTip
+      content={usageTip}
+      side={collapsed ? "right" : "bottom"}
+      disableHoverableContent
     >
-      <span className="truncate">{todayLabel}</span>
-    </button>
+      <button
+        type="button"
+        onClick={onOpenUsage}
+        aria-current={usageSelected ? "page" : undefined}
+        aria-label={usageTip}
+        style={NO_DRAG}
+        className={cn(
+          "flex h-7 w-7 items-center justify-center rounded-control text-fg-3 transition-[background-color,box-shadow,color,scale] hover:text-fg-1 active:scale-[0.96]",
+          usageSelected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+        )}
+      >
+        <ChartColumn aria-hidden className="h-[16px] w-[16px]" />
+      </button>
+    </HoverTip>
   );
 
   const usageRail = (
@@ -336,22 +308,13 @@ function SidebarTopBar({
     return (
       <>
         <div
-          className="relative h-11 shrink-0"
+          className="h-[22px] shrink-0"
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
-        >
-          {!collapsed && (
-            <div
-              className="absolute end-2 -translate-y-1/2"
-              style={{ ...NO_DRAG, top: controlsCenterY }}
-            >
-              {toggleButton}
-            </div>
-          )}
-        </div>
+        />
         {collapsed ? (
           <>
-            <div className="flex h-9 shrink-0 items-center justify-center">
+            <div className="flex h-8 shrink-0 items-center justify-center">
               {toggleButton}
             </div>
             <div className="mb-2 flex h-8 shrink-0 items-center justify-center">
@@ -360,12 +323,13 @@ function SidebarTopBar({
           </>
         ) : (
           <div
-            className="mb-2 flex h-9 shrink-0 items-center gap-1.5 pe-[14px] ps-[18px]"
+            className="mb-[18px] flex h-[24px] shrink-0 items-center gap-0.5 pe-2.5 ps-[18px]"
             {...DRAG_REGION_ATTR}
             style={DRAG_REGION_STYLE as React.CSSProperties}
           >
             {brand}
-            {usageChip}
+            {usageIconButton}
+            {toggleButton}
           </div>
         )}
       </>
@@ -376,14 +340,14 @@ function SidebarTopBar({
     <>
       <div
         className={cn(
-          "flex h-11 shrink-0 items-center gap-0.5 px-2",
+          "flex h-[46px] shrink-0 items-center gap-0.5 px-2.5",
           collapsed ? "justify-center" : "justify-end",
         )}
         {...DRAG_REGION_ATTR}
         style={DRAG_REGION_STYLE as React.CSSProperties}
       >
         {!collapsed && brand}
-        {!collapsed && usageChip}
+        {!collapsed && usageIconButton}
         {toggleButton}
       </div>
       {collapsed && (
@@ -427,6 +391,7 @@ function MainDirectory({
   onRemoveWorkspace,
   onRevealWorkspace,
   onSelectPage,
+  onlineDeviceCount = 0,
   appsUpdateAvailable = false,
   pinnedPlugins = [],
 }: DirectoryProps) {
@@ -651,7 +616,7 @@ function MainDirectory({
                   <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
                     {rb.name}
                   </span>
-                  <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                  <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-subtle px-1.5 text-[10px] font-normal text-fg-3">
                     {machine}
                   </span>
                 </button>
@@ -729,7 +694,10 @@ function MainDirectory({
                   <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
                     {rg.name}
                   </span>
-                  <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                  <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle px-1.5 text-[10px] font-medium tabular-nums text-fg-3">
+                    {rg.memberBotIds.length}
+                  </span>
+                  <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-subtle px-1.5 text-[10px] font-normal text-fg-3">
                     {machine}
                   </span>
                 </button>
@@ -808,7 +776,7 @@ function MainDirectory({
                     aria-label={title}
                     aria-current={selected ? "page" : undefined}
                     className={cn(
-                      "mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
+                      "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
                       selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
                     )}
                   >
@@ -821,7 +789,7 @@ function MainDirectory({
               <div
                 key={key}
                 className={cn(
-                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  "mx-2.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
                   selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
                 )}
               >
@@ -830,7 +798,7 @@ function MainDirectory({
                   onClick={() => onSelectRemoteWorkspace?.(rws)}
                   title={title}
                   aria-current={selected ? "page" : undefined}
-                  className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-start"
                 >
                   <span className="flex w-[38px] shrink-0 items-center">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle text-fg-2">
@@ -840,7 +808,12 @@ function MainDirectory({
                   <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
                     {rws.name}
                   </span>
-                  <span className="shrink-0 rounded-full bg-subtle px-1.5 py-px text-[10px] font-normal text-fg-3">
+                  {rws.openTasks > 0 && (
+                    <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-warning-soft px-1.5 text-[10px] font-medium tabular-nums text-warning-text">
+                      {rws.openTasks}
+                    </span>
+                  )}
+                  <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-subtle px-1.5 text-[10px] font-normal text-fg-3">
                     {machine}
                   </span>
                 </button>
@@ -898,6 +871,19 @@ function MainDirectory({
             />
             <NavItem
               collapsed
+              selected={view === "devices"}
+              icon={MonitorSmartphone}
+              label={
+                onlineDeviceCount > 0
+                  ? `设备 · ${onlineDeviceCount} 台在线`
+                  : "设备"
+              }
+              dot={onlineDeviceCount > 0}
+              dotTone="success"
+              onClick={() => onSelectPage("devices")}
+            />
+            <NavItem
+              collapsed
               selected={view === "settings"}
               icon={Settings}
               label={t("nav.settings")}
@@ -908,7 +894,7 @@ function MainDirectory({
             />
           </div>
         ) : (
-          <div className="mx-2.5 grid grid-cols-4 gap-1">
+          <div className="mx-2.5 grid grid-cols-5 gap-1">
             <DockButton
               selected={routingSelected}
               icon={Route}
@@ -928,6 +914,19 @@ function MainDirectory({
               onClick={() =>
                 onSelectPage(toolboxView(toolboxTab ?? readStoredToolboxTab()))
               }
+            />
+            <DockButton
+              selected={view === "devices"}
+              icon={MonitorSmartphone}
+              label="设备"
+              title={
+                onlineDeviceCount > 0
+                  ? `设备 · ${onlineDeviceCount} 台在线`
+                  : "设备"
+              }
+              dot={onlineDeviceCount > 0}
+              dotTone="success"
+              onClick={() => onSelectPage("devices")}
             />
             <DockButton
               selected={view === "settings"}

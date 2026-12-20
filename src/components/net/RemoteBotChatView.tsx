@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, Copy, Loader2, RotateCcw } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  Copy,
+  Loader2,
+  RotateCcw,
+  Square,
+  SquarePen,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -8,34 +16,19 @@ import { Button } from "@/components/ui/button";
 import { netApi, type RemoteBotItem } from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { botEngineLabel } from "@/components/bots/BotEditorDialog";
-
-interface RemoteChatTurn {
-  id: string;
-  role: "user" | "assistant" | "error";
-  content: string;
-  model?: string;
-  elapsedMs?: number;
-  promptForRetry?: string;
-}
-
-const remoteHistoryStore = new Map<string, RemoteChatTurn[]>();
-const remoteInFlight = new Set<string>();
+import {
+  getBotState,
+  patchBotState,
+  useRemoteBotState,
+} from "@/components/net/remoteChatStore";
 
 export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
   const storeKey = `${bot.nodeId}:${bot.id}`;
-  const [messages, setMessages] = useState<RemoteChatTurn[]>(
-    () => remoteHistoryStore.get(storeKey) ?? [],
-  );
+  const { messages, sending, activeRequestId } = useRemoteBotState(storeKey);
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(() => remoteInFlight.has(storeKey));
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setMessages(remoteHistoryStore.get(storeKey) ?? []);
-    setSending(remoteInFlight.has(storeKey));
-  }, [storeKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -61,21 +54,48 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     }
   };
 
-  const sendPrompt = async (text: string, appendUserTurn = true) => {
-    const clean = text.trim();
-    if (!clean || remoteInFlight.has(storeKey)) return;
-    remoteInFlight.add(storeKey);
-    setSending(true);
+  const handleReset = () => {
+    if (sending) return;
+    patchBotState(storeKey, () => ({
+      messages: [],
+      sending: false,
+      activeRequestId: null,
+    }));
+  };
 
-    const current = remoteHistoryStore.get(storeKey) ?? [];
-    const nextWithUser = appendUserTurn
-      ? [
-          ...current,
-          { id: `u-${Date.now()}`, role: "user" as const, content: clean },
-        ]
-      : current;
-    remoteHistoryStore.set(storeKey, nextWithUser);
-    setMessages(nextWithUser);
+  const handleStop = () => {
+    if (!activeRequestId) return;
+    void netApi
+      .remoteRunCancel(bot.nodeId, activeRequestId)
+      .catch((err) =>
+        toast.error(err instanceof Error ? err.message : "停止失败"),
+      );
+  };
+
+  const sendPrompt = async (
+    text: string,
+    opts?: { appendUserTurn?: boolean; removeErrorId?: string },
+  ) => {
+    const clean = text.trim();
+    if (!clean || getBotState(storeKey).sending) return;
+    const reqId = `bot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    patchBotState(storeKey, (prev) => {
+      const base = opts?.removeErrorId
+        ? prev.messages.filter((m) => m.id !== opts.removeErrorId)
+        : prev.messages;
+      return {
+        sending: true,
+        activeRequestId: reqId,
+        messages:
+          opts?.appendUserTurn === false
+            ? base
+            : [
+                ...base,
+                { id: `u-${Date.now()}`, role: "user" as const, content: clean },
+              ],
+      };
+    });
 
     try {
       const res = await netApi.remoteBotInvoke({
@@ -83,36 +103,47 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
         appId: bot.appId || "antigravity",
         botId: bot.id,
         prompt: clean,
+        requestId: reqId,
       });
-      const updated: RemoteChatTurn[] = [
-        ...nextWithUser,
-        {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          content: res.text,
-          model: res.model,
-          elapsedMs: res.elapsedMs,
-        },
-      ];
-      remoteHistoryStore.set(storeKey, updated);
-      setMessages(updated);
+      patchBotState(storeKey, (prev) => ({
+        sending: false,
+        activeRequestId: null,
+        messages: [
+          ...prev.messages,
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            content: res.text,
+            model: res.model,
+            elapsedMs: res.elapsedMs,
+          },
+        ],
+      }));
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg === "cancelled") {
+        patchBotState(storeKey, (prev) => ({
+          ...prev,
+          sending: false,
+          activeRequestId: null,
+        }));
+        toast("已停止生成");
+        return;
+      }
       toast.error(errMsg);
-      const updated: RemoteChatTurn[] = [
-        ...nextWithUser,
-        {
-          id: `e-${Date.now()}`,
-          role: "error",
-          content: errMsg,
-          promptForRetry: clean,
-        },
-      ];
-      remoteHistoryStore.set(storeKey, updated);
-      setMessages(updated);
-    } finally {
-      remoteInFlight.delete(storeKey);
-      setSending(false);
+      patchBotState(storeKey, (prev) => ({
+        sending: false,
+        activeRequestId: null,
+        messages: [
+          ...prev.messages,
+          {
+            id: `e-${Date.now()}`,
+            role: "error",
+            content: errMsg,
+            promptForRetry: clean,
+          },
+        ],
+      }));
     }
   };
 
@@ -120,7 +151,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     const text = draft.trim();
     if (!text || sending) return;
     setDraft("");
-    void sendPrompt(text, true);
+    void sendPrompt(text, { appendUserTurn: true });
   };
 
   const quickPrompts = [
@@ -142,10 +173,25 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
               className="rounded-[24%]"
             />
             <span className="truncate">{bot.name}</span>
-            <span className="shrink-0 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] font-normal text-fg-2">
+            <span className="inline-flex h-[20px] shrink-0 items-center rounded-full border border-border bg-subtle px-2 text-[11px] font-normal text-fg-2">
               {machineLabel}
             </span>
           </span>
+        }
+        actions={
+          messages.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={sending}
+              onClick={handleReset}
+              className="h-7 px-2 text-[11.5px] text-fg-2"
+            >
+              <SquarePen className="me-1 h-3.5 w-3.5" />
+              新对话
+            </Button>
+          ) : undefined
         }
       />
 
@@ -173,8 +219,11 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
                   <button
                     key={prompt}
                     type="button"
-                    onClick={() => void sendPrompt(prompt, true)}
-                    className="rounded-full border border-border bg-subtle px-3.5 py-1.5 text-[12px] text-fg-2 transition-colors hover:bg-surface hover:text-fg-1"
+                    disabled={sending}
+                    onClick={() =>
+                      void sendPrompt(prompt, { appendUserTurn: true })
+                    }
+                    className="rounded-full border border-border bg-subtle px-3.5 py-1.5 text-[12px] text-fg-2 transition-colors hover:bg-surface hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {prompt}
                   </button>
@@ -241,7 +290,10 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
                             variant="outline"
                             disabled={sending}
                             onClick={() =>
-                              void sendPrompt(m.promptForRetry!, false)
+                              void sendPrompt(m.promptForRetry!, {
+                                appendUserTurn: false,
+                                removeErrorId: m.id,
+                              })
                             }
                             className="h-7 shrink-0 px-2 text-[11.5px]"
                           >
@@ -291,16 +343,29 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
             <span className="rounded-full border border-border bg-subtle px-2.5 py-0.5 text-[11px] text-fg-2">
               {botEngineLabel(bot.appId || "antigravity")} · {machineLabel}
             </span>
-            <Button
-              type="button"
-              size="sm"
-              disabled={sending || !draft.trim()}
-              onClick={handleSend}
-              className="h-7 rounded-full px-3 text-[12px]"
-            >
-              <ArrowUp className="me-1 h-3 w-3" />
-              发送
-            </Button>
+            {sending ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleStop}
+                className="h-7 rounded-full px-3 text-[12px]"
+              >
+                <Square className="me-1 h-3 w-3 fill-current" />
+                停止
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                disabled={!draft.trim()}
+                onClick={handleSend}
+                className="h-7 rounded-full px-3 text-[12px]"
+              >
+                <ArrowUp className="me-1 h-3 w-3" />
+                发送
+              </Button>
+            )}
           </div>
         </div>
       </div>

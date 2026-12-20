@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   ArrowDown,
@@ -25,6 +27,7 @@ import {
   Play,
   Quote,
   RotateCcw,
+  Square,
   Trash2,
   X,
 } from "@/components/icons/phiIconSet";
@@ -229,6 +232,93 @@ export function BotChatPage({
     };
   }, []);
   const [draft, setDraft] = useState("");
+  const [streamingReply, setStreamingReply] = useState<{
+    threadId: string;
+    botId: string;
+    botName: string;
+    text: string;
+  } | null>(null);
+  const [streamSteps, setStreamSteps] = useState<
+    Array<{
+      threadId: string;
+      stepIndex: number;
+      state: string;
+      toolName: string;
+      summary: string;
+      output?: string | null;
+      durationMs?: number | null;
+    }>
+  >([]);
+  const [expandedStepIdx, setExpandedStepIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlistenDelta: (() => void) | null = null;
+    let unlistenStep: (() => void) | null = null;
+    void listen<{
+      threadId: string;
+      botId: string;
+      botName: string;
+      delta: string;
+      fullText: string;
+    }>("bot:stream-delta", (ev) => {
+      if (disposed) return;
+      const p = ev.payload;
+      if (!p || p.threadId !== activeThreadIdRef.current) return;
+      setStreamingReply({
+        threadId: p.threadId,
+        botId: p.botId,
+        botName: p.botName,
+        text: p.fullText,
+      });
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenDelta = fn;
+    });
+    void listen<{
+      threadId: string;
+      botId: string;
+      botName: string;
+      stepIndex: number;
+      state: string;
+      toolName: string;
+      summary: string;
+      output?: string | null;
+      durationMs?: number | null;
+    }>("bot:stream-step", (ev) => {
+      if (disposed) return;
+      const p = ev.payload;
+      if (!p || p.threadId !== activeThreadIdRef.current) return;
+      setStreamSteps((prev) => {
+        const filtered = prev.filter((s) => s.threadId === p.threadId);
+        const idx = filtered.findIndex((s) => s.stepIndex === p.stepIndex);
+        const nextItem = {
+          threadId: p.threadId,
+          stepIndex: p.stepIndex,
+          state: p.state,
+          toolName: p.toolName,
+          summary: p.summary,
+          output: p.output,
+          durationMs: p.durationMs,
+        };
+        if (idx >= 0) {
+          const copy = [...filtered];
+          copy[idx] = nextItem;
+          return copy;
+        }
+        return [...filtered.slice(-19), nextItem];
+      });
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenStep = fn;
+    });
+    return () => {
+      disposed = true;
+      unlistenDelta?.();
+      unlistenStep?.();
+    };
+  }, []);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
@@ -497,6 +587,13 @@ export function BotChatPage({
     ? inFlightThreads.get(activeThread.id)
     : undefined;
   const sending = Boolean(activeInFlight);
+  useEffect(() => {
+    if (!sending) {
+      setStreamingReply(null);
+      setStreamSteps([]);
+      setExpandedStepIdx(null);
+    }
+  }, [sending]);
   const sendingMode: GroupMode | null = activeInFlight?.mode ?? null;
 
   const mountedWorkspace = useMemo(() => {
@@ -1662,6 +1759,84 @@ export function BotChatPage({
                       {t("bots.thinkingRelay", { hops: composerMaxHops })}
                     </span>
                   </>
+                ) : (streamingReply &&
+                    streamingReply.threadId === activeThreadId &&
+                    streamingReply.text) ||
+                  streamSteps.some((s) => s.threadId === activeThreadId) ? (
+                  <div className="flex w-full min-w-0 items-start gap-2.5">
+                    {bot && (
+                      <AgentAvatar
+                        agentId={streamingReply?.botId || bot.id}
+                        avatar={bot.avatar}
+                        size={24}
+                        className="mt-0.5 shrink-0 rounded-[24%]"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-center gap-2 text-[11px] text-fg-3">
+                        <span className="font-medium text-fg-2">
+                          {streamingReply?.botName || bot?.name}
+                        </span>
+                        <Loader2 className="h-3 w-3 animate-spin text-action" />
+                      </div>
+                      {streamSteps.some((s) => s.threadId === activeThreadId) && (
+                        <div className="space-y-1 rounded-lg border border-border bg-subtle/60 p-2 text-[11.5px]">
+                          {streamSteps
+                            .filter((s) => s.threadId === activeThreadId)
+                            .map((step) => {
+                              const done = step.state === "DONE";
+                              const expanded = expandedStepIdx === step.stepIndex;
+                              return (
+                                <div key={step.stepIndex} className="space-y-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      step.output
+                                        ? setExpandedStepIdx(
+                                            expanded ? null : step.stepIndex,
+                                          )
+                                        : undefined
+                                    }
+                                    className="flex w-full items-center gap-1.5 text-start text-fg-2 hover:text-fg-1"
+                                  >
+                                    {done ? (
+                                      <Check className="h-3 w-3 shrink-0 text-success" />
+                                    ) : (
+                                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-action" />
+                                    )}
+                                    <span className="shrink-0 font-mono text-[11px] text-fg-1">
+                                      {step.toolName}
+                                    </span>
+                                    {step.summary && (
+                                      <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-fg-3">
+                                        {step.summary}
+                                      </span>
+                                    )}
+                                    {step.durationMs != null && (
+                                      <span className="shrink-0 tabular-nums text-[10.5px] text-fg-3">
+                                        {(step.durationMs / 1000).toFixed(1)}s
+                                      </span>
+                                    )}
+                                  </button>
+                                  {expanded && step.output && (
+                                    <pre className="max-h-36 overflow-auto rounded border border-border bg-surface p-2 font-mono text-[10.5px] text-fg-2">
+                                      {step.output}
+                                    </pre>
+                                  )}
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
+                      {streamingReply &&
+                        streamingReply.threadId === activeThreadId &&
+                        streamingReply.text && (
+                          <div className="text-body text-fg-1">
+                            <BotMarkdown content={streamingReply.text} />
+                          </div>
+                        )}
+                    </div>
+                  </div>
                 ) : (
                   <>
                     {bot && (
@@ -2239,22 +2414,36 @@ export function BotChatPage({
                   return (
                     <button
                       type="button"
-                      disabled={!canSend}
-                      title="Enter · Shift+Enter"
-                      onClick={() => void handleSend()}
+                      disabled={!canSend && !sending}
+                      title={sending ? "停止生成" : "Enter · Shift+Enter"}
+                      onClick={() => {
+                        if (sending && activeThreadId) {
+                          void botsApi
+                            .cancelRun(activeThreadId)
+                            .catch((err) =>
+                              toast.error(
+                                err instanceof Error ? err.message : "停止失败",
+                              ),
+                            );
+                          return;
+                        }
+                        void handleSend();
+                      }}
                       className={cn(
                         "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-caption font-medium transition-all",
-                        canSend
-                          ? "phi-glass-btn-solid bg-action text-action-fg hover:bg-action-hover active:scale-[0.97]"
-                          : "cursor-not-allowed border border-border/60 bg-subtle text-fg-3",
+                        sending
+                          ? "border border-border bg-surface text-fg-1 hover:bg-subtle active:scale-[0.97]"
+                          : canSend
+                            ? "phi-glass-btn-solid bg-action text-action-fg hover:bg-action-hover active:scale-[0.97]"
+                            : "cursor-not-allowed border border-border/60 bg-subtle text-fg-3",
                       )}
                     >
                       {sending ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Square className="h-3 w-3 fill-current" />
                       ) : (
                         <ArrowUp className="h-3.5 w-3.5" />
                       )}
-                      <span>{t("bots.send")}</span>
+                      <span>{sending ? "停止" : t("bots.send")}</span>
                     </button>
                   );
                 })()}

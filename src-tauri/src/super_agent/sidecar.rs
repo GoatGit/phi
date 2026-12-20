@@ -176,6 +176,28 @@ enum Inbound {
 #[derive(Deserialize)]
 #[serde(tag = "type")]
 enum DiscussionInbound {
+    #[serde(rename = "discussion.delta")]
+    Delta {
+        #[serde(default)]
+        delta: String,
+        #[serde(rename = "fullText", default)]
+        full_text: String,
+    },
+    #[serde(rename = "discussion.step")]
+    Step {
+        #[serde(rename = "stepIndex", default)]
+        step_index: u64,
+        #[serde(default)]
+        state: String,
+        #[serde(rename = "toolName", default)]
+        tool_name: String,
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(rename = "durationMs", default)]
+        duration_ms: Option<i64>,
+    },
     #[serde(rename = "discussion.reply")]
     Reply {
         #[serde(default)]
@@ -334,6 +356,19 @@ impl SidecarEpisode {
     /// 与 episode 的区别只有两点：没有工具表，也没有决策产出。讨论阶段 Router
     /// 能做的最多就是回答——这就是「讨论不动手」的实现方式，而不是一句叮嘱。
     pub(crate) async fn chat(&self, system: &str, prompt: &str) -> Result<String, String> {
+        self.chat_with_events(system, prompt, |_, _| {}).await
+    }
+
+    /// 带实时流式回调的对话：在收到 `discussion.delta` / `discussion.step` 帧时立即转发。
+    pub(crate) async fn chat_with_events<F>(
+        &self,
+        system: &str,
+        prompt: &str,
+        mut on_event: F,
+    ) -> Result<String, String>
+    where
+        F: FnMut(&str, Value),
+    {
         let model = self
             .model_channel()
             .ok_or_else(|| "router-gateway-unavailable".to_string())?;
@@ -355,23 +390,50 @@ impl SidecarEpisode {
             return Err(reason);
         }
 
-        // 讨论只回一帧：reply 或 error。侧车说完就退出，不需要循环。
-        let outcome = match recv_within(&mut *channel, deadline).await {
-            Ok(Some(line)) => match serde_json::from_str::<DiscussionInbound>(&line) {
-                Ok(DiscussionInbound::Reply { text }) => {
-                    match text.map(|text| text.trim().to_string()) {
-                        Some(text) if !text.is_empty() => Ok(text),
-                        // 模型一个字都没说：当成失败，不要把空回复写进 timeline。
-                        _ => Err("empty-reply".to_string()),
+        let outcome = loop {
+            match recv_within(&mut *channel, deadline).await {
+                Ok(Some(line)) => match serde_json::from_str::<DiscussionInbound>(&line) {
+                    Ok(DiscussionInbound::Delta { delta, full_text }) => {
+                        on_event(
+                            "delta",
+                            json!({ "delta": delta, "fullText": full_text }),
+                        );
                     }
-                }
-                Ok(DiscussionInbound::Failed { message }) => {
-                    Err(message.unwrap_or_else(|| "discussion-failed".into()))
-                }
-                Err(error) => Err(format!("protocol: {error}")),
-            },
-            Ok(None) => Err("router-sidecar-exited".into()),
-            Err(reason) => Err(reason),
+                    Ok(DiscussionInbound::Step {
+                        step_index,
+                        state,
+                        tool_name,
+                        summary,
+                        output,
+                        duration_ms,
+                    }) => {
+                        on_event(
+                            "step",
+                            json!({
+                                "stepIndex": step_index,
+                                "state": state,
+                                "toolName": tool_name,
+                                "summary": summary,
+                                "output": output,
+                                "durationMs": duration_ms,
+                            }),
+                        );
+                    }
+                    Ok(DiscussionInbound::Reply { text }) => {
+                        break match text.map(|text| text.trim().to_string()) {
+                            Some(text) if !text.is_empty() => Ok(text),
+                            // 模型一个字都没说：当成失败，不要把空回复写进 timeline。
+                            _ => Err("empty-reply".to_string()),
+                        };
+                    }
+                    Ok(DiscussionInbound::Failed { message }) => {
+                        break Err(message.unwrap_or_else(|| "discussion-failed".into()));
+                    }
+                    Err(error) => break Err(format!("protocol: {error}")),
+                },
+                Ok(None) => break Err("router-sidecar-exited".into()),
+                Err(reason) => break Err(reason),
+            }
         };
         channel.kill();
         outcome

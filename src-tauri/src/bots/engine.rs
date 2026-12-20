@@ -23,7 +23,27 @@ use crate::super_agent::store::now_ms;
 use crate::Database;
 
 /// 单次 Bot 回复等待上限。
-const BOT_REPLY_DEADLINE: Duration = Duration::from_secs(90);
+const BOT_REPLY_DEADLINE: Duration = Duration::from_secs(600);
+
+fn active_bot_runs() -> &'static tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>> {
+    static RUNS: std::sync::OnceLock<
+        tokio::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+    > = std::sync::OnceLock::new();
+    RUNS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub async fn cancel_run(thread_id: &str) -> bool {
+    let tx = {
+        let mut guard = active_bot_runs().lock().await;
+        guard.remove(thread_id.trim())
+    };
+    if let Some(tx) = tx {
+        let _ = tx.send(());
+        true
+    } else {
+        false
+    }
+}
 /// 拼进上下文的历史消息条数上限。
 const HISTORY_MESSAGE_LIMIT: usize = 16;
 
@@ -880,11 +900,128 @@ fn find_agy_binary() -> Option<std::path::PathBuf> {
     None
 }
 
+enum AgyStreamEvent {
+    Delta(String),
+    Tool {
+        step_index: u64,
+        state: String,
+        tool_name: String,
+        summary: String,
+        output: Option<String>,
+        duration_ms: Option<i64>,
+    },
+    Result(String),
+}
+
+fn summarize_tool_params(params: Option<&serde_json::Value>) -> String {
+    let Some(obj) = params.and_then(serde_json::Value::as_object) else {
+        return String::new();
+    };
+    for key in [
+        "CommandLine",
+        "Path",
+        "AbsolutePath",
+        "TargetFile",
+        "SearchPath",
+        "query",
+        "Query",
+        "Url",
+        "url",
+        "toolSummary",
+    ] {
+        if let Some(s) = obj.get(key).and_then(serde_json::Value::as_str) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.chars().take(120).collect();
+            }
+        }
+    }
+    String::new()
+}
+
+/// 从 `agy --output-format stream-json` 的单行 NDJSON 中解析文本增量、工具过程事件或最终结果。
+fn parse_agy_stream_event(line: &str) -> Option<AgyStreamEvent> {
+    let val: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    let event = val.get("event").and_then(serde_json::Value::as_str)?;
+    if event == "result" {
+        let resp = val
+            .get("result")
+            .and_then(|r| r.get("response"))
+            .and_then(serde_json::Value::as_str)?;
+        return Some(AgyStreamEvent::Result(resp.to_string()));
+    }
+    if event != "step_update" {
+        return None;
+    }
+    let su = val.get("step_update")?;
+    let step_type = su.get("step_type").and_then(serde_json::Value::as_str)?;
+    match step_type {
+        "agent_response" => {
+            let delta = su
+                .get("text_delta")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())?;
+            Some(AgyStreamEvent::Delta(delta.to_string()))
+        }
+        "tool" => {
+            let step_index = su.get("step_index").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let state = su
+                .get("state")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("ACTIVE")
+                .to_string();
+            let tool_name = su
+                .get("tool_name")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| {
+                    su.get("tool_info")
+                        .and_then(|ti| ti.get("name"))
+                        .and_then(serde_json::Value::as_str)
+                })
+                .unwrap_or("tool")
+                .to_string();
+            let tool_info = su.get("tool_info");
+            let summary = summarize_tool_params(tool_info.and_then(|ti| ti.get("parameters")));
+            let output = tool_info
+                .and_then(|ti| ti.get("output"))
+                .and_then(serde_json::Value::as_str)
+                .map(|s| s.trim().chars().take(600).collect::<String>())
+                .filter(|s| !s.is_empty());
+            let duration_ms = su
+                .get("duration_seconds")
+                .and_then(serde_json::Value::as_f64)
+                .map(|s| (s * 1000.0) as i64);
+            Some(AgyStreamEvent::Tool {
+                step_index,
+                state,
+                tool_name,
+                summary,
+                output,
+                duration_ms,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// 从 `agy --output-format stream-json` 的单行 NDJSON 中提取 `agent_response` 文本增量。
+#[cfg(test)]
+fn parse_agy_stream_delta(line: &str) -> Option<String> {
+    match parse_agy_stream_event(line) {
+        Some(AgyStreamEvent::Delta(d)) => Some(d),
+        _ => None,
+    }
+}
+
 async fn invoke_antigravity_cli(
     model: &str,
     system: &str,
     prompt: &str,
+    stream_ctx: Option<(&tauri::AppHandle, &str, &RouterAgent)>,
 ) -> Result<(String, i64, String), String> {
+    use tauri::Emitter;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
     let agy_bin = find_agy_binary().ok_or_else(|| {
         "agy-not-found: 未在本机检测到 Antigravity CLI（agy），请先安装并登录 agy 或切换 Bot 引擎".to_string()
     })?;
@@ -894,11 +1031,11 @@ async fn invoke_antigravity_cli(
     } else {
         format!("[系统设定]\n{}\n\n[当前请求]\n{}", system.trim(), prompt)
     };
-    let timeout_arg = format!("{}s", BOT_REPLY_DEADLINE.as_secs().max(30));
+    let timeout_arg = format!("{}s", BOT_REPLY_DEADLINE.as_secs().max(60));
     let started = Instant::now();
-    let output = tokio::process::Command::new(&agy_bin)
+    let mut child = tokio::process::Command::new(&agy_bin)
         .arg("--output-format")
-        .arg("text")
+        .arg("stream-json")
         .arg("--model")
         .arg(&normalized_model)
         .arg("--print-timeout")
@@ -907,25 +1044,107 @@ async fn invoke_antigravity_cli(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .output()
-        .await
+        .kill_on_drop(true)
+        .spawn()
         .map_err(|e| format!("agy-spawn-failed: 启动 agy 失败：{e}"))?;
+
+    let stderr_handle = child.stderr.take().map(|err| {
+        tokio::spawn(async move {
+            let mut buf = String::new();
+            let _ = tokio::io::AsyncReadExt::read_to_string(&mut BufReader::new(err), &mut buf).await;
+            buf
+        })
+    });
+
+    let mut accumulated = String::new();
+    let mut fallback_response = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            match parse_agy_stream_event(&line) {
+                Some(AgyStreamEvent::Delta(delta)) => {
+                    accumulated.push_str(&delta);
+                    if let Some((app, thread_id, bot)) = stream_ctx {
+                        let _ = app.emit(
+                            "bot:stream-delta",
+                            serde_json::json!({
+                                "threadId": thread_id,
+                                "botId": bot.id,
+                                "botName": bot.name,
+                                "delta": delta,
+                                "fullText": accumulated,
+                            }),
+                        );
+                    }
+                }
+                Some(AgyStreamEvent::Tool {
+                    step_index,
+                    state,
+                    tool_name,
+                    summary,
+                    output,
+                    duration_ms,
+                }) => {
+                    if let Some((app, thread_id, bot)) = stream_ctx {
+                        let _ = app.emit(
+                            "bot:stream-step",
+                            serde_json::json!({
+                                "threadId": thread_id,
+                                "botId": bot.id,
+                                "botName": bot.name,
+                                "stepIndex": step_index,
+                                "state": state,
+                                "toolName": tool_name,
+                                "summary": summary,
+                                "output": output,
+                                "durationMs": duration_ms,
+                            }),
+                        );
+                    }
+                }
+                Some(AgyStreamEvent::Result(resp)) => {
+                    fallback_response = resp;
+                }
+                None => {}
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("agy-wait-failed: {e}"))?;
+    let stderr = match stderr_handle {
+        Some(h) => h.await.unwrap_or_default().trim().to_string(),
+        None => String::new(),
+    };
     let elapsed_ms = started.elapsed().as_millis() as i64;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
+    let final_text = if !accumulated.trim().is_empty() {
+        accumulated.trim().to_string()
+    } else {
+        fallback_response.trim().to_string()
+    };
+
+    if !status.success() {
+        // exit 3 (print_timeout) 且已收到部分输出时，保留已流出的正文而不是整段丢弃报错
+        if status.code() == Some(3) && !final_text.is_empty() {
+            return Ok((
+                format!("{final_text}\n\n（已达到单轮超时上限，以上为已生成内容）"),
+                elapsed_ms,
+                normalized_model,
+            ));
+        }
+        let detail = if !stderr.is_empty() { stderr } else { final_text };
         return Err(format!(
             "agy-failed (exit {:?}): {}",
-            output.status.code(),
+            status.code(),
             detail.chars().take(400).collect::<String>()
         ));
     }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if text.is_empty() {
+    if final_text.is_empty() {
         return Err("agy-empty-reply: Antigravity CLI 返回了空内容".to_string());
     }
-    Ok((text, elapsed_ms, normalized_model))
+    Ok((final_text, elapsed_ms, normalized_model))
 }
 
 pub(crate) async fn invoke_bot_chat(
@@ -934,6 +1153,16 @@ pub(crate) async fn invoke_bot_chat(
     system: &str,
     prompt: &str,
 ) -> Result<(String, i64, String), String> {
+    invoke_bot_chat_with_stream(app, bot, system, prompt, None).await
+}
+
+pub(crate) async fn invoke_bot_chat_with_stream(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+    thread_id: Option<&str>,
+) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
     let is_antigravity = bot.app_id.trim().eq_ignore_ascii_case("antigravity");
     let routable_in_gateway = app
@@ -941,7 +1170,8 @@ pub(crate) async fn invoke_bot_chat(
         .map(|s| is_model_routable_in_gateway(&s.db, &model))
         .unwrap_or(false);
     if is_antigravity && !routable_in_gateway {
-        return invoke_antigravity_cli(&model, system, prompt).await;
+        let ctx = thread_id.map(|tid| (app, tid, bot));
+        return invoke_antigravity_cli(&model, system, prompt, ctx).await;
     }
     let mcp_servers = resolve_authorized_mcp_servers(app, bot);
     let sidecar = SidecarEpisode::bundled(app)
@@ -952,7 +1182,30 @@ pub(crate) async fn invoke_bot_chat(
         .with_mcp_servers(mcp_servers)
         .with_deadline(BOT_REPLY_DEADLINE);
     let started = Instant::now();
-    let text = sidecar.chat(system, prompt).await?;
+    let text = if let Some(tid) = thread_id {
+        use tauri::Emitter;
+        let app_emit = app.clone();
+        let tid_owned = tid.to_string();
+        let bot_id = bot.id.clone();
+        let bot_name = bot.name.clone();
+        sidecar
+            .chat_with_events(system, prompt, move |kind, mut payload| {
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert("threadId".into(), serde_json::json!(tid_owned));
+                    obj.insert("botId".into(), serde_json::json!(bot_id));
+                    obj.insert("botName".into(), serde_json::json!(bot_name));
+                }
+                let ev_name = if kind == "step" {
+                    "bot:stream-step"
+                } else {
+                    "bot:stream-delta"
+                };
+                let _ = app_emit.emit(ev_name, payload);
+            })
+            .await?
+    } else {
+        sidecar.chat(system, prompt).await?
+    };
     let elapsed_ms = started.elapsed().as_millis() as i64;
     Ok((text, elapsed_ms, model))
 }
@@ -1042,7 +1295,24 @@ pub async fn send_message(
             );
             let prompt = compose_user_prompt(&history_before, &user_text);
 
-            let reply_msg = match invoke_bot_chat(app, &bot, &sys, &prompt).await {
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            {
+                let mut runs = active_bot_runs().lock().await;
+                runs.insert(thread_id.to_string(), cancel_tx);
+            }
+            let invoke_fut = invoke_bot_chat_with_stream(app, &bot, &sys, &prompt, Some(thread_id));
+            let invoke_outcome = tokio::select! {
+                res = invoke_fut => Some(res),
+                Ok(()) = cancel_rx => None,
+            };
+            {
+                let mut runs = active_bot_runs().lock().await;
+                runs.remove(thread_id);
+            }
+            let Some(invoke_res) = invoke_outcome else {
+                return Err(AppError::InvalidInput("cancelled".into()));
+            };
+            let reply_msg = match invoke_res {
                 Ok((text, duration_ms, model)) => {
                     let mut attachments = Vec::new();
                     if let Some(node) = &node_ident {
@@ -1656,5 +1926,34 @@ mod tests {
             .expect("pick winner");
         assert_eq!(picked.sender_bot_id.as_deref(), Some("eng"));
         assert_eq!(picked.content, "方案 B");
+    }
+
+    #[test]
+    fn parse_agy_stream_delta_extracts_agent_response_only() {
+        let init_line = r#"{"event":"init","conversation_id":"c1"}"#;
+        assert_eq!(parse_agy_stream_delta(init_line), None);
+        let user_line = r#"{"event":"step_update","step_update":{"step_type":"user_input","text_delta":"hi"}}"#;
+        assert_eq!(parse_agy_stream_delta(user_line), None);
+        let resp_line = r#"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"你好"}}"#;
+        assert_eq!(parse_agy_stream_delta(resp_line).as_deref(), Some("你好"));
+        let tool_line = r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","duration_seconds":0.5,"tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"},"output":"ok"}}}"#;
+        match parse_agy_stream_event(tool_line) {
+            Some(AgyStreamEvent::Tool {
+                step_index,
+                state,
+                tool_name,
+                summary,
+                output,
+                duration_ms,
+            }) => {
+                assert_eq!(step_index, 2);
+                assert_eq!(state, "DONE");
+                assert_eq!(tool_name, "run_command");
+                assert_eq!(summary, "ls -la");
+                assert_eq!(output.as_deref(), Some("ok"));
+                assert_eq!(duration_ms, Some(500));
+            }
+            _ => panic!("expected tool event"),
+        }
     }
 }

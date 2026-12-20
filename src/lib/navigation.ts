@@ -80,6 +80,7 @@ export const WORKSPACE_TABS = [
   "chat",
   "board",
   "review",
+  "files",
   "terminal",
   "sessions",
 ] as const;
@@ -147,6 +148,7 @@ export function isBotChatView(
 export type GlobalPage =
   | "routingOverview"
   | "plugins"
+  | "devices"
   | "usage"
   | ToolboxView
   | PluginView
@@ -214,7 +216,7 @@ const APP_PAGES: AppPage[] = ["home", "providers", "workspace", "hermesMemory"];
 const GLOBAL_PAGES: Exclude<
   GlobalPage,
   PluginView | ToolboxView | WorkspaceView | BotView | GroupView
->[] = ["routingOverview", "plugins", "usage"];
+>[] = ["routingOverview", "plugins", "devices", "usage"];
 
 export const VIEW_STORAGE_KEY = "phi-last-view";
 export const APP_STORAGE_KEY = "phi-last-app";

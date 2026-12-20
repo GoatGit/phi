@@ -249,6 +249,19 @@ pub async fn bot_threads_create(
         .map_err(|e| e.to_string())
 }
 
+/// 重命名单个话题。
+#[tauri::command]
+pub async fn bot_threads_rename(
+    state: State<'_, AppState>,
+    thread_id: String,
+    title: String,
+) -> Result<BotThread, String> {
+    state
+        .db
+        .rename_bot_thread(thread_id.trim(), &title)
+        .map_err(|e| e.to_string())
+}
+
 /// 删除单个对话线程及其消息。
 #[tauri::command]
 pub async fn bot_threads_delete(
@@ -311,6 +324,12 @@ pub async fn bot_send_message(
     )
     .await
     .map_err(|e| e.to_string())
+}
+
+/// 取消指定对话线程中正在进行的生成任务。
+#[tauri::command]
+pub async fn bot_cancel(thread_id: String) -> Result<bool, String> {
+    Ok(engine::cancel_run(&thread_id).await)
 }
 
 /// 在同题竞跑（Arena）对比卡片中采纳某个 Bot 的方案为主线。

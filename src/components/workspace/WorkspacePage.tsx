@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Columns2, FolderX, X } from "@/components/icons/phiIconSet";
 import {
-  Columns2,
-  Folder,
-  FolderGit2,
-  FolderOpen,
-  FolderX,
-  Plus,
-  Terminal as TerminalIcon,
-  X,
-} from "lucide-react";
+  PhiFolder as Folder,
+  PhiFolderGit as FolderGit2,
+  PhiFolderOpen as FolderOpen,
+  PhiPlus as Plus,
+  PhiTerminal as TerminalIcon,
+} from "@/components/icons/PhiIcons";
 import type { AppId } from "@/lib/api";
 import type { BotGroup, ThreadTargetKind } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
@@ -17,6 +15,7 @@ import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { WorkspaceTab } from "@/lib/navigation";
 import { WorkspaceBotsMenu } from "./WorkspaceBotsMenu";
 import { WorkspaceChatView } from "./WorkspaceChatView";
+import { RepoFilesBrowser } from "./RepoFilesBrowser";
 import {
   cwdBelongsToWorkspace,
   type WorkspaceBadgeCounts,
@@ -648,7 +647,7 @@ export function WorkspacePage({
         tabs={
           <PageTabs
             size="lg"
-            className="self-end -mb-px"
+            className="h-full border-b-0"
             aria-label={displayName}
             idPrefix="workspace-tab"
             controls="workspace-tabpanel"
@@ -664,6 +663,7 @@ export function WorkspacePage({
                     ? `${t("workspace.tabReview")} (${reviewCount})`
                     : t("workspace.tabReview"),
               },
+              { value: "files", label: "文件" },
               {
                 value: "terminal",
                 label:
@@ -745,6 +745,8 @@ export function WorkspacePage({
             liveSessionIds={liveSessionIds}
             onWorkspacesChanged={onWorkspacesChanged}
           />
+        ) : tab === "files" ? (
+          <RepoFilesBrowser root={workspace.root} />
         ) : tab === "terminal" ? (
           renderTerminalTab()
         ) : (
