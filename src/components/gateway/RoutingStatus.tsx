@@ -9,7 +9,7 @@ import {
   type GatewayTraceQuery,
 } from "@/lib/api/gateway";
 import { getAppLabel } from "@/config/appConfig";
-import { ChevronRight, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, RefreshCw, SlidersHorizontal } from "@/components/icons/phiIconSet";
 import { TraceSection } from "./TraceSection";
 import { RoutingFlow } from "./RoutingFlow";
 import type { RouteAppRequest } from "./routingFlowModel";
@@ -443,7 +443,6 @@ export function RoutingStatus({
       ) : (
         <>
           <RoutingFlow
-            key={JSON.stringify([filters, offset])}
             data={query.data}
             catalog={catalog}
             bindings={bindings.data}

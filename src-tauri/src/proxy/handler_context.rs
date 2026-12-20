@@ -155,9 +155,16 @@ impl RequestContext {
                 )
                 .await
                 .map_err(|error| {
-                    if error.to_string().contains("ACCESS_SCOPE_DENIED") {
+                    let msg = error.to_string();
+                    if msg.contains("ACCESS_SCOPE_DENIED") {
                         ProxyError::UpstreamError { status: 403, body: Some(serde_json::json!({"error":{"type":"permission_error","code":"ACCESS_SCOPE_DENIED","message":"This PHI access token is not authorized for the selected route group."}}).to_string()) }
-                    } else { ProxyError::ConfigError("gateway.invalidPolicy".into()) }
+                    } else if msg.contains("gateway.missingSecret") || msg.contains("gateway.unavailableGroup") {
+                        log::warn!("[{app_type_str}] gateway planning unavailable: {msg}");
+                        ProxyError::NoAvailableProviderWithReason(msg)
+                    } else {
+                        log::warn!("[{app_type_str}] gateway planning failed: {msg}");
+                        ProxyError::ConfigError("gateway.invalidPolicy".into())
+                    }
                 })?
         };
         let (gateway_route, gateway_trace) = planned_gateway

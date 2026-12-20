@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "@/lib/toast";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/icons/phiIconSet";
 import {
   useGlobalProxyConfig,
   useProxyClientHost,
@@ -33,12 +33,23 @@ const isValidListenAddress = (address: string): boolean => {
   );
 };
 
-/** 客户端地址：空（按监听地址）、IP 或主机名；`0.0.0.0` / `::` 客户端连不上 */
+/** 客户端地址：空（按监听地址）、IPv4/IPv6（排除 `0.0.0.0` / `::`）或主机名 */
+const isValidIPv4 = (ip: string): boolean => {
+  const parts = ip.split(".");
+  return (
+    parts.length === 4 &&
+    parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)
+  );
+};
+
 const isValidClientHost = (host: string): boolean => {
   if (host === "") return true;
   if (host === "0.0.0.0" || host === "::") return false;
-  if (/^[\d.]+$/.test(host) || host.includes(":")) {
-    return isValidListenAddress(host);
+  if (/^[\d.]+$/.test(host)) {
+    return isValidIPv4(host);
+  }
+  if (host.includes(":")) {
+    return /^[0-9a-fA-F:]+$/.test(host) && host.split("::").length <= 2;
   }
   return /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(
     host,

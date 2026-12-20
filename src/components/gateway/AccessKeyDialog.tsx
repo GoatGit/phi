@@ -375,6 +375,10 @@ export function IssuedTokenDialog({
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+    setCopyError(false);
+  }, [token]);
   if (token === null) return null;
   return (
     <Dialog

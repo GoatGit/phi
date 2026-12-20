@@ -6,7 +6,7 @@ import type {
   GatewayRouteGroup,
   GatewayStrategy,
 } from "@/lib/api/gateway";
-import { ChevronDown, Trash2 } from "lucide-react";
+import { ChevronDown, Trash2 } from "@/components/icons/phiIconSet";
 import { SortableGroupList } from "./SortableGroupList";
 import { GatewaySelect } from "./GatewaySelect";
 import {
@@ -235,7 +235,9 @@ export function GroupDialog({
             {t("gateway.groups.editorHint")}
           </DialogDescription>
           {/* 技术 ID 从列表移除后，编辑弹窗成为它的固定查看入口。 */}
-          <p className="font-mono text-xs text-fg-3">group/{draft.id}</p>
+          <p className="font-mono text-xs text-fg-3">
+            {draft.id.startsWith("group-") ? draft.id : `group/${draft.id}`}
+          </p>
         </DialogHeader>
         {(error || validation || stale) && (
           <div

@@ -725,7 +725,11 @@ fn collect_group_models(catalog: &Catalog, group_id: &str, models: &mut Vec<Stri
     else {
         return;
     };
-    for member in group.members.iter().filter(|member| member.enabled) {
+    for member in group.members.iter().filter(|member| {
+        member.enabled
+            && (group.strategy != Strategy::Manual
+                || Some(&member.id) == group.manual_member_id.as_ref())
+    }) {
         // 一个成员就是一个出口：应用侧只能看到成员自己声明的模型。把供应商的
         // 全部模型都发布出去会出现「选了 n、实际转发 m」的静默替换。
         if member.supplier_id.is_some() {

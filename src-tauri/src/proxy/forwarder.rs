@@ -1579,9 +1579,11 @@ impl RequestForwarder {
                 codex_upstream_format_out,
             )
             .await;
-        if let Err(error) = &result {
-            super::ledger_observer::failed(super::ledger_observer::current_attempt(), error)?;
-        }
+        let ledger_err = if let Err(error) = &result {
+            super::ledger_observer::failed(super::ledger_observer::current_attempt(), error).err()
+        } else {
+            None
+        };
         if let Some((supplier, model, index)) = attempt {
             let latency = started.elapsed().as_millis() as u64;
             let local_refusal = result
@@ -1608,6 +1610,9 @@ impl RequestForwarder {
                     }
                 }
             }
+        }
+        if let Some(err) = ledger_err {
+            return Err(err);
         }
         result
     }

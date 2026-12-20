@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Check } from "lucide-react";
+import { Check } from "@/components/icons/phiIconSet";
 import {
   getAppLabel,
   isLocalRoutableAppId,
@@ -543,12 +543,12 @@ function ProviderAppRouteDialog({
   const mutation = useMutation({
     mutationFn: async (connection: string) => {
       if (connection.startsWith("supplier/")) {
-        // 供应商直连前先退出路由，避免本地组连接继续接管请求。
-        if (route.attached) await gatewayApi.disconnectApp(app);
+        // 先物化供应商，成功后再断开旧路由，避免落库失败导致原路由丢失。
         const providerId = await gatewayApi.materializeSupplierProvider(
           app,
           connection.slice("supplier/".length),
         );
+        if (route.attached) await gatewayApi.disconnectApp(app);
         await providersApi.switch(providerId, app);
         return;
       }
@@ -746,6 +746,18 @@ function LocalAppRouteDialog({
         defaultValue: g.strategy,
       }),
     })),
+    ...(attached &&
+    state?.groupId &&
+    !availableGroups.some((g) => g.id === state.groupId)
+      ? [
+          {
+            value: `unavailable/${state.groupId}`,
+            label: state.groupId,
+            note: t("gateway.connections.unavailable"),
+            disabled: true,
+          },
+        ]
+      : []),
   ];
 
   return (
