@@ -696,10 +696,10 @@ fn compose_user_prompt(history: &[BotMessage], current_input: &str) -> String {
 
 fn is_model_routable_in_gateway(db: &Database, model: &str) -> bool {
     let Ok(catalog) = db.gateway_catalog() else {
-        return true;
+        return false;
     };
     if catalog.suppliers.is_empty() && catalog.groups.is_empty() {
-        return true;
+        return false;
     }
     if let Some(group_name) = model.strip_prefix("group/") {
         return catalog
@@ -1950,6 +1950,13 @@ mod tests {
             .expect("pick winner");
         assert_eq!(picked.sender_bot_id.as_deref(), Some("eng"));
         assert_eq!(picked.content, "方案 B");
+    }
+
+    #[test]
+    fn empty_gateway_catalog_marks_model_not_routable() {
+        let db = Database::memory().expect("memory db");
+        assert!(!is_model_routable_in_gateway(&db, "Gemini 4 Neon (High)"));
+        assert!(!is_model_routable_in_gateway(&db, "group/default"));
     }
 
     #[test]
