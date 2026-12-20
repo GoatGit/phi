@@ -6881,6 +6881,8 @@
       "copy": "复制",
       "copyCode": "复制代码",
       "copied": "已复制",
+      "copyFailed": "复制失败，请手动选中复制",
+      "jumpToBottom": "回到底部",
       "saveGlobalMemory": "写入全局记忆",
       "saveWorkspaceMemory": "写入工作区记忆",
       "savedGlobalMemory": "已追加到该 Bot 的全局记忆",

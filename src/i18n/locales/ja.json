@@ -6881,6 +6881,8 @@
       "copy": "コピー",
       "copyCode": "コードをコピー",
       "copied": "コピー済み",
+      "copyFailed": "コピーに失敗しました。手動でコピーしてください",
+      "jumpToBottom": "最下部へ移動",
       "saveGlobalMemory": "グローバルメモリへ保存",
       "saveWorkspaceMemory": "ワークスペースメモリへ保存",
       "savedGlobalMemory": "この Bot のグローバルメモリに追記しました",

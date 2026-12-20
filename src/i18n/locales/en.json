@@ -6881,6 +6881,8 @@
       "copy": "Copy",
       "copyCode": "Copy code",
       "copied": "Copied",
+      "copyFailed": "Failed to copy — please copy manually",
+      "jumpToBottom": "Jump to bottom",
       "saveGlobalMemory": "Save to global memory",
       "saveWorkspaceMemory": "Save to workspace memory",
       "savedGlobalMemory": "Appended to this bot's global memory",

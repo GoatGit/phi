@@ -742,10 +742,14 @@ export function ReviewQueue({
                   target.side,
                   text,
                 );
-                await reloadItem();
               } catch (reason: unknown) {
                 toast.error(String(reason));
                 throw reason;
+              }
+              try {
+                await reloadItem();
+              } catch (reason: unknown) {
+                toast.error(String(reason));
               }
             }}
             onEditNote={async (id, text) => {
@@ -756,10 +760,14 @@ export function ReviewQueue({
                   id,
                   text,
                 );
-                await reloadItem();
               } catch (reason: unknown) {
                 toast.error(String(reason));
                 throw reason;
+              }
+              try {
+                await reloadItem();
+              } catch (reason: unknown) {
+                toast.error(String(reason));
               }
             }}
             onDeleteNote={async (id) => {
@@ -769,10 +777,14 @@ export function ReviewQueue({
                   current.taskId,
                   id,
                 );
-                await reloadItem();
               } catch (reason: unknown) {
                 toast.error(String(reason));
                 throw reason;
+              }
+              try {
+                await reloadItem();
+              } catch (reason: unknown) {
+                toast.error(String(reason));
               }
             }}
           />

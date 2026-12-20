@@ -617,6 +617,12 @@ export function BotChatPage({
     };
   }, [activeThread?.id]);
 
+  // 切换会话时重置贴底状态，避免上一个会话的滚动位置影响新会话
+  useEffect(() => {
+    isPinnedToBottomRef.current = true;
+    setShowJumpToBottom(false);
+  }, [activeThread?.id]);
+
   // 仅在贴近底部时自动跟随新消息滚动，避免打断用户回看历史内容
   useEffect(() => {
     if (!isPinnedToBottomRef.current) return;
@@ -1503,8 +1509,8 @@ export function BotChatPage({
           <button
             type="button"
             onClick={jumpToBottom}
-            aria-label="回到底部"
-            title="回到底部"
+            aria-label={t("bots.actions.jumpToBottom")}
+            title={t("bots.actions.jumpToBottom")}
             className="phi-glass-popover absolute bottom-3 end-6 z-10 flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
           >
             <ArrowDown className="h-4 w-4" />
@@ -2131,8 +2137,11 @@ function MessageBubble({
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
       }
@@ -2185,22 +2194,24 @@ function MessageBubble({
 
   const handleCopyMessage = async () => {
     if (!navigator.clipboard?.writeText) {
-      toast.error(t("common.copyFailed", "复制失败，当前环境不支持剪贴板"));
+      toast.error(t("bots.actions.copyFailed"));
       return;
     }
     try {
       await navigator.clipboard.writeText(actionableContent);
+      if (!mountedRef.current) return;
       setCopied(true);
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = setTimeout(() => {
-        setCopied(false);
+        if (mountedRef.current) setCopied(false);
         copyTimerRef.current = null;
       }, 1500);
     } catch {
+      if (!mountedRef.current) return;
       setCopied(false);
-      toast.error(t("common.copyFailed", "复制失败，请手动选中复制"));
+      toast.error(t("bots.actions.copyFailed"));
     }
   };
 
