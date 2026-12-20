@@ -1,7 +1,8 @@
 use super::identity::{current_platform, local_display_name};
 use super::protocol::{
     NetStatus, NodePermissions, PairCreateResult, PairPollResult, PingResult,
-    RemoteBotInvokeResult, RemoteEngineCatalog, TrustedNode, DEFAULT_NET_BROKER_ORIGIN,
+    RemoteBotInvokeResult, RemoteEngineCatalog, RemoteWorkspaceList, TrustedNode,
+    DEFAULT_NET_BROKER_ORIGIN,
 };
 use super::transport::{
     attach_app_handle, call_peer, current_node_id, ensure_started, ping_peer, runtime_snapshot,
@@ -407,4 +408,155 @@ pub async fn net_remote_bot_invoke(
         return Err(resp.error.unwrap_or_else(|| "远端执行失败".into()));
     }
     serde_json::from_value(resp.payload).map_err(|e| format!("解析远端回复失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn net_remote_workspaces(
+    state: State<'_, AppState>,
+    node_id: String,
+) -> Result<RemoteWorkspaceList, String> {
+    let node = list_trusted_nodes(state.db.as_ref())
+        .into_iter()
+        .find(|n| n.node_id == node_id.trim())
+        .ok_or_else(|| "未找到该受信任设备".to_string())?;
+    match call_peer(
+        state.db.clone(),
+        &node.node_id,
+        "workspace.list",
+        json!({}),
+        Duration::from_secs(12),
+    )
+    .await
+    {
+        Ok((resp, _)) if resp.ok => {
+            let workspaces = resp
+                .payload
+                .get("workspaces")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            Ok(RemoteWorkspaceList {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                ok: true,
+                workspaces,
+                error: None,
+            })
+        }
+        Ok((resp, _)) => Ok(RemoteWorkspaceList {
+            node_id: node.node_id,
+            display_name: node.display_name,
+            ok: false,
+            workspaces: Vec::new(),
+            error: resp.error,
+        }),
+        Err(err) => Ok(RemoteWorkspaceList {
+            node_id: node.node_id,
+            display_name: node.display_name,
+            ok: false,
+            workspaces: Vec::new(),
+            error: Some(err),
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn net_all_remote_workspaces(
+    state: State<'_, AppState>,
+) -> Result<Vec<RemoteWorkspaceList>, String> {
+    let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
+        .into_iter()
+        .filter(|n| n.permissions.tasks)
+        .collect();
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let res = call_peer(
+            state.db.clone(),
+            &node.node_id,
+            "workspace.list",
+            json!({}),
+            Duration::from_secs(8),
+        )
+        .await;
+        match res {
+            Ok((resp, _)) if resp.ok => {
+                let workspaces = resp
+                    .payload
+                    .get("workspaces")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                out.push(RemoteWorkspaceList {
+                    node_id: node.node_id,
+                    display_name: node.display_name,
+                    ok: true,
+                    workspaces,
+                    error: None,
+                });
+            }
+            Ok((resp, _)) => out.push(RemoteWorkspaceList {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                ok: false,
+                workspaces: Vec::new(),
+                error: resp.error,
+            }),
+            Err(err) => out.push(RemoteWorkspaceList {
+                node_id: node.node_id,
+                display_name: node.display_name,
+                ok: false,
+                workspaces: Vec::new(),
+                error: Some(err),
+            }),
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn net_remote_task_list(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "task.list",
+        json!({ "root": root }),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "拉取远端任务失败".into()));
+    }
+    Ok(resp.payload.get("tasks").cloned().unwrap_or_else(|| json!([])))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_create(
+    state: State<'_, AppState>,
+    node_id: String,
+    root: String,
+    title: String,
+    description: Option<String>,
+    assignees: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "task.create",
+        json!({
+            "root": root,
+            "title": title,
+            "description": description,
+            "assignees": assignees,
+        }),
+        Duration::from_secs(15),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "创建远端任务失败".into()));
+    }
+    Ok(resp.payload.get("task").cloned().unwrap_or_else(|| json!({})))
 }

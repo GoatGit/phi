@@ -74,6 +74,24 @@ export interface RemoteBotInvokeResult {
   elapsedMs: number;
 }
 
+export interface RemoteWorkspaceItem {
+  nodeId: string;
+  nodeName: string;
+  root: string;
+  name: string;
+  portableKey: string;
+  openTasks: number;
+  doneTasks: number;
+}
+
+export interface RemoteWorkspaceList {
+  nodeId: string;
+  displayName: string;
+  ok: boolean;
+  workspaces: RemoteWorkspaceItem[];
+  error: string | null;
+}
+
 export const netApi = {
   async status(): Promise<NetStatus> {
     return await invoke("net_status");
@@ -127,6 +145,30 @@ export const netApi = {
       system: params.system ?? null,
       prompt: params.prompt,
       requestId: params.requestId ?? null,
+    });
+  },
+  async remoteWorkspaces(nodeId: string): Promise<RemoteWorkspaceList> {
+    return await invoke("net_remote_workspaces", { nodeId });
+  },
+  async allRemoteWorkspaces(): Promise<RemoteWorkspaceList[]> {
+    return await invoke("net_all_remote_workspaces");
+  },
+  async remoteTaskList(nodeId: string, root: string): Promise<unknown[]> {
+    return await invoke("net_remote_task_list", { nodeId, root });
+  },
+  async remoteTaskCreate(params: {
+    nodeId: string;
+    root: string;
+    title: string;
+    description?: string;
+    assignees?: string[];
+  }): Promise<unknown> {
+    return await invoke("net_remote_task_create", {
+      nodeId: params.nodeId,
+      root: params.root,
+      title: params.title,
+      description: params.description ?? null,
+      assignees: params.assignees ?? null,
     });
   },
 };

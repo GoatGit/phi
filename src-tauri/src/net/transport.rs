@@ -112,6 +112,13 @@ fn peer_can_chat(db: &Database, remote_id: &str) -> bool {
         .is_some_and(|n| n.permissions.chat)
 }
 
+fn peer_can_tasks(db: &Database, remote_id: &str) -> bool {
+    list_trusted_nodes(db)
+        .into_iter()
+        .find(|n| n.node_id == remote_id)
+        .is_some_and(|n| n.permissions.tasks)
+}
+
 async fn handle_connection(
     conn: Connection,
     remote_id: String,
@@ -268,6 +275,172 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 cache.insert(key, (Instant::now(), resp.clone()));
             }
             resp
+        }
+        "workspace.list" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let node_id = current_node_id().await.unwrap_or_default();
+            let node_name = local_display_name();
+            let roots = db.task_workspaces().unwrap_or_default();
+            let mut items = Vec::new();
+            for root in roots {
+                let path = std::path::Path::new(&root);
+                let name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&root)
+                    .to_string();
+                let portable_key =
+                    crate::bots::domain::resolve_workspace_ref(&node_id, path).portable_key;
+                let (open_tasks, done_tasks) =
+                    match crate::tasks::commands::open_in(db, &root)
+                        .and_then(|ws| crate::tasks::repository::list(&ws))
+                    {
+                        Ok(tasks) => {
+                            let done = tasks
+                                .iter()
+                                .filter(|t| t.status.eq_ignore_ascii_case("done"))
+                                .count();
+                            (tasks.len().saturating_sub(done), done)
+                        }
+                        Err(_) => (0, 0),
+                    };
+                items.push(json!({
+                    "nodeId": node_id,
+                    "nodeName": node_name,
+                    "root": root,
+                    "name": name,
+                    "portableKey": portable_key,
+                    "openTasks": open_tasks,
+                    "doneTasks": done_tasks,
+                }));
+            }
+            MeshResponse {
+                id: req.id,
+                ok: true,
+                payload: json!({ "workspaces": items }),
+                error: None,
+            }
+        }
+        "task.list" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if root.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-workspace-root".into()),
+                };
+            }
+            match crate::tasks::commands::open_in(db, root)
+                .and_then(|ws| crate::tasks::repository::list(&ws))
+            {
+                Ok(tasks) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "tasks": tasks }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
+        }
+        "task.create" => {
+            if !peer_can_tasks(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:tasks".into()),
+                };
+            }
+            let root = req
+                .payload
+                .get("root")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let title = req
+                .payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if root.is_empty() || title.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-root-or-title".into()),
+                };
+            }
+            let description = req
+                .payload
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let assignees = req
+                .payload
+                .get("assignees")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                });
+            let input = crate::tasks::model::NewTask {
+                discussion_hold: false,
+                title: title.to_string(),
+                description,
+                status: None,
+                priority: None,
+                assignees,
+                labels: None,
+                dependencies: None,
+                acceptance: None,
+                recurrence: None,
+                schedule: None,
+            };
+            match crate::tasks::commands::open_in(db, root)
+                .and_then(|ws| crate::tasks::repository::create(&ws, &input))
+            {
+                Ok(detail) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "task": detail.task }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
         }
         other => MeshResponse {
             id: req.id,
@@ -427,5 +600,20 @@ mod tests {
         let resp = dispatch_rpc("untrusted-peer", req, &db).await;
         assert!(!resp.ok);
         assert_eq!(resp.error.as_deref(), Some("permission-denied:chat"));
+    }
+
+    #[tokio::test]
+    async fn workspace_and_task_rpcs_deny_peer_without_tasks_permission() {
+        let db = Database::memory().expect("mem db");
+        for op in ["workspace.list", "task.list", "task.create"] {
+            let req = MeshRequest {
+                id: format!("r-{op}"),
+                op: op.into(),
+                payload: json!({ "root": "/tmp", "title": "test" }),
+            };
+            let resp = dispatch_rpc("untrusted-peer", req, &db).await;
+            assert!(!resp.ok);
+            assert_eq!(resp.error.as_deref(), Some("permission-denied:tasks"));
+        }
     }
 }

@@ -132,3 +132,25 @@ pub struct RemoteBotInvokeResult {
     pub text: String,
     pub elapsed_ms: i64,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteWorkspaceItem {
+    pub node_id: String,
+    pub node_name: String,
+    pub root: String,
+    pub name: String,
+    pub portable_key: String,
+    pub open_tasks: usize,
+    pub done_tasks: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteWorkspaceList {
+    pub node_id: String,
+    pub display_name: String,
+    pub ok: bool,
+    pub workspaces: Vec<RemoteWorkspaceItem>,
+    pub error: Option<String>,
+}
