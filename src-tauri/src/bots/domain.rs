@@ -493,8 +493,13 @@ pub fn list_engine_catalog_in(
             .map(|app| engine_models_in_db(db, &app))
             .unwrap_or_default();
 
-        let active_model = models.first().cloned();
-        let configured = active_model.is_some();
+        // 与执行链路 resolve_bot_model_for_db 保持单一来源（SSOT），避免输入框与消息气泡模型不一致
+        let mut probe_bot = crate::super_agent::model::RouterAgent::default();
+        probe_bot.app_id = (*id).to_string();
+        let active_model = crate::bots::engine::resolve_bot_model_for_db(db, &probe_bot)
+            .ok()
+            .or_else(|| models.first().cloned());
+        let configured = !models.is_empty() || active_model.is_some();
 
         entries.push(EngineCatalogEntry {
             id: (*id).to_string(),
