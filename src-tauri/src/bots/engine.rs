@@ -703,7 +703,12 @@ pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<Stri
         {
             return Ok(routable);
         }
-        if let Some(first) = models.into_iter().next() {
+        // Antigravity 使用原生 agy CLI 订阅模型，绝不偷偷回退到无关的全局路由组（如 group/路由2）
+        if matches!(engine_app, crate::app_config::AppType::Antigravity) {
+            if let Some(first) = models.into_iter().next() {
+                return Ok(normalize_agy_model_name(&first));
+            }
+        } else if let Some(first) = models.into_iter().next() {
             if episode_fallback.is_none() {
                 return Ok(first);
             }
@@ -843,6 +848,86 @@ fn resolve_authorized_mcp_servers(
     out
 }
 
+fn normalize_agy_model_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("Gemini 4 ") {
+        return format!("Gemini {rest}");
+    }
+    trimmed.to_string()
+}
+
+fn find_agy_binary() -> Option<std::path::PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join("agy");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let local = std::path::PathBuf::from(home).join(".local/bin/agy");
+        if local.is_file() {
+            return Some(local);
+        }
+    }
+    for abs in ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"] {
+        let p = std::path::PathBuf::from(abs);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+async fn invoke_antigravity_cli(
+    model: &str,
+    system: &str,
+    prompt: &str,
+) -> Result<(String, i64, String), String> {
+    let agy_bin = find_agy_binary().ok_or_else(|| {
+        "agy-not-found: 未在本机检测到 Antigravity CLI（agy），请先安装并登录 agy 或切换 Bot 引擎".to_string()
+    })?;
+    let normalized_model = normalize_agy_model_name(model);
+    let full_prompt = if system.trim().is_empty() {
+        prompt.to_string()
+    } else {
+        format!("[系统设定]\n{}\n\n[当前请求]\n{}", system.trim(), prompt)
+    };
+    let timeout_arg = format!("{}s", BOT_REPLY_DEADLINE.as_secs().max(30));
+    let started = Instant::now();
+    let output = tokio::process::Command::new(&agy_bin)
+        .arg("--output-format")
+        .arg("text")
+        .arg("--model")
+        .arg(&normalized_model)
+        .arg("--print-timeout")
+        .arg(&timeout_arg)
+        .arg(format!("--print={full_prompt}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("agy-spawn-failed: 启动 agy 失败：{e}"))?;
+    let elapsed_ms = started.elapsed().as_millis() as i64;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(format!(
+            "agy-failed (exit {:?}): {}",
+            output.status.code(),
+            detail.chars().take(400).collect::<String>()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if text.is_empty() {
+        return Err("agy-empty-reply: Antigravity CLI 返回了空内容".to_string());
+    }
+    Ok((text, elapsed_ms, normalized_model))
+}
+
 async fn invoke_bot_chat(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
@@ -850,6 +935,14 @@ async fn invoke_bot_chat(
     prompt: &str,
 ) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
+    let is_antigravity = bot.app_id.trim().eq_ignore_ascii_case("antigravity");
+    let routable_in_gateway = app
+        .try_state::<crate::store::AppState>()
+        .map(|s| is_model_routable_in_gateway(&s.db, &model))
+        .unwrap_or(false);
+    if is_antigravity && !routable_in_gateway {
+        return invoke_antigravity_cli(&model, system, prompt).await;
+    }
     let mcp_servers = resolve_authorized_mcp_servers(app, bot);
     let sidecar = SidecarEpisode::bundled(app)
         .ok_or_else(|| {
