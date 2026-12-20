@@ -1400,6 +1400,70 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
+        "taskspec.runs" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let spec_id = req.payload.get("specId").and_then(Value::as_str).unwrap_or("");
+            let limit = req
+                .payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .unwrap_or(20);
+            match db.list_task_spec_runs(spec_id, limit) {
+                Ok(runs) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "runs": runs }),
+                    error: None,
+                },
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e.to_string()),
+                },
+            }
+        }
+        "taskspec.resume" => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("remote-app-not-ready".into()),
+                };
+            };
+            let run_id = req.payload.get("runId").and_then(Value::as_str).unwrap_or("");
+            match crate::bots::task_specs::resume_task_spec_run(&app_handle, db, run_id).await {
+                Ok(run) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "run": run }),
+                    error: None,
+                },
+                Err(e) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e),
+                },
+            }
+        }
         "taskspec.run" => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
@@ -1418,6 +1482,13 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 };
             };
             let id = req.payload.get("id").and_then(Value::as_str).unwrap_or("");
+            let idem_key = req
+                .payload
+                .get("requestId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| scoped_idempotency_key(remote_id, "taskspec.run", s));
             let Some(spec) = db.get_task_spec(id).ok().flatten() else {
                 return MeshResponse {
                     id: req.id,
@@ -1426,7 +1497,15 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("task-spec-not-found".into()),
                 };
             };
-            match crate::bots::task_specs::execute_task_spec(&app_handle, db, &spec, "remote-manual").await {
+            match crate::bots::task_specs::execute_task_spec_with_options(
+                &app_handle,
+                db,
+                &spec,
+                "remote-manual",
+                idem_key.as_deref(),
+            )
+            .await
+            {
                 Ok(run) => MeshResponse {
                     id: req.id,
                     ok: true,

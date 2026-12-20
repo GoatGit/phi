@@ -226,17 +226,15 @@ describe("TaskBoardPage — 快速新建任务", () => {
     });
   });
 
-  it("默认落在智能体视图：不点任何东西先看到这队人", async () => {
+  it("默认落在看板视图：不点任何东西先看到任务列", async () => {
     renderBoardDefaultView();
 
     expect(
-      await screen.findByRole("heading", { name: zh.tasks.agentView.title }),
+      await screen.findByRole("region", { name: "To Do" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: zh.tasks.agentView.agents }),
+      screen.getByRole("button", { name: zh.tasks.agentView.board }),
     ).toHaveAttribute("aria-pressed", "true");
-    // 阶段列是另一种读法：默认不该同时铺开三列。
-    expect(screen.queryByRole("region", { name: "To Do" })).toBeNull();
   });
 
   it("入口在 To Do 栏的第一条，点开是一个输入框", async () => {

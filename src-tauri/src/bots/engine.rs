@@ -318,11 +318,36 @@ pub async fn run_relay_loop_with_meta<F, Fut>(
     start_bot_id: &str,
     max_hops: u32,
     initial_prompt: &str,
-    mut responder: F,
+    responder: F,
 ) -> (Vec<RelayStepOutcome>, bool)
 where
     F: FnMut(&RouterAgent, u32, &str) -> Fut,
     Fut: Future<Output = Result<(String, i64, String), String>>,
+{
+    run_relay_loop_with_meta_and_hook(
+        members,
+        start_bot_id,
+        max_hops,
+        initial_prompt,
+        responder,
+        |_| {},
+    )
+    .await
+}
+
+/// 同 `run_relay_loop_with_meta`，但在每一跳完成时立即触发 `on_step` 回调以支持逐跳即时落库与断点恢复。
+pub async fn run_relay_loop_with_meta_and_hook<F, Fut, H>(
+    members: &[RouterAgent],
+    start_bot_id: &str,
+    max_hops: u32,
+    initial_prompt: &str,
+    mut responder: F,
+    mut on_step: H,
+) -> (Vec<RelayStepOutcome>, bool)
+where
+    F: FnMut(&RouterAgent, u32, &str) -> Fut,
+    Fut: Future<Output = Result<(String, i64, String), String>>,
+    H: FnMut(&RelayStepOutcome),
 {
     let budget = max_hops.clamp(
         crate::bots::model::MIN_RELAY_HOPS,
@@ -345,7 +370,7 @@ where
                 let (cleaned, directive) = parse_relay_directive(&raw_reply);
                 match directive {
                     RelayDirective::Done => {
-                        steps.push(RelayStepOutcome {
+                        let outcome = RelayStepOutcome {
                             bot_id: bot.id.clone(),
                             bot_name: bot.name.clone(),
                             engine_id: bot.app_id.clone(),
@@ -355,12 +380,14 @@ where
                             hop_index: hop,
                             duration_ms,
                             handoff: None,
-                        });
+                        };
+                        on_step(&outcome);
+                        steps.push(outcome);
                         break;
                     }
                     RelayDirective::AwaitUser { note } => {
                         awaiting_user = true;
-                        steps.push(RelayStepOutcome {
+                        let outcome = RelayStepOutcome {
                             bot_id: bot.id.clone(),
                             bot_name: bot.name.clone(),
                             engine_id: bot.app_id.clone(),
@@ -385,7 +412,9 @@ where
                                 },
                                 awaiting_user: true,
                             }),
-                        });
+                        };
+                        on_step(&outcome);
+                        steps.push(outcome);
                         break;
                     }
                     RelayDirective::Handoff { target, note } => {
@@ -397,7 +426,7 @@ where
                                     bot.id,
                                     target
                                 );
-                                steps.push(RelayStepOutcome {
+                                let outcome = RelayStepOutcome {
                                     bot_id: bot.id.clone(),
                                     bot_name: bot.name.clone(),
                                     engine_id: bot.app_id.clone(),
@@ -409,7 +438,9 @@ where
                                     handoff: Some(BotAttachment::RoutingNote {
                                         note: format!("忽略无效接力目标 @{target}，已自动结束本轮"),
                                     }),
-                                });
+                                };
+                                on_step(&outcome);
+                                steps.push(outcome);
                                 break;
                             }
                             Some(next_bot) if next_bot.id == bot.id => {
@@ -417,7 +448,7 @@ where
                                     "relay self-handoff blocked for bot '{}', converging",
                                     bot.id
                                 );
-                                steps.push(RelayStepOutcome {
+                                let outcome = RelayStepOutcome {
                                     bot_id: bot.id.clone(),
                                     bot_name: bot.name.clone(),
                                     engine_id: bot.app_id.clone(),
@@ -429,7 +460,9 @@ where
                                     handoff: Some(BotAttachment::RoutingNote {
                                         note: "已拦截自接力，本轮自动收敛".into(),
                                     }),
-                                });
+                                };
+                                on_step(&outcome);
+                                steps.push(outcome);
                                 break;
                             }
                             Some(next_bot) => {
@@ -442,7 +475,7 @@ where
                                 } else {
                                     note.clone()
                                 };
-                                steps.push(RelayStepOutcome {
+                                let outcome = RelayStepOutcome {
                                     bot_id: bot.id.clone(),
                                     bot_name: bot.name.clone(),
                                     engine_id: bot.app_id.clone(),
@@ -463,7 +496,9 @@ where
                                         note: handoff_note.clone(),
                                         awaiting_user: reached_limit,
                                     }),
-                                });
+                                };
+                                on_step(&outcome);
+                                steps.push(outcome);
 
                                 if reached_limit {
                                     break;
@@ -480,7 +515,7 @@ where
                 }
             }
             Err(err) => {
-                steps.push(RelayStepOutcome {
+                let outcome = RelayStepOutcome {
                     bot_id: bot.id.clone(),
                     bot_name: bot.name.clone(),
                     engine_id: bot.app_id.clone(),
@@ -490,7 +525,9 @@ where
                     hop_index: hop,
                     duration_ms: 0,
                     handoff: None,
-                });
+                };
+                on_step(&outcome);
+                steps.push(outcome);
                 break;
             }
         }
@@ -1629,7 +1666,9 @@ pub async fn send_message(
                     let snap_ref = workspace_snapshot.as_deref();
                     let group_ref = &effective_group;
                     let members_ref = &members;
-                    let (outcomes, awaiting) = run_relay_loop_with_meta(
+                    let mut saved_replies: Vec<BotMessage> = Vec::new();
+                    let mut cleared_awaiting = false;
+                    let (_outcomes, awaiting) = run_relay_loop_with_meta_and_hook(
                         members_ref,
                         &start_bot_id,
                         effective_max_hops,
@@ -1655,37 +1694,52 @@ pub async fn send_message(
                                 invoke_bot_chat(&app_clone, &bot_clone, &sys, &prompt_owned).await
                             }
                         },
+                        |step| {
+                            // 逐跳即时落库：即使后续跳崩溃、取消或超时，已完成跳的成果仍完整保留
+                            if !cleared_awaiting && step.status != MessageStatus::Error {
+                                cleared_awaiting = true;
+                                if let Err(err) = db.dismiss_relay_awaiting(&thread.id) {
+                                    log::warn!("dismiss relay awaiting failed: {err}");
+                                }
+                            }
+                            let attachments = build_relay_message_attachments(
+                                step,
+                                node_ident.as_ref(),
+                                workspace_key.clone(),
+                            );
+                            match db.insert_bot_message(BotMessage {
+                                id: String::new(),
+                                thread_id: thread.id.clone(),
+                                sender_kind: MessageSenderKind::Bot,
+                                sender_bot_id: Some(step.bot_id.clone()),
+                                sender_name: step.bot_name.clone(),
+                                content: step.content.clone(),
+                                attachments,
+                                status: step.status,
+                                hop_index: step.hop_index,
+                                duration_ms: Some(step.duration_ms),
+                                created_at: now_ms(),
+                            }) {
+                                Ok(msg) => {
+                                    saved_replies.push(msg);
+                                    use tauri::Emitter;
+                                    let _ = app_ref.emit(
+                                        "bot:thread-updated",
+                                        serde_json::json!({
+                                            "threadId": thread.id,
+                                            "targetKind": thread.target_kind.as_str(),
+                                            "targetId": thread.target_id,
+                                        }),
+                                    );
+                                }
+                                Err(err) => {
+                                    log::warn!("incremental relay hop persist failed: {err}");
+                                }
+                            }
+                        },
                     )
                     .await;
 
-                    if outcomes.iter().any(|s| s.status != MessageStatus::Error) {
-                        if let Err(err) = db.dismiss_relay_awaiting(&thread.id) {
-                            log::warn!("dismiss relay awaiting failed: {err}");
-                        }
-                    }
-
-                    let mut saved_replies = Vec::new();
-                    for step in outcomes {
-                        let attachments = build_relay_message_attachments(
-                            &step,
-                            node_ident.as_ref(),
-                            workspace_key.clone(),
-                        );
-                        let msg = db.insert_bot_message(BotMessage {
-                            id: String::new(),
-                            thread_id: thread.id.clone(),
-                            sender_kind: MessageSenderKind::Bot,
-                            sender_bot_id: Some(step.bot_id),
-                            sender_name: step.bot_name,
-                            content: step.content,
-                            attachments,
-                            status: step.status,
-                            hop_index: step.hop_index,
-                            duration_ms: Some(step.duration_ms),
-                            created_at: now_ms(),
-                        })?;
-                        saved_replies.push(msg);
-                    }
                     (saved_replies, awaiting)
                 }
             }

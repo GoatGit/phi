@@ -13,10 +13,15 @@ export interface TaskSpec {
   targetId: string;
   participantBotIds: string[];
   workspaceRoot: string | null;
+  boardTaskId: string | null;
+  maxHops: number | null;
+  threadPolicy: "reuse" | "new";
+  missedPolicy: "skip" | "run_once";
   scheduleExpr: string | null;
   signalSource: string | null;
   signalFilter: string | null;
   enabled: boolean;
+  activeRunId: string | null;
   nextRunAt: number | null;
   lastRunAt: number | null;
   runCount: number;
@@ -30,11 +35,19 @@ export interface TaskSpecRun {
   id: string;
   specId: string;
   threadId: string | null;
+  boardTaskId: string | null;
   status: string;
   summary: string;
   error: string | null;
+  errorKind: string | null;
   triggerReason: string;
+  attempt: number;
+  idempotencyKey: string | null;
+  checkpointJson: string | null;
   durationMs: number | null;
+  startedAt: number | null;
+  updatedAt: number | null;
+  finishedAt: number | null;
   createdAt: number;
 }
 
@@ -47,6 +60,11 @@ export interface CreateTaskSpecInput {
   targetId: string;
   participantBotIds?: string[];
   workspaceRoot?: string | null;
+  boardTaskId?: string | null;
+  maxHops?: number | null;
+  threadPolicy?: "reuse" | "new";
+  missedPolicy?: "skip" | "run_once";
+  syncToBoard?: boolean;
   scheduleExpr?: string | null;
   signalSource?: string | null;
   signalFilter?: string | null;
@@ -115,14 +133,40 @@ export const taskSpecsApi = {
     return await invoke("task_spec_delete", { id });
   },
 
-  async runNow(id: string, nodeId?: string): Promise<TaskSpecRun> {
+  async runNow(
+    id: string,
+    nodeId?: string,
+    requestId?: string,
+  ): Promise<TaskSpecRun> {
     if (nodeId) {
-      return await invoke("net_remote_task_spec_run", { nodeId, id });
+      return await invoke("net_remote_task_spec_run", {
+        nodeId,
+        id,
+        requestId: requestId ?? null,
+      });
     }
     return await invoke("task_spec_run_now", { id });
   },
 
-  async runs(specId: string, limit = 15): Promise<TaskSpecRun[]> {
+  async resumeRun(runId: string, nodeId?: string): Promise<TaskSpecRun> {
+    if (nodeId) {
+      return await invoke("net_remote_task_spec_resume", { nodeId, runId });
+    }
+    return await invoke("task_spec_resume", { runId });
+  },
+
+  async runs(
+    specId: string,
+    limit = 15,
+    nodeId?: string,
+  ): Promise<TaskSpecRun[]> {
+    if (nodeId) {
+      return await invoke("net_remote_task_spec_runs", {
+        nodeId,
+        specId,
+        limit,
+      });
+    }
     return await invoke("task_spec_runs", { specId, limit });
   },
 

@@ -27,8 +27,11 @@ import {
   Repeat,
   SquareKanban,
   Trash2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
+import { taskSpecsApi, type TaskSpec } from "@/lib/api/taskSpecs";
+import { patternLabel, triggerLabel } from "@/components/bots/taskCommands";
+import { TaskRulesSheet } from "@/components/bots/TaskRulesSheet";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -152,7 +155,7 @@ export function TaskBoardPage({
   liveSessionIds,
   controlledRoot,
   controlledViewMode,
-  defaultViewMode = "agents",
+  defaultViewMode = "board",
   hideReviewInSwitch = false,
   hidePluginGuide = false,
   onWorkspacesChanged,
@@ -164,6 +167,13 @@ export function TaskBoardPage({
     controlledRoot !== undefined ? controlledRoot : readStoredRoot(),
   );
   const [board, setBoard] = useState<TaskBoard | null>(null);
+  const [specsByBoardTask, setSpecsByBoardTask] = useState<
+    Map<string, TaskSpec>
+  >(() => new Map());
+  const [boardFilter, setBoardFilter] = useState<
+    "all" | "needs_you" | "timer" | "signal" | "arena" | "relay"
+  >("all");
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -198,6 +208,11 @@ export function TaskBoardPage({
 
   const settings = router.status?.settings ?? null;
   const routerAgents = useMemo(() => resolveRouterAgents(settings), [settings]);
+  const agentNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of routerAgents) map.set(a.id, a.name);
+    return map;
+  }, [routerAgents]);
   const allowedAgents = useMemo(() => settings?.workerApps ?? [], [settings]);
   const allTasks = useMemo(
     () => board?.columns.flatMap((column) => column.tasks) ?? [],
@@ -215,6 +230,16 @@ export function TaskBoardPage({
   const loadBoard = useCallback(async (root: string) => {
     const next = await tasksApi.board(root);
     setBoard(next);
+    void taskSpecsApi
+      .list()
+      .then((specs) => {
+        const map = new Map<string, TaskSpec>();
+        for (const s of specs) {
+          if (s.boardTaskId) map.set(s.boardTaskId, s);
+        }
+        setSpecsByBoardTask(map);
+      })
+      .catch(() => {});
     return next;
   }, []);
 
@@ -750,50 +775,103 @@ export function TaskBoardPage({
     const quickAddStatus =
       board.columns.find((column) => column.status === board.defaultStatus)
         ?.status ?? board.columns[0]?.status;
+    const filterTasks = (tasks: TaskCard[]) => {
+      if (boardFilter === "all") return tasks;
+      return tasks.filter((task) => {
+        if (boardFilter === "needs_you") {
+          return router.runsByTask.get(task.id)?.state === "needs-you";
+        }
+        const spec = specsByBoardTask.get(task.id);
+        if (!spec) return false;
+        if (boardFilter === "timer" || boardFilter === "signal") {
+          return spec.triggerKind === boardFilter;
+        }
+        return spec.pattern === boardFilter;
+      });
+    };
+
+    const filterChips: Array<{
+      id: typeof boardFilter;
+      label: string;
+    }> = [
+      { id: "all", label: "全部" },
+      { id: "needs_you", label: "等你看" },
+      { id: "timer", label: "定时" },
+      { id: "signal", label: "信号" },
+      { id: "arena", label: "竞跑" },
+      { id: "relay", label: "接力" },
+    ];
+
     return (
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCorners}
-        onDragStart={(event: DragStartEvent) => {
-          setDragging(tasksById.get(String(event.active.id)) ?? null);
-        }}
-        onDragCancel={() => setDragging(null)}
-        onDragEnd={(event) => {
-          setDragging(null);
-          handleDragEnd(event);
-        }}
-      >
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
         <div
           className={cn(
-            "flex min-h-0 flex-1 gap-3 overflow-x-auto scroll-stable",
-            embedded ? "py-1" : "p-4",
+            "flex flex-wrap items-center gap-1.5",
+            embedded ? "px-0.5" : "px-4 pt-2",
           )}
         >
-          {board.columns.map((column) => (
-            <BoardColumnView
-              key={`${board.root}:${column.status}`}
-              status={column.status}
-              tasks={column.tasks}
-              runs={router.runsByTask}
-              draggingId={dragging?.id ?? null}
-              onOpen={(task) => void openDetail(task)}
-              onDiscard={setDiscardTarget}
-              // 快速新建固定在默认列的第一条
-              onCreate={
-                column.status === quickAddStatus
-                  ? (title, timing) => createTask(title, timing)
-                  : undefined
-              }
-              onDiscuss={
-                column.status === quickAddStatus ? discussNewTask : undefined
-              }
-            />
+          {filterChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setBoardFilter(chip.id)}
+              className={cn(
+                "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                boardFilter === chip.id
+                  ? "border-accent bg-accent/15 font-medium text-accent"
+                  : "border-border bg-surface/60 text-fg-2 hover:text-fg-1",
+              )}
+            >
+              {chip.label}
+            </button>
           ))}
         </div>
-        <DragOverlay dropAnimation={null}>
-          {dragging ? <CardPreview task={dragging} /> : null}
-        </DragOverlay>
-      </DndContext>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={(event: DragStartEvent) => {
+            setDragging(tasksById.get(String(event.active.id)) ?? null);
+          }}
+          onDragCancel={() => setDragging(null)}
+          onDragEnd={(event) => {
+            setDragging(null);
+            handleDragEnd(event);
+          }}
+        >
+          <div
+            className={cn(
+              "flex min-h-0 w-full flex-1 gap-3 overflow-x-auto scroll-stable",
+              embedded ? "py-1" : "px-4 pb-4",
+            )}
+          >
+            {board.columns.map((column) => (
+              <BoardColumnView
+                key={`${board.root}:${column.status}`}
+                status={column.status}
+                tasks={filterTasks(column.tasks)}
+                runs={router.runsByTask}
+                specsByBoardTask={specsByBoardTask}
+                agentNamesById={agentNamesById}
+                draggingId={dragging?.id ?? null}
+                onOpen={(task) => void openDetail(task)}
+                onDiscard={setDiscardTarget}
+                // 快速新建固定在默认列的第一条
+                onCreate={
+                  column.status === quickAddStatus
+                    ? (title, timing) => createTask(title, timing)
+                    : undefined
+                }
+                onDiscuss={
+                  column.status === quickAddStatus ? discussNewTask : undefined
+                }
+              />
+            ))}
+          </div>
+          <DragOverlay dropAnimation={null}>
+            {dragging ? <CardPreview task={dragging} /> : null}
+          </DragOverlay>
+        </DndContext>
+      </div>
     );
   };
 
@@ -1135,15 +1213,16 @@ export function TaskBoardPage({
       .catch((error) => toast.error(taskErrorMessage(error, t)));
   };
 
+  // 嵌入工作区（hideReviewInSwitch）时已下线旧「智能体」切换，直接呈现干净的看板页
   const switchModes = hideReviewInSwitch
-    ? (["agents", "board"] as const)
-    : (["agents", "board", "review"] as const);
+    ? ([] as const)
+    : (["board", "agents", "review"] as const);
 
   // 页头那排操作：独立页放在页头，嵌进插件中心或工作区时放在内容顶部。
   const headerActions =
     workspaces.length > 0 ? (
       <>
-        {controlledViewMode === undefined && (
+        {controlledViewMode === undefined && switchModes.length > 0 && (
           <div
             role="group"
             aria-label={t("tasks.agentView.switchLabel")}
@@ -1171,6 +1250,16 @@ export function TaskBoardPage({
             ))}
           </div>
         )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setRulesOpen(true)}
+          className="h-8 gap-1.5 px-2.5 text-caption"
+        >
+          <Repeat className="h-3.5 w-3.5" />
+          <span>规则</span>
+        </Button>
         <AutoRouterPanel
           status={router.status}
           statuses={board?.statuses ?? []}
@@ -1297,6 +1386,11 @@ export function TaskBoardPage({
         </div>
       )}
 
+      <TaskRulesSheet
+        open={rulesOpen}
+        onOpenChange={setRulesOpen}
+        targetName={active?.name ?? "全部"}
+      />
       <TaskDetailSheet
         key={detail?.task.id ?? "closed"}
         detail={detail}
@@ -1443,6 +1537,8 @@ function BoardColumnView({
   status,
   tasks,
   runs,
+  specsByBoardTask,
+  agentNamesById,
   draggingId,
   onOpen,
   onDiscard,
@@ -1452,6 +1548,8 @@ function BoardColumnView({
   status: string;
   tasks: TaskCard[];
   runs: Map<string, RouterTaskRun>;
+  specsByBoardTask: Map<string, TaskSpec>;
+  agentNamesById: Map<string, string>;
   draggingId: string | null;
   onOpen: (task: TaskCard) => void;
   onDiscard: (task: TaskCard) => void;
@@ -1518,6 +1616,8 @@ function BoardColumnView({
               compact={done}
               task={task}
               run={runs.get(task.id)}
+              linkedSpec={specsByBoardTask.get(task.id)}
+              agentNamesById={agentNamesById}
               dragging={draggingId === task.id}
               onOpen={onOpen}
               onDiscard={onDiscard}
@@ -1560,6 +1660,8 @@ function TaskCardView({
   compact,
   task,
   run,
+  linkedSpec,
+  agentNamesById,
   dragging,
   onOpen,
   onDiscard,
@@ -1568,6 +1670,9 @@ function TaskCardView({
   compact: boolean;
   /** 这张卡的自动调度运行态；没有就是还没交给调度器 */
   run: RouterTaskRun | undefined;
+  /** 从对话 / 任务规则创建的 TaskSpec 反向关联 */
+  linkedSpec?: TaskSpec;
+  agentNamesById: Map<string, string>;
   dragging: boolean;
   onOpen: (task: TaskCard) => void;
   onDiscard: (task: TaskCard) => void;
@@ -1645,6 +1750,12 @@ function TaskCardView({
         >
           {(!compact || run?.state === "failed") && <RunStateBadge run={run} />}
           <span className="font-mono">{task.id}</span>
+          {linkedSpec && !compact ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-1.5 py-[1px] text-[10px] text-accent">
+              {triggerLabel(linkedSpec.triggerKind)} ·{" "}
+              {patternLabel(linkedSpec.pattern)}
+            </span>
+          ) : null}
           {task.schedule && !compact ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-1.5 py-[1px] text-fg-2">
               <Repeat
@@ -1712,15 +1823,20 @@ function TaskCardView({
               {boardDate(task).slice(0, 10)}
             </time>
           )}
-          {/* 一行里不把每个指派人都铺开：卡面要读的是任务，不是名单。 */}
-          {!compact && (task.assignees?.length ?? 0) > 0 ? (
-            <span className="truncate">
-              {task.assignees?.[0]}
-              {(task.assignees?.length ?? 0) > 1
-                ? ` +${(task.assignees?.length ?? 0) - 1}`
-                : ""}
-            </span>
-          ) : null}
+          {/* 一行里不把每个指派人都铺开；过滤已删除的内部 ID（如 agent-uwyfe5），避免脏数据外露 */}
+          {!compact && (task.assignees?.length ?? 0) > 0 ? (() => {
+            const firstId = task.assignees?.[0] ?? "";
+            const friendly = agentNamesById.get(firstId);
+            if (!friendly && /^agent-[a-z0-9]+$/i.test(firstId)) return null;
+            return (
+              <span className="truncate">
+                {friendly ?? firstId}
+                {(task.assignees?.length ?? 0) > 1
+                  ? ` +${(task.assignees?.length ?? 0) - 1}`
+                  : ""}
+              </span>
+            );
+          })() : null}
         </span>
       </button>
       {task.kind === "discussion" ? (

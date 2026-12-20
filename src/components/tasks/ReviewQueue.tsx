@@ -3,12 +3,14 @@ import { useTranslation } from "react-i18next";
 import {
   Check,
   CircleSlash,
-  FilePenLine,
   GitMerge,
-  GitPullRequest,
   RefreshCw,
   SquareArrowOutUpRight,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
+import {
+  PhiPullRequest as GitPullRequest,
+  PhiReview as FilePenLine,
+} from "@/components/icons/PhiIcons";
 import { toast } from "sonner";
 
 import { ArenaComparePanel } from "@/components/tasks/ArenaComparePanel";
@@ -295,15 +297,39 @@ export function ReviewQueue({
           <span className="text-caption text-fg-3">
             {t("tasks.review.count", { count: visible.length })}
           </span>
-          <Button
-            variant="ghost"
-            size="compact"
-            onClick={() => void load()}
-            disabled={working}
-          >
-            <RefreshCw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-            {t("tasks.refresh")}
-          </Button>
+          <div className="flex items-center gap-1">
+            {visible.length > 1 && (
+              <Button
+                variant="ghost"
+                size="compact"
+                disabled={working || busy}
+                onClick={() =>
+                  void run(async () => {
+                    for (const item of visible) {
+                      await superAgentApi.resolveReview(
+                        item.root,
+                        item.taskId,
+                        "accept",
+                      );
+                    }
+                    setSelected(null);
+                  }, `已全部通过（${visible.length} 项）`)
+                }
+              >
+                <Check data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                全部通过
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => void load()}
+              disabled={working}
+            >
+              <RefreshCw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+              {t("tasks.refresh")}
+            </Button>
+          </div>
         </div>
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
           {visible.map((item) => {
@@ -336,19 +362,17 @@ export function ReviewQueue({
                       ? ` · ${t("tasks.review.notes", { count: item.notes })}`
                       : ""}
                   </p>
-                  <p className="m-0 mt-0.5 truncate font-mono text-caption text-fg-3">
-                    {item.files > 0 ? (
-                      <>
-                        <span className="text-success-text">+{item.added}</span>{" "}
-                        <span className="text-danger-text">
-                          −{item.deleted}
-                        </span>{" "}
-                        · {t("tasks.diff.files", { count: item.files })}
-                      </>
-                    ) : (
-                      (item.diffNote ?? t("tasks.review.noDiff"))
-                    )}
-                  </p>
+                  {item.files > 0 ? (
+                    <p className="m-0 mt-0.5 truncate font-mono text-caption text-fg-3">
+                      <span className="text-success-text">+{item.added}</span>{" "}
+                      <span className="text-danger-text">−{item.deleted}</span>{" "}
+                      · {t("tasks.diff.files", { count: item.files })}
+                    </p>
+                  ) : item.diffNote && item.diffNote !== "no-worktree" ? (
+                    <p className="m-0 mt-0.5 truncate font-mono text-caption text-fg-3">
+                      {item.diffNote}
+                    </p>
+                  ) : null}
                 </button>
               </li>
             );
@@ -372,7 +396,7 @@ export function ReviewQueue({
                   : ""}
                 {current.exitCode !== null
                   ? ` · ${t("tasks.review.exitCode", { code: current.exitCode })}`
-                  : ` · ${t("tasks.review.exitCodeUnknown")}`}
+                  : ""}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -511,34 +535,38 @@ export function ReviewQueue({
                 />
                 {t("tasks.review.forceEnd")}
               </Button>
-              <Button
-                size="compact"
-                disabled={working || unsent === 0}
-                onClick={() => void send("requeue")}
-              >
-                {t("tasks.review.routeRequeue", { count: unsent })}
-              </Button>
-              <Button
-                variant="outline"
-                size="compact"
-                disabled={working || unsent === 0 || !current.sessionId}
-                title={
-                  current.sessionId
-                    ? undefined
-                    : t("tasks.review.resumeUnavailable")
-                }
-                onClick={() => void send("resume")}
-              >
-                {t("tasks.review.routeResume", { count: unsent })}
-              </Button>
-              <Button
-                variant="ghost"
-                size="compact"
-                disabled={working || unsent === 0}
-                onClick={() => void send("rework")}
-              >
-                {t("tasks.review.routeRework", { count: unsent })}
-              </Button>
+              {unsent > 0 && (
+                <>
+                  <Button
+                    size="compact"
+                    disabled={working}
+                    onClick={() => void send("requeue")}
+                  >
+                    {t("tasks.review.routeRequeue", { count: unsent })}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    disabled={working || !current.sessionId}
+                    title={
+                      current.sessionId
+                        ? undefined
+                        : t("tasks.review.resumeUnavailable")
+                    }
+                    onClick={() => void send("resume")}
+                  >
+                    {t("tasks.review.routeResume", { count: unsent })}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    disabled={working}
+                    onClick={() => void send("rework")}
+                  >
+                    {t("tasks.review.routeRework", { count: unsent })}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
 
@@ -694,9 +722,13 @@ export function ReviewQueue({
                   {t("tasks.review.checksEmpty")}
                 </p>
               )
-            ) : (
+            ) : current.branch ? (
               <p className="m-0 text-caption text-warning-text">
                 {t("tasks.review.checksMissing")}
+              </p>
+            ) : (
+              <p className="m-0 text-caption text-fg-3">
+                {t("tasks.review.checksEmpty")}
               </p>
             )}
           </section>
@@ -730,71 +762,69 @@ export function ReviewQueue({
             </section>
           ) : null}
 
-          <p className="m-0 text-caption leading-relaxed text-fg-3">
-            {t("tasks.review.routeHint")}
-          </p>
-
-          <RunDiffSection
-            root={current.root}
-            taskId={current.taskId}
-            fingerprint={`${current.updatedAt}`}
-            notes={notes}
-            onAddNote={async (target, text) => {
-              try {
-                await superAgentApi.addReviewNote(
-                  current.root,
-                  current.taskId,
-                  target.path,
-                  target.line,
-                  target.side,
-                  text,
-                );
-              } catch (reason: unknown) {
-                toast.error(String(reason));
-                throw reason;
-              }
-              try {
-                await reloadItem();
-              } catch (reason: unknown) {
-                toast.error(String(reason));
-              }
-            }}
-            onEditNote={async (id, text) => {
-              try {
-                await superAgentApi.updateReviewNote(
-                  current.root,
-                  current.taskId,
-                  id,
-                  text,
-                );
-              } catch (reason: unknown) {
-                toast.error(String(reason));
-                throw reason;
-              }
-              try {
-                await reloadItem();
-              } catch (reason: unknown) {
-                toast.error(String(reason));
-              }
-            }}
-            onDeleteNote={async (id) => {
-              try {
-                await superAgentApi.deleteReviewNote(
-                  current.root,
-                  current.taskId,
-                  id,
-                );
-              } catch (reason: unknown) {
-                toast.error(String(reason));
-                throw reason;
-              }
-              try {
-                await reloadItem();
-              } catch (reason: unknown) {
-                toast.error(String(reason));
-              }
-            }}
-          />
+          {current.branch ? (
+            <RunDiffSection
+              root={current.root}
+              taskId={current.taskId}
+              fingerprint={`${current.updatedAt}`}
+              notes={notes}
+              onAddNote={async (target, text) => {
+                try {
+                  await superAgentApi.addReviewNote(
+                    current.root,
+                    current.taskId,
+                    target.path,
+                    target.line,
+                    target.side,
+                    text,
+                  );
+                } catch (reason: unknown) {
+                  toast.error(String(reason));
+                  throw reason;
+                }
+                try {
+                  await reloadItem();
+                } catch (reason: unknown) {
+                  toast.error(String(reason));
+                }
+              }}
+              onEditNote={async (id, text) => {
+                try {
+                  await superAgentApi.updateReviewNote(
+                    current.root,
+                    current.taskId,
+                    id,
+                    text,
+                  );
+                } catch (reason: unknown) {
+                  toast.error(String(reason));
+                  throw reason;
+                }
+                try {
+                  await reloadItem();
+                } catch (reason: unknown) {
+                  toast.error(String(reason));
+                }
+              }}
+              onDeleteNote={async (id) => {
+                try {
+                  await superAgentApi.deleteReviewNote(
+                    current.root,
+                    current.taskId,
+                    id,
+                  );
+                } catch (reason: unknown) {
+                  toast.error(String(reason));
+                  throw reason;
+                }
+                try {
+                  await reloadItem();
+                } catch (reason: unknown) {
+                  toast.error(String(reason));
+                }
+              }}
+            />
+          ) : null}
         </div>
       ) : null}
     </div>

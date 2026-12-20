@@ -553,6 +553,15 @@ pub async fn task_spec_run_now(
 }
 
 #[tauri::command]
+pub async fn task_spec_resume(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<crate::bots::task_specs::TaskSpecRun, String> {
+    crate::bots::task_specs::resume_task_spec_run(&app, state.db.as_ref(), &run_id).await
+}
+
+#[tauri::command]
 pub async fn task_spec_fire_signal(
     app: tauri::AppHandle,
     state: State<'_, AppState>,

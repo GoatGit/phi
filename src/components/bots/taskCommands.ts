@@ -174,3 +174,28 @@ export function patternLabel(pattern: ExecutionPattern): string {
       return "接力";
   }
 }
+
+export type SyncedGroupMode = "mention" | "arena" | "relay";
+
+/** 斜杠指令 → 群聊底部协作模式映射（/timer 与 /signal 保留当前模式以支持组合） */
+export function groupModeForSlashCommand(
+  input: string,
+): SyncedGroupMode | null {
+  const token = input.trimStart().split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (token === "/arena") return "arena";
+  if (token === "/relay") return "relay";
+  if (token === "/task") return "mention";
+  return null;
+}
+
+/** 底部模式按钮切换时，同步更新草稿开头已有的模式指令前缀 */
+export function syncDraftPrefixForGroupMode(
+  draft: string,
+  nextMode: SyncedGroupMode,
+): string {
+  const match = draft.match(/^(\s*)\/(arena|relay|task)(\s|$)/i);
+  if (!match) return draft;
+  const nextCmd =
+    nextMode === "arena" ? "/arena" : nextMode === "relay" ? "/relay" : "/task";
+  return `${match[1]}${nextCmd}${match[3]}${draft.slice(match[0].length)}`;
+}

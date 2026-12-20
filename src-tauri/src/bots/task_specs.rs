@@ -1,9 +1,9 @@
-//! 统一任务规格（TaskSpec）：将「触发方式（Trigger）」与「协作模式（Pattern）」解耦。
+//! 统一任务规格（TaskSpec）：将「触发方式（Trigger）」与「协作模式（Pattern）」解耦，
+//! 并与 `BotThread` / Backlog 看板卡 / 两阶段运行记录 / 崩溃对账与断点续做打通。
 //!
 //! - Trigger: `once`（立即单次） | `timer`（单次定时 / 周期定时） | `signal`（连接器信号触发）
 //! - Pattern: `solo`（单 Bot） | `arena`（同题竞跑） | `relay`（多 Bot 接力）
-//!
-//! 支持全局模式（`workspace_root = None`）与工作区模式，并提供后台调度器、信号触发入口与运行历史记录。
+//! - Status:  `running` -> `ok` | `awaiting_user` | `cancelled` | `interrupted` | `error`
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,9 +13,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
-use crate::bots::model::{
-    GroupMode, MessageSenderKind, MessageStatus, ThreadTargetKind,
-};
+use crate::bots::model::{GroupMode, MessageSenderKind, MessageStatus, ThreadTargetKind};
 use crate::database::lock_conn;
 use crate::error::AppError;
 use crate::super_agent::store::now_ms;
@@ -99,10 +97,15 @@ pub struct TaskSpec {
     pub target_id: String,
     pub participant_bot_ids: Vec<String>,
     pub workspace_root: Option<String>,
+    pub board_task_id: Option<String>,
+    pub max_hops: Option<u32>,
+    pub thread_policy: String,
+    pub missed_policy: String,
     pub schedule_expr: Option<String>,
     pub signal_source: Option<String>,
     pub signal_filter: Option<String>,
     pub enabled: bool,
+    pub active_run_id: Option<String>,
     pub next_run_at: Option<i64>,
     pub last_run_at: Option<i64>,
     pub run_count: i64,
@@ -118,11 +121,19 @@ pub struct TaskSpecRun {
     pub id: String,
     pub spec_id: String,
     pub thread_id: Option<String>,
+    pub board_task_id: Option<String>,
     pub status: String,
     pub summary: String,
     pub error: Option<String>,
+    pub error_kind: Option<String>,
     pub trigger_reason: String,
+    pub attempt: i64,
+    pub idempotency_key: Option<String>,
+    pub checkpoint_json: Option<String>,
     pub duration_ms: Option<i64>,
+    pub started_at: Option<i64>,
+    pub updated_at: Option<i64>,
+    pub finished_at: Option<i64>,
     pub created_at: i64,
 }
 
@@ -140,11 +151,42 @@ pub struct CreateTaskSpecInput {
     #[serde(default)]
     pub workspace_root: Option<String>,
     #[serde(default)]
+    pub board_task_id: Option<String>,
+    #[serde(default)]
+    pub max_hops: Option<u32>,
+    #[serde(default)]
+    pub thread_policy: Option<String>,
+    #[serde(default)]
+    pub missed_policy: Option<String>,
+    #[serde(default)]
+    pub sync_to_board: Option<bool>,
+    #[serde(default)]
     pub schedule_expr: Option<String>,
     #[serde(default)]
     pub signal_source: Option<String>,
     #[serde(default)]
     pub signal_filter: Option<String>,
+}
+
+fn ensure_column(
+    conn: &rusqlite::Connection,
+    table: &str,
+    col: &str,
+    ddl_type: &str,
+) -> Result<(), AppError> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(db_err)?;
+    let exists = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(db_err)?
+        .filter_map(Result::ok)
+        .any(|name| name == col);
+    if !exists {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ddl_type};"))
+            .map_err(db_err)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError> {
@@ -159,10 +201,15 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             target_id TEXT NOT NULL,
             participant_bot_ids TEXT NOT NULL DEFAULT '[]',
             workspace_root TEXT,
+            board_task_id TEXT,
+            max_hops INTEGER,
+            thread_policy TEXT NOT NULL DEFAULT 'reuse',
+            missed_policy TEXT NOT NULL DEFAULT 'skip',
             schedule_expr TEXT,
             signal_source TEXT,
             signal_filter TEXT,
             enabled INTEGER NOT NULL DEFAULT 1,
+            active_run_id TEXT,
             next_run_at INTEGER,
             last_run_at INTEGER,
             run_count INTEGER NOT NULL DEFAULT 0,
@@ -180,32 +227,74 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             id TEXT PRIMARY KEY,
             spec_id TEXT NOT NULL,
             thread_id TEXT,
+            board_task_id TEXT,
             status TEXT NOT NULL,
             summary TEXT NOT NULL DEFAULT '',
             error TEXT,
+            error_kind TEXT,
             trigger_reason TEXT NOT NULL DEFAULT '',
+            attempt INTEGER NOT NULL DEFAULT 1,
+            idempotency_key TEXT,
+            checkpoint_json TEXT,
             duration_ms INTEGER,
+            started_at INTEGER,
+            updated_at INTEGER,
+            finished_at INTEGER,
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_task_spec_runs_spec
             ON task_spec_runs(spec_id, created_at DESC);",
     )
     .map_err(db_err)?;
+
+    // 幂等补齐历史库可能缺少的新列
+    ensure_column(conn, "task_specs", "board_task_id", "TEXT")?;
+    ensure_column(conn, "task_specs", "max_hops", "INTEGER")?;
+    ensure_column(
+        conn,
+        "task_specs",
+        "thread_policy",
+        "TEXT NOT NULL DEFAULT 'reuse'",
+    )?;
+    ensure_column(
+        conn,
+        "task_specs",
+        "missed_policy",
+        "TEXT NOT NULL DEFAULT 'skip'",
+    )?;
+    ensure_column(conn, "task_specs", "active_run_id", "TEXT")?;
+
+    ensure_column(conn, "task_spec_runs", "board_task_id", "TEXT")?;
+    ensure_column(conn, "task_spec_runs", "error_kind", "TEXT")?;
+    ensure_column(
+        conn,
+        "task_spec_runs",
+        "attempt",
+        "INTEGER NOT NULL DEFAULT 1",
+    )?;
+    ensure_column(conn, "task_spec_runs", "idempotency_key", "TEXT")?;
+    ensure_column(conn, "task_spec_runs", "checkpoint_json", "TEXT")?;
+    ensure_column(conn, "task_spec_runs", "started_at", "INTEGER")?;
+    ensure_column(conn, "task_spec_runs", "updated_at", "INTEGER")?;
+    ensure_column(conn, "task_spec_runs", "finished_at", "INTEGER")?;
+
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_task_spec_runs_idem
+            ON task_spec_runs(idempotency_key) WHERE idempotency_key IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS idx_task_spec_runs_status
+            ON task_spec_runs(status);",
+    )
+    .map_err(db_err)?;
     Ok(())
 }
 
 /// 解析定时表达式并返回下一次触发的毫秒时间戳。
-/// 支持：
-/// - `every 30m` / `every 2h` / `every 1d`（以及中文/简写 `30m` / `2h` / `1d`）
-/// - `daily HH:MM`（或 `每天 HH:MM`）
-/// - `once YYYY-MM-DD HH:MM`（或 `YYYY-MM-DD HH:MM`）
 pub fn compute_next_run_at(expr: &str, base_ms: i64) -> Option<i64> {
     let raw = expr.trim().to_ascii_lowercase();
     if raw.is_empty() {
         return None;
     }
 
-    // every 30m / every 2h / every 1d
     let interval_candidate = raw.strip_prefix("every ").map(str::trim).unwrap_or(&raw);
     if let Some(secs) = parse_duration_secs(interval_candidate) {
         if secs >= 60 {
@@ -213,7 +302,6 @@ pub fn compute_next_run_at(expr: &str, base_ms: i64) -> Option<i64> {
         }
     }
 
-    // daily HH:MM
     let daily_part = raw
         .strip_prefix("daily ")
         .or_else(|| expr.trim().strip_prefix("每天"))
@@ -238,7 +326,6 @@ pub fn compute_next_run_at(expr: &str, base_ms: i64) -> Option<i64> {
         }
     }
 
-    // once YYYY-MM-DD HH:MM
     let once_part = raw.strip_prefix("once ").map(str::trim).unwrap_or(&raw);
     if let Ok(dt) = NaiveDateTime::parse_from_str(once_part, "%Y-%m-%d %H:%M") {
         let local_dt = Local
@@ -249,7 +336,6 @@ pub fn compute_next_run_at(expr: &str, base_ms: i64) -> Option<i64> {
         return if ts > base_ms { Some(ts) } else { None };
     }
 
-    // 兜底：若形如 "HH:MM"，按每天 HH:MM 解释
     if let Ok(time) = NaiveTime::parse_from_str(&raw, "%H:%M") {
         let now_local = Local.timestamp_millis_opt(base_ms).single()?;
         let today = chrono::NaiveDate::from_ymd_opt(
@@ -269,15 +355,23 @@ pub fn compute_next_run_at(expr: &str, base_ms: i64) -> Option<i64> {
             .map(|d| d.timestamp_millis());
     }
 
+    // 统一兜底复用 tasks::schedule 解析器，兼容 Backlog 卡片格式（如 45 / 90m / 09:30 / 每天 09:30 / YYYY-MM-DD HH:MM）
+    if let Ok(Some(spec)) = crate::tasks::schedule::parse(Some(expr), None)
+        .or_else(|_| crate::tasks::schedule::parse(None, Some(expr)))
+    {
+        return spec.due_at(Some(base_ms));
+    }
+
     None
 }
 
-fn is_recurring_expr(expr: &str) -> bool {
+pub fn is_recurring_expr(expr: &str) -> bool {
     let raw = expr.trim().to_ascii_lowercase();
     if raw.starts_with("once ") {
         return false;
     }
-    if raw.starts_with("every ") || raw.starts_with("daily ") || expr.trim().starts_with("每天") {
+    if raw.starts_with("every ") || raw.starts_with("daily ") || expr.trim().starts_with("每天")
+    {
         return true;
     }
     parse_duration_secs(&raw).is_some() || NaiveTime::parse_from_str(&raw, "%H:%M").is_ok()
@@ -301,12 +395,27 @@ fn parse_duration_secs(s: &str) -> Option<i64> {
     }
 }
 
+const SPEC_SELECT: &str =
+    "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
+            participant_bot_ids, workspace_root, board_task_id, max_hops, thread_policy,
+            missed_policy, schedule_expr, signal_source, signal_filter,
+            enabled, active_run_id, next_run_at, last_run_at, run_count, last_status,
+            last_error, created_at, updated_at
+     FROM task_specs";
+
+const RUN_SELECT: &str =
+    "SELECT id, spec_id, thread_id, board_task_id, status, summary, error, error_kind,
+            trigger_reason, attempt, idempotency_key, checkpoint_json, duration_ms,
+            started_at, updated_at, finished_at, created_at
+     FROM task_spec_runs";
+
 fn row_to_spec(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskSpec> {
     let trigger_raw: String = row.get(3)?;
     let pattern_raw: String = row.get(4)?;
     let target_kind_raw: String = row.get(5)?;
     let participants_raw: String = row.get(7)?;
     let participants: Vec<String> = serde_json::from_str(&participants_raw).unwrap_or_default();
+    let max_hops: Option<i64> = row.get(10)?;
     Ok(TaskSpec {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -317,17 +426,44 @@ fn row_to_spec(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskSpec> {
         target_id: row.get(6)?,
         participant_bot_ids: participants,
         workspace_root: row.get(8)?,
-        schedule_expr: row.get(9)?,
-        signal_source: row.get(10)?,
-        signal_filter: row.get(11)?,
-        enabled: row.get::<_, i64>(12)? != 0,
-        next_run_at: row.get(13)?,
-        last_run_at: row.get(14)?,
-        run_count: row.get(15)?,
-        last_status: row.get(16)?,
-        last_error: row.get(17)?,
-        created_at: row.get(18)?,
-        updated_at: row.get(19)?,
+        board_task_id: row.get(9)?,
+        max_hops: max_hops.and_then(|v| u32::try_from(v).ok()),
+        thread_policy: row.get(11)?,
+        missed_policy: row.get(12)?,
+        schedule_expr: row.get(13)?,
+        signal_source: row.get(14)?,
+        signal_filter: row.get(15)?,
+        enabled: row.get::<_, i64>(16)? != 0,
+        active_run_id: row.get(17)?,
+        next_run_at: row.get(18)?,
+        last_run_at: row.get(19)?,
+        run_count: row.get(20)?,
+        last_status: row.get(21)?,
+        last_error: row.get(22)?,
+        created_at: row.get(23)?,
+        updated_at: row.get(24)?,
+    })
+}
+
+fn row_to_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskSpecRun> {
+    Ok(TaskSpecRun {
+        id: row.get(0)?,
+        spec_id: row.get(1)?,
+        thread_id: row.get(2)?,
+        board_task_id: row.get(3)?,
+        status: row.get(4)?,
+        summary: row.get(5)?,
+        error: row.get(6)?,
+        error_kind: row.get(7)?,
+        trigger_reason: row.get(8)?,
+        attempt: row.get(9)?,
+        idempotency_key: row.get(10)?,
+        checkpoint_json: row.get(11)?,
+        duration_ms: row.get(12)?,
+        started_at: row.get(13)?,
+        updated_at: row.get(14)?,
+        finished_at: row.get(15)?,
+        created_at: row.get(16)?,
     })
 }
 
@@ -342,6 +478,13 @@ impl Database {
         if target_id.is_empty() {
             return Err(AppError::InvalidInput("missing-target-id".into()));
         }
+        // 单 Bot 目标不再静默降级 arena/relay 为 solo
+        if input.target_kind == ThreadTargetKind::Bot && input.pattern != ExecutionPattern::Solo {
+            return Err(AppError::InvalidInput(
+                "multi-bot-pattern-requires-group".into(),
+            ));
+        }
+
         let final_title: String = if title.is_empty() {
             prompt.chars().take(36).collect()
         } else {
@@ -364,6 +507,45 @@ impl Database {
             .workspace_root
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let thread_policy = match input.thread_policy.as_deref() {
+            Some("new") => "new",
+            Some("reuse") => "reuse",
+            _ if input.trigger_kind == TriggerKind::Once => "new",
+            _ => "reuse",
+        };
+        let missed_policy = match input.missed_policy.as_deref() {
+            Some("run_once") => "run_once",
+            _ => "skip",
+        };
+        let max_hops = input.max_hops.map(|v| v.clamp(1, 5));
+
+        // 挂载工作区且允许同步看板时，自动建/关联一张 Backlog 卡片
+        let mut board_task_id = input
+            .board_task_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let want_board_sync = input
+            .sync_to_board
+            .unwrap_or(input.trigger_kind == TriggerKind::Once);
+        if board_task_id.is_none() && want_board_sync {
+            if let Some(ref ws_root) = workspace_root {
+                let assignee = if input.target_kind == ThreadTargetKind::Bot {
+                    Some(target_id)
+                } else {
+                    None
+                };
+                if let Ok(detail) = crate::bots::bridge::promote_message_to_task(
+                    self,
+                    ws_root,
+                    &final_title,
+                    prompt,
+                    assignee,
+                ) {
+                    board_task_id = Some(detail.task.id);
+                }
+            }
+        }
+
         let next_run_at = if input.trigger_kind == TriggerKind::Timer {
             schedule_expr
                 .as_deref()
@@ -378,10 +560,11 @@ impl Database {
         conn.execute(
             "INSERT INTO task_specs (
                 id, title, prompt, trigger_kind, pattern, target_kind, target_id,
-                participant_bot_ids, workspace_root, schedule_expr, signal_source, signal_filter,
-                enabled, next_run_at, last_run_at, run_count, last_status, last_error,
-                created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, ?13, NULL, 0, NULL, NULL, ?14, ?14)",
+                participant_bot_ids, workspace_root, board_task_id, max_hops, thread_policy,
+                missed_policy, schedule_expr, signal_source, signal_filter,
+                enabled, active_run_id, next_run_at, last_run_at, run_count, last_status,
+                last_error, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, NULL, ?17, NULL, 0, NULL, NULL, ?18, ?18)",
             params![
                 id,
                 final_title,
@@ -392,6 +575,10 @@ impl Database {
                 target_id,
                 participants_json,
                 workspace_root,
+                board_task_id,
+                max_hops.map(i64::from),
+                thread_policy,
+                missed_policy,
                 schedule_expr,
                 signal_source,
                 signal_filter,
@@ -408,13 +595,20 @@ impl Database {
     pub fn get_task_spec(&self, id: &str) -> Result<Option<TaskSpec>, AppError> {
         let conn = lock_conn!(self.conn);
         conn.query_row(
-            "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
-                    participant_bot_ids, workspace_root, schedule_expr, signal_source, signal_filter,
-                    enabled, next_run_at, last_run_at, run_count, last_status, last_error,
-                    created_at, updated_at
-             FROM task_specs WHERE id = ?1",
+            &format!("{SPEC_SELECT} WHERE id = ?1"),
             params![id.trim()],
             row_to_spec,
+        )
+        .optional()
+        .map_err(db_err)
+    }
+
+    pub fn get_task_spec_run(&self, id: &str) -> Result<Option<TaskSpecRun>, AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.query_row(
+            &format!("{RUN_SELECT} WHERE id = ?1"),
+            params![id.trim()],
+            row_to_run,
         )
         .optional()
         .map_err(db_err)
@@ -427,18 +621,15 @@ impl Database {
     ) -> Result<Vec<TaskSpec>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut out = Vec::new();
-        match (target_kind, target_id.map(str::trim).filter(|s| !s.is_empty())) {
+        match (
+            target_kind,
+            target_id.map(str::trim).filter(|s| !s.is_empty()),
+        ) {
             (Some(tk), Some(tid)) => {
                 let mut stmt = conn
-                    .prepare(
-                        "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
-                                participant_bot_ids, workspace_root, schedule_expr, signal_source, signal_filter,
-                                enabled, next_run_at, last_run_at, run_count, last_status, last_error,
-                                created_at, updated_at
-                         FROM task_specs
-                         WHERE target_kind = ?1 AND target_id = ?2
-                         ORDER BY updated_at DESC",
-                    )
+                    .prepare(&format!(
+                        "{SPEC_SELECT} WHERE target_kind = ?1 AND target_id = ?2 ORDER BY updated_at DESC"
+                    ))
                     .map_err(db_err)?;
                 let rows = stmt
                     .query_map(params![tk.as_str(), tid], row_to_spec)
@@ -449,14 +640,7 @@ impl Database {
             }
             _ => {
                 let mut stmt = conn
-                    .prepare(
-                        "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
-                                participant_bot_ids, workspace_root, schedule_expr, signal_source, signal_filter,
-                                enabled, next_run_at, last_run_at, run_count, last_status, last_error,
-                                created_at, updated_at
-                         FROM task_specs
-                         ORDER BY updated_at DESC",
-                    )
+                    .prepare(&format!("{SPEC_SELECT} ORDER BY updated_at DESC"))
                     .map_err(db_err)?;
                 let rows = stmt.query_map([], row_to_spec).map_err(db_err)?;
                 for row in rows {
@@ -511,28 +695,15 @@ impl Database {
     ) -> Result<Vec<TaskSpecRun>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare(
-                "SELECT id, spec_id, thread_id, status, summary, error, trigger_reason, duration_ms, created_at
-                 FROM task_spec_runs
-                 WHERE spec_id = ?1
-                 ORDER BY created_at DESC
-                 LIMIT ?2",
-            )
+            .prepare(&format!(
+                "{RUN_SELECT} WHERE spec_id = ?1 ORDER BY created_at DESC LIMIT ?2"
+            ))
             .map_err(db_err)?;
         let rows = stmt
-            .query_map(params![spec_id.trim(), limit.clamp(1, 50) as i64], |r| {
-                Ok(TaskSpecRun {
-                    id: r.get(0)?,
-                    spec_id: r.get(1)?,
-                    thread_id: r.get(2)?,
-                    status: r.get(3)?,
-                    summary: r.get(4)?,
-                    error: r.get(5)?,
-                    trigger_reason: r.get(6)?,
-                    duration_ms: r.get(7)?,
-                    created_at: r.get(8)?,
-                })
-            })
+            .query_map(
+                params![spec_id.trim(), limit.clamp(1, 50) as i64],
+                row_to_run,
+            )
             .map_err(db_err)?;
         let mut out = Vec::new();
         for row in rows {
@@ -541,74 +712,205 @@ impl Database {
         Ok(out)
     }
 
-    pub fn record_task_spec_run(
+    /// 两阶段执行第 1 阶段：原子抢占 `active_run_id` 并写入 `status = 'running'` 运行记录，返回真实落库记录。
+    pub fn begin_task_spec_run(
+        &self,
+        spec: &TaskSpec,
+        thread_id: &str,
+        trigger_reason: &str,
+        idempotency_key: Option<&str>,
+        attempt: i64,
+    ) -> Result<TaskSpecRun, AppError> {
+        let idem = idempotency_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let now = now_ms();
+        let conn = lock_conn!(self.conn);
+        if let Some(ref k) = idem {
+            if let Some(existing) = conn
+                .query_row(
+                    &format!("{RUN_SELECT} WHERE idempotency_key = ?1"),
+                    params![k],
+                    row_to_run,
+                )
+                .optional()
+                .map_err(db_err)?
+            {
+                return Ok(existing);
+            }
+        }
+        let run_id = new_id("tsrun");
+        let is_non_recurring_timer = spec.trigger_kind == TriggerKind::Timer
+            && !spec
+                .schedule_expr
+                .as_deref()
+                .is_some_and(is_recurring_expr);
+
+        // 原子抢占 active_run_id；若为一次性定时任务同时置 enabled=0 防崩溃后永久卡死
+        let claimed = conn
+            .execute(
+                "UPDATE task_specs
+                 SET active_run_id = ?1,
+                     enabled = CASE WHEN ?2 = 1 THEN 0 ELSE enabled END,
+                     updated_at = ?3
+                 WHERE id = ?4 AND active_run_id IS NULL",
+                params![
+                    run_id,
+                    i64::from(is_non_recurring_timer),
+                    now,
+                    spec.id
+                ],
+            )
+            .map_err(db_err)?;
+        if claimed == 0 {
+            return Err(AppError::InvalidInput("task-spec-already-running".into()));
+        }
+
+        let insert_res = conn.execute(
+            "INSERT INTO task_spec_runs (
+                id, spec_id, thread_id, board_task_id, status, summary, error, error_kind,
+                trigger_reason, attempt, idempotency_key, checkpoint_json, duration_ms,
+                started_at, updated_at, finished_at, created_at
+            ) VALUES (?1, ?2, ?3, ?4, 'running', '', NULL, NULL, ?5, ?6, ?7, NULL, NULL, ?8, ?8, NULL, ?8)",
+            params![
+                run_id,
+                spec.id,
+                thread_id,
+                spec.board_task_id,
+                trigger_reason,
+                attempt.max(1),
+                idem,
+                now,
+            ],
+        );
+        if let Err(e) = insert_res {
+            let _ = conn.execute(
+                "UPDATE task_specs SET active_run_id = NULL WHERE id = ?1 AND active_run_id = ?2",
+                params![spec.id, run_id],
+            );
+            return Err(db_err(e));
+        }
+        drop(conn);
+        self.get_task_spec_run(&run_id)?
+            .ok_or_else(|| db_err("inserted-run-missing"))
+    }
+
+    /// 两阶段执行第 2 阶段：按真实 `run_id` 更新终态并释放 `active_run_id`。
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_task_spec_run(
         &self,
         spec_id: &str,
-        thread_id: Option<&str>,
+        run_id: &str,
         status: &str,
         summary: &str,
         error: Option<&str>,
-        trigger_reason: &str,
-        duration_ms: Option<i64>,
+        error_kind: Option<&str>,
+        checkpoint_json: Option<&str>,
+        duration_ms: i64,
         next_run_at_override: Option<Option<i64>>,
-        disable_after_run: bool,
-    ) -> Result<(), AppError> {
+    ) -> Result<TaskSpecRun, AppError> {
         let now = now_ms();
         let conn = lock_conn!(self.conn);
         conn.execute(
-            "INSERT INTO task_spec_runs (
-                id, spec_id, thread_id, status, summary, error, trigger_reason, duration_ms, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "UPDATE task_spec_runs
+             SET status = ?1, summary = ?2, error = ?3, error_kind = ?4,
+                 checkpoint_json = ?5, duration_ms = ?6, updated_at = ?7, finished_at = ?7
+             WHERE id = ?8",
             params![
-                new_id("tsrun"),
-                spec_id,
-                thread_id,
                 status,
                 summary.chars().take(400).collect::<String>(),
                 error,
-                trigger_reason,
+                error_kind,
+                checkpoint_json,
                 duration_ms,
                 now,
+                run_id,
             ],
         )
         .map_err(db_err)?;
+
         if let Some(next_opt) = next_run_at_override {
             conn.execute(
                 "UPDATE task_specs
-                 SET last_run_at = ?1, run_count = run_count + 1, last_status = ?2,
-                     last_error = ?3, next_run_at = ?4, enabled = CASE WHEN ?5 = 1 THEN 0 ELSE enabled END,
-                     updated_at = ?1
+                 SET active_run_id = CASE WHEN active_run_id = ?1 THEN NULL ELSE active_run_id END,
+                     last_run_at = ?2, run_count = run_count + 1, last_status = ?3,
+                     last_error = ?4, next_run_at = ?5, updated_at = ?2
                  WHERE id = ?6",
-                params![now, status, error, next_opt, i64::from(disable_after_run), spec_id],
+                params![run_id, now, status, error, next_opt, spec_id],
             )
             .map_err(db_err)?;
         } else {
             conn.execute(
                 "UPDATE task_specs
-                 SET last_run_at = ?1, run_count = run_count + 1, last_status = ?2,
-                     last_error = ?3, enabled = CASE WHEN ?4 = 1 THEN 0 ELSE enabled END,
-                     updated_at = ?1
+                 SET active_run_id = CASE WHEN active_run_id = ?1 THEN NULL ELSE active_run_id END,
+                     last_run_at = ?2, run_count = run_count + 1, last_status = ?3,
+                     last_error = ?4, updated_at = ?2
                  WHERE id = ?5",
-                params![now, status, error, i64::from(disable_after_run), spec_id],
+                params![run_id, now, status, error, spec_id],
             )
             .map_err(db_err)?;
         }
-        Ok(())
+        drop(conn);
+        self.get_task_spec_run(run_id)?
+            .ok_or_else(|| db_err("finished-run-missing"))
+    }
+
+    /// 进程启动对账：将崩溃前遗留的 `running` 运行记录标记为 `interrupted` 并释放 `active_run_id`。
+    pub fn reconcile_interrupted_runs(&self) -> Result<usize, AppError> {
+        let now = now_ms();
+        let conn = lock_conn!(self.conn);
+        let affected = conn
+            .execute(
+                "UPDATE task_spec_runs
+                 SET status = 'interrupted',
+                     error = COALESCE(error, '进程重启导致运行中断，可点击断点续做'),
+                     error_kind = 'app_restarted',
+                     updated_at = ?1,
+                     finished_at = ?1
+                 WHERE status = 'running'",
+                params![now],
+            )
+            .map_err(db_err)?;
+        let _ = conn.execute(
+            "UPDATE task_specs SET active_run_id = NULL, updated_at = ?1 WHERE active_run_id IS NOT NULL",
+            params![now],
+        );
+        Ok(affected)
+    }
+
+    /// 原子抢占到期定时器，避免并发双跑。
+    pub fn claim_due_timer_spec(&self, spec: &TaskSpec, now_ms_val: i64) -> Result<bool, AppError> {
+        let Some(expected_due) = spec.next_run_at else {
+            return Ok(false);
+        };
+        let next_preview = spec
+            .schedule_expr
+            .as_deref()
+            .filter(|e| is_recurring_expr(e))
+            .and_then(|e| compute_next_run_at(e, now_ms_val));
+        let conn = lock_conn!(self.conn);
+        let rows = conn
+            .execute(
+                "UPDATE task_specs
+                 SET next_run_at = ?1, updated_at = ?2
+                 WHERE id = ?3 AND enabled = 1 AND active_run_id IS NULL AND next_run_at = ?4",
+                params![next_preview, now_ms_val, spec.id, expected_due],
+            )
+            .map_err(db_err)?;
+        Ok(rows > 0)
     }
 
     pub fn due_timer_task_specs(&self, now_ms_val: i64) -> Result<Vec<TaskSpec>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare(
-                "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
-                        participant_bot_ids, workspace_root, schedule_expr, signal_source, signal_filter,
-                        enabled, next_run_at, last_run_at, run_count, last_status, last_error,
-                        created_at, updated_at
-                 FROM task_specs
+            .prepare(&format!(
+                "{SPEC_SELECT}
                  WHERE enabled = 1 AND trigger_kind = 'timer'
+                   AND active_run_id IS NULL
                    AND next_run_at IS NOT NULL AND next_run_at <= ?1
-                 ORDER BY next_run_at ASC",
-            )
+                 ORDER BY next_run_at ASC"
+            ))
             .map_err(db_err)?;
         let rows = stmt
             .query_map(params![now_ms_val], row_to_spec)
@@ -620,6 +922,7 @@ impl Database {
         Ok(out)
     }
 
+    /// SQL 下推信号来源过滤，避免全表加载内存筛选。
     pub fn matching_signal_task_specs(
         &self,
         source: &str,
@@ -627,49 +930,139 @@ impl Database {
     ) -> Result<Vec<TaskSpec>, AppError> {
         let src_clean = source.trim().to_ascii_lowercase();
         let detail_lower = detail.to_ascii_lowercase();
-        let all = self.list_task_specs(None, None)?;
-        Ok(all
-            .into_iter()
-            .filter(|s| {
-                if !s.enabled || s.trigger_kind != TriggerKind::Signal {
-                    return false;
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(&format!(
+                "{SPEC_SELECT}
+                 WHERE enabled = 1 AND trigger_kind = 'signal'
+                   AND (signal_source = '*' OR signal_source = ?1)"
+            ))
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![src_clean], row_to_spec)
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let spec = row.map_err(db_err)?;
+            if let Some(ref f) = spec.signal_filter {
+                let needle = f.trim().to_ascii_lowercase();
+                if !needle.is_empty() && !detail_lower.contains(&needle) {
+                    continue;
                 }
-                let Some(ref rule_src) = s.signal_source else {
-                    return false;
-                };
-                if rule_src != "*" && rule_src != &src_clean {
-                    return false;
-                }
-                if let Some(ref f) = s.signal_filter {
-                    let needle = f.trim().to_ascii_lowercase();
-                    if !needle.is_empty() && !detail_lower.contains(&needle) {
-                        return false;
-                    }
-                }
-                true
-            })
-            .collect())
+            }
+            out.push(spec);
+        }
+        Ok(out)
     }
 }
 
-/// 执行单条 TaskSpec，将结果落入目标 Bot / 群组线程并记录运行历史。
+fn resolve_thread_for_spec(db: &Database, spec: &TaskSpec) -> Result<String, String> {
+    if spec.thread_policy == "reuse" {
+        if let Ok(existing_threads) = db.list_bot_threads(spec.target_kind, &spec.target_id) {
+            let marker = format!("[{}] {}", spec.trigger_kind.as_str(), spec.title);
+            if let Some(found) = existing_threads.into_iter().find(|t| t.title == marker) {
+                return Ok(found.id);
+            }
+        }
+    }
+    let thread_title = format!("[{}] {}", spec.trigger_kind.as_str(), spec.title);
+    db.create_bot_thread(
+        spec.target_kind,
+        &spec.target_id,
+        Some(thread_title),
+        spec.workspace_root.clone(),
+    )
+    .map(|t| t.id)
+    .map_err(|e| e.to_string())
+}
+
+/// 执行单条 TaskSpec（两阶段原子落库，支持幂等键、线程复用与 Relay `awaiting_user` 状态透传）。
 pub async fn execute_task_spec(
     app: &tauri::AppHandle,
     db: &Database,
     spec: &TaskSpec,
     trigger_reason: &str,
 ) -> Result<TaskSpecRun, String> {
+    execute_task_spec_inner(app, db, spec, trigger_reason, None, None, false, 1).await
+}
+
+pub async fn execute_task_spec_with_options(
+    app: &tauri::AppHandle,
+    db: &Database,
+    spec: &TaskSpec,
+    trigger_reason: &str,
+    idempotency_key: Option<&str>,
+) -> Result<TaskSpecRun, String> {
+    execute_task_spec_inner(
+        app,
+        db,
+        spec,
+        trigger_reason,
+        idempotency_key,
+        None,
+        false,
+        1,
+    )
+    .await
+}
+
+/// 断点续做：复用原线程并按 checkpoint（如 Relay awaiting_user）继续推进。
+pub async fn resume_task_spec_run(
+    app: &tauri::AppHandle,
+    db: &Database,
+    run_id: &str,
+) -> Result<TaskSpecRun, String> {
+    let prev = db
+        .get_task_spec_run(run_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "task-spec-run-not-found".to_string())?;
+    let spec = db
+        .get_task_spec(&prev.spec_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "task-spec-not-found".to_string())?;
+    let continue_relay = prev.status == "awaiting_user" && spec.pattern == ExecutionPattern::Relay;
+    execute_task_spec_inner(
+        app,
+        db,
+        &spec,
+        "resume",
+        None,
+        prev.thread_id.as_deref(),
+        continue_relay,
+        prev.attempt + 1,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_task_spec_inner(
+    app: &tauri::AppHandle,
+    db: &Database,
+    spec: &TaskSpec,
+    trigger_reason: &str,
+    idempotency_key: Option<&str>,
+    reuse_thread_id: Option<&str>,
+    continue_relay: bool,
+    attempt: i64,
+) -> Result<TaskSpecRun, String> {
     let started = Instant::now();
-    let now = now_ms();
-    let thread_title = format!("[{}] {}", spec.trigger_kind.as_str(), spec.title);
-    let thread = db
-        .create_bot_thread(
-            spec.target_kind,
-            &spec.target_id,
-            Some(thread_title),
-            spec.workspace_root.clone(),
-        )
+    let thread_id = match reuse_thread_id {
+        Some(tid) if !tid.trim().is_empty() => tid.trim().to_string(),
+        _ => resolve_thread_for_spec(db, spec)?,
+    };
+
+    let run = db
+        .begin_task_spec_run(spec, &thread_id, trigger_reason, idempotency_key, attempt)
         .map_err(|e| e.to_string())?;
+    // 若命中幂等键直接返回已有运行记录
+    if idempotency_key.is_some() && run.status != "running" {
+        return Ok(run);
+    }
+
+    let _ = app.emit(
+        "taskspec:updated",
+        serde_json::json!({ "specId": spec.id, "runId": run.id, "status": "running" }),
+    );
 
     let mode_override = match spec.pattern {
         ExecutionPattern::Solo => None,
@@ -684,40 +1077,50 @@ pub async fn execute_task_spec(
         None
     };
 
-    let content = format!("【{} · {}】\n{}", spec.title, trigger_reason, spec.prompt);
+    let content = if continue_relay {
+        None
+    } else {
+        Some(format!(
+            "【{} · {}】\n{}",
+            spec.title, trigger_reason, spec.prompt
+        ))
+    };
+
+    let mut awaiting_user = false;
     let outcome = if spec.target_kind == ThreadTargetKind::Group {
         crate::bots::engine::send_message(
             app,
             db,
-            &thread.id,
-            Some(content),
-            false,
+            &thread_id,
+            content,
+            continue_relay,
             mode_override,
-            None,
+            spec.max_hops,
             contender_override.as_deref(),
         )
         .await
         .map(|res| {
+            awaiting_user = res.awaiting_user;
             res.replies
-                .first()
+                .last()
                 .map(|m| m.content.clone())
                 .unwrap_or_default()
         })
         .map_err(|e| e.to_string())
     } else {
-        // 单 Bot：写入用户触发消息，调用底层引擎并写入回复
+        let prompt_text = content.unwrap_or_else(|| spec.prompt.clone());
         let _ = db.insert_bot_message(crate::bots::model::BotMessage {
             id: uuid::Uuid::new_v4().to_string(),
-            thread_id: thread.id.clone(),
+            thread_id: thread_id.clone(),
             sender_kind: MessageSenderKind::User,
             sender_bot_id: None,
             sender_name: "任务触发".into(),
-            content: content.clone(),
+            content: prompt_text.clone(),
             attachments: Vec::new(),
             status: MessageStatus::Done,
             hop_index: 0,
             duration_ms: None,
-            created_at: now,
+            created_at: now_ms(),
         });
         let bot_opt = db
             .router_settings()
@@ -729,15 +1132,15 @@ pub async fn execute_task_spec(
                     app,
                     &bot,
                     &bot.prompt,
-                    &content,
-                    Some(&thread.id),
+                    &prompt_text,
+                    Some(&thread_id),
                 )
                 .await;
                 match res {
                     Ok((reply_text, elapsed_ms, _model)) => {
                         let _ = db.insert_bot_message(crate::bots::model::BotMessage {
                             id: uuid::Uuid::new_v4().to_string(),
-                            thread_id: thread.id.clone(),
+                            thread_id: thread_id.clone(),
                             sender_kind: MessageSenderKind::Bot,
                             sender_bot_id: Some(bot.id.clone()),
                             sender_name: bot.name.clone(),
@@ -751,15 +1154,20 @@ pub async fn execute_task_spec(
                         Ok(reply_text)
                     }
                     Err(e) => {
+                        let status = if e.to_ascii_lowercase().contains("cancelled") {
+                            MessageStatus::Done
+                        } else {
+                            MessageStatus::Error
+                        };
                         let _ = db.insert_bot_message(crate::bots::model::BotMessage {
                             id: uuid::Uuid::new_v4().to_string(),
-                            thread_id: thread.id.clone(),
+                            thread_id: thread_id.clone(),
                             sender_kind: MessageSenderKind::Bot,
                             sender_bot_id: Some(bot.id.clone()),
                             sender_name: bot.name.clone(),
                             content: e.clone(),
                             attachments: Vec::new(),
-                            status: MessageStatus::Error,
+                            status,
                             hop_index: 0,
                             duration_ms: None,
                             created_at: now_ms(),
@@ -778,62 +1186,91 @@ pub async fn execute_task_spec(
         .schedule_expr
         .as_deref()
         .is_some_and(is_recurring_expr);
-    let next_override = if is_timer {
-        if recurring {
-            Some(
-                spec.schedule_expr
-                    .as_deref()
-                    .and_then(|expr| compute_next_run_at(expr, now_ms())),
-            )
-        } else {
-            Some(None)
-        }
+    let next_override = if is_timer && recurring {
+        Some(
+            spec.schedule_expr
+                .as_deref()
+                .and_then(|expr| compute_next_run_at(expr, now_ms())),
+        )
+    } else if is_timer {
+        Some(None)
     } else {
         None
     };
-    let disable_after = is_timer && !recurring;
 
-    let (status, summary, error) = match outcome {
-        Ok(text) => ("ok", text.chars().take(240).collect::<String>(), None),
-        Err(e) => ("error", String::new(), Some(e)),
+    let (status, summary, error, error_kind, checkpoint_json) = match outcome {
+        Ok(text) if awaiting_user => {
+            let ckpt = serde_json::json!({
+                "threadId": thread_id,
+                "awaitingUser": true,
+                "pattern": spec.pattern.as_str(),
+            })
+            .to_string();
+            (
+                "awaiting_user",
+                text.chars().take(240).collect::<String>(),
+                None,
+                None,
+                Some(ckpt),
+            )
+        }
+        Ok(text) => (
+            "ok",
+            text.chars().take(240).collect::<String>(),
+            None,
+            None,
+            None,
+        ),
+        Err(e) if e.to_ascii_lowercase().contains("cancelled") => {
+            let ckpt = serde_json::json!({
+                "threadId": thread_id,
+                "cancelled": true,
+                "pattern": spec.pattern.as_str(),
+            })
+            .to_string();
+            ("cancelled", String::new(), Some(e), Some("cancelled"), Some(ckpt))
+        }
+        Err(e) => {
+            let ckpt = serde_json::json!({
+                "threadId": thread_id,
+                "pattern": spec.pattern.as_str(),
+            })
+            .to_string();
+            ("error", String::new(), Some(e), Some("execution_error"), Some(ckpt))
+        }
     };
 
-    let _ = db.record_task_spec_run(
-        &spec.id,
-        Some(&thread.id),
-        status,
-        &summary,
-        error.as_deref(),
-        trigger_reason,
-        Some(elapsed),
-        next_override,
-        disable_after,
-    );
+    let finished = db
+        .finish_task_spec_run(
+            &spec.id,
+            &run.id,
+            status,
+            &summary,
+            error.as_deref(),
+            error_kind,
+            checkpoint_json.as_deref(),
+            elapsed,
+            next_override,
+        )
+        .map_err(|e| {
+            log::warn!("task_spec finish_run failed spec={} run={}: {e}", spec.id, run.id);
+            e.to_string()
+        })?;
 
     let _ = app.emit(
         "bot:thread-updated",
         serde_json::json!({
-            "threadId": thread.id,
+            "threadId": thread_id,
             "targetKind": spec.target_kind.as_str(),
             "targetId": spec.target_id,
         }),
     );
     let _ = app.emit(
         "taskspec:updated",
-        serde_json::json!({ "specId": spec.id }),
+        serde_json::json!({ "specId": spec.id, "runId": finished.id, "status": finished.status }),
     );
 
-    Ok(TaskSpecRun {
-        id: new_id("tsrun"),
-        spec_id: spec.id.clone(),
-        thread_id: Some(thread.id),
-        status: status.into(),
-        summary,
-        error,
-        trigger_reason: trigger_reason.into(),
-        duration_ms: Some(elapsed),
-        created_at: now_ms(),
-    })
+    Ok(finished)
 }
 
 /// 触发连接器信号事件，匹配所有启用的 `signal` 规则并异步执行。
@@ -843,9 +1280,13 @@ pub async fn fire_signal_event(
     source: String,
     detail: String,
 ) -> usize {
-    let matched = db
-        .matching_signal_task_specs(&source, &detail)
-        .unwrap_or_default();
+    let matched = match db.matching_signal_task_specs(&source, &detail) {
+        Ok(list) => list,
+        Err(e) => {
+            log::warn!("fire_signal_event query failed source={source}: {e}");
+            return 0;
+        }
+    };
     let count = matched.len();
     let reason = format!("signal:{source}");
     for spec in matched {
@@ -853,40 +1294,52 @@ pub async fn fire_signal_event(
         let db_c = db.clone();
         let r = reason.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = execute_task_spec(&app_c, &db_c, &spec, &r).await;
+            if let Err(e) = execute_task_spec(&app_c, &db_c, &spec, &r).await {
+                log::warn!("signal task_spec failed spec={}: {e}", spec.id);
+            }
         });
     }
     count
 }
 
-/// 启动后台 `timer` 任务调度循环（每 30 秒检查一次到期规则）。
+/// 启动后台 `timer` 任务调度循环（启动时先执行一次崩溃对账）。
 pub fn spawn_scheduler(app: tauri::AppHandle, db: Arc<Database>) {
     tauri::async_runtime::spawn(async move {
+        match db.reconcile_interrupted_runs() {
+            Ok(n) if n > 0 => {
+                log::info!("task_specs startup reconciliation marked {n} interrupted run(s)");
+                let _ = app.emit("taskspec:updated", serde_json::json!({ "reconciled": n }));
+            }
+            Ok(_) => {}
+            Err(e) => log::warn!("task_specs startup reconciliation failed: {e}"),
+        }
+
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         loop {
             interval.tick().await;
             let now = now_ms();
             let due = match db.due_timer_task_specs(now) {
                 Ok(list) => list,
-                Err(_) => continue,
+                Err(e) => {
+                    log::warn!("due_timer_task_specs query failed: {e}");
+                    continue;
+                }
             };
             for spec in due {
-                // 先推进 next_run_at 防止长任务在下一轮被重复触发
-                let next_preview = spec
-                    .schedule_expr
-                    .as_deref()
-                    .filter(|e| is_recurring_expr(e))
-                    .and_then(|e| compute_next_run_at(e, now));
-                if let Ok(conn) = db.conn.lock() {
-                    let _ = conn.execute(
-                        "UPDATE task_specs SET next_run_at = ?1, updated_at = ?2 WHERE id = ?3",
-                        params![next_preview, now, spec.id],
-                    );
+                match db.claim_due_timer_spec(&spec, now) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        log::warn!("claim_due_timer_spec failed spec={}: {e}", spec.id);
+                        continue;
+                    }
                 }
                 let app_c = app.clone();
                 let db_c = db.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = execute_task_spec(&app_c, &db_c, &spec, "timer").await;
+                    if let Err(e) = execute_task_spec(&app_c, &db_c, &spec, "timer").await {
+                        log::warn!("timer task_spec failed spec={}: {e}", spec.id);
+                    }
                 });
             }
         }
@@ -911,6 +1364,85 @@ mod tests {
     }
 
     #[test]
+    fn reject_arena_or_relay_on_single_bot_target() {
+        let db = Database::memory().expect("memory db");
+        let err = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "非法竞跑".into(),
+                prompt: "测试".into(),
+                trigger_kind: TriggerKind::Once,
+                pattern: ExecutionPattern::Arena,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: None,
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(false),
+                schedule_expr: None,
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect_err("should reject arena on single bot");
+        assert!(err.to_string().contains("multi-bot-pattern-requires-group"));
+    }
+
+    #[test]
+    fn two_phase_run_prevents_overlap_and_reconciles_crashes() {
+        let db = Database::memory().expect("memory db");
+        let spec = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "一次性定时".into(),
+                prompt: "生成日报".into(),
+                trigger_kind: TriggerKind::Timer,
+                pattern: ExecutionPattern::Solo,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: None,
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(false),
+                schedule_expr: Some("once 2030-01-01 09:00".into()),
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect("create spec");
+
+        let run = db
+            .begin_task_spec_run(&spec, "th-1", "timer", Some("idem-1"), 1)
+            .expect("begin run");
+        assert_eq!(run.status, "running");
+
+        // 一次性定时在 begin 时已置 enabled=0，崩溃也不会卡死
+        let after_begin = db.get_task_spec(&spec.id).unwrap().unwrap();
+        assert!(!after_begin.enabled);
+        assert_eq!(after_begin.active_run_id.as_deref(), Some(run.id.as_str()));
+
+        // 防重入：并发第二次 begin 拒绝
+        let dup = db.begin_task_spec_run(&spec, "th-2", "manual", None, 1);
+        assert!(dup.is_err());
+
+        // 幂等键返回同一 run
+        let replay = db
+            .begin_task_spec_run(&spec, "th-1", "timer", Some("idem-1"), 1)
+            .expect("idem replay");
+        assert_eq!(replay.id, run.id);
+
+        // 模拟进程重启对账
+        let reconciled = db.reconcile_interrupted_runs().expect("reconcile");
+        assert_eq!(reconciled, 1);
+        let after_crash = db.get_task_spec_run(&run.id).unwrap().unwrap();
+        assert_eq!(after_crash.status, "interrupted");
+        assert_eq!(after_crash.error_kind.as_deref(), Some("app_restarted"));
+        assert!(db.get_task_spec(&spec.id).unwrap().unwrap().active_run_id.is_none());
+    }
+
+    #[test]
     fn task_spec_crud_and_signal_matching_roundtrip() {
         let db = Database::memory().expect("memory db");
         let spec = db
@@ -923,11 +1455,17 @@ mod tests {
                 target_id: "bot-lead".into(),
                 participant_bot_ids: vec![],
                 workspace_root: None,
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(false),
                 schedule_expr: None,
                 signal_source: Some("gmail".into()),
                 signal_filter: Some("invoice".into()),
             })
             .expect("create spec");
+        assert_eq!(spec.thread_policy, "reuse");
 
         let matched = db
             .matching_signal_task_specs("gmail", "New Invoice #1024")
@@ -949,5 +1487,33 @@ mod tests {
 
         assert!(db.delete_task_spec(&spec.id).expect("delete"));
         assert!(db.get_task_spec(&spec.id).expect("get").is_none());
+    }
+
+    #[test]
+    fn atomic_claim_due_timer_spec_blocks_double_fire() {
+        let db = Database::memory().expect("memory db");
+        let spec = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "每小时巡检".into(),
+                prompt: "检查状态".into(),
+                trigger_kind: TriggerKind::Timer,
+                pattern: ExecutionPattern::Solo,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: None,
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(false),
+                schedule_expr: Some("every 1h".into()),
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect("create spec");
+        let now = spec.next_run_at.expect("next_run_at") + 1000;
+        assert!(db.claim_due_timer_spec(&spec, now).expect("first claim"));
+        assert!(!db.claim_due_timer_spec(&spec, now).expect("second claim must fail"));
     }
 }

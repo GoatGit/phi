@@ -41,8 +41,10 @@ import {
 import { TaskRulesSheet } from "@/components/bots/TaskRulesSheet";
 import {
   formatAttachmentsForPrompt,
+  groupModeForSlashCommand,
   parseSlashTaskInput,
   SLASH_TASK_COMMANDS,
+  syncDraftPrefixForGroupMode,
   type ComposerAttachment,
   type ParsedTaskDraft,
 } from "@/components/bots/taskCommands";
@@ -330,6 +332,8 @@ export function RemoteGroupChatView({
           targetKind: "group",
           targetId: group.id,
           participantBotIds: res.participantBotIds,
+          threadPolicy: res.threadPolicy,
+          maxHops: res.maxHops,
           scheduleExpr: res.scheduleExpr,
           signalSource: res.signalSource,
           signalFilter: res.signalFilter,
@@ -623,12 +627,15 @@ export function RemoteGroupChatView({
               onSelect={(def) => {
                 setDraft(`${def.command} `);
                 setSlashIndex(0);
+                const nextMode = groupModeForSlashCommand(def.command);
+                if (nextMode) setMode(nextMode);
               }}
             />
           )}
           {pendingTaskDraft && (
             <TaskConfirmCard
               initial={pendingTaskDraft}
+              targetKind="group"
               availableBots={members.map((m) => ({ id: m.id, name: m.name }))}
               submitting={taskSubmitting}
               onConfirm={(res) => void handleConfirmTask(res)}
@@ -667,7 +674,14 @@ export function RemoteGroupChatView({
             rows={2}
             value={draft}
             disabled={sending}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              setDraft(value);
+              if (/^\s*\/(arena|relay|task)\s/i.test(value)) {
+                const nextMode = groupModeForSlashCommand(value);
+                if (nextMode) setMode(nextMode);
+              }
+            }}
             onKeyDown={(e) => {
               if (slashMenuQuery !== null) {
                 const q = slashMenuQuery.trim().toLowerCase();
@@ -694,8 +708,11 @@ export function RemoteGroupChatView({
                       !parseSlashTaskInput(draft))
                   ) {
                     e.preventDefault();
-                    setDraft(`${matched[slashIndex % matched.length].command} `);
+                    const chosen = matched[slashIndex % matched.length];
+                    setDraft(`${chosen.command} `);
                     setSlashIndex(0);
+                    const nextMode = groupModeForSlashCommand(chosen.command);
+                    if (nextMode) setMode(nextMode);
                     return;
                   }
                 }
@@ -722,7 +739,12 @@ export function RemoteGroupChatView({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setMode(item.id)}
+                    onClick={() => {
+                    setMode(item.id);
+                    setDraft((prev) =>
+                      syncDraftPrefixForGroupMode(prev, item.id),
+                    );
+                  }}
                     className={cn(
                       "rounded-full px-2.5 py-0.5 text-[11px] transition-colors",
                       mode === item.id

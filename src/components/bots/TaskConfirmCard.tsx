@@ -31,10 +31,13 @@ export interface TaskConfirmResult {
   signalSource: string | null;
   signalFilter: string | null;
   participantBotIds: string[];
+  threadPolicy: "reuse" | "new";
+  maxHops: number | null;
 }
 
 export function TaskConfirmCard({
   initial,
+  targetKind = "bot",
   availableBots,
   defaultTargetBotId,
   submitting,
@@ -42,6 +45,7 @@ export function TaskConfirmCard({
   onCancel,
 }: {
   initial: ParsedTaskDraft;
+  targetKind?: "bot" | "group";
   availableBots?: Array<{ id: string; name: string }>;
   defaultTargetBotId?: string;
   submitting?: boolean;
@@ -51,7 +55,13 @@ export function TaskConfirmCard({
   const [triggerKind, setTriggerKind] = useState<TriggerKind>(
     initial.triggerKind,
   );
-  const [pattern, setPattern] = useState<ExecutionPattern>(initial.pattern);
+  const [pattern, setPattern] = useState<ExecutionPattern>(
+    targetKind === "bot" ? "solo" : initial.pattern,
+  );
+  const [threadPolicy, setThreadPolicy] = useState<"reuse" | "new">(
+    initial.triggerKind === "once" ? "new" : "reuse",
+  );
+  const [maxHops, setMaxHops] = useState<number>(3);
   const [title, setTitle] = useState(initial.title);
   const [prompt, setPrompt] = useState(initial.prompt);
   const [scheduleExpr, setScheduleExpr] = useState(
@@ -120,21 +130,27 @@ export function TaskConfirmCard({
           <div className="space-y-1">
             <span className="text-[11px] text-fg-3">协作模式</span>
             <div className="flex gap-1">
-              {(["solo", "arena", "relay"] as ExecutionPattern[]).map((pt) => (
-                <button
-                  key={pt}
-                  type="button"
-                  onClick={() => setPattern(pt)}
-                  className={cn(
-                    "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
-                    pattern === pt
-                      ? "border-accent bg-accent/15 font-medium text-accent"
-                      : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
-                  )}
-                >
-                  {patternLabel(pt)}
-                </button>
-              ))}
+              {(["solo", "arena", "relay"] as ExecutionPattern[]).map((pt) => {
+                const blocked = targetKind === "bot" && pt !== "solo";
+                return (
+                  <button
+                    key={pt}
+                    type="button"
+                    disabled={blocked}
+                    title={blocked ? "多 Bot 协作请在群组中发起" : undefined}
+                    onClick={() => setPattern(pt)}
+                    className={cn(
+                      "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
+                      pattern === pt
+                        ? "border-accent bg-accent/15 font-medium text-accent"
+                        : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
+                      blocked && "cursor-not-allowed opacity-40",
+                    )}
+                  >
+                    {patternLabel(pt)}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -223,6 +239,51 @@ export function TaskConfirmCard({
           </div>
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-fg-3">
+          <div className="flex items-center gap-1.5">
+            <span>话题策略</span>
+            <button
+              type="button"
+              onClick={() => setThreadPolicy("reuse")}
+              className={cn(
+                "rounded border px-1.5 py-0.5",
+                threadPolicy === "reuse"
+                  ? "border-accent bg-accent/15 text-accent"
+                  : "border-border text-fg-2",
+              )}
+            >
+              复用同一话题
+            </button>
+            <button
+              type="button"
+              onClick={() => setThreadPolicy("new")}
+              className={cn(
+                "rounded border px-1.5 py-0.5",
+                threadPolicy === "new"
+                  ? "border-accent bg-accent/15 text-accent"
+                  : "border-border text-fg-2",
+              )}
+            >
+              每次新建
+            </button>
+          </div>
+          {pattern === "relay" && (
+            <label className="flex items-center gap-1.5">
+              <span>最大跳数</span>
+              <input
+                type="number"
+                min={1}
+                max={5}
+                value={maxHops}
+                onChange={(e) =>
+                  setMaxHops(Math.min(5, Math.max(1, Number(e.target.value) || 1)))
+                }
+                className="h-6 w-12 rounded border border-border bg-surface px-1.5 text-center font-mono text-[11px] text-fg-1"
+              />
+            </label>
+          )}
+        </div>
+
         <div className="flex items-center justify-end gap-2 pt-1">
           <Button
             type="button"
@@ -250,6 +311,8 @@ export function TaskConfirmCard({
                 signalFilter:
                   triggerKind === "signal" ? signalFilter.trim() || null : null,
                 participantBotIds: pattern !== "solo" ? participants : [],
+                threadPolicy,
+                maxHops: pattern === "relay" ? maxHops : null,
               })
             }
             className="h-7 gap-1 px-3 text-[11.5px]"

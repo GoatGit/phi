@@ -195,6 +195,8 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
           targetKind: "bot",
           targetId: bot.id,
           participantBotIds: res.participantBotIds,
+          threadPolicy: res.threadPolicy,
+          maxHops: res.maxHops,
           scheduleExpr: res.scheduleExpr,
           signalSource: res.signalSource,
           signalFilter: res.signalFilter,
@@ -437,6 +439,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
           {pendingTaskDraft && (
             <TaskConfirmCard
               initial={pendingTaskDraft}
+              targetKind="bot"
               defaultTargetBotId={bot.id}
               submitting={taskSubmitting}
               onConfirm={(res) => void handleConfirmTask(res)}

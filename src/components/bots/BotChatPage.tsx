@@ -67,8 +67,10 @@ import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import { TaskRulesSheet } from "./TaskRulesSheet";
 import {
   formatAttachmentsForPrompt,
+  groupModeForSlashCommand,
   parseSlashTaskInput,
   SLASH_TASK_COMMANDS,
+  syncDraftPrefixForGroupMode,
   type ComposerAttachment,
   type ParsedTaskDraft,
 } from "./taskCommands";
@@ -1370,6 +1372,18 @@ export function BotChatPage({
     );
   }, [targetKind, mentionQuery, groupMembers, t]);
 
+  const applySlashCommandSelection = (command: string) => {
+    setDraft(`${command} `);
+    setSlashIndex(0);
+    if (targetKind === "group") {
+      const nextMode = groupModeForSlashCommand(command);
+      if (nextMode && (nextMode !== "arena" || groupMembers.length >= 2)) {
+        setComposerMode(nextMode);
+      }
+    }
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
   const handleDraftChange = (value: string) => {
     setDraft(value);
     if (modePickerOpen) {
@@ -1378,6 +1392,13 @@ export function BotChatPage({
     if (targetKind !== "group") {
       setMentionQuery(null);
       return;
+    }
+    // 用户直接键入 /arena、/relay、/task 后（带空格确认），同步高亮底部协作模式按钮
+    if (/^\s*\/(arena|relay|task)\s/i.test(value)) {
+      const nextMode = groupModeForSlashCommand(value);
+      if (nextMode && (nextMode !== "arena" || groupMembers.length >= 2)) {
+        setComposerMode(nextMode);
+      }
     }
     const cursor = textareaRef.current?.selectionStart ?? value.length;
     const beforeCursor = value.slice(0, cursor);
@@ -1416,6 +1437,8 @@ export function BotChatPage({
           targetId,
           participantBotIds: res.participantBotIds,
           workspaceRoot: activeThread?.workspaceRoot ?? defaultWorkspace ?? null,
+          threadPolicy: res.threadPolicy,
+          maxHops: res.maxHops,
           scheduleExpr: res.scheduleExpr,
           signalSource: res.signalSource,
           signalFilter: res.signalFilter,
@@ -1468,8 +1491,7 @@ export function BotChatPage({
         if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !parseSlashTaskInput(draft))) {
           e.preventDefault();
           const chosen = matched[slashIndex % matched.length];
-          setDraft(`${chosen.command} `);
-          setSlashIndex(0);
+          applySlashCommandSelection(chosen.command);
           return;
         }
         if (e.key === "Escape") {
@@ -2615,11 +2637,7 @@ export function BotChatPage({
                 <SlashCommandMenu
                   query={slashMenuQuery}
                   activeIndex={slashIndex}
-                  onSelect={(def) => {
-                    setDraft(`${def.command} `);
-                    setSlashIndex(0);
-                    requestAnimationFrame(() => textareaRef.current?.focus());
-                  }}
+                  onSelect={(def) => applySlashCommandSelection(def.command)}
                 />
               </div>
             )}
@@ -2627,6 +2645,7 @@ export function BotChatPage({
               <div className="px-3 pt-2.5">
                 <TaskConfirmCard
                   initial={pendingTaskDraft}
+                  targetKind={targetKind}
                   availableBots={allBots.map((b) => ({ id: b.id, name: b.name }))}
                   defaultTargetBotId={targetKind === "bot" ? bot?.id : undefined}
                   submitting={taskSubmitting}
@@ -2730,6 +2749,9 @@ export function BotChatPage({
                               title={title}
                               onClick={() => {
                                 setMentionQuery(null);
+                                setDraft((prev) =>
+                                  syncDraftPrefixForGroupMode(prev, mode),
+                                );
                                 if (mode === "mention" || mode === "arena") {
                                   if (composerMode === mode) {
                                     setModePickerOpen((prev) =>

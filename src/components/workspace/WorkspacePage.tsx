@@ -684,23 +684,35 @@ export function WorkspacePage({
                     ? `${t("workspace.tabTerminal")} (${terminalCount})`
                     : t("workspace.tabTerminal"),
               },
-              { value: "sessions", label: t("workspace.tabSessions") },
             ]}
           />
         }
         actions={
-          !isMissing &&
-          tab !== "chat" &&
-          onOpenMountedBotThread &&
-          onSummonBotForWorkspace ? (
-            <WorkspaceBotsMenu
-              workspaceRoot={workspace.root}
-              bots={bots}
-              groups={botGroups}
-              onOpenMountedThread={onOpenMountedBotThread}
-              onSummonForWorkspace={onSummonBotForWorkspace}
-            />
-          ) : undefined
+          <div className="flex items-center gap-1.5">
+            {tab === "terminal" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onTabChange("sessions")}
+                className="h-7 px-2 text-caption text-fg-2 hover:text-fg-1"
+              >
+                {t("workspace.tabSessions")}
+              </Button>
+            )}
+            {!isMissing &&
+            tab !== "chat" &&
+            onOpenMountedBotThread &&
+            onSummonBotForWorkspace ? (
+              <WorkspaceBotsMenu
+                workspaceRoot={workspace.root}
+                bots={bots}
+                groups={botGroups}
+                onOpenMountedThread={onOpenMountedBotThread}
+                onSummonForWorkspace={onSummonBotForWorkspace}
+              />
+            ) : null}
+          </div>
         }
       />
 

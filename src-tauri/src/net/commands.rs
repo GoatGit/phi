@@ -1344,17 +1344,69 @@ pub async fn net_remote_task_spec_delete(
 }
 
 #[tauri::command]
-pub async fn net_remote_task_spec_run(
+pub async fn net_remote_task_spec_runs(
     state: State<'_, AppState>,
     node_id: String,
-    id: String,
+    spec_id: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::bots::task_specs::TaskSpecRun>, String> {
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        "taskspec.runs",
+        json!({ "specId": spec_id, "limit": limit.unwrap_or(20) }),
+        Duration::from_secs(12),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "拉取远端运行记录失败".into()));
+    }
+    let val = resp.payload.get("runs").cloned().unwrap_or_else(|| json!([]));
+    serde_json::from_value(val).map_err(|e| format!("解析远端运行记录失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_spec_resume(
+    state: State<'_, AppState>,
+    node_id: String,
+    run_id: String,
 ) -> Result<crate::bots::task_specs::TaskSpecRun, String> {
     let (resp, _) = call_peer(
         state.db.clone(),
         &node_id,
+        "taskspec.resume",
+        json!({ "runId": run_id }),
+        Duration::from_secs(600),
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| "续做远端任务失败".into()));
+    }
+    let val = resp
+        .payload
+        .get("run")
+        .cloned()
+        .ok_or_else(|| "远端返回缺少 run".to_string())?;
+    serde_json::from_value(val).map_err(|e| format!("解析远端运行记录失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn net_remote_task_spec_run(
+    state: State<'_, AppState>,
+    node_id: String,
+    id: String,
+    request_id: Option<String>,
+) -> Result<crate::bots::task_specs::TaskSpecRun, String> {
+    let req_id = request_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
         "taskspec.run",
-        json!({ "id": id }),
-        Duration::from_secs(180),
+        json!({ "id": id, "requestId": req_id }),
+        Duration::from_secs(600),
     )
     .await?;
     if !resp.ok {
