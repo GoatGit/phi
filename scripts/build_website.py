@@ -71,8 +71,20 @@ class LocalizedPage(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        language_nav = tag == "nav" and attributes.get("class") == "language-switch"
-        for key in ("alt", "aria-label", "content"):
+        language_nav = (tag == "nav" and attributes.get("class") == "language-switch") or (
+            tag == "select" and "lang-select" in attributes.get("class", "").split()
+        )
+        for key in (
+            "alt",
+            "aria-label",
+            "content",
+            "title",
+            "data-picked-label",
+            "data-option-label",
+            "data-tag-picked",
+            "data-tag-option",
+            "data-reply-template",
+        ):
             if key in attributes:
                 attributes[key] = self.translate(attributes[key])
         if tag == "html":
@@ -101,15 +113,19 @@ class LocalizedPage(HTMLParser):
             if target == self.locale:
                 attributes["selected"] = None
         for key in ("src", "href"):
-            if attributes.get(key, "").startswith(("assets/", "css/")):
+            if attributes.get(key, "").startswith(("assets/", "css/", "js/")):
                 attributes[key] = "../" + attributes[key]
         if language_nav:
             self.in_languages = True
         if tag == "script":
-            if attributes.get("type") != "application/ld+json":
-                raise ValueError("Only JSON-LD scripts are supported in the static homepage")
-            self.in_schema = True
-            self.schema = []
+            src = attributes.get("src", "")
+            if src and not src.startswith(("http://", "https://", "//")):
+                pass
+            elif attributes.get("type") != "application/ld+json":
+                raise ValueError("Only JSON-LD or local external scripts are supported in the static homepage")
+            else:
+                self.in_schema = True
+                self.schema = []
         rendered = "".join(
             f' {key}="{html.escape(value, quote=True)}"' if value is not None else f" {key}"
             for key, value in attributes.items()
@@ -125,7 +141,7 @@ class LocalizedPage(HTMLParser):
             self.output.append("\n  " + json.dumps(schema, ensure_ascii=False) + "\n  ")
             self.in_schema = False
         self.output.append(f"</{tag}>")
-        if tag == "nav":
+        if tag in ("nav", "select"):
             self.in_languages = False
 
     def handle_data(self, data):

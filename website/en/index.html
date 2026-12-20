@@ -3,507 +3,382 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#fffdfa">
-  <title>PHI — One gateway for your whole AI stack</title>
-  <meta name="description" content="PHI connects Claude Code, Codex and Gemini CLI to one local gateway: protocols are translated as needed, models come from direct connections or route groups, and the terminal, sessions, Super Agent and agent dispatch all live in this window.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f4ef">
+  <title>PHI — One person, a full team. Each in their role.</title>
+  <meta name="description" content="One lightweight native window to plan with a team of AI helpers, edit code in separate copies without collisions, leave line-by-line notes before merging, and connect your everyday tools. Bring your own subscriptions with zero markup, locally or linked across your computers.">
   <link rel="canonical" href="https://phi.semibot.ai/en/">
   <link rel="alternate" hreflang="zh-CN" href="https://phi.semibot.ai/">
   <link rel="alternate" hreflang="en" href="https://phi.semibot.ai/en/">
   <link rel="alternate" hreflang="ja" href="https://phi.semibot.ai/ja/">
   <link rel="alternate" hreflang="x-default" href="https://phi.semibot.ai/">
-  <meta property="og:title" content="PHI — One gateway for your whole AI stack">
-  <meta property="og:description" content="Protocol translation, direct and grouped routing, a built-in CLI terminal, Super Agent with agent dispatch, and usage records — all in one desktop window.">
+  <meta property="og:title" content="PHI — One person, a full team. Each in their role.">
+  <meta property="og:description" content="Bring your own subscriptions, work in parallel copies, review line by line, and connect your everyday tools. Open source and free.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://phi.semibot.ai/en/">
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="zh_CN">
   <meta property="og:locale:alternate" content="ja_JP">
-  <link rel="icon" type="image/svg+xml" href="../assets/phi-app.svg">
-  <link rel="stylesheet" href="../css/style.css?v=flow-7">
   <script type="application/ld+json">
-  {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PHI", "operatingSystem": "macOS, Windows, Linux", "applicationCategory": "DeveloperApplication", "description": "PHI connects Claude Code, Codex, Gemini CLI and other apps to one local gateway. It translates between OpenAI Chat, OpenAI Responses, Anthropic Messages and Gemini (System One coming soon), picks models through direct connections or route groups, runs CLIs in a built-in terminal, reads a repository's backlog as a board in Super Agent where cards are assigned to agents and dispatched automatically, and keeps usage in a local ledger.", "url": "https://phi.semibot.ai/en/", "inLanguage": "en", "downloadUrl": "https://github.com/GoatGit/phi/releases/latest", "codeRepository": "https://github.com/GoatGit/phi", "license": "https://opensource.org/licenses/MIT"}
+  {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PHI", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://phi.semibot.ai/en/", "inLanguage": "en", "description": "Bring your own subscriptions, work in parallel copies, review line by line, and connect your everyday tools. Open source and free."}
   </script>
+  <link rel="icon" type="image/svg+xml" href="../assets/phi-app.svg">
+  <link rel="stylesheet" href="../css/style.css?v=glass-4">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="#top" aria-label="PHI home"><img src="../assets/phi-app.svg" width="34" height="34" alt=""><span>PHI</span></a>
-      <nav class="language-switch" aria-label="Choose language">
-        <select aria-label="Choose language" onchange="if (this.value) window.location.href = this.value;">
+      <a class="brand" href="#top"><img class="logo-light" src="../assets/phi-logo-light.png" width="22" height="22" alt=""><img class="logo-dark" src="../assets/phi-logo-dark.png" width="22" height="22" alt=""><span>PHI</span></a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#why">Why PHI</a>
+        <a href="#features">Capabilities</a>
+        <a href="#apps">Tools</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="header-right">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
+          <svg width="15" height="15" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>
+        </button>
+        <select class="lang-select" aria-label="Language" onchange="if (this.value) window.location.href = this.value;">
           <option value="../" lang="zh-CN">中文</option>
           <option value="../en/" lang="en" selected>English</option>
           <option value="../ja/" lang="ja">日本語</option>
         </select>
-        <noscript>
-          <a href="../" lang="zh-CN" hreflang="zh-CN">中文</a>
-          <a href="../en/" lang="en" hreflang="en" aria-current="page">English</a>
-          <a href="../ja/" lang="ja" hreflang="ja">日本語</a>
-        </noscript>
-      </nav>
+        <a class="btn-sm" href="#download">Download</a>
+      </div>
     </div>
   </header>
 
-  <main id="main">
-    <section class="hero wrap" id="top" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <img class="hero-mark" src="../assets/phi-app.svg" width="84" height="84" alt="" aria-hidden="true">
-        <p class="hero-kicker">Gateway · Routing · A team of agents</p>
-        <h1 id="hero-title">One gateway.<br><span class="h1-mark">Your AI stack, unified.</span></h1>
-        <p class="lede">
-          Claude Code, Codex and Gemini CLI each speak their own protocol. PHI translates in between, so a provider is set up once. Go direct or through a route group on rules you set, with the terminal in the same window. When there is a lot to do, hand cards to a team of agents and let them work inside the boundaries you wrote.
-        </p>
-        <div class="actions">
-          <a class="button" href="#download">Download PHI <span aria-hidden="true">↓</span></a>
-          <a class="text-link" href="https://github.com/GoatGit/phi">View on GitHub <span aria-hidden="true">↗</span></a>
-        </div>
-        <p class="platforms">macOS · Windows · Linux<span class="sep">/</span>Open source · MIT license</p>
+  <main id="main" class="wrap">
+    <section class="hero-center" id="top">
+      <p class="kicker"><span class="led" aria-hidden="true"></span>Open source · Bring your own subscriptions, zero markup</p>
+      <h1>One person, a full team.<br><span class="h1-accent">Each in their role.</span></h1>
+      <p class="lede">
+        Stop juggling chat tabs, terminals, code editors, and a dozen browser pages. PHI brings them into one fast, native window:<strong>compare ideas across models, edit in separate copies safely, review changes line by line</strong>— connected to 1,788 apps and linked across your computers.
+      </p>
+      <div class="cta-row">
+        <a class="btn-primary" href="#download">Download PHI Free <span aria-hidden="true">↓</span></a>
+        <a class="btn-secondary" href="https://github.com/GoatGit/phi">View Source <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="hero-meta">
+        <span>macOS · Windows · Linux</span>
+        <span class="dot" aria-hidden="true"></span>
+        <span>Native &amp; light</span>
+        <span class="dot" aria-hidden="true"></span>
+        <span>No account needed</span>
+        <span class="dot" aria-hidden="true"></span>
+        <span>1,788 connectors</span>
+        <span class="dot" aria-hidden="true"></span>
+        <span>MIT License</span>
       </div>
 
-      <div class="hero-stage">
-        <div class="stage-glow" aria-hidden="true"><span class="stage-sun"></span></div>
-        <figure class="workspace-preview" aria-labelledby="preview-caption">
-          <div class="preview-bar" aria-hidden="true"><span class="preview-lights">● ● ●</span><span>PHI / Workspace</span></div>
-          <div class="preview-workspace" aria-hidden="true">
-            <div class="preview-sidebar"><b>PHI</b><span class="preview-selected">Codex</span><span>Claude Code</span><span>Gemini CLI</span><hr><span>Providers</span><span>Route group</span><span>Sessions</span><span>Usage</span></div>
-            <div class="preview-main">
-              <div class="preview-tabs"><span>Settings</span><strong>Terminal · Project</strong><span>＋</span></div>
-              <div class="preview-terminal"><p class="dim">~/projects/my-app</p><p><span class="prompt">$</span> codex</p><p class="preview-task">Take an idea.<br>Make it run.</p><p class="dim">Explore · Edit · Test</p><p class="preview-input"><span class="prompt">›</span> Where shall we start?<span class="caret"></span></p></div>
-              <div class="preview-status"><span>Local gateway</span><span>One set of providers and models</span></div>
+      <div class="stage-wrap">
+        <div class="stage-halo" aria-hidden="true"></div>
+        <figure class="mockup-window" aria-label="PHI interactive workbench preview">
+          <div class="mockup-chrome">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span>PHI · semibot-v3</span>
+            <span class="chrome-cost">3 teammates online · 2 linked devices</span>
+          </div>
+          <div class="mockup-body">
+            <aside class="mockup-side">
+              <span class="m-label">Bots &amp; Groups</span>
+              <div class="m-bot active"><img src="../assets/avatars/avatar-07.webp" alt="">Lead<span class="m-badge">Host</span></div>
+              <div class="m-bot"><img src="../assets/avatars/avatar-12.webp" alt="">Architect</div>
+              <div class="m-bot"><img src="../assets/avatars/avatar-08.webp" alt="">Reviewer</div>
+              <div class="m-bot"><img src="../assets/avatars/avatar-09.webp" alt="">Product</div>
+              <span class="m-label" style="margin-top:8px;">Workspaces</span>
+              <div class="m-ws"><span>phi-app</span><span class="ws-count">3</span></div>
+              <div class="m-ws"><span>docs-site</span></div>
+              <div class="m-dock">
+                <span class="on">Models</span><span>Plugins</span><span>Tools</span><span>Settings</span>
+              </div>
+            </aside>
+            <div class="mockup-main">
+              <div class="m-tabs" role="tablist" aria-label="Switch preview view">
+                <button class="m-tab-btn" type="button" role="tab" aria-selected="true" data-pane="chat">Chat</button>
+                <button class="m-tab-btn" type="button" role="tab" aria-selected="false" data-pane="board">Tasks</button>
+                <button class="m-tab-btn" type="button" role="tab" aria-selected="false" data-pane="review">Review</button>
+                <button class="m-tab-btn" type="button" role="tab" aria-selected="false" data-pane="term">Terminal</button>
+              </div>
+
+              <div class="m-pane active" data-pane-panel="chat">
+                <div class="m-bubble-user">We ship this weekend. Give me two plans to compare.</div>
+                <div class="m-arena">
+                  <div class="m-arena-card picked" data-arena-card>
+                    <b><span>Lead · Safe path</span><span class="mini-pill hot" data-pick-tag>Picked</span></b>
+                    <span>Keep old links working so you can roll back anytime. Small diff, low release risk.</span>
+                    <button class="m-pick-btn" type="button" data-picked-label="Picked this plan" data-option-label="Pick this plan" data-tag-picked="Picked" data-tag-option="Option">Picked this plan</button>
+                  </div>
+                  <div class="m-arena-card" data-arena-card>
+                    <b><span>Architect · Full cleanup</span><span class="mini-pill" data-pick-tag>Option</span></b>
+                    <span>Move straight to the cleaner structure, then add a round of tests first.</span>
+                    <button class="m-pick-btn" type="button" data-picked-label="Picked this plan" data-option-label="Pick this plan" data-tag-picked="Picked" data-tag-option="Option">Pick this plan</button>
+                  </div>
+                </div>
+                <div class="m-bubble-bot" id="arena-reply" data-reply-template="Created task cards for &quot;{title}&quot;. Open the Tasks tab above to track progress.">Created task cards for "Lead · Safe path". Open the Tasks tab above to track progress.</div>
+                <div class="m-composer">
+                  <span>Message Lead, or @mention a teammate…</span>
+                  <span class="send-pill">↑ Send</span>
+                </div>
+              </div>
+
+              <div class="m-pane" data-pane-panel="board">
+                <div class="m-board">
+                  <div class="m-col">
+                    <div class="m-col-h"><span>To do</span><span>2</span></div>
+                    <div class="m-task">Write friendlier empty states</div>
+                    <div class="m-task">Update release notes</div>
+                  </div>
+                  <div class="m-col">
+                    <div class="m-col-h"><span>Doing</span><span>1</span></div>
+                    <div class="m-task doing">Keep old links working &amp; add tests · Architect</div>
+                  </div>
+                  <div class="m-col">
+                    <div class="m-col-h"><span>Done</span><span>3</span></div>
+                    <div class="m-task">Refresh icons and colors</div>
+                    <div class="m-task">Fix topic switch flicker</div>
+                    <div class="m-task">Clearer reconnect banner</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="m-pane" data-pane-panel="review">
+                <div class="m-diff">
+                  <div class="m-diff-head"><span>src/api/auth.ts</span><span>+2  −1</span></div>
+                  <div class="m-diff-line del">− return fetch(url)</div>
+                  <div class="m-diff-line add">+ return retryOnce(() =&gt; fetch(url, { timeout: 8000 }))</div>
+                  <div class="m-diff-line add">+ // Retry once on transient timeout errors</div>
+                  <div class="m-diff-note">Your note: add a clearer timeout message — handed to Reviewer</div>
+                </div>
+              </div>
+
+              <div class="m-pane" data-pane-panel="term">
+                <div class="m-term">
+                  <div><span class="dim">$</span> phi test --watch</div>
+                  <div><span class="ok">✓</span> Chat ordering stays consistent <span class="dim">12ms</span></div>
+                  <div><span class="ok">✓</span> Switching topics never mixes history <span class="dim">8ms</span></div>
+                  <div><span class="ok">✓</span> Backup line kicks in automatically <span class="dim">19ms</span></div>
+                  <div><span class="or">●</span> Isolated copy is clean and ready to merge</div>
+                </div>
+              </div>
+
+              <div class="m-status-bar">
+                <span>Branch <b>fix/safe-retry</b> · 1 change to review</span>
+                <span>Click tabs or "Pick this plan" to try it</span>
+              </div>
             </div>
           </div>
-          <figcaption id="preview-caption">Workspace illustration. CLI appearance depends on the version you install.</figcaption>
         </figure>
-        <span class="stage-chip" aria-hidden="true">⌘T</span>
       </div>
     </section>
 
-    <section class="chapter wrap" id="gateway" aria-labelledby="gateway-title">
-      <div class="chapter-intro">
-        <h2 id="gateway-title">Let the middle layer handle protocols.</h2>
-        <div class="chapter-copy">
-          <p>
-            Claude Code speaks Anthropic Messages, Codex speaks OpenAI Responses, Gemini CLI speaks native Gemini; your provider may speak something else. PHI detects the protocol and passes it through or translates it, so each app doesn't need a separate connection per provider. The fifth is System One, a decision protocol built around questions and answers. It's on the way.
-          </p>
-        </div>
+    <section class="roster reveal" aria-label="Preview of 25 distinct AI teammate avatars">
+      <div class="roster-item"><img src="../assets/avatars/avatar-07.webp" alt="Lead avatar"><span>Lead</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-12.webp" alt="Architect avatar"><span>Architect</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-08.webp" alt="Reviewer avatar"><span>Reviewer</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-09.webp" alt="Product avatar"><span>Product</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-01.webp" alt="Researcher avatar"><span>Researcher</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-13.webp" alt="Designer avatar"><span>Designer</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-19.webp" alt="Writer avatar"><span>Writer</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-24.webp" alt="Ops avatar"><span>Ops</span></div>
+    </section>
+
+    <section class="section reveal" id="story">
+      <div class="story">
+        <p class="eyebrow">Why PHI</p>
+        <p class="story-eq" aria-label="one plus phi equals phi squared">1 + φ = <span>φ²</span></p>
+        <p class="story-body">Most collaboration merely adds up. Only 1 + φ = φ² <strong>turns addition into a square.</strong></p>
+      </div>
+    </section>
+
+    <section class="section reveal" id="why">
+      <div class="section-head center">
+        <p class="eyebrow">Why PHI</p>
+        <h2>Same AI models, way less friction.</h2>
+        <p>We built the three things people wish every AI workspace got right from day one.</p>
+      </div>
+      <div class="versus-grid">
+        <article class="versus-card">
+          <span class="vs-kicker">01 · Zero markup</span>
+          <h3>Bring your own subscriptions</h3>
+          <p>Connect your existing accounts or keys directly. PHI charges no monthly fee, adds no hidden margin, and never locks you into one vendor.</p>
+        </article>
+        <article class="versus-card">
+          <span class="vs-kicker">02 · No collisions</span>
+          <h3>Work in parallel safely</h3>
+          <p>Every task can run in its own separate copy of your project. Multiple helpers can edit at once without stepping on your work. Review first, merge when ready.</p>
+        </article>
+        <article class="versus-card">
+          <span class="vs-kicker">03 · Beyond code</span>
+          <h3>Plan, write, review, ship</h3>
+          <p>Research, draft specs, review changes, edit code, run commands, check mail. Create any teammate you need with 25 distinct, friendly avatars.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section reveal" id="features">
+      <div class="section-head">
+        <p class="eyebrow">What it does</p>
+        <h2>Your everyday workflow, inside one calm window.</h2>
       </div>
 
-      <div class="gateway-layout">
-        <div class="flow protocol-flow" role="img" aria-label="Diagram: five protocols at the tool entry pass through the PHI gateway to a provider upstream">
-          <ul class="flow-col">
-            <li>Anthropic Messages</li>
-            <li>OpenAI Responses</li>
-            <li>OpenAI Chat</li>
-            <li>Native Gemini</li>
-            <li class="soon">System One<small>Coming soon</small></li>
+      <div class="split">
+        <div class="split-copy">
+          <p class="eyebrow">Safe parallel work</p>
+          <h3>Edit in a copy. Merge when you trust it.</h3>
+          <p>Never worry about an AI overwriting half-finished work. PHI opens a clean separate copy for each task and lays out every change clearly when it is done.</p>
+          <ul>
+            <li>Leave inline notes on any changed line</li>
+            <li>Send feedback straight back to the right teammate</li>
+            <li>Merge cleanly into your main branch when ready</li>
           </ul>
-          <div class="flow-node">
-            <strong>PHI gateway</strong>
-            <span>Detect protocol<br>Pass through or translate<br>Streaming output</span>
-          </div>
-          <ul class="flow-col flow-col-up">
-            <li>Anthropic Messages</li>
-            <li>OpenAI Responses</li>
-            <li>OpenAI Chat</li>
-            <li>Native Gemini</li>
-            <li class="soon">System One<small>Coming soon</small></li>
+        </div>
+        <div class="m-diff">
+          <div class="m-diff-head"><span>checkout/payment.ts · separate copy</span><span>+3  −1</span></div>
+          <div class="m-diff-line del">− submitOrder(payload)</div>
+          <div class="m-diff-line add">+ const res = await submitOrder(payload)</div>
+          <div class="m-diff-line add">+ if (!res.ok) showFriendlyError(res.reason)</div>
+          <div class="m-diff-line add">+ return res.orderId</div>
+          <div class="m-diff-note">Reviewer: added a clear failure message so clicks never feel dead</div>
+        </div>
+      </div>
+
+      <div class="split rev">
+        <div class="split-copy">
+          <p class="eyebrow">Team discussions</p>
+          <h3>Hear two opinions before you decide.</h3>
+          <p>No more copy-pasting between browser tabs. Ask your group once, let different models compare approaches side by side, and pick the one that feels right.</p>
+          <ul>
+            <li>A Lead teammate breaks down tasks and summarizes results</li>
+            <li>Mix fast, cheap models for chores with strong ones for hard calls</li>
+            <li>If one provider stalls, a backup line takes over smoothly</li>
           </ul>
         </div>
-
-        <div class="facts">
-          <div><h3>Same-protocol passthrough</h3><p>When both sides speak the same protocol, requests pass through as they are; streaming, tool calls and usage fields are not rewritten.</p></div>
-          <div><h3>Cross-protocol translation</h3><p>Requests, responses and streaming events are translated to the target protocol; tool calls, reasoning content and token usage are preserved wherever possible.</p></div>
-          <div><h3>Four chat protocols</h3><p>OpenAI Chat Completions, OpenAI Responses, Anthropic Messages and native Gemini. Pick one for the entry point and one for the upstream; they don't have to match.</p></div>
-          <div><h3>System One (coming soon)</h3><p>A decision protocol: the request carries a state and a set of questions, and the reply is structured answers with probabilities. It keeps its own path through the gateway and is never rewritten into a chat request.</p></div>
-        </div>
-      </div>
-      <p class="footnote">System One isn't available yet. Once it ships, it will appear in the provider protocol list. Before a cross-protocol setup, try a simple task to confirm tool calls and streaming. Gemini CLI currently accepts only a native Gemini upstream.</p>
-    </section>
-
-    <section class="chapter chapter-center wrap" id="apps" aria-labelledby="apps-title">
-      <div class="chapter-intro">
-        <h2 id="apps-title">The apps you already use are in there.</h2>
-        <div class="chapter-copy">
-          <p>Seventeen apps, one setup. Take over existing configuration or coexist with it; either way, one set of providers and routes.</p>
-        </div>
-      </div>
-      <ul class="app-grid">
-        <li class="app-card"><img src="../assets/apps/claude.svg" width="26" height="26" alt=""><strong>Claude</strong></li>
-        <li class="app-card"><img src="../assets/apps/claude.svg" width="26" height="26" alt=""><strong>Claude Desktop</strong></li>
-        <li class="app-card"><img src="../assets/apps/openai.svg" width="26" height="26" alt=""><strong>Codex</strong></li>
-        <li class="app-card"><img src="../assets/apps/gemini.svg" width="26" height="26" alt=""><strong>Gemini</strong></li>
-        <li class="app-card"><img src="../assets/apps/grok.svg" width="26" height="26" alt=""><strong>Grok Build</strong></li>
-        <li class="app-card"><img src="../assets/apps/opencode.svg" width="26" height="26" alt=""><strong>OpenCode</strong></li>
-        <li class="app-card"><img src="../assets/apps/claw.svg" width="26" height="26" alt=""><strong>OpenClaw</strong></li>
-        <li class="app-card"><img src="../assets/apps/hermes.png" width="26" height="26" alt=""><strong>Hermes</strong></li>
-        <li class="app-card"><img src="../assets/apps/pi.svg" width="26" height="26" alt=""><strong>Pi</strong></li>
-        <li class="app-card"><img src="../assets/apps/minimax.svg" width="26" height="26" alt=""><strong>MiniMax Code</strong></li>
-        <li class="app-card"><img src="../assets/apps/commandcode.svg" width="26" height="26" alt=""><strong>Command Code</strong></li>
-        <li class="app-card"><img src="../assets/apps/crush.png" width="26" height="26" alt=""><strong>Crush</strong></li>
-        <li class="app-card"><img src="../assets/apps/droid.svg" width="26" height="26" alt=""><strong>Droid</strong></li>
-        <li class="app-card"><img src="../assets/apps/kimi.svg" width="26" height="26" alt=""><strong>Kimi Code</strong></li>
-        <li class="app-card"><img src="../assets/apps/atomcode.png" width="26" height="26" alt=""><strong>AtomCode</strong></li>
-        <li class="app-card"><img src="../assets/apps/omo.svg" width="26" height="26" alt=""><strong>OmO</strong></li>
-        <li class="app-card"><img src="../assets/apps/typesafe.svg" width="26" height="26" alt=""><strong>System One</strong></li>
-      </ul>
-      <p class="app-note">System One is on the way; the other 16 apps work today.</p>
-    </section>
-
-    <section class="chapter wrap" id="routing" aria-labelledby="routing-title">
-      <div class="chapter-intro">
-        <h2 id="routing-title">Direct is simple. A route group carries more.</h2>
-        <div class="chapter-copy">
-          <p>
-            Each app can pin one provider, or put providers and models into a route group and let PHI pick by strategy. Members don't have to share a protocol or a model; the gateway translates as it forwards.
-          </p>
+        <div class="m-arena">
+          <div class="m-arena-card picked">
+            <b><span>Product</span><span class="mini-pill hot">Safer</span></b>
+            <span>Ship the 3 core pages with crisp onboarding first, then expand from real feedback.</span>
+          </div>
+          <div class="m-arena-card">
+            <b><span>Researcher</span><span class="mini-pill">Note</span></b>
+            <span>Top tools put an interactive preview right in the hero so visitors grasp the flow fast.</span>
+          </div>
         </div>
       </div>
 
-      <figure class="flow-board" aria-labelledby="flow-caption">
-        <div class="flow-board-top">
-          <span class="flow-live"><i aria-hidden="true"></i>Latest request</span>
-          <span class="flow-board-title">Routing flow</span>
-          <span class="flow-replay" aria-hidden="true">Replay</span>
-        </div>
-        <div class="flow-board-grid">
-          <span class="flow-col-head flow-head-apps">Apps</span>
-          <span class="flow-col-head flow-head-hub">PHI</span>
-          <span class="flow-col-head flow-head-groups">Route group</span>
-          <span class="flow-col-head flow-head-outlets">Provider · Model</span>
-
-          <div class="flow-app is-active flow-row-2"><span class="flow-app-name">Codex<i class="flow-dot" aria-hidden="true"></i></span><span class="flow-app-meta">gpt-6.1-sol · 20:58:52</span></div>
-          <div class="flow-app flow-row-3"><span class="flow-app-name">Claude</span><span class="flow-app-meta">Idle</span></div>
-          <div class="flow-app flow-row-4"><span class="flow-app-name">Claude Desktop</span><span class="flow-app-meta">Idle</span></div>
-          <div class="flow-app flow-row-5"><span class="flow-app-name">Grok Build</span><span class="flow-app-meta">Idle</span></div>
-          <div class="flow-app flow-row-6"><span class="flow-app-name">OpenCode</span><span class="flow-app-meta">Idle</span></div>
-          <div class="flow-app flow-row-7"><span class="flow-app-name">OpenClaw</span><span class="flow-app-meta">Idle</span></div>
-          <div class="flow-more flow-row-8"><span aria-hidden="true">＋</span>Show 11 more apps</div>
-
-          <div class="flow-wire-cell flow-col-wire-1" aria-hidden="true">
-            <svg class="flow-wire" viewbox="0 0 34 440" preserveaspectratio="none">
-              <path class="wire-base" d="M0 63 C17 63 17 237 34 237"></path>
-              <path class="wire-base" d="M0 121 C17 121 17 237 34 237"></path>
-              <path class="wire-base" d="M0 179 C17 179 17 237 34 237"></path>
-              <path class="wire-base" d="M0 237 L34 237"></path>
-              <path class="wire-base" d="M0 295 C17 295 17 237 34 237"></path>
-              <path class="wire-base" d="M0 353 C17 353 17 237 34 237"></path>
-              <path class="wire-base" d="M0 411 C17 411 17 237 34 237"></path>
-              <path class="wire-done" d="M0 63 C17 63 17 237 34 237"></path>
-            </svg>
+      <div class="bento">
+        <article class="bento-card wide">
+          <p class="eyebrow">Connectors · One-time auth</p>
+          <h3>Plug your everyday apps right in</h3>
+          <div class="stat-inline">
+            <div><b>1,788</b><span>built-in apps</span></div>
+            <div><b>23,306</b><span>ready actions</span></div>
           </div>
-
-          <div class="flow-hub flow-col-hub">
-            <img src="../assets/phi-app.svg" width="30" height="30" alt="">
-            <strong>PHI</strong>
-            <span>17 apps</span>
+          <p>Spanning email, docs, calendars, code, commerce, and team chat. Once authorized, your AI can look things up, create tasks, and sync across connected tools.</p>
+          <div class="pill-row">
+            <span class="mini-pill hot">GitHub</span>
+            <span class="mini-pill">Gmail</span>
+            <span class="mini-pill">Notion</span>
+            <span class="mini-pill">Feishu</span>
+            <span class="mini-pill">Slack</span>
+            <span class="mini-pill">Linear</span>
+            <span class="mini-pill">Yuque</span>
           </div>
-
-          <span class="flow-down" aria-hidden="true">↓</span>
-
-          <div class="flow-ghost flow-col-group flow-row-4">＋ New route group</div>
-          <div class="flow-group flow-col-group flow-row-5"><strong>Primary route</strong><span>Least used first · fail over automatically</span></div>
-
-          <span class="flow-down flow-down-2" aria-hidden="true">↓</span>
-
-          <div class="flow-wire-cell flow-col-wire-2" aria-hidden="true">
-            <svg class="flow-wire" viewbox="0 0 34 440" preserveaspectratio="none">
-              <path class="wire-base" d="M0 237 L34 237"></path>
-              <path class="wire-done" d="M0 237 L34 237"></path>
-            </svg>
+        </article>
+        <article class="bento-card roadmap">
+          <p class="eyebrow">Remote linking · Built in</p>
+          <h3>Link your computers into one team</h3>
+          <p>Pair your home and office machines with a pairing code — no cloud account needed. Call bots, groups, projects, tasks, and commands on another trusted machine, with permissions you can revoke anytime.</p>
+          <div class="pill-row">
+            <span class="mini-pill hot">Code pairing</span>
+            <span class="mini-pill">Cross-device</span>
+            <span class="mini-pill">Revocable access</span>
           </div>
-
-          <div class="flow-outlet is-done flow-col-outlet flow-row-3"><i aria-hidden="true"></i><div><strong>Provider A</strong><span>claude-sonnet</span></div></div>
-          <div class="flow-outlet is-failed flow-col-outlet flow-row-4"><i aria-hidden="true"></i><div><strong>Provider B</strong><span>gpt-6.1-sol</span></div></div>
-          <div class="flow-outlet is-unknown flow-col-outlet flow-row-6"><i aria-hidden="true"></i><div><strong>Provider C</strong><span>gemini-2.5-pro</span></div></div>
-          <div class="flow-outlet is-idle flow-col-outlet flow-row-7"><i aria-hidden="true"></i><div><strong>Provider D</strong><span>glm-5.3</span></div></div>
-
-          <div class="flow-wire-cell flow-col-wire-3" aria-hidden="true">
-            <svg class="flow-wire" viewbox="0 0 34 440" preserveaspectratio="none">
-              <path class="wire-base" d="M0 237 C17 237 17 121 34 121"></path>
-              <path class="wire-base" d="M0 237 C17 237 17 179 34 179"></path>
-              <path class="wire-base" d="M0 237 C17 237 17 295 34 295"></path>
-              <path class="wire-base" d="M0 237 C17 237 17 353 34 353"></path>
-              <path class="wire-done" d="M0 237 C17 237 17 121 34 121"></path>
-              <path class="wire-fail" d="M0 237 C17 237 17 179 34 179"></path>
-              <path class="wire-unknown" d="M0 237 C17 237 17 295 34 295"></path>
-            </svg>
+        </article>
+        <article class="bento-card">
+          <p class="eyebrow">Gets to know you</p>
+          <h3>Remembers your habits and rules</h3>
+          <p>Stop repeating yourself in every chat. Personal preferences and project conventions live separately and stay editable anytime.</p>
+          <div class="pill-row">
+            <span class="mini-pill">Personal habits</span>
+            <span class="mini-pill">Project rules</span>
           </div>
-        </div>
-
-        <ul class="flow-legend" aria-label="Legend">
-          <li><i class="flow-key key-base" aria-hidden="true"></i>Light gray dashes · configured topology</li>
-          <li><i class="flow-key key-done" aria-hidden="true"></i>Solid · completed</li>
-          <li><i class="flow-key key-fail" aria-hidden="true"></i>Dashed · failed</li>
-          <li><i class="flow-key key-unknown" aria-hidden="true"></i>Dotted · unconfirmed</li>
-          <li><i class="flow-key key-app" aria-hidden="true"></i>Color · by app</li>
-        </ul>
-        <figcaption id="flow-caption">Illustration: light gray is the configured topology; color is the path of the latest request. While a request is running, the line flows.</figcaption>
-      </figure>
-
-      <ul class="flow-notes">
-        <li>
-          <h3>One map, two layers</h3>
-          <p>The light gray dashes are the configured topology, always there. The colored line is the latest request, and only the newest one stays. No jumping between a settings page and a log page.</p>
-        </li>
-        <li>
-          <h3>Line style is the result</h3>
-          <p>Color follows the app; line style shows the state: solid is completed, dashed is failed, dotted is unconfirmed. While a request is running, the line flows.</p>
-        </li>
-        <li>
-          <h3>The map is the control panel</h3>
-          <p>Click an app to set its route, click a group to change members and strategy, or create a group right here. Members are providers or models; groups stay one level deep.</p>
-        </li>
-      </ul>
-    </section>
-
-    <section class="chapter wrap" id="cli" aria-labelledby="cli-title">
-      <div class="chapter-intro">
-        <h2 id="cli-title">The terminal opens right here.</h2>
-        <div class="chapter-copy">
-          <p>
-            Click “+” at the top right of an app page, or press <kbd>⌘T</kbd>, pick a folder and go. PHI checks that the CLI is installed first. Nine apps open this way, including Claude Code, Codex and Gemini CLI, with your providers and route groups applied.
-            <span class="inline-note">Currently available on macOS 13+ only. If a CLI is missing, PHI shows installation guidance.</span>
-          </p>
-        </div>
-      </div>
-
-      <div class="terminal-layout">
-        <ul class="points">
-          <li>
-            <h3>Settings and terminals, in tabs</h3>
-            <p>Switch within the same app; change a provider, then run a command without opening another window.</p>
-          </li>
-          <li>
-            <h3>Put sessions side by side</h3>
-            <p>Two sessions of the same tool side by side: edit in one, check results in the other. Split top and bottom too.</p>
-          </li>
-          <li>
-            <h3>Keep your preferred colors</h3>
-            <p>Follow PHI's light or dark theme, or pick one of the built-in palettes.</p>
-          </li>
-          <li>
-            <h3>Leave the tab. Keep it running.</h3>
-            <p>Check usage or change settings on another page; the process keeps running.</p>
-          </li>
-          <li>
-            <h3>A shell after your CLI exits</h3>
-            <p>You come back to the same shell, with your working directory and output intact.</p>
-          </li>
-        </ul>
-
-        <figure class="terminal-shot">
-          <span class="terminal-chip" aria-hidden="true">⌘T</span>
-          <div class="shot-chrome" aria-hidden="true">
-            <span class="shot-dots"><i></i><i></i><i></i></span>
-            <span class="shot-tabs"><b class="tab">Settings</b><b class="tab tab-run">● Project</b><b class="tab tab-run">● Tests</b><b class="tab-plus">＋</b></span>
+        </article>
+        <article class="bento-card wide">
+          <p class="eyebrow">Native feel · Built to stay fast</p>
+          <h3>Mix models freely, fail over smoothly, stay calm</h3>
+          <p>Use fast models for everyday tasks and stronger ones for tough calls, with automatic failover when a line stalls. Built as a lightweight native desktop app with warm paper light and calm charcoal dark modes.</p>
+          <div class="pill-row">
+            <span class="mini-pill">Auto failover</span>
+            <span class="mini-pill">Light / Dark theme</span>
+            <span class="mini-pill">macOS / Windows / Linux</span>
           </div>
-          <div class="shot-body" role="img" aria-label="Illustration: a terminal tab running the claude command within an app page">
-            <p class="dim">~/code/phi</p>
-            <p><span class="prompt">$</span> claude</p>
-            <p class="dim">Launch a CLI in your project directory</p>
-            <p><span class="prompt">&gt;</span> Look through the project, then help me add this feature</p>
-            <p class="caret" aria-hidden="true"></p>
-          </div>
-          <figcaption>Interface illustration. The terminal is rendered by Ghostty.</figcaption>
-        </figure>
+        </article>
       </div>
     </section>
 
-    <section class="chapter wrap" id="agents" aria-labelledby="agents-title">
-      <div class="chapter-intro">
-        <h2 id="agents-title">One person, a whole team of agents.</h2>
-        <div class="chapter-copy">
-          <p>
-            The terminal is where you do the work yourself; Super Agent is where you hand it out. It opens on the agent view, and the four columns read left to right: where you talk to Lead, Lead itself, the agents under it, and the cards one agent is holding. Focus another node and the pile switches to theirs. The ▶ on a card is what actually starts a run; switch to the board tab when you want stage progress.
-          </p>
-          <p>
-            Task cards are markdown files in <code>backlog/</code>, the same directory and naming Backlog.md uses, so the backlog CLI and other agents can read and write them just the same. Agent definitions stay on this machine: which CLI it runs, which model it uses and which extra flags it takes are all local.
-          </p>
-        </div>
+    <section class="section reveal" id="apps">
+      <div class="section-head center">
+        <p class="eyebrow">Tools</p>
+        <h2>Works with the tools you already use.</h2>
       </div>
-
-      <figure class="agent-graph" aria-labelledby="graph-caption">
-        <div class="agent-graph-top" aria-hidden="true">
-          <span class="board-switch"><b class="is-on">Agents</b><b>Board</b></span>
-          <span class="board-title">Super Agent</span>
-          <span class="board-add">＋ Add agent</span>
-        </div>
-        <div class="agent-graph-body" aria-hidden="true">
-          <p class="graph-label col-input">Input</p>
-          <div class="graph-node is-talk col-input row-a">
-            <span class="graph-face"><svg viewbox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 10.4a1.7 1.7 0 0 1-1.7 1.7H5.1L2 14.2V3.7A1.7 1.7 0 0 1 3.7 2h8.6A1.7 1.7 0 0 1 14 3.7z"></path></svg></span>
-            <span class="graph-node-text"><strong>Talk to Lead</strong><span class="graph-node-meta">1 in discussion</span></span>
-          </div>
-
-          <p class="graph-label col-lead">Lead</p>
-          <div class="graph-node is-lead col-lead row-a">
-            <img src="../assets/phi-app.svg" width="26" height="26" alt="">
-            <span class="graph-node-text"><strong>Lead</strong><span class="graph-node-meta">Dispatches by rule</span></span>
-          </div>
-
-          <p class="graph-label col-agents">Agents</p>
-          <div class="graph-node is-agent is-focus col-agents row-a">
-            <img src="../assets/apps/claude.svg" width="26" height="26" alt="">
-            <span class="graph-node-text"><strong>Researcher</strong><span class="graph-node-meta">Claude Code · claude-sonnet</span><span class="graph-chip">1 running</span></span>
-          </div>
-          <div class="graph-node is-agent col-agents row-b">
-            <img src="../assets/apps/openai.svg" width="26" height="26" alt="">
-            <span class="graph-node-text"><strong>Writer</strong><span class="graph-node-meta">Codex · gpt-6.1-sol</span></span>
-          </div>
-          <div class="graph-node is-agent is-empty col-agents row-c">
-            <span class="graph-face is-empty"><svg viewbox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h3.2l.8 1.6h4l.8-1.6H14"></path><path d="M3.4 3h9.2l1.4 5.2v3.1H2V8.2z"></path></svg></span>
-            <span class="graph-node-text"><strong>Unassigned</strong><span class="graph-node-meta">Waiting for your call</span></span>
-          </div>
-
-          <p class="graph-label col-tasks">Researcher's tasks</p>
-          <div class="graph-stack col-tasks">
-            <div class="graph-tools">
-              <span class="graph-switch"></span>
-              <span class="graph-tool"><svg viewbox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.7 1.9l2.4 2.4-7.3 7.3-3 .6.6-3z"></path><path d="M8.3 3.3l2.4 2.4"></path></svg></span>
-              <span class="graph-tool"><svg viewbox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.7 3.5h10.6"></path><path d="M5.4 3.5V2h3.2v1.5"></path><path d="M3.2 3.5l.6 8.3h6.4l.6-8.3"></path></svg></span>
-              <span class="graph-tool">＋</span>
-            </div>
-            <div class="graph-card is-run">
-              <b>Compile today's AI news</b>
-              <span class="graph-tag is-run">Running</span>
-            </div>
-            <div class="graph-card">
-              <b>Fix keyboard focus in the site nav</b>
-              <span class="graph-tag is-new">Assigned</span>
-            </div>
-          </div>
-
-          <svg class="agent-graph-wire col-wire-a" viewbox="0 0 34 218" preserveaspectratio="none"><path data-wire="human" d="M0 39C11 19 23 19 34 39"></path></svg>
-          <svg class="agent-graph-wire col-wire-b" viewbox="0 0 34 218" preserveaspectratio="none">
-            <path data-wire="run" d="M0 39H34"></path>
-            <path data-wire="idle" d="M0 39C17 39 17 113 34 113"></path>
-            <path data-wire="off" d="M0 39C17 39 17 183 34 183"></path>
-          </svg>
-          <svg class="agent-graph-wire col-wire-c" viewbox="0 0 40 218" preserveaspectratio="none">
-            <path data-wire="run" d="M0 39C20 39 20 65 40 65"></path>
-            <path data-wire="own" d="M0 39C20 39 20 131 40 131"></path>
-          </svg>
-        </div>
-        <figcaption id="graph-caption">Illustration: four columns read left to right — input, Lead, agents, tasks. The purple line is where you talk to Lead and takes no part in dispatch; the flowing orange line is the one actually running; grey lines pass work to an agent and down to each card it holds.</figcaption>
-      </figure>
-
-      <div class="facts">
-        <div><h3>Assigning is ownership, starting is an action</h3><p>Dropping a card only records who owns it; it starts nothing. A manual assignment wins over automatic picking, and an owner PHI cannot resolve is reported instead of guessed or silently downgraded.</p></div>
-        <div><h3>Settle it first, then start</h3><p>Discussion lives in the card's detail view, and only you and Lead speak there. What you settle is written back to the card and handed over with the task; discussion and execution are mutually exclusive, so one card never talks and runs at once.</p></div>
-        <div><h3>Agents come out of a conversation, not a form</h3><p>Tell Lead what it should be responsible for and a definition takes shape on the right: who it is, what it handles, what it can use, and what counts as done. Every round is kept as a version, and any version can be reopened and edited further.</p></div>
-        <div><h3>Delegated work stays bounded</h3><p>Set how many run at once, how many dispatches a day, how long before a stuck run counts as hung, and how many failures in a row hand the card back to you. Shadow mode lets it judge without dispatching; a schedule can repeat on an interval, run daily, or fire once.</p></div>
-      </div>
-      <p class="footnote">Dispatch goes through the built-in terminal, so it needs macOS 13 or later; on Windows and Linux you can create cards, discuss and assign, but runs cannot start inside PHI yet. Auto-dispatch needs a router model picked in settings first, and the CLIs and providers your agents use are configured as usual.</p>
-    </section>
-
-    <section class="chapter wrap" id="memory" aria-labelledby="memory-title">
-      <div class="chapter-intro">
-        <h2 id="memory-title">Switch tools. Your sessions stay put.</h2>
-        <div class="chapter-copy">
-          <p>
-            PHI already gathers the session records each tool keeps on this machine into one list: group by project, search, open the source, or copy a resume command. Next come cross-tool context and long-term memory: what you said in a project shouldn't need repeating from scratch.
-          </p>
-        </div>
-      </div>
-
-      <div class="session-layout">
-        <p class="pull">Start in Claude Code, carry on in Codex.</p>
-        <figure class="session-stack" role="img" aria-labelledby="session-caption">
-          <div class="session-card" aria-hidden="true"><img src="../assets/apps/claude.svg" width="24" height="24" alt=""><span>auth-refactor</span><b>↗</b></div>
-          <div class="session-card" aria-hidden="true"><img src="../assets/apps/openai.svg" width="24" height="24" alt=""><span>site-redesign</span><b>↗</b></div>
-          <div class="session-card" aria-hidden="true"><img src="../assets/apps/gemini.svg" width="24" height="24" alt=""><span>usage-ledger</span><b>↗</b></div>
-          <figcaption id="session-caption">Session list illustration</figcaption>
-        </figure>
-      </div>
-      <p class="footnote">Cross-tool context and long-term memory are still in planning; today's session browser only reads the records each tool keeps on this machine.</p>
-    </section>
-
-    <section class="chapter wrap" id="workbench" aria-labelledby="workbench-title">
-      <div class="chapter-intro">
-        <h2 id="workbench-title">Settings, usage and data,<br>all in one place.</h2>
-        <div class="chapter-copy">
-          <p>
-            Manage providers, MCP, Skills and prompts in one place, then write them into configuration the way each tool expects. The gateway, route groups and CLIs in the terminal all read the same copy.
-          </p>
-        </div>
-      </div>
-
-      <dl class="rows">
-        <div>
-          <dt>Providers and keys</dt>
-          <dd>Providers and models in one place, one click to switch. Subscription credentials go to the system keychain.</dd>
-        </div>
-        <div>
-          <dt>MCP and Skills</dt>
-          <dd>One list of servers and skills shows which apps they are installed in and whether they are enabled.</dd>
-        </div>
-        <div>
-          <dt>Prompts</dt>
-          <dd>Keep regular prompts in a library: copy them any time, or write them into project settings.</dd>
-        </div>
-        <div>
-          <dt>Usage ledger</dt>
-          <dd>Requests pass through the local gateway, and sessions, tokens, cost, cache hits and active time go into a local ledger. Follow daily trends, or use a weekday × hour heatmap to find your busiest hours.</dd>
-        </div>
-        <div>
-          <dt>Local data</dt>
-          <dd>PHI has no project-run cloud backend: configuration, agent definitions, session statistics and the usage ledger live on this machine in <code>~/.phi/</code>. Subscription OAuth tokens go to the system keychain. Only when you use an online model does the CLI or local gateway connect to your chosen provider.</dd>
-        </div>
-      </dl>
-    </section>
-
-    <section class="chapter wrap" id="start" aria-labelledby="start-title">
-      <div class="chapter-intro">
-        <h2 id="start-title">Start with an app you know.</h2>
-        <div class="chapter-copy">
-          <p>You don't need to configure everything at once. Connect one app, then build out your workspace at your own pace.</p>
-        </div>
-      </div>
-      <ol class="start-steps">
-        <li><span class="step-glyph" aria-hidden="true">Set</span><div><h3>Install PHI and your CLI</h3><p>PHI manages and launches apps; install each CLI as its own docs say, or keep using the copy you already have.</p></div></li>
-        <li><span class="step-glyph" aria-hidden="true">Link</span><div><h3>Add a provider and choose a connection</h3><p>Fill in a model service, then choose direct or a route group on the Routing page; pick a strategy for the group if you need one.</p></div></li>
-        <li><span class="step-glyph" aria-hidden="true">Go</span><div><h3>Open a project and get to work</h3><p>Click “+” on an app page and pick a folder — on macOS 13+ the terminal opens right there — or open the project in your usual terminal.</p></div></li>
-      </ol>
-    </section>
-
-    <section class="chapter wrap" id="faq" aria-labelledby="faq-title">
-      <div class="chapter-intro">
-        <h2 id="faq-title">A few things before you download.</h2>
-      </div>
-      <div class="faq-list">
-        <details><summary>Does PHI include models or free credits?</summary><p>PHI is an open-source desktop tool and does not include model credits. Bring a provider API key or a subscription account your app supports; the provider bills for model usage.</p></details>
-        <details><summary>What's the difference between direct and a route group?</summary><p>Direct mode skips the gateway and keeps the app's existing connection to one provider. A route group puts several providers or models together, PHI picks one by strategy, and moves on when one fails. Members can use different protocols.</p></details>
-        <details><summary>Where do my keys and requests go?</summary><p>Main configuration and usage data stay on this machine; subscription OAuth tokens go to the system keychain. Through the local gateway, requests reach PHI first and are then forwarded to the provider you configured; in direct mode the app connects to the provider itself. Either way, request content and the credentials it needs go to the provider you chose.</p></details>
-        <details><summary>Are unified sessions and long-term memory available now?</summary><p>Session browsing works: records the tools keep on this machine land in one list, where you can view them by project or time, search, and copy a resume command. Continuous sessions across tools and long-term memory are still in planning.</p></details>
-        <details><summary>Will an agent change my code on its own?</summary><p>A run starts only when you drag a card into the execution column or press Start in the detail view, and it uses the CLI you installed and the provider you configured. The extra flags an agent can add are limited to ones that change neither permissions nor how the CLI runs. Runs have a concurrency cap, a hang timeout, and hand the card back to you after repeated failures. Task cards are markdown in your repo, so changes stay in git, visible and revertable.</p></details>
-        <details><summary>Can I run CLIs inside PHI on Windows or Linux?</summary><p>The built-in terminal currently requires macOS 13 or later. On Windows and Linux, use PHI to manage settings, connect models and track usage, and run CLIs in an external terminal.</p></details>
-        <details><summary>How do I update or report a problem?</summary><p>Choose “Check for updates” in the app, or visit <a href="https://github.com/GoatGit/phi/releases/latest">GitHub Releases</a> for the latest version. Report problems on <a href="https://github.com/GoatGit/phi/issues">GitHub Issues</a> with your OS version, tool name and steps to reproduce. Remember to remove any keys.</p></details>
+      <div class="apps-grid">
+        <span class="app-pill"><img src="../assets/apps/claude.svg" alt="">Claude Code</span>
+        <span class="app-pill"><img src="../assets/apps/openai.svg" alt="">Codex</span>
+        <span class="app-pill"><img src="../assets/apps/gemini.svg" alt="">Gemini CLI</span>
+        <span class="app-pill"><img src="../assets/apps/opencode.svg" alt="">OpenCode</span>
+        <span class="app-pill"><img src="../assets/apps/claw.svg" alt="">OpenClaw</span>
+        <span class="app-pill"><img src="../assets/apps/grok.svg" alt="">Grok Build</span>
+        <span class="app-pill"><img src="../assets/apps/droid.svg" alt="">Droid</span>
+        <span class="app-pill"><img src="../assets/apps/hermes.png" alt="">Hermes</span>
+        <span class="app-pill"><img src="../assets/apps/kimi.svg" alt="">Kimi</span>
+        <span class="app-pill"><img src="../assets/apps/minimax.svg" alt="">MiniMax</span>
+        <span class="app-pill"><img src="../assets/apps/pi.svg" alt="">Pi</span>
+        <span class="app-pill"><img src="../assets/apps/crush.png" alt="">Crush</span>
       </div>
     </section>
 
-    <section class="download wrap" id="download" aria-labelledby="download-title">
-      <div class="download-heading">
-        <h2 id="download-title">Pick a platform and install.</h2>
-        <p>Versions, architectures and downloadable files are listed on GitHub Releases.</p>
+    <section class="section reveal" id="faq">
+      <div class="section-head center">
+        <p class="eyebrow">FAQ</p>
+        <h2>Quick answers before you download.</h2>
       </div>
-      <div class="download-platforms">
-        <a href="https://github.com/GoatGit/phi/releases/latest"><strong>macOS <span aria-hidden="true">↗</span></strong><span>Apple Silicon / Intel</span><small>Built-in terminal: macOS 13+</small></a>
-        <a href="https://github.com/GoatGit/phi/releases/latest"><strong>Windows <span aria-hidden="true">↗</span></strong><span>x64 / ARM64</span><small>Windows 10 / 11</small></a>
-        <a href="https://github.com/GoatGit/phi/releases/latest"><strong>Linux <span aria-hidden="true">↗</span></strong><span>x64 / ARM64</span><small>AppImage / deb / rpm</small></a>
+      <div class="faq">
+        <details><summary>Is PHI free? Does it include model credits?</summary><p>PHI itself is completely free and open source, with no subscription fee and no bundled credits. Plug in your own model accounts or keys and pay your providers directly.</p></details>
+        <details><summary>Are my chats and keys uploaded anywhere?</summary><p>PHI has no cloud backend of its own. History and stats stay on your computer, and credentials prefer your system keychain. Data only leaves your device when you call a model or connect an app you authorize.</p></details>
+        <details><summary>Do Windows and Linux get the full app?</summary><p>Yes. Team collaboration, tasks, code review, connectors, and remote linking work across all three platforms. macOS additionally includes a built-in native terminal experience.</p></details>
+        <details><summary>How does remote linking work, and is it safe?</summary><p>Remote linking is already built in. Pair two computers running PHI with a pairing code to establish a trusted link. Once paired, you can call remote bots and groups, browse workspaces, create tasks, or run commands—and adjust or revoke each device's permissions anytime.</p></details>
       </div>
-      <p class="download-note">All links above open the release page; downloads do not start automatically. You can also <a href="https://github.com/GoatGit/phi/blob/main/CONTRIBUTING.md">build from source <span aria-hidden="true">↗</span></a></p>
+    </section>
+
+    <section class="download reveal" id="download">
+      <h2>Pick your platform and try it in minutes.</h2>
+      <p>Every installer is hosted on GitHub Releases.</p>
+      <div class="dl-grid">
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>macOS <span>↗</span></strong><span>Apple Silicon / Intel</span><small>macOS 13 or later recommended</small></a>
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Windows <span>↗</span></strong><span>x64 / ARM64</span><small>Installer &amp; portable builds</small></a>
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Linux <span>↗</span></strong><span>x64 / ARM64</span><small>AppImage / deb / rpm</small></a>
+      </div>
+      <p class="dl-note">Building from source? See <a href="https://github.com/GoatGit/phi/blob/main/CONTRIBUTING.md">Contributing guide ↗</a> · Report issues on <a href="https://github.com/GoatGit/phi/issues">GitHub</a>。</p>
     </section>
   </main>
 
   <footer class="wrap">
-    <div class="footer-main">
-      <a class="brand" href="#top" aria-label="PHI — back to top"><img src="../assets/phi-app.svg" width="26" height="26" alt=""><span>PHI</span></a>
-      <div class="footer-links"><a href="https://github.com/GoatGit/phi">GitHub</a><a href="https://github.com/GoatGit/phi/issues">Report an issue</a><a href="https://github.com/GoatGit/phi/blob/main/LICENSE">MIT License</a></div>
+    <div class="footer-top">
+      <a class="brand" href="#top"><img class="logo-light" src="../assets/phi-logo-light.png" width="18" height="18" alt=""><img class="logo-dark" src="../assets/phi-logo-dark.png" width="18" height="18" alt=""><span>PHI</span></a>
+      <div class="footer-links">
+        <a href="https://github.com/GoatGit/phi">GitHub</a>
+        <a href="https://github.com/GoatGit/phi/releases">Releases</a>
+        <a href="https://github.com/GoatGit/phi/issues">Issues</a>
+        <a href="https://github.com/GoatGit/phi/blob/main/LICENSE">MIT License</a>
+      </div>
     </div>
-    <p class="credits">An independent fork of <a href="https://github.com/farion1231/cc-switch">CC Switch</a>, retaining the original authors' copyright notices.</p>
-    <p class="credits">App names and icons such as Claude, OpenAI and Gemini are trademarks of their respective owners, used here only to show which apps are compatible.</p>
+    <p class="credits">© 2026 PHI · MIT License. Third-party names and icons belong to their respective owners and indicate compatibility only.</p>
   </footer>
+
+  <script src="../js/main.js?v=glass-4" defer></script>
 </body>
 </html>

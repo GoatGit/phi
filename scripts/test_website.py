@@ -34,23 +34,29 @@ class Page(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         self.elements.append((tag, a))
-        if tag == "nav" and a.get("class") == "language-switch":
+        if (tag == "nav" and a.get("class") == "language-switch") or (
+            tag == "select" and "lang-select" in a.get("class", "").split()
+        ):
             self.in_languages = True
         if self.in_languages and tag == "a":
             self.language_links.append(a)
         if self.in_languages and tag == "option":
             self.language_options.append(a)
         if tag == "script":
-            if a.get("type") != "application/ld+json":
+            src = a.get("src", "")
+            if src and not urlsplit(src).scheme:
+                pass
+            elif a.get("type") != "application/ld+json":
                 raise AssertionError("Unexpected executable script")
-            self.in_script = True
+            else:
+                self.in_script = True
         if tag not in VOID:
             self.stack.append(tag)
 
     def handle_endtag(self, tag):
         if not self.stack or self.stack.pop() != tag:
             raise AssertionError(f"Mismatched closing tag: {tag}")
-        if tag == "nav":
+        if tag in ("nav", "select"):
             self.in_languages = False
         if tag == "script":
             self.in_script = False
@@ -81,7 +87,7 @@ class WebsiteTests(unittest.TestCase):
         for locale in LOCALES:
             with self.subTest(locale=locale):
                 missing = dict(self.catalog)
-                missing.pop("下载 PHI")
+                missing.pop("免费下载 PHI")
                 with self.assertRaisesRegex(ValueError, "Missing translations"):
                     render(locale, self.source, missing)
                 with self.assertRaisesRegex(ValueError, "Outdated translation sources"):
@@ -95,7 +101,7 @@ class WebsiteTests(unittest.TestCase):
                 ids = [a["id"] for _, a in page.elements if "id" in a]
                 self.assertEqual(len(ids), len(set(ids)))
                 self.assertEqual(sum(tag == "h1" for tag, _ in page.elements), 1)
-                self.assertEqual(sum(tag == "summary" for tag, _ in page.elements), 7)
+                self.assertEqual(sum(tag == "summary" for tag, _ in page.elements), 4)
                 for tag, a in page.elements:
                     if tag == "img":
                         self.assertIn("alt", a)
@@ -122,11 +128,6 @@ class WebsiteTests(unittest.TestCase):
                 self.assertEqual([o["lang"] for o in selected], [locale])
                 for option in page.language_options:
                     self.assertEqual((path.parent / option["value"] / "index.html").resolve(), targets[option["lang"]])
-                self.assertEqual(len(page.language_links), 3)
-                self.assertEqual([a["hreflang"] for a in page.language_links if a.get("aria-current") == "page"], [locale])
-                for a in page.language_links:
-                    self.assertEqual(a["lang"], a["hreflang"])
-                    self.assertEqual((path.parent / a["href"] / "index.html").resolve(), targets[a["hreflang"]])
 
     def test_localized_metadata(self):
         alternatives = {"zh-CN": ORIGIN + "/", "en": ORIGIN + "/en/", "ja": ORIGIN + "/ja/", "x-default": ORIGIN + "/"}

@@ -1,72 +1,82 @@
 <div align="center">
 
-<img src="docs/logo/phi-app-icon.png" alt="PHI" width="96" />
+<img src="docs/logo/phi-app-icon.png" alt="PHI" width="92" />
 
 # PHI
 
-**One desktop app for your AI coding tools, models, and local gateway.**
+**One person, a full team. Each in their role.**
 
-Run CLIs inside PHI, switch models, and see your sessions and usage.
+Direct a team of bots with layered memory, structured handoffs, and connected tools—from chat, planning, and isolated coding to inline review and PR delivery—**local-first today, built to expand into multi-machine networking next.**
 
 [![CI](https://github.com/GoatGit/phi/actions/workflows/ci.yml/badge.svg)](https://github.com/GoatGit/phi/actions/workflows/ci.yml)
-[![Download](https://img.shields.io/badge/download-Releases-blue)](https://github.com/GoatGit/phi/releases/latest)
+[![Download](https://img.shields.io/badge/download-Releases-f97316)](https://github.com/GoatGit/phi/releases/latest)
 [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)](#download)
 [![MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 [简体中文](README.md) · English
 
-[Download](https://github.com/GoatGit/phi/releases/latest) · [Get started](docs/getting-started.en.md) · [Docs](docs/README.md) · [Website](https://phi.semibot.ai/en/) · [Report an issue](https://github.com/GoatGit/phi/issues/new/choose)
+[Download](https://github.com/GoatGit/phi/releases/latest) · [Website](https://phi.semibot.ai/en/) · [Getting Started](docs/getting-started.md) · [Docs](docs/README.md) · [Issues](https://github.com/GoatGit/phi/issues/new/choose)
 
 </div>
 
+---
+
 ## Why PHI
 
-When you use Claude Code, Codex, and Gemini CLI together, each tool has its own provider settings, model names, and session history. Switching models can mean configuring everything again.
+Modern AI development fragments your focus across chat tabs, terminals, Git branches, task boards, external tool integrations, and billing dashboards.
 
-PHI brings that work into one place: add a provider, choose a model for a tool, launch the CLI, then inspect requests and usage. Keep the coding tools you know, and let PHI manage their connections.
+PHI started as a config manager and local gateway for AI coding CLIs. Today it is a complete **AI team collaboration workbench**:
 
-- **Run CLIs inside PHI**: on macOS, a native Ghostty terminal lets you work in app tabs instead of switching between terminal windows.
-- **Manage providers and models together**: configure tools including Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, and ZCode. Integration modes vary by tool.
-- **Reuse models across tools**: the local gateway provides protocol conversion, model aggregation, failover, and circuit breaking. Cross-protocol calls remain subject to upstream model capabilities.
-- **Manage MCP servers, skills, and prompts**: sync them using each tool's supported integration.
-- **Understand sessions and usage**: browse sessions and track tokens, estimated cost, cache hits, and trends. Your provider's bill remains authoritative.
+- **Bots & Group Collaboration**: Ships with a built-in **Lead** host and customizable specialist bots (25 custom-illustrated cartoon avatars). Supports **@mentions**, **Arena mode** (side-by-side multi-model competition), and **Relay mode** (multi-hop collaboration with human steering). Each bot/group has dedicated **Topics** (empty-topic reuse, inline rename, workspace badges, two-step delete confirmation) and **dual-layer memory** (global + workspace overlay).
+- **5-Tab Workspace Workbench**: Organize every repository into **Chat / Board / Review / Terminal / Sessions** in one window. Includes embedded native Ghostty terminals and Zellij persistence on macOS plus a cross-platform headless worker (`ProcessWorker`). Dispatch isolates edits in **Git worktrees** with `.phi/worktree.yml` hooks.
+- **Inline Review & PR Delivery**: Read full file context alongside diffs, leave line-level notes to send back for rework, and ship directly with **Merge / Squash** or **push & create PR** (dirty main-worktree guards and automatic conflict rollback).
+- **Connectors, MCP & Inbound Webhooks**: Unified connector catalog (GitHub, Gmail, Notion, Discord, Slack, and more) supporting OAuth, API keys, and custom credentials. Authorized HTTP MCP tools mount directly into the bot chat loop; inbound webhooks normalize **GitHub / GitLab / Linear / Sentry** payloads with HMAC-SHA256 verification.
+- **Multi-Protocol Gateway & Cost Ledger**: Pass through or translate across OpenAI Chat, OpenAI Responses, Anthropic Messages, and Gemini Native with direct or route-group policies, failover, circuit breaking, tracing, and a local cost ledger.
+- **Signature Craft & i18n**: Built with **Tauri 2 + Rust + React + TypeScript**, warm-paper light and charcoal dark liquid-glass themes, the bespoke **Phi Caliper icon system** (`PhiIcons` with selective amber LED accents), and 4 languages (zh-CN, zh-TW, en, ja).
 
-Built with **Tauri 2 + Rust + React + TypeScript**. The UI supports Simplified Chinese, Traditional Chinese, English, and Japanese. The embedded Ghostty terminal currently supports macOS only; CLI launching on other platforms depends on platform integration.
+## Architecture Layers
 
-## What local-first means
+| Layer | Responsibilities |
+| --- | --- |
+| **Collaboration** | Bots & Groups, Lead host, @mention / Arena / Relay, Topics, dual-layer memory (global + workspace), in-flight state persistence |
+| **Execution** | 5-tab workspace workbench (Chat / Board / Review / Terminal / Sessions), Super Agent scheduler, Git worktree isolation & hooks, Ghostty / Zellij / ProcessWorker |
+| **Connectivity** | Unified connector catalog & Composio MCP bridge, HTTP MCP tool injection into chat loops, multi-source webhook normalization & HMAC control plane |
+| **Gateway** | 4-protocol pass-through & translation (Chat / Responses / Messages / Gemini), direct & route groups, failover, circuit breaker, cost ledger & trace |
+| **Roadmap** | **Multi-machine networking & cross-device node collaboration (planned)**: extend the workbench across multiple machines |
 
-PHI stores configuration and usage data locally in `~/.phi/` by default, without requiring a PHI cloud account. **Model requests still go to the providers you configure.** Update checks, skill downloads, and remote sync you enable also contact their respective services.
+## Local-First & Security Boundaries
 
-Local storage does not imply encrypted storage. API keys, OAuth data, exports, and backups may contain sensitive information; storage varies by integration. PHI can also write CLI configuration files in response to your actions. Back up existing configurations before connecting tools. See the [security policy](SECURITY.md) for the trust boundaries.
+PHI runs **local-first today**: configs, topics, dual-layer memory, agent definitions, and the usage ledger live in `~/.phi/` with **no PHI cloud account required**.
+
+- **Network access**: Data leaves your machine only when calling configured providers, using OAuth connectors, downloading skills, checking updates, or enabling remote sync.
+- **Credentials**: Subscription OAuth tokens prefer the OS keychain. Local storage does not automatically encrypt every file—back up existing CLI configs before enabling management. See [SECURITY.md](SECURITY.md).
+- **Execution isolation**: Agents run only when you explicitly dispatch a task, always inside an isolated worktree. Local merges refuse dirty primary worktrees and roll back cleanly on conflicts.
 
 <a id="download"></a>
 
 ## Download
 
-Choose a package for your system and architecture from [GitHub Releases](https://github.com/GoatGit/phi/releases/latest). The Assets section of each release is the source of truth for available packages.
+Grab the installer for your OS and architecture from [GitHub Releases](https://github.com/GoatGit/phi/releases/latest).
 
-| System | Architectures | Installation |
+| OS | Architecture | Package |
 | --- | --- | --- |
-| macOS 13+ | Apple Silicon / Intel, universal binary | Open the `.dmg` and drag into Applications, or use the `.zip` |
+| macOS 13+ | Apple Silicon / Intel | `.dmg` or `.zip` (includes embedded Ghostty terminal) |
 | Windows 10 / 11 | x64 / ARM64 | `.msi` installer or `Portable.zip` |
 | Linux | x64 / ARM64 | `.AppImage`, `.deb`, or `.rpm` |
 
-Windows packages are not Authenticode-signed yet, so SmartScreen may warn about an unknown publisher. See [known limitations](docs/known-limitations.en.md) for signing status and real-device verification scope.
+Windows installers are currently unsigned and may trigger SmartScreen warnings. See [known limitations](docs/known-limitations.md).
 
-"Check for updates" opens GitHub Releases; in-app automatic installation is currently disabled. If macOS reports an unexpected signature or source warning, verify the download source and release notes, then report the issue.
+## Quick Start
 
-## Your first request
+1. **Open & chat**: Built-in **Lead** and starter bots/groups are ready in the sidebar.
+2. **Connect models & tools**: Open **Routing → Providers / Apps** from the bottom dock; optionally authorize GitHub, Gmail, Notion, and other MCP tools in **Toolbox → Connectors**.
+3. **Add a workspace**: Click `+` next to **Workspaces** and pick a project directory to unlock **Chat / Board / Review / Terminal / Sessions**.
 
-1. Install PHI. In the Apps page, confirm the CLI you want to use is installed and runs correctly.
-2. Add a provider endpoint and credentials, or use a login method supported by that integration.
-3. Choose a provider and model for the tool. Enable the local gateway if you need protocol conversion or multi-provider routing.
-4. Launch the tool, send a small request, and check its session and usage.
+See [docs/getting-started.md](docs/getting-started.md) and [docs/guides/](docs/guides/) for model routing recipes.
 
-See the [getting started guide](docs/getting-started.en.md). To use other models with Codex, start with the examples for [DeepSeek](docs/guides/codex-deepseek-routing-guide-en.md), [Kimi](docs/guides/codex-kimi-routing-guide-en.md), or [Claude](docs/guides/codex-claude-routing-guide-en.md).
+## Build from Source
 
-## Run from source
-
-You need Node.js (see `.node-version`), pnpm (see `package.json`), Rust (see `rust-toolchain.toml`), Go 1.26+ (the subscription engine is a Go sidecar that `pnpm dev` compiles automatically), and the [Tauri 2 platform prerequisites](https://v2.tauri.app/start/prerequisites/). macOS also needs Python 3.12+ and Xcode Command Line Tools.
+Requires Node.js (`.node-version`), pnpm (`package.json`), Rust (`rust-toolchain.toml`), Go 1.26+ (subscription engine sidecar), and [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/). macOS also needs Python 3.12+ and Xcode Command Line Tools.
 
 ```sh
 git clone https://github.com/GoatGit/phi.git
@@ -74,40 +84,26 @@ cd phi
 corepack enable
 pnpm install --frozen-lockfile
 
-# macOS only: build the embedded terminal SDK before the first launch
+# macOS only: build the embedded Ghostty terminal SDK
 python3 scripts/build_ghostty.py
 
 pnpm dev
 ```
 
-`pnpm dev` launches the desktop app using your local configuration. To isolate development data, set `PHI_TEST_HOME` to a test directory inside the workspace first; on macOS / Linux, for example, run `export PHI_TEST_HOME="$PWD/tmp/phi-dev-home"`. This overrides paths; it is not an operating-system sandbox.
-
-For frontend work alone, use `pnpm dev:renderer`; a browser cannot provide real Tauri IPC or the native terminal. See [CONTRIBUTING.md](CONTRIBUTING.md) for packaging, Windows / Linux dependencies, and test isolation, and the [terminal development guide](scripts/ghostty/README.md) for Ghostty builds.
-
-## Documentation and contributions
-
-- [Documentation index](docs/README.md): setup guides, model routing examples, and design references.
-- [Contributing guide](CONTRIBUTING.md): development environment, architecture, checks, and PR conventions. Documentation fixes, translations, and reproducible bug reports are welcome too.
-- [Get help](SUPPORT.md) · [Report a bug](https://github.com/GoatGit/phi/issues/new?template=bug_report.yml) · [Suggest a feature](https://github.com/GoatGit/phi/issues/new?template=feature_request.yml).
-- [Changelog](CHANGELOG.md) · [Releases](https://github.com/GoatGit/phi/releases).
-- Follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security vulnerabilities [privately](SECURITY.md#reporting-a-vulnerability--报告漏洞).
-
-<a id="faq"></a>
+Set `PHI_TEST_HOME` to isolate dev data; run `pnpm build:local` to build an ad-hoc signed macOS app bundle.
 
 ## FAQ
 
-**Do I need to buy model access from PHI?** You use your own providers and credentials, subject to their pricing and terms. PHI does not supply free model credits.
+**Does PHI include free model credits?** No. You bring your own provider API keys or supported subscriptions.
 
-**Can any model work with any tool?** The gateway converts supported protocols, but tools, images, reasoning, and context limits still depend on the target model and adapter. Validate with a small task first.
+**What is the difference between Topics and Sessions?** **Topics** (`BotThread`) are PHI-managed bot/group conversations supporting Arena, Relay, and dual-layer memory. **Sessions** are external CLI histories parsed locally for browsing, searching, and resuming.
 
-**Will my existing CLI configurations change?** Configuration management and gateway integration can write tool configuration files. Back them up and enable one tool at a time. See the contributing guide for integration modes. Old `~/.cc-switch/` data is not automatically migrated.
+**Do Windows and Linux support agent dispatch?** Yes, via the built-in cross-platform headless worker (`ProcessWorker`).
 
-**Why is CC Switch still mentioned in the source?** PHI is developed independently from a one-time snapshot of [CC Switch](https://github.com/farion1231/cc-switch), whose package version was v4.0.8. Upstream code is not merged back. Historical materials and copyright notices retain their original names. See the [fork baseline](FORK-BASELINE.md).
+**When is multi-machine networking coming?** Multi-machine networking and cross-device node collaboration are on the roadmap; current releases focus on rock-solid local-first execution.
 
-## License and acknowledgments
+## License & Credits
 
-PHI is [MIT licensed](LICENSE), preserving the copyright notice of upstream CC Switch author Jason Young. Thank you to everyone contributing to PHI.
+MIT License ([LICENSE](LICENSE)), preserving upstream copyright from [CC Switch](https://github.com/farion1231/cc-switch) (v4.0.8 snapshot, independently evolved since). Embedded macOS terminal powered by [Ghostty](scripts/ghostty/README.md) ([license](scripts/ghostty/GHOSTTY-LICENSE)).
 
-The macOS terminal uses [Ghostty](scripts/ghostty/README.md). Its [MIT license](scripts/ghostty/GHOSTTY-LICENSE) and dependency notices are retained in the packaged resources. Third-party components remain subject to their respective licenses.
-
-Third-party app names and logos shown in PHI (the app connection list, the `src/icons/extracted/` icon set, and the supported-apps section of the website) are trademarks of their respective owners. They identify which apps PHI works with and do not imply endorsement, sponsorship, or partnership.
+Third-party product names and icons are trademarks of their respective owners, shown solely to indicate compatibility and without official endorsement.
