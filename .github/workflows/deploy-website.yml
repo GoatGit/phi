@@ -63,9 +63,9 @@ jobs:
       - name: Verify production entry points and headers
         run: |
           for attempt in 1 2 3 4 5; do
-            if curl -fsS -o /dev/null https://phi.semibot.ai/ \
-              && curl -fsS -o /dev/null https://phi.semibot.ai/en/ \
-              && curl -fsS -o /dev/null https://phi.semibot.ai/ja/; then
+            if curl -fsS -o /dev/null https://usephi.dev/ \
+              && curl -fsS -o /dev/null https://usephi.dev/en/ \
+              && curl -fsS -o /dev/null https://usephi.dev/ja/; then
               break
             fi
             if [ "$attempt" = 5 ]; then
@@ -75,7 +75,7 @@ jobs:
             echo "Attempt ${attempt}: not answering yet, retrying in 10s."
             sleep 10
           done
-          headers=$(curl -fsSI https://phi.semibot.ai/)
+          headers=$(curl -fsSI https://usephi.dev/)
           echo "$headers"
           echo "$headers" | grep -qi '^x-content-type-options: *nosniff' \
             || { echo "X-Content-Type-Options missing: website/_headers was not applied." >&2; exit 1; }

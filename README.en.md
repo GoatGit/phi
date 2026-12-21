@@ -15,7 +15,7 @@ Direct a team of bots with layered memory, structured handoffs, and connected to
 
 [简体中文](README.md) · English
 
-[Download](https://github.com/GoatGit/phi/releases/latest) · [Website](https://phi.semibot.ai/en/) · [Getting Started](docs/getting-started.md) · [Docs](docs/README.md) · [Issues](https://github.com/GoatGit/phi/issues/new/choose)
+[Download](https://github.com/GoatGit/phi/releases/latest) · [Website](https://usephi.dev/en/) · [Getting Started](docs/getting-started.md) · [Docs](docs/README.md) · [Issues](https://github.com/GoatGit/phi/issues/new/choose)
 
 </div>
 

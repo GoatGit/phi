@@ -94,6 +94,6 @@ export function changelogUrl(
   version?: string,
 ): string {
   const siteLanguage = language === "zh-TW" ? "zh" : language;
-  const base = `https://phi.semibot.ai/${siteLanguage}/changelog`;
+  const base = `https://usephi.dev/${siteLanguage}/changelog`;
   return version ? `${base}/${version}` : base;
 }

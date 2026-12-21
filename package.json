@@ -33,7 +33,7 @@
     "test:unit:watch": "vitest watch"
   },
   "private": true,
-  "homepage": "https://phi.semibot.ai",
+  "homepage": "https://usephi.dev",
   "repository": {
     "type": "git",
     "url": "https://github.com/GoatGit/phi.git"

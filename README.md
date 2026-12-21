@@ -15,7 +15,7 @@
 
 简体中文 · [English](README.en.md)
 
-[下载安装](https://github.com/GoatGit/phi/releases/latest) · [官网](https://phi.semibot.ai) · [快速上手](docs/getting-started.md) · [文档](docs/README.md) · [反馈问题](https://github.com/GoatGit/phi/issues/new/choose)
+[下载安装](https://github.com/GoatGit/phi/releases/latest) · [官网](https://usephi.dev) · [快速上手](docs/getting-started.md) · [文档](docs/README.md) · [反馈问题](https://github.com/GoatGit/phi/issues/new/choose)
 
 </div>
 

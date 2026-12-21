@@ -14,7 +14,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 WEBSITE = ROOT / "website"
 CATALOG = ROOT / "scripts" / "website-translations.json"
-ORIGIN = "https://phi.semibot.ai"
+ORIGIN = "https://usephi.dev"
 LOCALES = {"en": "en_US", "ja": "ja_JP"}
 CJK = re.compile(r"[\u3400-\u9fff]")
 

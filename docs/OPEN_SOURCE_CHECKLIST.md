@@ -6,7 +6,7 @@
 
 ## 1. 仓库身份与展示
 
-- [ ] 确认公开地址为 `GoatGit/phi`，官网为 `https://phi.semibot.ai`。
+- [ ] 确认公开地址为 `GoatGit/phi`，官网为 `https://usephi.dev`。
 - [ ] About 描述建议：`Local-first desktop app for AI coding tools, model routing, MCP, and usage analytics.`
 - [ ] Topics 建议：`ai`、`tauri`、`rust`、`react`、`claude-code`、`codex`、`gemini-cli`、`llm-gateway`、`mcp`、`desktop-app`。
 - [ ] 为 Social preview 准备不含私人信息的 1280 × 640 图片。

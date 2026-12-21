@@ -1120,7 +1120,7 @@ jobs:
           body: |
             ## PHI ${{ github.ref_name }}
 
-            🌐 **Only Official Website / 唯一官方网站 / 唯一の公式サイト**: [phi.io](https://phi.semibot.ai)
+            🌐 **Only Official Website / 唯一官方网站 / 唯一の公式サイト**: [usephi.dev](https://usephi.dev)
 
             Claude Code 供应商切换工具
 

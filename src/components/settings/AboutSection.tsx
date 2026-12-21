@@ -7,7 +7,7 @@ import {
   Info,
   Loader2,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
@@ -245,7 +245,7 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           type="button"
           variant="neutral"
           size="compact"
-          onClick={() => settingsApi.openExternal("https://phi.semibot.ai")}
+          onClick={() => settingsApi.openExternal("https://usephi.dev")}
         >
           <Globe className="h-3.5 w-3.5" />
           {t("settings.officialWebsite")}

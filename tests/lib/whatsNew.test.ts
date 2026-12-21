@@ -89,8 +89,8 @@ describe("language and links", () => {
 
   it("links to the website changelog, Traditional Chinese uses the zh pages", () => {
     expect(changelogUrl("en", "4.0.2")).toBe(
-      "https://phi.semibot.ai/en/changelog/4.0.2",
+      "https://usephi.dev/en/changelog/4.0.2",
     );
-    expect(changelogUrl("zh-TW")).toBe("https://phi.semibot.ai/zh/changelog");
+    expect(changelogUrl("zh-TW")).toBe("https://usephi.dev/zh/changelog");
   });
 });

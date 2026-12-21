@@ -2,7 +2,7 @@
 
 PHI 的产品官网，暖白纸色、墨线描边与墨绿强调的轻快贴纸式页面，配糖果色应用墙与路由流转图，支持简体中文、英文和日文。发布物为纯静态 HTML / CSS，无外部字体、外部脚本或运行时依赖。
 
-- 线上地址：<https://phi.semibot.ai>
+- 线上地址：<https://usephi.dev>
 - 中文：`index.html`（`/`）；英文：`en/index.html`（`/en/`）；日文：`ja/index.html`（`/ja/`）。
 - 共用样式：`css/style.css`；语言切换收在原生下拉选择框中，使用内联 `onchange` 跳转，并提供 `noscript` 链接兜底；不强制按浏览器语言跳转。
 - `assets/phi-app.svg` 内嵌应用原始 PNG，保留现有资源路径。
@@ -33,7 +33,7 @@ python3 scripts/test_website.py
 
 ## 更新日志
 
-应用内更新弹窗的「详情」链接到 `https://phi.semibot.ai/<zh|en|ja>/changelog/<version>`，因此**每个已发布版本都必须有对应页面**，否则用户会看到 404。
+应用内更新弹窗的「详情」链接到 `https://usephi.dev/<zh|en|ja>/changelog/<version>`，因此**每个已发布版本都必须有对应页面**，否则用户会看到 404。
 
 条目集中在 `scripts/changelog.json`（版本、日期、三语文案），由生成器产出九个页面：三语言的列表页和版本详情页。
 
@@ -56,7 +56,7 @@ Cloudflare Pages 项目为 `phi-website`，发布目录为 `website/`。
 npx wrangler pages deploy website --project-name phi-website --branch main
 ```
 
-生产域名为 <https://phi.semibot.ai>。发布前执行上述生成与验证命令。发布后核验 `/`、`/en/`、`/ja/` 的语言切换、CSS、图标、页面标题、重点文案与 `_headers` 中的安全响应头。仅修改本地文件不会更新线上页面。
+生产域名为 <https://usephi.dev>。发布前执行上述生成与验证命令。发布后核验 `/`、`/en/`、`/ja/` 的语言切换、CSS、图标、页面标题、重点文案与 `_headers` 中的安全响应头。仅修改本地文件不会更新线上页面。
 
 ## 内容与样式维护
 
