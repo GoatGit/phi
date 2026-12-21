@@ -468,6 +468,37 @@ impl Database {
             .ok_or_else(|| AppError::InvalidInput("thread-not-found".into()))
     }
 
+    pub fn rename_bot_thread(&self, thread_id: &str, title: &str) -> Result<BotThread, AppError> {
+        let trimmed: String = title
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(MAX_TITLE_CHARS)
+            .collect();
+        if trimmed.is_empty() {
+            return Err(AppError::InvalidInput("empty-thread-title".into()));
+        }
+        let now = now_ms();
+        {
+            let conn = lock_conn!(self.conn);
+            let updated = conn
+                .execute(
+                    "UPDATE bot_threads
+                     SET title = ?1, updated_at = ?2
+                     WHERE id = ?3",
+                    params![trimmed, now, thread_id],
+                )
+                .map_err(db_err)?;
+            if updated == 0 {
+                return Err(AppError::InvalidInput("thread-not-found".into()));
+            }
+        }
+        self.get_bot_thread(thread_id)?
+            .ok_or_else(|| AppError::InvalidInput("thread-not-found".into()))
+    }
+
     pub fn update_bot_thread_title_if_empty(
         &self,
         thread_id: &str,
