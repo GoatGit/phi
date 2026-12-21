@@ -7,7 +7,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { placeholder } from "@codemirror/view";
 import { linter, Diagnostic } from "@codemirror/lint";
 import { useTranslation } from "react-i18next";
-import { Wand2 } from "lucide-react";
+import { Wand2 } from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { formatJSON } from "@/utils/formatters";
 

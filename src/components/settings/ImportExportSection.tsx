@@ -6,7 +6,7 @@ import {
   Loader2,
   Save,
   XCircle,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import type { ImportStatus } from "@/hooks/useImportExport";

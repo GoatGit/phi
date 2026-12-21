@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "@/components/icons/phiIconSet";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import type { OpenClawHealthWarning } from "@/types";
 

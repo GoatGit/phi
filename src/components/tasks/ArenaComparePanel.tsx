@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Check, Sparkles } from "lucide-react";
+import { Check, Sparkles } from "@/components/icons/phiIconSet";
 
 import { Button } from "@/components/ui/button";
 import type { ArenaComparison } from "@/lib/api/superAgent";

@@ -50,6 +50,113 @@
     font-size: 11px;
     font-weight: 500;
   }
+  .phi-flow-direct-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border-subtle);
+  }
+  .phi-flow-direct-label {
+    margin: 0 2px;
+    color: var(--text-3);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  /* 双通道容器：统一承载主通道、分隔带、直连通道与覆盖连线 SVG。 */
+  .phi-flow-dual {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 720px;
+  }
+  .phi-flow-dual .phi-flow-stage {
+    min-width: 0;
+  }
+  .phi-flow-lane-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--text-3);
+    font-size: 11px;
+    font-weight: 500;
+    padding-block: 2px;
+  }
+  .phi-flow-lane-divider::before,
+  .phi-flow-lane-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    border-top: 1px dashed var(--border-subtle);
+  }
+  .phi-flow-direct-stage {
+    position: relative;
+    display: grid;
+    grid-template-columns:
+      minmax(150px, 1fr) 184px minmax(150px, 0.95fr)
+      minmax(220px, 1.15fr);
+    column-gap: 44px;
+    align-items: center;
+    padding-block: 6px 10px;
+  }
+  @media (max-width: 1100px) {
+    .phi-flow-dual {
+      min-width: 0;
+    }
+    .phi-flow-direct-stage {
+      grid-template-columns:
+        minmax(104px, 0.9fr) 120px minmax(120px, 1fr)
+        minmax(190px, 1.45fr);
+      column-gap: 22px;
+    }
+  }
+  .phi-flow-provider-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    border-radius: 9999px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    color: var(--text-3);
+    background: var(--bg-subtle);
+    transition: color 120ms ease, background 120ms ease;
+  }
+  .phi-flow-provider-toggle:hover {
+    color: var(--text-1);
+    background: var(--bg-hover, var(--bg-subtle));
+  }
+  .phi-flow-provider-models {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    margin: 6px 0 0;
+    padding: 6px 0 0;
+    border-top: 1px solid var(--border-subtle);
+    list-style: none;
+  }
+  .phi-flow-provider-model-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-2);
+  }
+  .phi-flow-concurrency {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 9999px;
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    background: var(--accent-soft, rgba(249, 115, 22, 0.14));
+    color: var(--accent-text, #f97316);
+    white-space: nowrap;
+  }
   .phi-flow-hub-wrap {
     align-items: center;
     justify-content: center;
@@ -460,6 +567,15 @@
     stroke-dasharray: 4 4;
     opacity: 0.35;
   }
+  /* 供应商直连：绕开 φ 的配置线。点状、更淡，且不参与任何流动动画。 */
+  .phi-flow-wires path[data-state="direct"] {
+    stroke: var(--text-3);
+    stroke-width: 1.25;
+    stroke-dasharray: 1 5;
+    stroke-linecap: round;
+    opacity: 0.5;
+    animation: none;
+  }
   .phi-flow-wires path[data-state="active"] {
     stroke-width: 2.5;
     stroke-dasharray: 6 6;
@@ -538,6 +654,11 @@
     height: 0;
     border-top: 2px dashed var(--text-3);
     opacity: 0.6;
+  }
+  .phi-flow-line-direct {
+    height: 0;
+    border-top: 2px dotted var(--text-3);
+    opacity: 0.7;
   }
   /* 图例中的线型示例：与连线样式一一对应。 */
   .phi-flow-line-active {
@@ -1729,9 +1850,6 @@ body.tray-window #root {
   padding: 1px;
 }
 .tray-panel {
-  --action-bg: var(--inverse-bg);
-  --action-fg: var(--inverse-fg);
-  --action-hover: var(--inverse-hover);
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -1750,20 +1868,41 @@ body.tray-window #root {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px 13px;
+  padding: 10px 12px 9px 14px;
 }
 .tray-brand {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.3px;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
 }
 .tray-brand img {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   object-fit: contain;
+}
+.tray-segmented {
+  height: 30px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid hsl(var(--border) / 0.7);
+  background: hsl(var(--foreground) / 0.05);
+}
+.tray-segmented-trigger {
+  height: 100%;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.tray-segmented-trigger[data-state="active"] {
+  background: hsl(var(--background) / 0.85);
+  color: var(--text-1);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 .tray-panel button > svg[data-icon] {
   width: 14px;
@@ -1773,34 +1912,50 @@ body.tray-window #root {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px 16px;
+  padding: 8px 12px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+.tray-agent-group {
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid hsl(var(--border) / 0.8);
+  background: hsl(var(--foreground) / 0.025);
+}
+.tray-agent-row + .tray-agent-row {
+  border-top: 1px solid hsl(var(--border) / 0.65);
+}
+.tray-agent-row-expanded {
+  background: hsl(var(--foreground) / 0.035);
+}
 .tray-agent-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px;
+  gap: 9px;
+  padding: 9px 12px;
   width: 100%;
   text-align: left;
+  transition: background-color 120ms ease;
+}
+.tray-agent-heading:hover {
+  background: hsl(var(--foreground) / 0.035);
 }
 .tray-agent-heading strong {
   white-space: nowrap;
   font-weight: 550;
 }
 .tray-agent-icon {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 .tray-agent-icon svg,
 .tray-agent-icon img {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
 }
 .tray-model-summary {
   flex: 1;
@@ -1809,55 +1964,65 @@ body.tray-window #root {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-3);
+}
+.tray-model-summary-active {
+  color: var(--text-2);
+  font-weight: 500;
 }
 .tray-selector,
 .tray-model-button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
 }
 .tray-selector > span,
 .tray-model-button > span:first-child {
   flex-shrink: 0;
-  width: 49px;
+  width: 44px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 11.5px;
   text-align: left;
 }
 .tray-model-button {
   border: 1px solid hsl(var(--border));
-  border-radius: 7px;
-  min-height: 30px;
-  padding: 3px 8px;
-  background: var(--bg-app);
+  border-radius: 8px;
+  min-height: 28px;
+  padding: 2px 8px;
+  background: hsl(var(--background) / 0.55);
 }
 .tray-model-button > span:nth-child(2) {
   flex: 1;
   text-align: left;
 }
 .tray-selector {
-  border: 1px solid hsl(var(--border));
-  border-radius: 7px;
-  padding-left: 8px;
-  background: var(--bg-app);
+  border: 1px solid hsl(var(--border) / 0.85);
+  border-radius: 8px;
+  padding-left: 9px;
+  background: hsl(var(--background) / 0.55);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.tray-selector:hover {
+  border-color: hsl(var(--border));
 }
 .tray-selector > button {
   border: 0;
   box-shadow: none;
+  background: transparent !important;
   min-height: 28px;
   height: 28px;
   padding-left: 0;
+  font-size: 12px;
 }
 .tray-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
-  padding: 6px 8px;
+  padding: 5px 8px;
 }
 .tray-stats {
   display: grid;
@@ -1904,4 +2069,26 @@ body.tray-window #root {
 .tray-quota-progress::-moz-progress-bar {
   background: var(--text-2);
   border-radius: 2px;
+}
+
+/* Phi 精密仪图标信号点：默认随文字同色保持克制，仅在激活/选中/悬停时点亮琥珀橙指示灯 */
+[data-phi-icon] [data-phi-signal="true"] {
+  transition: fill 150ms ease;
+}
+[data-phi-icon] [data-phi-signal-stroke="true"] {
+  transition: stroke 150ms ease;
+}
+.phi-glass-pill [data-phi-signal="true"],
+[aria-current="page"] [data-phi-signal="true"],
+[aria-selected="true"] [data-phi-signal="true"],
+[data-state="active"] [data-phi-signal="true"],
+button:hover [data-phi-signal="true"] {
+  fill: var(--action-bg, #f97316);
+}
+.phi-glass-pill [data-phi-signal-stroke="true"],
+[aria-current="page"] [data-phi-signal-stroke="true"],
+[aria-selected="true"] [data-phi-signal-stroke="true"],
+[data-state="active"] [data-phi-signal-stroke="true"],
+button:hover [data-phi-signal-stroke="true"] {
+  stroke: var(--action-bg, #f97316);
 }

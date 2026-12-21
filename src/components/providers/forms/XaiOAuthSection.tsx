@@ -11,7 +11,7 @@ import {
   Sparkles,
   User,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";

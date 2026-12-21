@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2, Save, TriangleAlert } from "lucide-react";
+import { Plus, Trash2, Save, TriangleAlert } from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { useOpenClawTools, useSaveOpenClawTools } from "@/hooks/useOpenClaw";
 import { extractErrorMessage } from "@/utils/errorUtils";

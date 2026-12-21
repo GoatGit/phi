@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, MessageSquare, Users } from "lucide-react";
+import { Bot, MessageSquare, Users } from "@/components/icons/phiIconSet";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import {
   DropdownMenu,

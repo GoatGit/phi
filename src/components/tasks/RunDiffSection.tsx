@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "@/components/icons/phiIconSet";
 
 import {
   SessionDiff,

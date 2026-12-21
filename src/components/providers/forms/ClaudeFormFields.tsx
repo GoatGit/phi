@@ -24,7 +24,7 @@ import {
   Download,
   Loader2,
   Wand2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import {
   ApiKeySection,

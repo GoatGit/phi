@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Trash2 } from "@/components/icons/phiIconSet";
 import { getAppLabel, MCP_APP_IDS } from "@/config/appConfig";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

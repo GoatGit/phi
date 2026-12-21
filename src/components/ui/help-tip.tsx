@@ -1,6 +1,6 @@
 import * as React from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { CircleHelp } from "lucide-react";
+import { CircleHelp } from "@/components/icons/phiIconSet";
 import { cn } from "@/lib/utils";
 
 /**

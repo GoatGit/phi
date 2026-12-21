@@ -4,7 +4,7 @@ import {
   GripVertical,
   ChevronDown,
   ChevronUp,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import type {

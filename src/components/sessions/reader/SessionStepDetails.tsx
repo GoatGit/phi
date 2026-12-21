@@ -1,5 +1,5 @@
 import { memo, useMemo, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/components/icons/phiIconSet";
 
 import { useBlockContent } from "@/lib/query/sessions";
 import { cn } from "@/lib/utils";

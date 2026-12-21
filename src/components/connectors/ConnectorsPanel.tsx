@@ -16,7 +16,7 @@ import {
   Trash2,
   Unplug,
   Webhook,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { PageHeaderBackButton } from "@/components/shell/PageHeaderBackButton";

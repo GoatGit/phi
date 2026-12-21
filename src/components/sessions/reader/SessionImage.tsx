@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { ImageOff } from "lucide-react";
+import { ImageOff } from "@/components/icons/phiIconSet";
 
 import { useSessionImage } from "@/lib/query/sessions";
 import { cn } from "@/lib/utils";

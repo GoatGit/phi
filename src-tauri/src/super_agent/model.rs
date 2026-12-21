@@ -130,6 +130,10 @@ pub struct RouterAgent {
     /// `Some([...])` 表示仅允许清单中的连接器 id。
     #[serde(default)]
     pub allowed_connector_ids: Option<Vec<String>>,
+    /// 对话输入框显式指定的模型覆盖（`None` = 跟随底层引擎默认）。
+    /// 与已弃用的 `model` 字段分离，不影响任务派发不变量。
+    #[serde(default)]
+    pub chat_model: Option<String>,
 }
 
 impl Default for RouterAgent {
@@ -152,6 +156,7 @@ impl Default for RouterAgent {
             pinned: true,
             default_workspace: None,
             allowed_connector_ids: None,
+            chat_model: None,
         }
     }
 }

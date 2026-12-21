@@ -17,6 +17,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   GitBranch,
   Globe,
@@ -53,6 +54,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BotMarkdown } from "./BotMarkdown";
@@ -170,7 +174,11 @@ interface BotChatPageProps {
   toolbarLeading?: ReactNode;
   onEditBot: (bot: RouterAgent) => void;
   onEditGroup: (group: BotGroup) => void;
-  onUpdateBotEngine?: (bot: RouterAgent, appId: string) => Promise<void> | void;
+  onUpdateBotEngine?: (
+    bot: RouterAgent,
+    appId: string,
+    chatModel?: string | null,
+  ) => Promise<void> | void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
 }
@@ -572,22 +580,29 @@ export function BotChatPage({
   }, [targetKind, bot, group, groupMembers, allBots]);
 
   const [engineOverrides, setEngineOverrides] = useState<
-    Record<string, string>
+    Record<string, { appId: string; chatModel: string | null }>
   >({});
   const [engineCatalog, setEngineCatalog] = useState<EngineCatalogEntry[]>([]);
   const [resolvedEngineModel, setResolvedEngineModel] = useState<string | null>(
     null,
   );
   const [savingEngine, setSavingEngine] = useState(false);
+  const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const engineSeqRef = useRef(0);
 
+  const activeEngineOverride = activeEngineBot
+    ? engineOverrides[activeEngineBot.id]
+    : undefined;
   const activeEngineId = activeEngineBot
-    ? (
-        engineOverrides[activeEngineBot.id] ??
-        activeEngineBot.appId ??
-        "claude"
-      ).trim() || "claude"
+    ? (activeEngineOverride?.appId ?? activeEngineBot.appId ?? "claude").trim() ||
+      "claude"
     : "claude";
+  const activeChatModel = activeEngineBot
+    ? activeEngineOverride !== undefined
+      ? activeEngineOverride.chatModel
+      : (activeEngineBot.chatModel?.trim() || null)
+    : null;
+  const displayEngineModel = activeChatModel ?? resolvedEngineModel;
 
   useEffect(() => {
     let active = true;
@@ -604,20 +619,31 @@ export function BotChatPage({
     return () => {
       active = false;
     };
-  }, [activeEngineBot?.id]);
+  }, [activeEngineBot?.id, engineMenuOpen]);
 
-  // 外部（如 BotEditorDialog）同步更新该 Bot 引擎后清理旧的乐观覆盖
+  // 外部（如 BotEditorDialog）同步更新该 Bot 引擎或模型后清理旧的乐观覆盖
   useEffect(() => {
     if (!activeEngineBot) return;
     const override = engineOverrides[activeEngineBot.id];
-    if (override && override === (activeEngineBot.appId ?? "").trim()) {
+    const syncedAppId = (activeEngineBot.appId ?? "").trim();
+    const syncedModel = activeEngineBot.chatModel?.trim() || null;
+    if (
+      override &&
+      override.appId === syncedAppId &&
+      override.chatModel === syncedModel
+    ) {
       setEngineOverrides((prev) => {
         const next = { ...prev };
         delete next[activeEngineBot.id];
         return next;
       });
     }
-  }, [activeEngineBot?.id, activeEngineBot?.appId, engineOverrides]);
+  }, [
+    activeEngineBot?.id,
+    activeEngineBot?.appId,
+    activeEngineBot?.chatModel,
+    engineOverrides,
+  ]);
 
   useEffect(() => {
     const seq = ++engineSeqRef.current;
@@ -648,29 +674,52 @@ export function BotChatPage({
   }, [activeEngineBot?.id, activeEngineId, engineCatalog]);
 
   const handleSelectComposerEngine = useCallback(
-    async (nextAppId: string) => {
+    async (nextAppId: string, nextChatModel?: string | null) => {
       if (!activeEngineBot || savingEngine) return;
       const targetBot = activeEngineBot;
-      const prevAppId =
-        engineOverrides[targetBot.id] ?? targetBot.appId ?? "claude";
-      if (nextAppId === prevAppId) return;
+      const prevOverride = engineOverrides[targetBot.id];
+      const prevAppId = prevOverride?.appId ?? targetBot.appId ?? "claude";
+      const prevChatModel =
+        prevOverride !== undefined
+          ? prevOverride.chatModel
+          : (targetBot.chatModel?.trim() || null);
+      const normalizedModel = nextChatModel?.trim() || null;
+      if (nextAppId === prevAppId && normalizedModel === prevChatModel) return;
 
-      setEngineOverrides((prev) => ({ ...prev, [targetBot.id]: nextAppId }));
+      setEngineOverrides((prev) => ({
+        ...prev,
+        [targetBot.id]: { appId: nextAppId, chatModel: normalizedModel },
+      }));
+      setEngineMenuOpen(false);
       setSavingEngine(true);
       try {
         if (onUpdateBotEngine) {
-          await onUpdateBotEngine(targetBot, nextAppId);
+          await onUpdateBotEngine(targetBot, nextAppId, normalizedModel);
         } else {
-          await botsApi.saveBot({ ...targetBot, appId: nextAppId, model: "" });
+          await botsApi.saveBot({
+            ...targetBot,
+            appId: nextAppId,
+            model: "",
+            chatModel: normalizedModel,
+          });
         }
         toast.success(
-          t("bots.composerEngineUpdated", {
-            bot: targetBot.name,
-            engine: botEngineLabel(nextAppId),
-          }),
+          normalizedModel
+            ? t("bots.composerEngineModelUpdated", {
+                bot: targetBot.name,
+                engine: botEngineLabel(nextAppId),
+                model: normalizedModel,
+              })
+            : t("bots.composerEngineUpdated", {
+                bot: targetBot.name,
+                engine: botEngineLabel(nextAppId),
+              }),
         );
       } catch (err) {
-        setEngineOverrides((prev) => ({ ...prev, [targetBot.id]: prevAppId }));
+        setEngineOverrides((prev) => ({
+          ...prev,
+          [targetBot.id]: { appId: prevAppId, chatModel: prevChatModel },
+        }));
         toast.error(String(err));
       } finally {
         setSavingEngine(false);
@@ -2063,7 +2112,7 @@ export function BotChatPage({
                           />
                         </button>
                         {savedOpen && (
-                          <div className="mt-1.5 space-y-1 rounded-card border border-border/80 bg-subtle/50 px-3 py-2 text-[11.5px]">
+                          <div className="mt-1.5 space-y-1 rounded-card border border-border/80 bg-subtle px-3 py-2 text-[11.5px]">
                             {savedSteps.map((step) => (
                               <div key={step.stepIndex} className="space-y-1">
                                 <div className="flex items-center gap-1.5 text-fg-2">
@@ -2250,7 +2299,7 @@ export function BotChatPage({
                       </div>
 
                       {stepsDrawerOpen && threadSteps.length > 0 && (
-                        <div className="space-y-1 rounded-card border border-border/80 bg-subtle/50 px-3 py-2 text-[11.5px]">
+                        <div className="space-y-1 rounded-card border border-border/80 bg-subtle px-3 py-2 text-[11.5px]">
                           {threadSteps.map((step) => {
                             const done = step.state === "DONE";
                             const expanded = expandedStepIdx === step.stepIndex;
@@ -2808,7 +2857,10 @@ export function BotChatPage({
                 )}
 
                 {activeEngineBot && (
-                  <DropdownMenu>
+                  <DropdownMenu
+                    open={engineMenuOpen}
+                    onOpenChange={setEngineMenuOpen}
+                  >
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
@@ -2825,9 +2877,9 @@ export function BotChatPage({
                         <span className="max-w-[140px] truncate text-fg-1">
                           {botEngineLabel(activeEngineId)}
                         </span>
-                        {resolvedEngineModel && (
+                        {displayEngineModel && (
                           <span className="hidden max-w-[160px] truncate font-mono text-[10px] text-fg-3 sm:inline">
-                            · {resolvedEngineModel}
+                            · {displayEngineModel}
                           </span>
                         )}
                         <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" />
@@ -2847,11 +2899,13 @@ export function BotChatPage({
                             : activeEngineBot.name}
                         </span>
                         <span className="truncate font-normal text-[10.5px] text-fg-3">
-                          {resolvedEngineModel
-                            ? t("bots.editor.modelFollowsEngine", {
-                                model: resolvedEngineModel,
-                              })
-                            : t("bots.editor.modelFollowsEngineDefault")}
+                          {activeChatModel
+                            ? activeChatModel
+                            : resolvedEngineModel
+                              ? t("bots.editor.modelFollowsEngine", {
+                                  model: resolvedEngineModel,
+                                })
+                              : t("bots.editor.modelFollowsEngineDefault")}
                         </span>
                       </DropdownMenuLabel>
                       <DropdownMenuSeparator />
@@ -2860,12 +2914,116 @@ export function BotChatPage({
                         const entry = engineCatalog.find(
                           (item) => item.id === opt.id,
                         );
+                        const models = Array.from(
+                          new Set(
+                            (entry?.availableModels ?? [])
+                              .map((m) => m.trim())
+                              .filter(Boolean),
+                          ),
+                        );
+                        const rowModelLabel =
+                          selected && activeChatModel
+                            ? activeChatModel
+                            : (entry?.activeModel ??
+                              t("bots.engineUnconfigured"));
+                        if (models.length > 0) {
+                          return (
+                            <DropdownMenuSub key={opt.id}>
+                              <DropdownMenuSubTrigger
+                                aria-label={opt.label}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  void handleSelectComposerEngine(opt.id, null);
+                                }}
+                                className="flex items-center justify-between gap-3 text-caption"
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <span
+                                    aria-hidden
+                                    className={cn(
+                                      "h-1.5 w-1.5 rounded-full",
+                                      entry?.configured
+                                        ? "bg-success-text"
+                                        : "bg-control-off",
+                                    )}
+                                  />
+                                  <span>{opt.label}</span>
+                                </span>
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <span className="max-w-[140px] truncate font-mono text-[10.5px] text-fg-3">
+                                    {rowModelLabel}
+                                  </span>
+                                  {selected && (
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                  )}
+                                  <ChevronRight
+                                    aria-hidden
+                                    className="h-3.5 w-3.5 shrink-0 text-fg-3"
+                                  />
+                                </span>
+                              </DropdownMenuSubTrigger>
+                              <DropdownMenuSubContent
+                                sideOffset={6}
+                                className="phi-glass-popover min-w-[220px] max-h-[320px] overflow-y-auto"
+                              >
+                                <DropdownMenuItem
+                                  onSelect={() =>
+                                    void handleSelectComposerEngine(
+                                      opt.id,
+                                      null,
+                                    )
+                                  }
+                                  className="flex items-center justify-between gap-3 text-caption"
+                                >
+                                  <span className="flex min-w-0 flex-col">
+                                    <span>
+                                      {t("bots.composerEngineFollowDefault")}
+                                    </span>
+                                    {entry?.activeModel && (
+                                      <span className="max-w-[170px] truncate font-mono text-[10px] text-fg-3">
+                                        {entry.activeModel}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {selected && !activeChatModel && (
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                  )}
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                {models.map((modelName) => {
+                                  const modelSelected =
+                                    selected && activeChatModel === modelName;
+                                  return (
+                                    <DropdownMenuItem
+                                      key={modelName}
+                                      aria-label={modelName}
+                                      onSelect={() =>
+                                        void handleSelectComposerEngine(
+                                          opt.id,
+                                          modelName,
+                                        )
+                                      }
+                                      className="flex items-center justify-between gap-3 font-mono text-[11px]"
+                                    >
+                                      <span className="max-w-[180px] truncate">
+                                        {modelName}
+                                      </span>
+                                      {modelSelected && (
+                                        <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                      )}
+                                    </DropdownMenuItem>
+                                  );
+                                })}
+                              </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                          );
+                        }
                         return (
                           <DropdownMenuItem
                             key={opt.id}
                             aria-label={opt.label}
                             onSelect={() =>
-                              void handleSelectComposerEngine(opt.id)
+                              void handleSelectComposerEngine(opt.id, null)
                             }
                             className="flex items-center justify-between gap-3 text-caption"
                           >
@@ -2884,8 +3042,7 @@ export function BotChatPage({
                             <span className="flex min-w-0 items-center gap-1.5">
                               {entry && (
                                 <span className="max-w-[165px] truncate font-mono text-[10.5px] text-fg-3">
-                                  {entry.activeModel ??
-                                    t("bots.engineUnconfigured")}
+                                  {rowModelLabel}
                                 </span>
                               )}
                               {selected && (

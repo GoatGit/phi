@@ -24,7 +24,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "@/components/icons/phiIconSet";
 import type { TerminalWorkspace } from "./useTerminalWorkspace";
 
 /** 参数历史按应用记（MRU，去重，最多 8 条）；与 cwdKey 的记忆模式一致 */

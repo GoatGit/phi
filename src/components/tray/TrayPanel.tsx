@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Settings,
   Signal,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { APP_ICON_MAP, getAppLabel } from "@/config/appConfig";
 import {
   trayPanelApi,
@@ -37,7 +37,8 @@ import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import phiLogo from "@/assets/icons/phi/256x256.png";
+import phiLogoLight from "@/assets/icons/phi/phi-logo-light.png";
+import phiLogoDark from "@/assets/icons/phi/phi-logo-dark.png";
 
 function Options({
   options,
@@ -113,47 +114,69 @@ function AgentCard({
   // 卡片摘要展示当前出口（PHI 或直连供应商）；未配置时明确写「未配置」。
   const outletText = agent.providerName ?? t("trayPanel.unconfigured");
   return (
-    <Card className="overflow-hidden rounded-xl">
-      <CardHeader className="p-0">
-        <button
-          type="button"
-          className="tray-agent-heading"
-          onClick={onExpand}
-          aria-expanded={expanded}
-          aria-controls={`agent-${agent.id}`}
-        >
-          <span className="tray-agent-icon" aria-hidden>
-            {APP_ICON_MAP[agent.id]?.icon}
-          </span>
-          <strong>{agent.name}</strong>
-          <span className="tray-model-summary" title={outletText}>
-            {outletText}
-          </span>
-          <Signal
-            className={cn(
-              "size-3.5 shrink-0",
-              agent.attention ? "text-danger" : "text-fg-3",
-            )}
-            aria-label={t(
-              agent.attention ? "trayPanel.attention" : "trayPanel.status",
-            )}
-          />
-          {expanded ? (
-            <ChevronDown className="size-3" />
-          ) : (
-            <ChevronRight className="size-3" />
+    <div
+      className={cn(
+        "tray-agent-row transition-colors",
+        expanded && "tray-agent-row-expanded",
+      )}
+    >
+      <button
+        type="button"
+        className="tray-agent-heading"
+        onClick={onExpand}
+        aria-expanded={expanded}
+        aria-controls={`agent-${agent.id}`}
+      >
+        <span className="tray-agent-icon" aria-hidden>
+          {APP_ICON_MAP[agent.id]?.icon}
+        </span>
+        <strong className="text-[13px] text-fg-1">{agent.name}</strong>
+        <span
+          className={cn(
+            "tray-model-summary",
+            agent.connected && "tray-model-summary-active",
           )}
-        </button>
-      </CardHeader>
-      {expanded && (
-        <CardContent
-          id={`agent-${agent.id}`}
-          className="flex flex-col gap-3 pb-4 pl-[42px] pr-3 pt-1"
+          title={outletText}
         >
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <span>{outletText}</span>
-              <span className="truncate text-xs text-fg-3">
+          {outletText}
+        </span>
+        <Signal
+          className={cn(
+            "size-3.5 shrink-0",
+            agent.attention
+              ? "text-danger"
+              : agent.connected
+                ? "text-[#f97316]"
+                : "text-fg-3/70",
+          )}
+          aria-label={t(
+            agent.attention ? "trayPanel.attention" : "trayPanel.status",
+          )}
+        />
+        {expanded ? (
+          <ChevronDown className="size-3 shrink-0 text-fg-3" />
+        ) : (
+          <ChevronRight className="size-3 shrink-0 text-fg-3/70" />
+        )}
+      </button>
+      {expanded && (
+        <div
+          id={`agent-${agent.id}`}
+          className="flex flex-col gap-2 pb-3 pl-[40px] pr-3 pt-0.5"
+        >
+          <div className="flex items-center justify-between gap-3 py-0.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-[12px] font-medium text-fg-1">
+                {outletText}
+              </span>
+              <span
+                className={cn(
+                  "rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none",
+                  agent.connected
+                    ? "bg-[#f97316]/15 text-[#f97316]"
+                    : "bg-subtle text-fg-3",
+                )}
+              >
                 {t(
                   agent.connected ? "trayPanel.connected" : "trayPanel.direct",
                 )}
@@ -190,13 +213,13 @@ function AgentCard({
             />
           </div>
           {agent.id === "claude-desktop" && (
-            <p className="text-xs text-fg-3">
+            <p className="text-[11px] leading-relaxed text-fg-3">
               {t("trayPanel.appManagedModel")}
             </p>
           )}
-        </CardContent>
+        </div>
       )}
-    </Card>
+    </div>
   );
 }
 function Stats({ items }: { items: [string, string][] }) {
@@ -319,14 +342,26 @@ export function TrayPanel() {
     refresh.reset();
     action.mutate(id);
   };
+  const connectedCount = data?.agents.filter((a) => a.connected).length ?? 0;
   return (
     <main className="tray-panel" aria-label={t("trayPanel.title")}>
       <header className="tray-header">
         <div className="tray-brand">
-          <img src={phiLogo} alt="" className="dark:invert" />
+          <img
+            src={phiLogoLight}
+            alt=""
+            draggable={false}
+            className="dark:hidden"
+          />
+          <img
+            src={phiLogoDark}
+            alt=""
+            draggable={false}
+            className="hidden dark:block"
+          />
           <span>PHI</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <Button
             variant="ghost"
             size="icon-compact"
@@ -365,17 +400,18 @@ export function TrayPanel() {
         onValueChange={setTab}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <TabsList className="mx-3 grid grid-cols-3 gap-1 bg-transparent p-0">
+        <TabsList className="tray-segmented mx-3 grid grid-cols-3">
           {(["agents", "usage", "routes"] as const).map((id) => (
             <TabsTrigger
               key={id}
-              appearance="surface"
               value={id}
-              className="min-w-0"
+              className="tray-segmented-trigger min-w-0"
             >
               {t(`trayPanel.${id}`)}
               {id === "agents" && data && (
-                <span className="ml-1 text-fg-3">{data.agents.length}</span>
+                <span className="ml-1 text-[11px] text-fg-3">
+                  {data.agents.length}
+                </span>
               )}
             </TabsTrigger>
           ))}
@@ -411,24 +447,28 @@ export function TrayPanel() {
             <Skeleton className="h-40 w-full rounded-xl" />
           )}
           <TabsContent value="agents" className="mt-0 flex flex-col gap-2">
-            {data?.agents.map((agent) => (
-              <AgentCard
-                key={agent.id}
-                agent={agent}
-                expanded={selected === agent.id}
-                busy={busy}
-                onExpand={() =>
-                  setExpanded(selected === agent.id ? "" : agent.id)
-                }
-                onAction={act}
-                onToggle={(enabled) => {
-                  setWarnings([]);
-                  action.reset();
-                  refresh.reset();
-                  toggle.mutate({ agent, enabled });
-                }}
-              />
-            ))}
+            {data && data.agents.length > 0 && (
+              <div className="tray-agent-group">
+                {data.agents.map((agent) => (
+                  <AgentCard
+                    key={agent.id}
+                    agent={agent}
+                    expanded={selected === agent.id}
+                    busy={busy}
+                    onExpand={() =>
+                      setExpanded(selected === agent.id ? "" : agent.id)
+                    }
+                    onAction={act}
+                    onToggle={(enabled) => {
+                      setWarnings([]);
+                      action.reset();
+                      refresh.reset();
+                      toggle.mutate({ agent, enabled });
+                    }}
+                  />
+                ))}
+              </div>
+            )}
             {data && data.agents.length === 0 && (
               <Notice title={t("trayPanel.noAgents")}>
                 <Button
@@ -574,11 +614,15 @@ export function TrayPanel() {
           </TabsContent>
         </div>
       </Tabs>
-      <Separator />
-      <footer className="tray-footer justify-end">
+      <Separator className="opacity-60" />
+      <footer className="tray-footer">
+        <span className="pl-2 text-[11px] tabular-nums text-fg-3">
+          {data ? `${connectedCount} / ${data.agents.length} 已接入` : ""}
+        </span>
         <Button
           variant="ghost"
           size="sm"
+          className="h-7 px-2.5 text-[12px] text-fg-2 hover:text-fg-1"
           title={
             data?.routingInUse
               ? t("trayPanel.quitRouting")

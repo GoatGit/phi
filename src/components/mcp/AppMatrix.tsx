@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, Check } from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import type { AppId } from "@/lib/api/types";

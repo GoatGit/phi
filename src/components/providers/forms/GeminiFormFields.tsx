@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
-import { Download, Info, Loader2 } from "lucide-react";
+import { Download, Info, Loader2 } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/lib/toast";
 import EndpointSpeedTest from "./EndpointSpeedTest";

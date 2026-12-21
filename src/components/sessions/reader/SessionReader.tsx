@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown } from "@/components/icons/phiIconSet";
 
 import { Button } from "@/components/ui/button";
 import type { SessionTranscriptResult } from "@/lib/query/sessions";

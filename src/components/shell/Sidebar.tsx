@@ -514,7 +514,9 @@ function MainDirectory({
                 group={item.group}
                 bots={bots}
                 collapsed={collapsed}
-                selected={activeGroupId === item.group.id}
+                selected={
+                  !selectedRemoteKey && activeGroupId === item.group.id
+                }
                 onSelect={() => onSelectGroup?.(item.group.id)}
                 onEdit={onEditGroup ? () => onEditGroup(item.group) : undefined}
                 onDelete={
@@ -526,7 +528,7 @@ function MainDirectory({
                 key={`bot:${item.bot.id}`}
                 bot={item.bot}
                 collapsed={collapsed}
-                selected={activeBotId === item.bot.id}
+                selected={!selectedRemoteKey && activeBotId === item.bot.id}
                 onSelect={() => onSelectBot?.(item.bot.id)}
                 onEdit={onEditBot ? () => onEditBot(item.bot) : undefined}
                 onDelete={
@@ -742,7 +744,11 @@ function MainDirectory({
               key={ws.root}
               workspace={ws}
               collapsed={collapsed}
-              selected={onWorkspacePage && activeWorkspaceRoot === ws.root}
+              selected={
+                !selectedRemoteKey &&
+                onWorkspacePage &&
+                activeWorkspaceRoot === ws.root
+              }
               badges={workspaceBadges[ws.root]}
               activities={workspaceActivities[ws.root]}
               expanded={Boolean(expandedRoots[ws.root])}

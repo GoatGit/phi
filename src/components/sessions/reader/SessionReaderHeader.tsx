@@ -17,7 +17,7 @@ import {
   X,
   PanelRight,
   Download,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 
 import { AppGlyph } from "@/components/shell/AppGlyph";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";

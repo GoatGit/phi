@@ -88,7 +88,11 @@ export interface WorkspacePageProps {
   botGroups?: BotGroup[];
   onEditBot?: (bot: RouterAgent) => void;
   onEditGroup?: (group: BotGroup) => void;
-  onUpdateBotEngine?: (bot: RouterAgent, appId: string) => Promise<void> | void;
+  onUpdateBotEngine?: (
+    bot: RouterAgent,
+    appId: string,
+    chatModel?: string | null,
+  ) => Promise<void> | void;
   onCreateBot?: () => void;
   onCreateGroup?: () => void;
   onOpenMountedBotThread?: (

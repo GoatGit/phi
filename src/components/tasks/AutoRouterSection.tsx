@@ -7,7 +7,7 @@ import {
   RotateCcw,
   SquareTerminal,
   UserCheck,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { getAppDisplayName } from "@/components/shell/AppGlyph";
 import type {

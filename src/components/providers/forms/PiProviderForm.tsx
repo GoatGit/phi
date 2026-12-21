@@ -7,7 +7,7 @@ import {
   Loader2,
   Plus,
   Trash2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "@/lib/toast";

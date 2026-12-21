@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Copy, Folder, MoreHorizontal, Play } from "lucide-react";
+import { Copy, Folder, MoreHorizontal, Play } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { Checkbox } from "@/components/ui/checkbox";
 import {

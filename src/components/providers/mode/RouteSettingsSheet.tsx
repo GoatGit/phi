@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/components/icons/phiIconSet";
 import type { ProxyAppId } from "@/config/appConfig";
 import {
   Sheet,

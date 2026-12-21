@@ -6,7 +6,7 @@ import {
   PinOff,
   Plus,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { PageHeaderBackButton } from "@/components/shell/PageHeaderBackButton";
 import { Button } from "@/components/ui/button";

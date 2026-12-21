@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Plus } from "lucide-react";
+import { KeyRound, Plus } from "@/components/icons/phiIconSet";
 import { accessApi, type AccessBinding } from "@/lib/api/access";
 import { useGatewayCatalog, useGatewayErrorMessage } from "./useGatewayCatalog";
 import { Button } from "@/components/ui/button";

@@ -6,6 +6,54 @@ import type {
 } from "@/lib/api/gateway";
 import { ROUTABLE_APP_IDS } from "@/config/appConfig";
 import type { AccessBinding } from "@/lib/api/access";
+import { subscriptionIdFromBase } from "./subscriptionTemplates";
+
+/**
+ * 订阅直连用一个内部单成员组承载（登录态注入与续期仍由 PHI 网关负责）。
+ * 后端只接受 [A-Za-z0-9-_.] 作为组 id，所以前缀和分隔符都用点号，
+ * 供应商 id 里的其它字符替换成下划线；真正的供应商以组成员为准。
+ */
+export const SUB_DIRECT_GROUP_PREFIX = "phi-subdirect.";
+
+const safeIdPart = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "_");
+
+export const isSubDirectGroupId = (id: string | null | undefined): boolean =>
+  Boolean(id && id.startsWith(SUB_DIRECT_GROUP_PREFIX));
+
+export const subDirectGroupIdFor = (appId: string, supplierId: string): string =>
+  `${SUB_DIRECT_GROUP_PREFIX}${safeIdPart(appId)}.${safeIdPart(supplierId)}`.slice(
+    0,
+    200,
+  );
+
+/** 订阅直连组对应的供应商：读组成员，不从 id 反解（id 经过了字符替换）。 */
+export const subDirectSupplierOf = (
+  catalog: GatewayCatalog | undefined,
+  groupId: string | null | undefined,
+): string | null => {
+  if (!catalog || !isSubDirectGroupId(groupId)) return null;
+  const group = catalog.groups?.find((g) => g.id === groupId);
+  return group?.members.find((m) => m.supplierId)?.supplierId ?? null;
+};
+
+/** 后端 materialize_supplier_provider 落行的固定 id 前缀。 */
+const SUPPLIER_PROVIDER_PREFIX = "gateway-supplier:";
+/** 累加式应用不接受冒号，供应商行改用连字符前缀。 */
+const SUPPLIER_PROVIDER_SAFE_PREFIX = "gateway-supplier-";
+
+/** 应用的直连供应商行 → 池内供应商 id；其它直连目标（官方登录等）返回 null。 */
+export function supplierIdOf(
+  providerId: string | null | undefined,
+): string | null {
+  if (!providerId) return null;
+  if (providerId.startsWith(SUPPLIER_PROVIDER_PREFIX)) {
+    return providerId.slice(SUPPLIER_PROVIDER_PREFIX.length);
+  }
+  if (providerId.startsWith(SUPPLIER_PROVIDER_SAFE_PREFIX)) {
+    return providerId.slice(SUPPLIER_PROVIDER_SAFE_PREFIX.length);
+  }
+  return null;
+}
 
 const bindingAppId = (id: string) => `binding:${id}`;
 const traceAppId = (trace: GatewayRequestTrace) =>
@@ -51,10 +99,16 @@ export interface FlowGroupNode {
   key: string;
   name: string;
   strategy: string | null;
-  /** 真实目录组的 id；旧版策略占位节点为 null。 */
+  /** 真实目录组的 id；旧版策略占位节点或直连节点为 null。 */
   groupId: string | null;
   /** null 表示只存在于历史快照，当前目录里没有。 */
   enabled: boolean | null;
+  /** 节点类型：常规路由组 / 订阅直连 / 供应商直连。 */
+  kind?: "group" | "subscription" | "supplier";
+  /** 直连目标是否为 PHI 托管订阅账号。 */
+  isSubscription?: boolean;
+  /** 直连节点在第四列对应的模型出口 keys。 */
+  outletKeys?: string[];
 }
 
 export interface FlowOutletNode {
@@ -63,6 +117,25 @@ export interface FlowOutletNode {
   model: string;
   /** null = 只存在于当前配置中，尚无请求经过。 */
   state: FlowState | null;
+  /** 是否属于 PHI 托管的订阅账号。 */
+  isSubscription?: boolean;
+}
+
+export interface FlowProviderModel {
+  key: string;
+  model: string;
+  state: FlowState | null;
+  activeCount: number;
+}
+
+export interface FlowProviderNode {
+  key: string;
+  supplierId: string;
+  supplierName: string;
+  isSubscription: boolean;
+  models: FlowProviderModel[];
+  state: FlowState | null;
+  activeCount: number;
 }
 
 /** A configured app→group edge and the group's model outlets. 应用最多连一个
@@ -83,6 +156,15 @@ export interface FlowAppEntry {
   configured: boolean;
   /** 配置层要画的 app→组路线；空表示这个应用没有固定组。 */
   staticRoutes: StaticFlowRoute[];
+  /** 订阅直连出口模型（保留兼容，连线改为应用 → 第3列直连节点 → 模型）。 */
+  subDirectOutletKeys?: string[];
+  /** 订阅直连在第 3 列对应的直连节点 key（不经 φ）。 */
+  subDirectNodeKeys?: string[];
+  /** 供应商直连出口：应用把密钥直接写进原生配置，请求不经过 φ，
+   *  因此只画配置线，永远没有流量动画。 */
+  directOutletKeys?: string[];
+  /** 供应商直连在第 3 列对应的直连节点 key（不经 φ）。 */
+  directNodeKeys?: string[];
 }
 
 export interface FlowTimelineStep {
@@ -134,7 +216,13 @@ export function laneColor(appId: string): string {
  *  新请求整列就重排，用户刚想点的节点会跑掉，筛选时也会看到列表整体换位。 */
 export function flowAppRank(entry: FlowAppEntry): number {
   if (entry.lane?.live) return 0;
-  if (entry.staticRoutes.length > 0 || entry.lane) return 1;
+  if (
+    entry.staticRoutes.length > 0 ||
+    (entry.subDirectOutletKeys?.length ?? 0) > 0 ||
+    (entry.directOutletKeys?.length ?? 0) > 0 ||
+    entry.lane
+  )
+    return 1;
   return 2;
 }
 
@@ -291,10 +379,21 @@ export function buildRoutingFlow(
   page: GatewayTracePage,
   catalog?: GatewayCatalog,
   bindings: readonly AccessBinding[] = [],
+  /** appId → 池内供应商 id：当前处于供应商直连（不经 φ）的应用。 */
+  directSuppliers: Readonly<Record<string, string>> = {},
 ): {
   apps: FlowAppEntry[];
   lanes: FlowLane[];
   groups: FlowGroupNode[];
+  /** 第 3 列下方展示的直连目标（订阅直连 / 供应商直连），连线不经过 φ。 */
+  directNodes: FlowGroupNode[];
+  /** 第 4 列按提供商/订阅聚合后的主通道节点。 */
+  routedProviders: FlowProviderNode[];
+  /** 第 4 列按提供商/订阅聚合后的直连通道节点。 */
+  directProviders: FlowProviderNode[];
+  /** 活跃并发请求数（解决同一应用多个 Bot 不同模型并发时的显示）。 */
+  activeByApp: Record<string, number>;
+  activeByGroup: Record<string, number>;
   outlets: FlowOutletNode[];
   liveCount: number;
 } {
@@ -349,18 +448,67 @@ export function buildRoutingFlow(
   // enabled member models — present even when no request ever ran.
   const staticOutlets = new Map<string, FlowOutletNode>();
   const staticByApp = new Map<string, StaticFlowRoute[]>();
+  const subDirectByApp = new Map<string, string[]>();
+  const subDirectNodeKeysByApp = new Map<string, string[]>();
+  const directNodes = new Map<string, FlowGroupNode>();
+  const isSupplierSub = (supplierId: string) => {
+    const supplier = catalog?.suppliers.find((s) => s.id === supplierId);
+    return Boolean(subscriptionIdFromBase(supplier?.endpoint.baseUrl));
+  };
+  const upsertDirectNode = (
+    nodeKey: string,
+    kind: "subscription" | "supplier",
+    name: string,
+    isSubscription: boolean,
+    outletKeys: string[],
+  ) => {
+    const existing = directNodes.get(nodeKey);
+    if (!existing) {
+      directNodes.set(nodeKey, {
+        key: nodeKey,
+        name,
+        strategy: null,
+        groupId: null,
+        enabled: true,
+        kind,
+        isSubscription,
+        outletKeys: [...new Set(outletKeys)],
+      });
+      return;
+    }
+    const merged = new Set([...(existing.outletKeys ?? []), ...outletKeys]);
+    existing.outletKeys = [...merged];
+  };
   const addStaticRoute = (groupId: string): StaticFlowRoute => {
     const groupKey = `group:${groupId}`;
     const members = catalog ? flattenGroupMembers(catalog, groupId) : [];
     for (const member of members) {
       if (!staticOutlets.has(member.key)) {
-        staticOutlets.set(member.key, { ...member, state: null });
+        const sid = member.key.split("|")[0] ?? "";
+        staticOutlets.set(member.key, {
+          ...member,
+          state: null,
+          isSubscription: isSupplierSub(sid),
+        });
       }
     }
     return { groupKey, outletKeys: members.map((member) => member.key) };
   };
+  // 真实运行态处于「供应商直连」的应用（directSuppliers 来自 get_app_mode / getAppStatus）：
+  // 切换直连时 catalog.policies 里的旧 connection/<app> 可能仍残留，必须以真实运行态为准，
+  // 否则流转图会继续显示旧的路由组或订阅直连，且会产生无应用的幽灵直连节点。
+  const activeDirectApps = new Set<string>();
+  for (const [appId, supplierId] of Object.entries(directSuppliers)) {
+    if (catalog?.suppliers.some((s) => s.id === supplierId)) {
+      activeDirectApps.add(appId);
+    }
+  }
   if (catalog) {
     for (const appId of ROUTABLE_APP_IDS) {
+      if (activeDirectApps.has(appId)) {
+        staticByApp.set(appId, []);
+        continue;
+      }
       const groupId = appRouteGroup(catalog, appId);
       const group = groupId
         ? catalog.groups?.find((item) => item.id === groupId)
@@ -369,13 +517,52 @@ export function buildRoutingFlow(
         staticByApp.set(appId, []);
         continue;
       }
+      if (isSubDirectGroupId(group.id)) {
+        const members = flattenGroupMembers(catalog, group.id);
+        const nodeKeys: string[] = [];
+        for (const member of members) {
+          const sid = member.key.split("|")[0] ?? "";
+          // 订阅直连只出现在第 3 列「直连」分区，不强制展开到第 4 列模型列。
+          const nodeKey = `subdirect:${sid}`;
+          upsertDirectNode(nodeKey, "subscription", member.supplierName, true, []);
+          if (!nodeKeys.includes(nodeKey)) nodeKeys.push(nodeKey);
+        }
+        subDirectByApp.set(
+          appId,
+          members.map((m) => m.key),
+        );
+        subDirectNodeKeysByApp.set(appId, nodeKeys);
+        staticByApp.set(appId, []);
+        continue;
+      }
       staticByApp.set(appId, [addStaticRoute(group.id)]);
     }
   }
-  // Union: 目录里的每个路由组都进入第三列（包括尚未接入应用的组），
-  // 只有目录里已经没有的历史组才追加在末尾。
+  // 供应商直连：只出现在第 3 列「直连」分区，不强制展开到第 4 列模型列。
+  const directByApp = new Map<string, string[]>();
+  const directNodeKeysByApp = new Map<string, string[]>();
+  for (const [appId, supplierId] of Object.entries(directSuppliers)) {
+    if (!activeDirectApps.has(appId)) continue;
+    const supplier = catalog?.suppliers.find((s) => s.id === supplierId);
+    if (!supplier) continue;
+    const model = supplier.models[0] ?? "";
+    const key = `${supplier.id}|${model}`;
+    const isSub = isSupplierSub(supplier.id);
+    const nodeKey = `direct:${supplier.id}`;
+    upsertDirectNode(
+      nodeKey,
+      isSub ? "subscription" : "supplier",
+      supplier.name || supplier.id,
+      isSub,
+      [],
+    );
+    directByApp.set(appId, [key]);
+    directNodeKeysByApp.set(appId, [nodeKey]);
+  }
+  // Union: 目录里的每个常规路由组都进入第三列（内部 sub-direct 组跳过，直连画到模型）。
   const groups = new Map<string, FlowGroupNode>();
   for (const group of catalog?.groups ?? []) {
+    if (isSubDirectGroupId(group.id)) continue;
     groups.set(`group:${group.id}`, {
       key: `group:${group.id}`,
       name: group.name,
@@ -385,6 +572,7 @@ export function buildRoutingFlow(
     });
   }
   for (const [key, node] of traceGroups) {
+    if (node.groupId && isSubDirectGroupId(node.groupId)) continue;
     if (!groups.has(key)) groups.set(key, node);
   }
   const outlets = new Map(staticOutlets);
@@ -419,21 +607,116 @@ export function buildRoutingFlow(
   ]
     .map((appId) => {
       const routes = staticByApp.get(appId);
+      const subDirectKeys = subDirectByApp.get(appId) ?? [];
       return {
         appId,
         binding: bindingByApp.get(appId),
         lane: laneByApp.get(appId) ?? null,
-        // 注意：目录里的每个应用都会有一个底图条目（未接入路由组时是 []），
-        // 所以“已配置”要看有没有真的接上组，不能用 staticRoutes 长度之外的推断。
+        // configured 只表示“经 φ 接入常规路由组”：订阅直连与供应商直连都放在直连通道，
+        // 连线不经过 φ，不画应用→φ 的线。
         configured: (routes?.length ?? 0) > 0,
         staticRoutes: routes ?? [],
+        subDirectOutletKeys: subDirectKeys,
+        subDirectNodeKeys: subDirectNodeKeysByApp.get(appId) ?? [],
+        directOutletKeys: directByApp.get(appId) ?? [],
+        directNodeKeys: directNodeKeysByApp.get(appId) ?? [],
       };
     })
     .sort(compareFlowApps);
+
+  // 并发统计：保留同一应用下多条 active 请求的真实数量，不再被 latestTracePerApp 掩盖。
+  const activeByApp: Record<string, number> = {};
+  const activeByGroup: Record<string, number> = {};
+  const activeByOutlet = new Map<string, number>();
+  for (const trace of page.active) {
+    const appId = traceAppId(trace);
+    activeByApp[appId] = (activeByApp[appId] ?? 0) + 1;
+    const rootGroup = trace.decision?.groups.find(
+      (g) => g.id === trace.decision?.groupId,
+    );
+    const groupKey = rootGroup
+      ? `group:${rootGroup.id}`
+      : `policy:${trace.appId}:${trace.policy.id}`;
+    activeByGroup[groupKey] = (activeByGroup[groupKey] ?? 0) + 1;
+    const latestEvent = trace.events.at(-1);
+    if (latestEvent) {
+      const oKey = `${latestEvent.supplierId}|${latestEvent.model}`;
+      activeByOutlet.set(oKey, (activeByOutlet.get(oKey) ?? 0) + 1);
+    }
+  }
+
+  // 聚合状态优先级：active > failed > unknown > completed > null
+  const mergeFlowState = (
+    current: FlowState | null,
+    next: FlowState | null,
+  ): FlowState | null => {
+    if (!next) return current;
+    if (!current) return next;
+    const rank: Record<FlowState, number> = {
+      active: 4,
+      failed: 3,
+      unknown: 2,
+      completed: 1,
+    };
+    return rank[next] >= rank[current] ? next : current;
+  };
+
+  // 主泳道第 4 列：按提供商/订阅聚合全部 routed 模型（消除同一供应商重复平铺卡片）。
+  const routedProvidersMap = new Map<string, FlowProviderNode>();
+  for (const outlet of outlets.values()) {
+    const [supplierId = "", model = ""] = outlet.key.split("|");
+    const pKey = `provider:${supplierId}`;
+    const activeCount = activeByOutlet.get(outlet.key) ?? 0;
+    let node = routedProvidersMap.get(pKey);
+    if (!node) {
+      node = {
+        key: pKey,
+        supplierId,
+        supplierName: outlet.supplierName,
+        isSubscription: Boolean(outlet.isSubscription ?? isSupplierSub(supplierId)),
+        models: [],
+        state: null,
+        activeCount: 0,
+      };
+      routedProvidersMap.set(pKey, node);
+    }
+    node.models.push({
+      key: outlet.key,
+      model: model || outlet.model,
+      state: outlet.state,
+      activeCount,
+    });
+    node.state = mergeFlowState(node.state, outlet.state);
+    node.activeCount += activeCount;
+  }
+
+  // 直连泳道第 4 列：仅收录当前被直连应用（订阅直连 / 供应商直连）指向的提供商/订阅。
+  const directProvidersMap = new Map<string, FlowProviderNode>();
+  for (const dNode of directNodes.values()) {
+    const supplierId = dNode.key.replace(/^(subdirect|direct):/, "");
+    const pKey = `direct-provider:${supplierId}`;
+    if (!directProvidersMap.has(pKey)) {
+      directProvidersMap.set(pKey, {
+        key: pKey,
+        supplierId,
+        supplierName: dNode.name,
+        isSubscription: Boolean(dNode.isSubscription),
+        models: [],
+        state: null,
+        activeCount: 0,
+      });
+    }
+  }
+
   return {
     apps,
     lanes,
     groups: [...groups.values()],
+    directNodes: [...directNodes.values()],
+    routedProviders: [...routedProvidersMap.values()],
+    directProviders: [...directProvidersMap.values()],
+    activeByApp,
+    activeByGroup,
     outlets: [...outlets.values()],
     liveCount: lanes.filter((lane) => lane.live).length,
   };

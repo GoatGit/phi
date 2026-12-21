@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Edit2, Trash2, RefreshCw, Globe, Copy } from "lucide-react";
+import { Edit2, Trash2, RefreshCw, Globe, Copy } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { ProviderIcon } from "@/components/ProviderIcon";

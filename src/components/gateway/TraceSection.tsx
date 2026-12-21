@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { getAppLabel } from "@/config/appConfig";
 import type { GatewayRequestTrace, GatewayCatalog } from "@/lib/api";
 import type { GatewayTracePage, GatewayMemberStatus } from "@/lib/api/gateway";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight } from "@/components/icons/phiIconSet";
 import {
   Dialog,
   DialogContent,

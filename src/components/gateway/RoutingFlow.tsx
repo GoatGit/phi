@@ -11,14 +11,16 @@ import { useTranslation } from "react-i18next";
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   ListFilter,
   Pencil,
   Plus,
   Settings2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import type {
   GatewayCatalog,
+  GatewayRequestTrace,
   GatewayRouteGroup,
   GatewayTracePage,
 } from "@/lib/api/gateway";
@@ -124,6 +126,8 @@ function PhiFlowLogo() {
 function appMetaLabel(entry: FlowAppEntry, catalog?: GatewayCatalog): string {
   if (entry.lane) return appMetaOf(entry.lane.trace.requestModel, catalog);
   if (entry.binding?.enabled === false) return "off";
+  if ((entry.subDirectOutletKeys?.length ?? 0) > 0) return "subDirect";
+  if ((entry.directOutletKeys?.length ?? 0) > 0) return "supplierDirect";
   return entry.staticRoutes.length ? "connected" : "noGroup";
 }
 
@@ -154,6 +158,7 @@ const VISIBLE_APP_LIMIT = 5;
 /** 1200px 以下放不下默认 5 行，收到 4 行：滚动条不该出现在默认状态。 */
 const VISIBLE_APP_LIMIT_NARROW = 3;
 const EMPTY_BINDINGS: readonly AccessBinding[] = [];
+const EMPTY_DIRECT: Readonly<Record<string, string>> = {};
 
 type FlowGeometry = {
   width: number;
@@ -302,14 +307,20 @@ export function RoutingFlow({
   data,
   catalog,
   bindings = EMPTY_BINDINGS,
+  directSuppliers = EMPTY_DIRECT,
   gatewayAddress,
+  highlightedTrace = null,
   routeAppRequest,
   onRouteAppRequestHandled,
 }: {
   data: GatewayTracePage;
   catalog?: GatewayCatalog;
   bindings?: readonly AccessBinding[];
+  /** appId → 池内供应商：当前处于供应商直连（不经 φ）的应用。 */
+  directSuppliers?: Readonly<Record<string, string>>;
   gatewayAddress?: string;
+  /** 方案 A：外部点击活跃并发请求时临时高亮对应完整路径。 */
+  highlightedTrace?: GatewayRequestTrace | null;
   /** 侧栏点了某个应用：进来后直接打开它的「设置应用路由」 */
   routeAppRequest?: RouteAppRequest | null;
   onRouteAppRequestHandled?: () => void;
@@ -319,6 +330,35 @@ export function RoutingFlow({
   const [step, setStep] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
+  const [focusGroup, setFocusGroup] = useState<string | null>(null);
+  const [focusProvider, setFocusProvider] = useState<string | null>(null);
+  const [expandedProviders, setExpandedProviders] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const toggleProviderExpand = (key: string) =>
+    setExpandedProviders((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const toggleFocusApp = (appId: string) => {
+    setFocusGroup(null);
+    setFocusProvider(null);
+    setFocus((current) => (current === appId ? null : appId));
+  };
+  const toggleFocusGroup = (groupKey: string) => {
+    setFocus(null);
+    setFocusProvider(null);
+    setFocusGroup((current) => (current === groupKey ? null : groupKey));
+  };
+  const toggleFocusProvider = (providerKey: string) => {
+    setFocus(null);
+    setFocusGroup(null);
+    setFocusProvider((current) =>
+      current === providerKey ? null : providerKey,
+    );
+  };
   const [routeApp, setRouteApp] = useState<AppRouteDialogAppId | null>(null);
   const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
   // 第一列的「添加其他应用」：新建一个三方应用（接入令牌），它随后就是一列里的
@@ -343,9 +383,39 @@ export function RoutingFlow({
     }
     onRouteAppRequestHandled?.();
   }, [catalog, routeAppRequest, onRouteAppRequestHandled]);
-  const { apps, lanes, groups, outlets, liveCount } = useMemo(
-    () => buildRoutingFlow(data, catalog, bindings),
-    [data, catalog, bindings],
+  // 每 5 秒轮询会生成新对象；按内容做依赖，避免无变化时也重算整张图。
+  const directKey = JSON.stringify(
+    Object.entries(directSuppliers).sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  const {
+    apps,
+    lanes,
+    groups,
+    directNodes,
+    routedProviders,
+    directProviders,
+    activeByApp,
+    activeByGroup,
+    outlets,
+    liveCount,
+  } = useMemo(
+    () => buildRoutingFlow(data, catalog, bindings, directSuppliers),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, catalog, bindings, directKey],
+  );
+  // 双通道分流：直连（订阅直连 / 供应商直连）进入下半区直连通道，其余留在上半区主通道。
+  const isDirectLaneApp = (entry: FlowAppEntry) =>
+    !entry.configured &&
+    !entry.lane &&
+    ((entry.subDirectNodeKeys?.length ?? 0) > 0 ||
+      (entry.directNodeKeys?.length ?? 0) > 0);
+  const directLaneApps = useMemo(
+    () => apps.filter(isDirectLaneApp),
+    [apps],
+  );
+  const routedLaneApps = useMemo(
+    () => apps.filter((entry) => !isDirectLaneApp(entry)),
+    [apps],
   );
   const appLabels = new Map(
     apps.map((entry) => [
@@ -367,13 +437,20 @@ export function RoutingFlow({
     () => new Set(),
   );
   const pickingApps = appSelection.size > 0;
-  // 手动挑选时先按挑选结果收窄，再走折叠规则；没挑选时就是完整列表。
+  // 手动挑选时先按挑选结果收窄，再走折叠规则；没挑选时主泳道只列非直连应用。
   const pickedApps = useMemo(
     () =>
       pickingApps
-        ? apps.filter((entry) => appSelection.has(entry.appId))
-        : apps,
-    [apps, appSelection, pickingApps],
+        ? routedLaneApps.filter((entry) => appSelection.has(entry.appId))
+        : routedLaneApps,
+    [routedLaneApps, appSelection, pickingApps],
+  );
+  const shownDirectApps = useMemo(
+    () =>
+      pickingApps
+        ? directLaneApps.filter((entry) => appSelection.has(entry.appId))
+        : directLaneApps,
+    [directLaneApps, appSelection, pickingApps],
   );
   // 这张图是首页的第一眼，默认行数不能把卡片撑出滚动条：1240px 以下收一行。
   const appLimit = useMediaQuery("(max-width: 1239px)")
@@ -388,9 +465,11 @@ export function RoutingFlow({
     const pinned = new Set<string>();
     for (const entry of pickedApps) {
       if (pinned.size >= appLimit) break;
-      // 进行中的应用、用户高亮的应用、已配置（接入了路由组）的应用优先占位。
+      // 进行中的应用、用户高亮的应用、已接入（路由组 / 订阅直连 / 供应商直连）的应用优先占位。
       if (
         entry.configured ||
+        (entry.subDirectNodeKeys?.length ?? 0) > 0 ||
+        (entry.directNodeKeys?.length ?? 0) > 0 ||
         entry.binding ||
         entry.lane?.live ||
         entry.appId === focus
@@ -453,7 +532,18 @@ export function RoutingFlow({
       list?.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", measure);
     };
-  }, [shownApps, groups, outlets, measure, appsExpanded]);
+  }, [
+    shownApps,
+    shownDirectApps,
+    groups,
+    directNodes,
+    routedProviders,
+    directProviders,
+    expandedProviders,
+    outlets,
+    measure,
+    appsExpanded,
+  ]);
 
   useEffect(() => {
     setStep((current) =>
@@ -472,11 +562,12 @@ export function RoutingFlow({
   }, [playing, step, total]);
 
   /** 应用列展开后会在自己的框里滚动，滚出可视区的应用不画线：否则线会从
-   *  看不见的位置冒出来，飘在卡片空白处。整条线（应用 → 组 → 模型）按这个
+   *  看不见的位置冒出来，飘在卡片空白处。整条线（应用 → 组 → 提供商）按这个
    *  判断一起出现或一起消失。 */
   const appInView = (appId: string): boolean => {
     const box = geometry?.apps.get(appId);
     if (!box) return false;
+    if (shownDirectApps.some((entry) => entry.appId === appId)) return true;
     const list = geometry?.list;
     if (!list) return true;
     return box.bottom > list.top + 1 && box.top < list.bottom - 1;
@@ -499,7 +590,7 @@ export function RoutingFlow({
     for (const attempt of lane.attempts) {
       if (!playback.attemptVisible(attempt)) continue;
       const keys = visibleOutlets.get(lane.groupKey) ?? new Set<string>();
-      keys.add(`${attempt.supplierId}|${attempt.model}`);
+      keys.add(`provider:${attempt.supplierId}`);
       visibleOutlets.set(lane.groupKey, keys);
     }
   }
@@ -559,11 +650,111 @@ export function RoutingFlow({
       lane.attempts.map((attempt) => ({ lane, attempt })),
     ),
     ({ lane, attempt }) => `${lane.appId}:${attempt.key}`,
-    ({ lane, attempt }) =>
-      `${lane.groupKey}|${attempt.supplierId}|${attempt.model}`,
+    ({ lane, attempt }) => `${lane.groupKey}|provider:${attempt.supplierId}`,
     ({ lane }) => lane.appId,
   );
   const trafficGroups = new Set(lanes.map((lane) => lane.groupKey));
+
+  // 双向聚焦高亮：支持点击应用 / 路由组 / 提供商，以及外部点击实时请求联动高亮。
+  const lit = useMemo(() => {
+    const litApps = new Set<string>();
+    const litGroups = new Set<string>();
+    const litProviders = new Set<string>();
+    const providerKeyOfOutlet = (outletKey: string) =>
+      `provider:${outletKey.split("|")[0] ?? ""}`;
+
+    if (highlightedTrace) {
+      const appId = highlightedTrace.bindingId
+        ? `binding:${highlightedTrace.bindingId}`
+        : highlightedTrace.appId;
+      litApps.add(appId);
+      const rootGroup = highlightedTrace.decision?.groups.find(
+        (g) => g.id === highlightedTrace.decision?.groupId,
+      );
+      if (rootGroup) litGroups.add(`group:${rootGroup.id}`);
+      else litGroups.add(`policy:${highlightedTrace.appId}:${highlightedTrace.policy.id}`);
+      const ev = highlightedTrace.events.at(-1);
+      if (ev) litProviders.add(`provider:${ev.supplierId}`);
+      return { apps: litApps, groups: litGroups, providers: litProviders };
+    }
+    if (focus) {
+      litApps.add(focus);
+      const entry = apps.find((a) => a.appId === focus);
+      for (const route of entry?.staticRoutes ?? []) {
+        litGroups.add(route.groupKey);
+        for (const oKey of route.outletKeys) {
+          litProviders.add(providerKeyOfOutlet(oKey));
+        }
+      }
+      if (entry?.lane) {
+        litGroups.add(entry.lane.groupKey);
+        for (const att of entry.lane.attempts) {
+          litProviders.add(`provider:${att.supplierId}`);
+        }
+      }
+      for (const dk of [
+        ...(entry?.subDirectNodeKeys ?? []),
+        ...(entry?.directNodeKeys ?? []),
+      ]) {
+        litProviders.add(
+          `direct-provider:${dk.replace(/^(subdirect|direct):/, "")}`,
+        );
+      }
+      return { apps: litApps, groups: litGroups, providers: litProviders };
+    }
+    if (focusGroup) {
+      litGroups.add(focusGroup);
+      for (const entry of apps) {
+        const matchedRoute = entry.staticRoutes.find(
+          (r) => r.groupKey === focusGroup,
+        );
+        if (matchedRoute) {
+          litApps.add(entry.appId);
+          for (const oKey of matchedRoute.outletKeys) {
+            litProviders.add(providerKeyOfOutlet(oKey));
+          }
+        }
+        if (entry.lane?.groupKey === focusGroup) {
+          litApps.add(entry.appId);
+          for (const att of entry.lane.attempts) {
+            litProviders.add(`provider:${att.supplierId}`);
+          }
+        }
+      }
+      return { apps: litApps, groups: litGroups, providers: litProviders };
+    }
+    if (focusProvider) {
+      litProviders.add(focusProvider);
+      if (focusProvider.startsWith("direct-provider:")) {
+        const sid = focusProvider.slice("direct-provider:".length);
+        for (const entry of apps) {
+          const allDirect = [
+            ...(entry.subDirectNodeKeys ?? []),
+            ...(entry.directNodeKeys ?? []),
+          ];
+          if (allDirect.some((dk) => dk.replace(/^(subdirect|direct):/, "") === sid)) {
+            litApps.add(entry.appId);
+          }
+        }
+      } else {
+        const sid = focusProvider.slice("provider:".length);
+        for (const entry of apps) {
+          for (const route of entry.staticRoutes) {
+            if (route.outletKeys.some((k) => k.split("|")[0] === sid)) {
+              litGroups.add(route.groupKey);
+              litApps.add(entry.appId);
+            }
+          }
+          if (entry.lane?.attempts.some((att) => att.supplierId === sid)) {
+            litGroups.add(entry.lane.groupKey);
+            litApps.add(entry.appId);
+          }
+        }
+      }
+      return { apps: litApps, groups: litGroups, providers: litProviders };
+    }
+    return null;
+  }, [highlightedTrace, focus, focusGroup, focusProvider, apps]);
 
   const laneStyle = (
     lane: FlowLane,
@@ -573,7 +764,13 @@ export function RoutingFlow({
     style: { stroke: laneColor(lane.appId) },
   });
   const dimmed = (appId: string): { "data-dimmed": "true" } | {} =>
-    focus && focus !== appId ? { "data-dimmed": "true" } : {};
+    lit && !lit.apps.has(appId) ? { "data-dimmed": "true" } : {};
+  const dimmedGroup = (groupKey: string): { "data-dimmed": "true" } | {} =>
+    lit && !lit.groups.has(groupKey) ? { "data-dimmed": "true" } : {};
+  const dimmedProvider = (
+    providerKey: string,
+  ): { "data-dimmed": "true" } | {} =>
+    lit && !lit.providers.has(providerKey) ? { "data-dimmed": "true" } : {};
 
   const hub = geometry?.hub ?? null;
   const appBox = (appId: string) => geometry?.apps.get(appId);
@@ -610,16 +807,31 @@ export function RoutingFlow({
   ];
   const staticOutletEdges = new Map<
     string,
-    { groupKey: string; outletKey: string }
+    { groupKey: string; providerKey: string }
+  >();
+  const directLaneEdges = new Map<
+    string,
+    { appId: string; providerKey: string }
   >();
   for (const entry of apps) {
     for (const route of entry.staticRoutes) {
       for (const key of route.outletKeys) {
-        staticOutletEdges.set(`${route.groupKey}|${key}`, {
+        const providerKey = `provider:${key.split("|")[0] ?? ""}`;
+        staticOutletEdges.set(`${route.groupKey}|${providerKey}`, {
           groupKey: route.groupKey,
-          outletKey: key,
+          providerKey,
         });
       }
+    }
+    for (const nodeKey of [
+      ...(entry.subDirectNodeKeys ?? []),
+      ...(entry.directNodeKeys ?? []),
+    ]) {
+      const providerKey = `direct-provider:${nodeKey.replace(/^(subdirect|direct):/, "")}`;
+      directLaneEdges.set(`${entry.appId}|${providerKey}`, {
+        appId: entry.appId,
+        providerKey,
+      });
     }
   }
 
@@ -713,7 +925,9 @@ export function RoutingFlow({
                 tallest one defines the canvas. An absolutely positioned SVG
                 overlays it and draws pixel-exact wires between the measured
                 node boxes, so links can never drift off their endpoints. */}
-            <div className="phi-flow-stage" ref={stageRef}>
+            <div className="phi-flow-dual" ref={stageRef}>
+              {/* Lane 1 · Routed through PHI (App → φ → Route Group → Provider/Sub) */}
+              <div className="phi-flow-stage">
               {/* Column 1 · apps — configured apps are always present; the
                   latest request adds the colored lane overlay on top. */}
               <div className="phi-flow-col phi-flow-app-col">
@@ -817,9 +1031,7 @@ export function RoutingFlow({
                               : "dimmed"
                             : "idle"
                         }
-                        data-dimmed={
-                          focus && focus !== entry.appId ? "true" : undefined
-                        }
+                        {...dimmed(entry.appId)}
                       >
                         {lane && (
                           <span
@@ -835,11 +1047,7 @@ export function RoutingFlow({
                             app: appLabel(entry.appId),
                           })}
                           aria-pressed={focus === entry.appId}
-                          onClick={() =>
-                            setFocus((current) =>
-                              current === entry.appId ? null : entry.appId,
-                            )
-                          }
+                          onClick={() => toggleFocusApp(entry.appId)}
                         >
                           <span className="phi-flow-app-row">
                             <ProviderIcon
@@ -852,6 +1060,13 @@ export function RoutingFlow({
                             <strong title={appLabel(entry.appId)}>
                               {appLabel(entry.appId)}
                             </strong>
+                            {(activeByApp[entry.appId] ?? 0) > 1 && (
+                              <span className="phi-flow-concurrency ms-auto">
+                                {t("gateway.flow.concurrentCount", {
+                                  count: activeByApp[entry.appId],
+                                })}
+                              </span>
+                            )}
                           </span>
                           <span
                             className="truncate text-xs text-fg-3"
@@ -863,13 +1078,18 @@ export function RoutingFlow({
                           >
                             {appMetaLabel(entry, catalog) === "off"
                               ? t("gateway.groups.off")
-                              : appMetaLabel(entry, catalog) === "connected"
-                                ? t("gateway.flow.connected")
-                                : appMetaLabel(entry, catalog) === "noGroup"
-                                  ? t("gateway.flow.noGroup")
-                                  : lane
-                                    ? `${appMetaLabel(entry, catalog) || "—"} · ${new Date(lane.trace.createdAt).toLocaleTimeString()}`
-                                    : t("gateway.flow.idle")}
+                              : appMetaLabel(entry, catalog) === "subDirect"
+                                ? t("gateway.flow.subDirect")
+                                : appMetaLabel(entry, catalog) ===
+                                    "supplierDirect"
+                                  ? t("gateway.flow.supplierDirect")
+                                  : appMetaLabel(entry, catalog) === "connected"
+                                  ? t("gateway.flow.connected")
+                                  : appMetaLabel(entry, catalog) === "noGroup"
+                                    ? t("gateway.flow.noGroup")
+                                    : lane
+                                      ? `${appMetaLabel(entry, catalog) || "—"} · ${new Date(lane.trace.createdAt).toLocaleTimeString()}`
+                                      : t("gateway.flow.idle")}
                           </span>
                         </button>
                         {catalog && routableAppId && (
@@ -902,7 +1122,7 @@ export function RoutingFlow({
                     );
                   })}
                 </ol>
-                {!pickingApps && apps.length > appLimit && (
+                {!pickingApps && routedLaneApps.length > appLimit && (
                   <button
                     type="button"
                     className="phi-flow-more"
@@ -996,13 +1216,26 @@ export function RoutingFlow({
                         data-static={
                           trafficGroups.has(group.key) ? undefined : "true"
                         }
+                        {...dimmedGroup(group.key)}
                       >
-                        <div className="phi-flow-node-text">
+                        <button
+                          type="button"
+                          className="phi-flow-node-text cursor-pointer border-0 bg-transparent p-0 text-center"
+                          aria-pressed={focusGroup === group.key}
+                          onClick={() => toggleFocusGroup(group.key)}
+                        >
                           <strong
-                            className="w-full truncate"
+                            className="flex w-full items-center justify-center gap-1.5 truncate"
                             title={group.name}
                           >
-                            {group.name}
+                            <span className="truncate">{group.name}</span>
+                            {(activeByGroup[group.key] ?? 0) > 1 && (
+                              <span className="phi-flow-concurrency">
+                                {t("gateway.flow.concurrentCount", {
+                                  count: activeByGroup[group.key],
+                                })}
+                              </span>
+                            )}
                           </strong>
                           {group.enabled === false ? (
                             <span className="text-xs text-fg-3">
@@ -1022,7 +1255,7 @@ export function RoutingFlow({
                               {t("gateway.flow.legacyPolicy")}
                             </span>
                           )}
-                        </div>
+                        </button>
                         {editable && (
                           <button
                             type="button"
@@ -1051,58 +1284,285 @@ export function RoutingFlow({
                   </button>
                 )}
               </div>
-              {/* Column 4 · models — configured members without traffic keep
-                  a neutral idle state. */}
+              {/* Column 4 · providers / subscriptions (aggregated, expandable inline) */}
               <div className="phi-flow-col">
-                <p className="phi-flow-col-label">{t("gateway.flow.models")}</p>
+                <p className="phi-flow-col-label">
+                  {t("gateway.flow.providersColumn")}
+                </p>
                 <ol
                   className="phi-flow-outlets"
-                  aria-label={t("gateway.flow.models")}
+                  aria-label={t("gateway.flow.providersColumn")}
                 >
-                  {outlets.map((outlet) => (
-                    <li
-                      key={outlet.key}
-                      className="phi-flow-node"
-                      data-flow="model"
-                      data-flow-key={outlet.key}
-                      data-kind="model"
-                      data-state={outlet.state ?? undefined}
-                      data-static={outlet.state == null ? "true" : undefined}
-                    >
-                      <div className="min-w-0 flex-1 text-start">
-                        <p
-                          className="truncate text-caption font-medium text-fg-2"
-                          title={outlet.supplierName}
-                        >
-                          {outlet.supplierName}
-                        </p>
-                        <p
-                          className="truncate font-mono text-sm text-fg-1"
-                          title={outlet.model}
-                        >
-                          {outlet.model}
-                        </p>
-                      </div>
-                      {outlet.state === "completed" ? (
-                        <Check
-                          aria-label={t("gateway.trace.outcomes.completed")}
-                          className="phi-flow-status-icon"
-                          data-state="completed"
-                        />
-                      ) : outlet.state ? (
-                        <span
-                          className="phi-flow-status"
-                          data-state={outlet.state}
-                        >
-                          {t(`gateway.flow.states.${outlet.state}`)}
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
+                  {routedProviders.map((provider) => {
+                    const expanded = expandedProviders.has(provider.key);
+                    const hasModels = provider.models.length > 0;
+                    return (
+                      <li
+                        key={provider.key}
+                        className="phi-flow-node flex-col items-stretch"
+                        data-flow="model"
+                        data-flow-key={provider.key}
+                        data-kind="model"
+                        data-state={provider.state ?? undefined}
+                        data-static={provider.state == null ? "true" : undefined}
+                        {...dimmedProvider(provider.key)}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-start"
+                            aria-pressed={focusProvider === provider.key}
+                            onClick={() => toggleFocusProvider(provider.key)}
+                          >
+                            <p
+                              className="flex items-center gap-1.5 truncate text-body font-medium text-fg-1"
+                              title={provider.supplierName}
+                            >
+                              <span className="truncate">
+                                {provider.supplierName}
+                              </span>
+                              {provider.isSubscription && (
+                                <span className="shrink-0 rounded-full bg-action-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-action-text">
+                                  {t("gateway.flow.subscriptionTag")}
+                                </span>
+                              )}
+                            </p>
+                            {hasModels && !expanded && (
+                              <p className="truncate font-mono text-[11px] text-fg-3">
+                                {provider.models[0].model}
+                                {provider.models.length > 1
+                                  ? ` · +${provider.models.length - 1}`
+                                  : ""}
+                              </p>
+                            )}
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {provider.activeCount > 1 && (
+                              <span className="phi-flow-concurrency">
+                                {t("gateway.flow.concurrentCount", {
+                                  count: provider.activeCount,
+                                })}
+                              </span>
+                            )}
+                            {provider.state === "completed" ? (
+                              <Check
+                                aria-label={t(
+                                  "gateway.trace.outcomes.completed",
+                                )}
+                                className="phi-flow-status-icon"
+                                data-state="completed"
+                              />
+                            ) : provider.state ? (
+                              <span
+                                className="phi-flow-status"
+                                data-state={provider.state}
+                              >
+                                {t(`gateway.flow.states.${provider.state}`)}
+                              </span>
+                            ) : null}
+                            {hasModels && (
+                              <button
+                                type="button"
+                                className="phi-flow-provider-toggle"
+                                aria-expanded={expanded}
+                                aria-label={`${provider.supplierName} ${t("gateway.flow.modelCount", { count: provider.models.length })}`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  toggleProviderExpand(provider.key);
+                                }}
+                              >
+                                <span>
+                                  {t("gateway.flow.modelCount", {
+                                    count: provider.models.length,
+                                  })}
+                                </span>
+                                <ChevronRight
+                                  aria-hidden
+                                  className={
+                                    expanded
+                                      ? "size-3 rotate-90 transition-transform"
+                                      : "size-3 transition-transform"
+                                  }
+                                />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {hasModels && expanded && (
+                          <ul className="phi-flow-provider-models">
+                            {provider.models.map((item) => (
+                              <li
+                                key={item.key}
+                                className="phi-flow-provider-model-row"
+                              >
+                                <span
+                                  className="truncate font-mono text-fg-1"
+                                  title={item.model}
+                                >
+                                  {item.model}
+                                </span>
+                                <span className="flex shrink-0 items-center gap-1.5">
+                                  {item.activeCount > 0 && (
+                                    <span className="phi-flow-concurrency">
+                                      {t("gateway.flow.concurrentCount", {
+                                        count: item.activeCount,
+                                      })}
+                                    </span>
+                                  )}
+                                  {item.state === "completed" ? (
+                                    <Check
+                                      aria-label={t(
+                                        "gateway.trace.outcomes.completed",
+                                      )}
+                                      className="phi-flow-status-icon"
+                                      data-state="completed"
+                                    />
+                                  ) : item.state ? (
+                                    <span
+                                      className="phi-flow-status"
+                                      data-state={item.state}
+                                    >
+                                      {t(`gateway.flow.states.${item.state}`)}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ol>
               </div>
-              {/* Wires: app → PHI → group → model. Drawn once geometry is
-                  measured; every path starts and ends on a node edge. */}
+              </div>
+              {/* Lane 2 · Direct channel (bypasses PHI straight across) */}
+              {shownDirectApps.length > 0 && directProviders.length > 0 && (
+                <>
+                  <div className="phi-flow-lane-divider" aria-hidden>
+                    <span>{t("gateway.flow.directLane")}</span>
+                  </div>
+                  <div className="phi-flow-direct-stage">
+                    <ol
+                      className="phi-flow-app-list"
+                      aria-label={t("gateway.flow.directLane")}
+                    >
+                      {shownDirectApps.map((entry) => {
+                        const routableAppId =
+                          isRoutableAppId(entry.appId) &&
+                          entry.appId !== "typesafe"
+                            ? entry.appId
+                            : null;
+                        const isSub =
+                          (entry.subDirectNodeKeys?.length ?? 0) > 0;
+                        return (
+                          <li
+                            key={entry.appId}
+                            className="phi-flow-node"
+                            data-flow="app"
+                            data-flow-key={entry.appId}
+                            data-kind="app"
+                            data-app-kind="builtin"
+                            data-has-action={
+                              catalog && routableAppId ? "true" : undefined
+                            }
+                            data-state="idle"
+                            {...dimmed(entry.appId)}
+                          >
+                            <button
+                              type="button"
+                              className="phi-flow-hit"
+                              aria-label={t("gateway.flow.focusApp", {
+                                app: appLabel(entry.appId),
+                              })}
+                              aria-pressed={focus === entry.appId}
+                              onClick={() => toggleFocusApp(entry.appId)}
+                            >
+                              <span className="phi-flow-app-row">
+                                <ProviderIcon
+                                  icon={
+                                    getAppIconName(entry.appId) ?? undefined
+                                  }
+                                  name={appLabel(entry.appId)}
+                                  size={16}
+                                  className="phi-flow-app-icon"
+                                  showFallback={false}
+                                />
+                                <strong title={appLabel(entry.appId)}>
+                                  {appLabel(entry.appId)}
+                                </strong>
+                              </span>
+                              <span className="truncate text-xs text-fg-3">
+                                {isSub
+                                  ? t("gateway.flow.subDirect")
+                                  : t("gateway.flow.supplierDirect")}
+                              </span>
+                            </button>
+                            {catalog && routableAppId && (
+                              <button
+                                type="button"
+                                className="phi-flow-action"
+                                aria-label={t("gateway.flow.routeSettingsFor", {
+                                  app: appLabel(entry.appId),
+                                })}
+                                title={t("gateway.flow.routeSettings")}
+                                onClick={() => setRouteApp(routableAppId)}
+                              >
+                                <Settings2 aria-hidden />
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                    <div aria-hidden className="col-span-2" />
+                    <ol
+                      className="phi-flow-outlets"
+                      aria-label={t("gateway.flow.directSection")}
+                    >
+                      {directProviders.map((provider) => (
+                        <li
+                          key={provider.key}
+                          className="phi-flow-node"
+                          data-flow="model"
+                          data-flow-key={provider.key}
+                          data-kind="direct"
+                          data-static="true"
+                          {...dimmedProvider(provider.key)}
+                        >
+                          <button
+                            type="button"
+                            className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-start"
+                            aria-pressed={focusProvider === provider.key}
+                            onClick={() => toggleFocusProvider(provider.key)}
+                          >
+                            <p
+                              className="flex items-center gap-1.5 truncate text-body font-medium text-fg-1"
+                              title={provider.supplierName}
+                            >
+                              <span className="truncate">
+                                {provider.supplierName}
+                              </span>
+                              {provider.isSubscription && (
+                                <span className="shrink-0 rounded-full bg-action-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-action-text">
+                                  {t("gateway.flow.subscriptionTag")}
+                                </span>
+                              )}
+                            </p>
+                            <p className="truncate text-xs text-fg-3">
+                              {provider.isSubscription
+                                ? t("gateway.flow.subDirect")
+                                : t("gateway.flow.supplierDirect")}
+                            </p>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                </>
+              )}
+              {/* Wires: routed lane (app → PHI → group → provider) and
+                  direct lane (app ····→ provider, straight across without PHI). */}
               <svg
                 className="phi-flow-wires"
                 width={geometry?.width ?? 0}
@@ -1113,7 +1573,7 @@ export function RoutingFlow({
               >
                 <g data-region="app">
                   {hub &&
-                    apps.map((entry) => {
+                    routedLaneApps.map((entry) => {
                       if (!entry.configured || visibleApps.has(entry.appId))
                         return null;
                       const from = appBox(entry.appId);
@@ -1144,9 +1604,7 @@ export function RoutingFlow({
                             hub,
                             laneHubOffset.get(lane.appId) ?? 0,
                           )}
-                          data-dimmed={
-                            focus && focus !== lane.appId ? "true" : undefined
-                          }
+                          {...dimmed(lane.appId)}
                           {...laneStyle(lane, state)}
                         />
                       );
@@ -1163,6 +1621,7 @@ export function RoutingFlow({
                           key={`static:${key}`}
                           d={wirePath(hub, target)}
                           data-state="static"
+                          {...dimmedGroup(key)}
                         />
                       );
                     })}
@@ -1181,39 +1640,62 @@ export function RoutingFlow({
                         <path
                           key={lane.appId}
                           d={wirePath(hub, target, offset)}
-                          data-dimmed={
-                            focus && focus !== lane.appId ? "true" : undefined
-                          }
+                          {...dimmed(lane.appId)}
                           {...laneStyle(lane, state)}
                         />
                       );
                     })}
                 </g>
+                <g data-region="direct-lane">
+                  {[...directLaneEdges.entries()].map(([key, edge]) => {
+                    const from = appBox(edge.appId);
+                    const to = modelBox(edge.providerKey);
+                    if (!from || !to || !appInView(edge.appId)) return null;
+                    return (
+                      <path
+                        key={`direct-lane:${key}`}
+                        d={wirePath(from, to)}
+                        data-state="direct"
+                        {...dimmed(edge.appId)}
+                      />
+                    );
+                  })}
+                </g>
                 <g data-region="model">
                   {[...staticOutletEdges.entries()].map(([key, edge]) => {
-                    if (visibleOutlets.get(edge.groupKey)?.has(edge.outletKey))
+                    if (
+                      visibleOutlets
+                        .get(edge.groupKey)
+                        ?.has(edge.providerKey)
+                    )
                       return null;
                     const from = groupBox(edge.groupKey);
-                    const to = modelBox(edge.outletKey);
+                    const to = modelBox(edge.providerKey);
                     if (!from || !to) return null;
+                    const edgeDimmed =
+                      lit &&
+                      (!lit.groups.has(edge.groupKey) ||
+                        !lit.providers.has(edge.providerKey));
                     return (
                       <path
                         key={`static:${key}`}
                         d={wirePath(from, to)}
                         data-state="static"
+                        data-dimmed={edgeDimmed ? "true" : undefined}
                       />
                     );
                   })}
-                  {lanes.flatMap((lane) =>
-                    lane.attempts.map((attempt) => {
-                      // 整条线（应用 → 组 → 模型）要么都在，要么都不在：应用被
-                      // 滚出去以后只留后半段，线会从 hub 上空着长出来。
+                  {lanes.flatMap((lane) => {
+                    const seenProviders = new Set<string>();
+                    return lane.attempts.map((attempt) => {
                       if (!appInView(lane.appId)) return null;
                       const playback = lanePlayback(lane, timeline, step);
                       if (!playback.attemptVisible(attempt)) return null;
-                      const outletKey = `${attempt.supplierId}|${attempt.model}`;
+                      const providerKey = `provider:${attempt.supplierId}`;
+                      if (seenProviders.has(providerKey)) return null;
+                      seenProviders.add(providerKey);
                       const from = groupBox(lane.groupKey);
-                      const to = modelBox(outletKey);
+                      const to = modelBox(providerKey);
                       if (!from || !to) return null;
                       const offset =
                         laneAttemptOffset.get(`${lane.appId}:${attempt.key}`) ??
@@ -1224,16 +1706,14 @@ export function RoutingFlow({
                           : attempt.state;
                       return (
                         <path
-                          key={`${lane.appId}:${attempt.key}`}
+                          key={`${lane.appId}:${providerKey}`}
                           d={wirePath(from, to, offset)}
-                          data-dimmed={
-                            focus && focus !== lane.appId ? "true" : undefined
-                          }
+                          {...dimmed(lane.appId)}
                           {...laneStyle(lane, state)}
                         />
                       );
-                    }),
-                  )}
+                    });
+                  })}
                 </g>
               </svg>
             </div>
@@ -1346,6 +1826,12 @@ export function RoutingFlow({
             <span className="phi-flow-line phi-flow-line-static" aria-hidden />
             {t("gateway.flow.configured")}
           </span>
+          {directNodes.length > 0 && (
+            <span className="phi-flow-key">
+              <span className="phi-flow-line phi-flow-line-direct" aria-hidden />
+              {t("gateway.flow.lineDirect")}
+            </span>
+          )}
           {/* 应用色不再在这里列一遍：每个应用节点左缘已经有自己的线色，
               图例只说明线型。 */}
           {lanes.length > 0 && (

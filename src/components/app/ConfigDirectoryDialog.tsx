@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/icons/phiIconSet";
 import { useSettings } from "@/hooks/useSettings";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import { useSettingsQuery } from "@/lib/query";

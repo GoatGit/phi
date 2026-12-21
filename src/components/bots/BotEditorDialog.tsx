@@ -8,7 +8,7 @@ import {
   Plug,
   Search,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import {
   Dialog,

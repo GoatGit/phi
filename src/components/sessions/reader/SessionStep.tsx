@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/components/icons/phiIconSet";
 
 import { cn } from "@/lib/utils";
 import { highlightText } from "../utils";

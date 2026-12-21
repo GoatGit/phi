@@ -11,7 +11,7 @@ import {
   Trash2,
   Repeat,
   SquareTerminal,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import {
   Sheet,
   SheetBody,

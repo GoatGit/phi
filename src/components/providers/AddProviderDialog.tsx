@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";

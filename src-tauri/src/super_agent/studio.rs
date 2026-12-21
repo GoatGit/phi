@@ -188,6 +188,7 @@ fn sanitize(mut draft: RouterAgent, app_id: &str) -> RouterAgent {
     draft.id = String::new();
     draft.app_id = app_id.to_string();
     draft.model = String::new();
+    draft.chat_model = None;
     draft.arguments = Vec::new();
     draft.prompt = String::new();
     draft.name = clip(&draft.name, 160);

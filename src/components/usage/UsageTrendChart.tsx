@@ -11,7 +11,7 @@ import {
 } from "recharts";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useUsageTrends } from "@/lib/query/usage";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/icons/phiIconSet";
 import {
   fmtInt,
   fmtUsd,

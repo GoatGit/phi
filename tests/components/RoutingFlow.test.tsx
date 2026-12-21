@@ -525,7 +525,7 @@ describe("routing flow diagram", () => {
       screen.getByRole("list", { name: "gateway.flow.groups" }).children,
     ).toHaveLength(1);
     expect(
-      screen.getByRole("list", { name: "gateway.flow.models" }).children,
+      screen.getByRole("list", { name: "gateway.flow.providersColumn" }).children,
     ).toHaveLength(2);
     expect(container.querySelector(".phi-flow-hub")).toContainElement(
       screen.getByRole("img", { name: "phi" }),
@@ -822,9 +822,10 @@ describe("routing flow diagram", () => {
     expect(
       screen.getByRole("list", { name: "gateway.flow.groups" }).children,
     ).toHaveLength(2);
+    // 第 4 列按提供商/订阅聚合（Pool A 与 Pool B 共 2 家提供商，替代原来的 3 张重复模型卡）。
     expect(
-      screen.getByRole("list", { name: "gateway.flow.models" }).children,
-    ).toHaveLength(3);
+      screen.getByRole("list", { name: "gateway.flow.providersColumn" }).children,
+    ).toHaveLength(2);
     // Configured-only models carry no traffic status text.
     expect(
       screen.queryByText("gateway.flow.states.unknown"),
@@ -868,10 +869,10 @@ describe("routing flow diagram", () => {
     expect(
       regionOf(container, "group").querySelectorAll('[data-state="static"]'),
     ).toHaveLength(0);
+    // 组与两个提供商的静态灰线均已被流量线替换（第 4 列按提供商聚合）。
     expect(
       regionOf(container, "model").querySelectorAll('[data-state="static"]'),
-    ).toHaveLength(1);
-    // The shared outlet keeps its traffic state while idle members stay on.
+    ).toHaveLength(0);
     expect(
       container.querySelector(
         '.phi-flow-node[data-kind="model"][data-state="failed"]',
@@ -897,11 +898,10 @@ describe("routing flow diagram", () => {
     expect(
       regionOf(container, "group").querySelectorAll('[data-state="static"]'),
     ).toHaveLength(0);
-    // 两个应用接的是同一个组、同一条出口：拓扑边只画一条（重复的 DOM 叠加
-    // 还会把 35% 透明度的灰线叠成深灰）。
+    // 两个应用接的是同一个组，两个提供商均有流量线，无剩余静态灰线。
     expect(
       regionOf(container, "model").querySelectorAll('[data-state="static"]'),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 
   it("keeps configured edges when historical traffic used another group", () => {
@@ -923,9 +923,10 @@ describe("routing flow diagram", () => {
     expect(
       regionOf(container, "group").querySelectorAll('[data-state="static"]'),
     ).toHaveLength(1);
+    // 第 4 列按提供商聚合后为 2 家提供商静态边。
     expect(
       regionOf(container, "model").querySelectorAll('[data-state="static"]'),
-    ).toHaveLength(3);
+    ).toHaveLength(2);
   });
 
   it("replaces gray model edges only as their attempts become visible in replay", () => {
@@ -937,15 +938,16 @@ describe("routing flow diagram", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "gateway.flow.replay" }),
     );
+    // 第 4 列按提供商聚合：初始回放时 1 家活跃、1 家保持静态灰线；推进后 2 家均活跃。
     expect(modelWires.querySelectorAll('[data-state="static"]')).toHaveLength(
-      2,
+      1,
     );
     expect(
       modelWires.querySelectorAll('path:not([data-state="static"])'),
     ).toHaveLength(1);
     act(() => vi.advanceTimersByTime(900));
     expect(modelWires.querySelectorAll('[data-state="static"]')).toHaveLength(
-      1,
+      0,
     );
     expect(
       modelWires.querySelectorAll('path:not([data-state="static"])'),

@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/lib/toast";
-import { Download, Plus, Trash2, ChevronRight, Loader2 } from "lucide-react";
+import { Download, Plus, Trash2, ChevronRight, Loader2 } from "@/components/icons/phiIconSet";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiKeySection, ModelDropdown } from "./shared";
 import {

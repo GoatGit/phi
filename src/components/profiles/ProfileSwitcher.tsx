@@ -7,7 +7,7 @@ import {
   FolderOpen,
   Plus,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import {
   Popover,
   PopoverContent,

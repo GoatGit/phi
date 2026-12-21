@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Plus, AlertTriangle, RefreshCw } from "lucide-react";
+import { Loader2, Plus, AlertTriangle, RefreshCw } from "@/components/icons/phiIconSet";
 import { useCodexOauth } from "./hooks/useCodexOauth";
 import {
   ManagedAccountRemoveDialog,

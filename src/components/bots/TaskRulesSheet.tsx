@@ -31,11 +31,11 @@ import { cn } from "@/lib/utils";
 
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   running: { label: "运行中", cls: "bg-accent/15 text-accent" },
-  ok: { label: "已完成", cls: "bg-success/15 text-success" },
-  awaiting_user: { label: "待人工确认", cls: "bg-warning/15 text-warning" },
-  interrupted: { label: "已中断", cls: "bg-danger/15 text-danger-text" },
+  ok: { label: "已完成", cls: "bg-success-soft text-success-text" },
+  awaiting_user: { label: "待人工确认", cls: "bg-warning-soft text-warning-text" },
+  interrupted: { label: "已中断", cls: "bg-danger-soft text-danger-text" },
   cancelled: { label: "已取消", cls: "bg-surface text-fg-3" },
-  error: { label: "失败", cls: "bg-danger/15 text-danger-text" },
+  error: { label: "失败", cls: "bg-danger-soft text-danger-text" },
 };
 
 function StatusBadge({ status }: { status?: string | null }) {
@@ -282,7 +282,7 @@ export function TaskRulesSheet({
                         className={cn(
                           "rounded px-1.5 py-0.5 text-[10px]",
                           spec.enabled
-                            ? "bg-success/15 text-success"
+                            ? "bg-success-soft text-success-text"
                             : "bg-surface text-fg-3",
                         )}
                       >

@@ -351,6 +351,15 @@ pub fn normalize_bot_for_save(bot: &mut RouterAgent) {
             Some(trimmed.to_string())
         }
     });
+
+    bot.chat_model = bot.chat_model.take().and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
 }
 
 /// 统一保护 `RouterSettings` 中所有 Bot 领域不变量（供 `bots_save` 与 `router_save_settings` 共同调用）：

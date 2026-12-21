@@ -10,7 +10,7 @@ import {
   Loader2,
   MoreHorizontal,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { providersApi } from "@/lib/api/providers";
 import type { ToolInstallationReport } from "@/lib/api/settings";
 import { type LocalRoutableAppId } from "@/config/appConfig";

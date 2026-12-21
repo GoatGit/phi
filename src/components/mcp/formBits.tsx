@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, CircleAlert } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleAlert } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

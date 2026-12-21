@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { Calendar, Trash2, Plus, Search, X, FolderOpen } from "lucide-react";
+import { Calendar, Trash2, Plus, Search, X, FolderOpen } from "@/components/icons/phiIconSet";
 import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";

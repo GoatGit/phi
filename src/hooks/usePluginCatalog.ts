@@ -10,7 +10,7 @@ import {
   HandHeart,
   Network,
   ShieldCheck,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import type { ComponentType } from "react";
 import { pluginsApi, type PluginSummary } from "@/lib/api/plugins";
 

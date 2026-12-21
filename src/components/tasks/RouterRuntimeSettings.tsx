@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Plus, Trash2 } from "lucide-react";
+import { Copy, Plus, Trash2 } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";

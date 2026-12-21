@@ -11,7 +11,7 @@ import {
   FolderOpen,
   Loader2,
   AlertTriangle,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 
 const RELEASES_URL = "https://github.com/GoatGit/phi/releases";

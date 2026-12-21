@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Columns2, Rows2 } from "lucide-react";
+import { Columns2, Rows2 } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { AppId } from "@/lib/api";

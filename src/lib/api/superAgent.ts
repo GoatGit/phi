@@ -56,6 +56,8 @@ export interface RouterAgent {
   defaultWorkspace?: string | null;
   /** Bot 级连接器权限：null/未设置 = 继承全部已连接；[] = 禁用全部；非空 = 仅允许清单内连接器。 */
   allowedConnectorIds?: string[] | null;
+  /** 对话输入框显式指定的模型覆盖（null/未设置 = 跟随底层引擎默认）。 */
+  chatModel?: string | null;
 }
 
 /** 「指派」/「指派并开工」的结果。 */

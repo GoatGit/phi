@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { FolderSearch, Undo2 } from "lucide-react";
+import { FolderSearch, Undo2 } from "@/components/icons/phiIconSet";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";

@@ -11,7 +11,7 @@ import {
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "@/components/icons/phiIconSet";
 import {
   Dialog,
   DialogContent,

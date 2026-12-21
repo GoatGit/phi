@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 import type { TFunction } from "i18next";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { HoverTip } from "@/components/ui/hover-tip";

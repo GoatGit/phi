@@ -12,7 +12,7 @@ import {
 } from "@/lib/usage/contextTune";
 import { AppFilterChips } from "./AppFilterChips";
 import { KNOWN_APP_TYPES } from "@/types/usage";
-import { Loader2 } from "lucide-react";
+import { Loader2 } from "@/components/icons/phiIconSet";
 import { fmtInt } from "./format";
 
 function fmtTokens(value: number): string {

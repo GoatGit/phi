@@ -766,6 +766,27 @@ pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<Stri
 
     if let Ok(engine_app) = bot.app_id.trim().parse::<crate::app_config::AppType>() {
         let models = crate::bots::domain::engine_models_in_db(db, &engine_app);
+        if let Some(chat_model) = bot
+            .chat_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            if matches!(engine_app, crate::app_config::AppType::Antigravity) {
+                let normalized = normalize_agy_model_name(chat_model);
+                if models.is_empty()
+                    || models
+                        .iter()
+                        .any(|m| m == chat_model || normalize_agy_model_name(m) == normalized)
+                {
+                    return Ok(normalized);
+                }
+            } else if models.iter().any(|m| m == chat_model)
+                || is_model_routable_in_gateway(db, chat_model)
+            {
+                return Ok(chat_model.to_string());
+            }
+        }
         if let Some(routable) = models
             .iter()
             .find(|m| is_model_routable_in_gateway(db, m))

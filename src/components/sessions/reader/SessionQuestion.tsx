@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { Copy } from "lucide-react";
+import { Copy } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 
 import { HoverTip } from "@/components/ui/hover-tip";

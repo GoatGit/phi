@@ -38,7 +38,7 @@ import {
   Check,
   ChevronsUpDown,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import { useReadOmoLocalFile, useReadOmoSlimLocalFile } from "@/lib/query/omo";

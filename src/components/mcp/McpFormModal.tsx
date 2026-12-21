@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { Check, Eye, EyeOff, Plus, X } from "lucide-react";
+import { Check, Eye, EyeOff, Plus, X } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { SegmentedControl } from "@/components/ui/segmented-control";

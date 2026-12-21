@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { Loader2, TestTube2, Search, Eye, EyeOff, X } from "lucide-react";
+import { Loader2, TestTube2, Search, Eye, EyeOff, X } from "@/components/icons/phiIconSet";
 import {
   useGlobalProxyUrl,
   useSetGlobalProxyUrl,

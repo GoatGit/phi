@@ -28,6 +28,76 @@ struct Runtime {
 }
 static RUNTIME: OnceLock<Mutex<Option<Runtime>>> = OnceLock::new();
 
+#[cfg(target_os = "macos")]
+fn parse_scutil_proxy(output: &str) -> Option<String> {
+    let mut map = std::collections::HashMap::<&str, &str>::new();
+    for line in output.lines() {
+        let Some((key, val)) = line.split_once(':') else {
+            continue;
+        };
+        map.insert(key.trim(), val.trim());
+    }
+    let pick = |enable: &str, host: &str, port: &str, scheme: &str| -> Option<String> {
+        if map.get(enable).copied() != Some("1") {
+            return None;
+        }
+        let h = map.get(host).copied().unwrap_or("").trim();
+        let p = map.get(port).copied().unwrap_or("").trim();
+        if h.is_empty() || p.is_empty() {
+            return None;
+        }
+        Some(format!("{scheme}://{h}:{p}"))
+    };
+    pick("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "http")
+        .or_else(|| pick("HTTPEnable", "HTTPProxy", "HTTPPort", "http"))
+        .or_else(|| pick("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5"))
+}
+
+#[cfg(target_os = "macos")]
+fn detect_system_proxy_url() -> Option<String> {
+    let output = Command::new("/usr/sbin/scutil")
+        .arg("--proxy")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_scutil_proxy(&text)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn detect_system_proxy_url() -> Option<String> {
+    None
+}
+
+fn resolve_subscription_proxy_url() -> Option<String> {
+    if let Some(proxy_url) = crate::proxy::http_client::get_current_proxy_url()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return Some(proxy_url);
+    }
+    let has_env = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .iter()
+    .any(|k| {
+        std::env::var(k)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+    });
+    if has_env {
+        return None;
+    }
+    detect_system_proxy_url()
+}
+
 fn start() -> Result<(String, String), String> {
     let mut held = RUNTIME
         .get_or_init(|| Mutex::new(None))
@@ -89,6 +159,13 @@ fn start() -> Result<(String, String), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(proxy_url) = resolve_subscription_proxy_url() {
+        command
+            .env("HTTP_PROXY", &proxy_url)
+            .env("HTTPS_PROXY", &proxy_url)
+            .env("ALL_PROXY", &proxy_url)
+            .env("NO_PROXY", "127.0.0.1,localhost,::1");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

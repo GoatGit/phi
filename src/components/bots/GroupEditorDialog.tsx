@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Crown } from "lucide-react";
+import { Check, Crown } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import {
   Dialog,

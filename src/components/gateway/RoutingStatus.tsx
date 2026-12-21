@@ -12,6 +12,7 @@ import { getAppLabel } from "@/config/appConfig";
 import { ChevronRight, RefreshCw, SlidersHorizontal } from "@/components/icons/phiIconSet";
 import { TraceSection } from "./TraceSection";
 import { RoutingFlow } from "./RoutingFlow";
+import { useDirectSupplierMap } from "./useDirectSupplierMap";
 import type { RouteAppRequest } from "./routingFlowModel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -336,6 +337,7 @@ export function RoutingStatus({
     queryKey: ["access-bindings"],
     queryFn: accessApi.bindings,
   });
+  const directSuppliers = useDirectSupplierMap();
   // 流转图给的是「照着填进客户端」的地址：带协议头和 /v1，和后端
   // `proxy_origin` 一致；0.0.0.0 / :: 监听所有网卡，客户端连不上，改用回环。
   const gatewayAddress = config.data
@@ -344,6 +346,12 @@ export function RoutingStatus({
   // 请求记录默认完全收起：首页第一眼只应该看到图。展开后还保留一条页头，
   // 计数与展开按钮就在那里，不必滚回顶部再收起。
   const [historyOpen, setHistoryOpen] = useState(false);
+  // 方案 A：点击下方活跃并发请求行时，在大图上临时高亮该请求完整路径。
+  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+  const highlightedTrace =
+    selectedTraceId && query.data?.active
+      ? (query.data.active.find((tr) => tr.id === selectedTraceId) ?? null)
+      : null;
   // Retention can shrink the last page while polling.
   useEffect(() => {
     if (query.data && offset > 0 && offset >= query.data.total) {
@@ -446,7 +454,9 @@ export function RoutingStatus({
             data={query.data}
             catalog={catalog}
             bindings={bindings.data}
+            directSuppliers={directSuppliers}
             gatewayAddress={gatewayAddress}
+            highlightedTrace={highlightedTrace}
             routeAppRequest={routeAppRequest}
             onRouteAppRequestHandled={onRouteAppRequestHandled}
           />
@@ -460,10 +470,24 @@ export function RoutingStatus({
               </h3>
               {query.data.active.map((trace) => {
                 const event = trace.events.at(-1);
+                const selected = selectedTraceId === trace.id;
                 return (
-                  <div
+                  <button
                     key={trace.id}
-                    className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-panel border bg-surface px-3 py-2 text-body break-words"
+                    type="button"
+                    aria-pressed={selected}
+                    title={t("gateway.flow.highlightTrace")}
+                    onClick={() =>
+                      setSelectedTraceId((current) =>
+                        current === trace.id ? null : trace.id,
+                      )
+                    }
+                    className={cn(
+                      "flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-panel border px-3 py-2 text-start text-body break-words transition-colors",
+                      selected
+                        ? "border-action bg-action-soft text-fg-1"
+                        : "bg-surface hover:border-action/60 hover:bg-subtle",
+                    )}
                   >
                     <span className="font-medium">
                       {getAppLabel(trace.appId)}
@@ -495,7 +519,7 @@ export function RoutingStatus({
                       )}{" "}
                       s
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, FileText, Plus } from "lucide-react";
+import { Download, FileText, Plus } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId, Prompt } from "@/lib/api";

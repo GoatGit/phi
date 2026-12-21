@@ -8,7 +8,7 @@ import {
   HandHeart,
   Network,
   ShieldCheck,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 
 /**
  * 插件的身份语汇：每个插件一种颜色 + 一个图标。

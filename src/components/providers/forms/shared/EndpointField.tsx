@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { HelpTip } from "@/components/ui/help-tip";
-import { Zap } from "lucide-react";
+import { Zap } from "@/components/icons/phiIconSet";
 import { REQUIRED_LABEL } from "../BasicFormFields";
 
 interface EndpointFieldProps {

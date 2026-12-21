@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from "react";
-import { ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronRight, ExternalLink } from "@/components/icons/phiIconSet";
 
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";

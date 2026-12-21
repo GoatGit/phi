@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Folder, Globe } from "lucide-react";
+import { ChevronDown, Folder, Globe } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import {
   Dialog,

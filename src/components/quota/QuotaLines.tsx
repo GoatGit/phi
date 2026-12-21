@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { Check, Clock, RefreshCw, X } from "lucide-react";
+import { Check, Clock, RefreshCw, X } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { HoverTip } from "@/components/ui/hover-tip";

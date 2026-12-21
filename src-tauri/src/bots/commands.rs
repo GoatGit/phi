@@ -41,6 +41,7 @@ pub fn default_lead_bot() -> RouterAgent {
         pinned: true,
         default_workspace: None,
         allowed_connector_ids: None,
+        chat_model: None,
     }
 }
 

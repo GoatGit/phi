@@ -1,6 +1,6 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "@/components/icons/phiIconSet";
 import {
   createContext,
   Fragment,

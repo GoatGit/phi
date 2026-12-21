@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Palette } from "lucide-react";
+import { Palette } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

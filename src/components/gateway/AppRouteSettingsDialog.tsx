@@ -25,6 +25,70 @@ import {
 } from "@/lib/api/gateway";
 import { gatewayApi, providersApi } from "@/lib/api";
 import { proxyApi } from "@/lib/api/proxy";
+import { subscriptionIdFromBase } from "./subscriptionTemplates";
+import {
+  isSubDirectGroupId,
+  subDirectGroupIdFor,
+  subDirectSupplierOf,
+  supplierIdOf,
+} from "./routingFlowModel";
+
+async function ensureSubDirectGroupAndConnect(
+  app: string,
+  supplierId: string,
+  catalog: GatewayCatalog,
+) {
+  const supplier = catalog.suppliers.find((s) => s.id === supplierId);
+  if (!supplier) {
+    throw new Error(`Supplier not found: ${supplierId}`);
+  }
+  const groupId = subDirectGroupIdFor(app, supplierId);
+  const existing = catalog.groups?.find((g) => g.id === groupId);
+  let revision = catalog.revision;
+  if (!existing) {
+    // 后端要求成员模型必须在供应商的模型列表里；没有模型时给出可操作的提示，
+    // 而不是笼统的“路由组配置无效”。
+    const model = supplier.models[0];
+    if (!model) {
+      throw new Error(
+        `「${supplier.name}」还没有可用模型，请先在供应商页刷新模型列表。`,
+      );
+    }
+    const nextGroups = [
+      ...(catalog.groups ?? []),
+      {
+        id: groupId,
+        name: supplier.name,
+        enabled: true,
+        appIds: [app],
+        strategy: "ordered" as const,
+        members: [
+          {
+            id: `${groupId}.m1`,
+            supplierId: supplier.id,
+            model,
+            enabled: true,
+            weight: 100,
+          },
+        ],
+        sessionAffinity: false,
+        affinityTtlSeconds: 600,
+        failover: false,
+        maxAttempts: 1,
+        streamingFirstByteTimeout: 60,
+        streamingIdleTimeout: 120,
+        nonStreamingTimeout: 120,
+        rules: [],
+      },
+    ];
+    const saved = await gatewayApi.saveCatalog({
+      ...catalog,
+      groups: nextGroups,
+    });
+    revision = saved.revision;
+  }
+  await gatewayApi.connectApp(app, groupId, revision);
+}
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,22 +105,6 @@ import {
   supplierDirectCompatible,
   useGatewayErrorMessage,
 } from "./useGatewayCatalog";
-
-/** 后端 materialize_supplier_provider 落行的固定 id 前缀。 */
-const SUPPLIER_PROVIDER_PREFIX = "gateway-supplier:";
-/** 累加式应用不接受冒号，供应商行改用连字符前缀。 */
-const SUPPLIER_PROVIDER_SAFE_PREFIX = "gateway-supplier-";
-
-function supplierIdOf(providerId: string | null | undefined): string | null {
-  if (!providerId) return null;
-  if (providerId.startsWith(SUPPLIER_PROVIDER_PREFIX)) {
-    return providerId.slice(SUPPLIER_PROVIDER_PREFIX.length);
-  }
-  if (providerId.startsWith(SUPPLIER_PROVIDER_SAFE_PREFIX)) {
-    return providerId.slice(SUPPLIER_PROVIDER_SAFE_PREFIX.length);
-  }
-  return null;
-}
 
 type RouteOption = {
   value: string;
@@ -89,9 +137,11 @@ function useAppRouteOptions(app: ProxyAppId, catalog: GatewayCatalog) {
   const groupId = isPool ? appRouteGroup(catalog, app) : null;
   const group = catalog.groups?.find((g) => g.id === groupId);
   const availableGroups = (catalog.groups ?? []).filter(
-    (g) => g.enabled && g.appIds.includes(app),
+    (g) => g.enabled && g.appIds.includes(app) && !isSubDirectGroupId(g.id),
   );
-  const groupAvailable = availableGroups.some((g) => g.id === groupId);
+  const groupAvailable =
+    Boolean(groupId && isSubDirectGroupId(groupId)) ||
+    availableGroups.some((g) => g.id === groupId);
   const detachedGroup =
     isProxy && !!groupId && groupAvailable && !state?.attached;
   const hasDirectConfig = state?.directConfigured ?? !!state?.directProviderId;
@@ -137,18 +187,25 @@ function useAppRouteOptions(app: ProxyAppId, catalog: GatewayCatalog) {
       : t("gateway.connections.unconfigured");
 
   const directOptions: RouteOption[] = catalog.suppliers.map((supplier) => {
+    const isSubscription = Boolean(
+      subscriptionIdFromBase(supplier.endpoint.baseUrl),
+    );
     const direct = supplierDirectCompatible(
       app,
       supplier.endpoint.protocol,
       supplier.endpoint.baseUrl,
     );
     return {
-      value: `supplier/${supplier.id}`,
+      value: isSubscription
+        ? `sub-direct/${supplier.id}`
+        : `supplier/${supplier.id}`,
       label: supplier.name,
-      note: direct
-        ? supplier.endpoint.protocol
-        : t("gateway.connections.supplierNeedsRoute"),
-      disabled: !direct,
+      note: isSubscription
+        ? t("gateway.connections.subscriptionNeedsRoute")
+        : direct
+          ? supplier.endpoint.protocol
+          : t("gateway.connections.supplierNeedsRoute"),
+      disabled: !direct && !isSubscription,
     };
   });
   if (connection.startsWith("provider/")) {
@@ -201,10 +258,21 @@ function useAppRouteOptions(app: ProxyAppId, catalog: GatewayCatalog) {
     });
   }
 
-  // detached 的 value 是状态而不是候选值：可选组按 groupId 高亮。
-  const selectedValue = connection.startsWith("detached/")
-    ? `group/${connection.slice("detached/".length)}`
-    : connection;
+  // detached 的 value 是状态而不是候选值：可选组按 groupId 高亮；
+  // 如果是内部 sub-direct 组，映射回对应的订阅直连选项。
+  const rawGroupId = connection.startsWith("detached/")
+    ? connection.slice("detached/".length)
+    : connection.startsWith("group/")
+      ? connection.slice("group/".length)
+      : null;
+  const subDirectSupplierId = isSubDirectGroupId(rawGroupId)
+    ? subDirectSupplierOf(catalog, rawGroupId)
+    : null;
+  const selectedValue = subDirectSupplierId
+    ? `sub-direct/${subDirectSupplierId}`
+    : connection.startsWith("detached/")
+      ? `group/${connection.slice("detached/".length)}`
+      : connection;
   const current =
     [...directOptions, ...groupOptions].find(
       (option) => option.value === selectedValue,
@@ -288,6 +356,14 @@ function ProxyAppRouteDialog({
   const route = useAppRouteOptions(app, catalog);
   const mutation = useMutation({
     mutationFn: async (connection: string) => {
+      if (connection.startsWith("sub-direct/")) {
+        await ensureSubDirectGroupAndConnect(
+          app,
+          connection.slice("sub-direct/".length),
+          catalog,
+        );
+        return;
+      }
       if (connection.startsWith("supplier/")) {
         // 池内供应商 = 直连：先落成该应用的供应商行，再走常规直连切换。
         const providerId = await gatewayApi.materializeSupplierProvider(
@@ -455,7 +531,7 @@ function useProviderAppRouteOptions(
   const attached = !!state?.attached;
   const group = catalog.groups?.find((g) => g.id === state?.groupId);
   const availableGroups = (catalog.groups ?? []).filter(
-    (g) => g.enabled && g.appIds.includes(app),
+    (g) => g.enabled && g.appIds.includes(app) && !isSubDirectGroupId(g.id),
   );
   const current = attached
     ? (group?.name ??
@@ -465,18 +541,25 @@ function useProviderAppRouteOptions(
     : t("gateway.connections.nativeTarget");
 
   const directOptions: RouteOption[] = catalog.suppliers.map((supplier) => {
+    const isSubscription = Boolean(
+      subscriptionIdFromBase(supplier.endpoint.baseUrl),
+    );
     const direct = supplierDirectCompatible(
       app,
       supplier.endpoint.protocol,
       supplier.endpoint.baseUrl,
     );
     return {
-      value: `supplier/${supplier.id}`,
+      value: isSubscription
+        ? `sub-direct/${supplier.id}`
+        : `supplier/${supplier.id}`,
       label: supplier.name,
-      note: direct
-        ? supplier.endpoint.protocol
-        : t("gateway.connections.supplierNeedsRoute"),
-      disabled: !direct,
+      note: isSubscription
+        ? t("gateway.connections.subscriptionNeedsRoute")
+        : direct
+          ? supplier.endpoint.protocol
+          : t("gateway.connections.supplierNeedsRoute"),
+      disabled: !direct && !isSubscription,
     };
   });
   directOptions.push({
@@ -504,12 +587,17 @@ function useProviderAppRouteOptions(
     });
   }
 
+  const subDirectSupplierId = attached
+    ? subDirectSupplierOf(catalog, group?.id)
+    : null;
   const selectedValue = attached
-    ? group
-      ? `group/${group.id}`
-      : state?.groupId
-        ? `unavailable/${state.groupId}`
-        : "native"
+    ? subDirectSupplierId
+      ? `sub-direct/${subDirectSupplierId}`
+      : group
+        ? `group/${group.id}`
+        : state?.groupId
+          ? `unavailable/${state.groupId}`
+          : "native"
     : "native";
 
   return {
@@ -542,6 +630,14 @@ function ProviderAppRouteDialog({
   const route = useProviderAppRouteOptions(app, catalog);
   const mutation = useMutation({
     mutationFn: async (connection: string) => {
+      if (connection.startsWith("sub-direct/")) {
+        await ensureSubDirectGroupAndConnect(
+          app,
+          connection.slice("sub-direct/".length),
+          catalog,
+        );
+        return;
+      }
       if (connection.startsWith("supplier/")) {
         // 先物化供应商，成功后再断开旧路由，避免落库失败导致原路由丢失。
         const providerId = await gatewayApi.materializeSupplierProvider(
@@ -699,7 +795,7 @@ function LocalAppRouteDialog({
   const attached = !!state?.attached;
   const group = catalog.groups?.find((g) => g.id === state?.groupId);
   const availableGroups = (catalog.groups ?? []).filter(
-    (g) => g.enabled && g.appIds.includes(app),
+    (g) => g.enabled && g.appIds.includes(app) && !isSubDirectGroupId(g.id),
   );
   const current = attached
     ? (group?.name ??

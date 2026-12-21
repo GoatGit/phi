@@ -18,7 +18,7 @@ import {
   Settings,
   ToolCase,
   Users,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import type { BotGroup } from "@/lib/api/bots";

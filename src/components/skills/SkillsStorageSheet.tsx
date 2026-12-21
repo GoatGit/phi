@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, RefreshCw } from "lucide-react";
+import { Loader2, RefreshCw } from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { useSettings } from "@/hooks/useSettings";
 import {

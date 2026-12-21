@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { GatewayCatalog, GatewayRouteGroup } from "@/lib/api/gateway";
-import { History, Trash2 } from "lucide-react";
+import { History, Trash2 } from "@/components/icons/phiIconSet";
 import {
   Table,
   TableBody,

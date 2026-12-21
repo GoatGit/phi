@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import {
   Command,

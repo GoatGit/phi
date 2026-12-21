@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "@/components/icons/phiIconSet";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { fmtInt, getLocaleFromLanguage } from "./format";
 

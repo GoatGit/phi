@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Layers, Plug, Route, Settings2, Shuffle } from "lucide-react";
+import { Layers, Plug, Route, Settings2, Shuffle } from "@/components/icons/phiIconSet";
 import type { AppMode } from "@/types/proxy";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
