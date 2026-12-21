@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "items": [
+    {
+      "type": "new",
+      "zh": "内嵌 iroh 点对点多机互联，远程 Bot、群组、工作区与 PTY 一体管理",
+      "zh-TW": "內嵌 iroh 點對點多機互聯，遠端 Bot、群組、工作區與 PTY 一體管理",
+      "en": "Built-in iroh P2P multi-machine mesh for remote bots, groups, workspaces, and PTY",
+      "ja": "iroh P2P 多機種連携を内蔵し、遠隔 Bot・グループ・作業領域・PTY を統合管理"
+    },
+    {
+      "type": "new",
+      "zh": "统一斜杠任务指令与看板，支持单次、定时、信号、竞跑与接力任务",
+      "zh-TW": "統一斜線任務指令與看板，支援單次、定時、信號、競跑與接力任務",
+      "en": "Unified slash task commands and board for one-shot, timer, signal, arena, and relay tasks",
+      "ja": "スラッシュ指令とボードを統合し、単発・定時・信号・競走・リレーに対応"
+    },
+    {
+      "type": "improve",
+      "zh": "新增默认工作区并精简看板与审阅页，输入框支持引用文件、图片与技能",
+      "zh-TW": "新增預設工作區並精簡看板與審閱頁，輸入框支援引用檔案、圖片與技能",
+      "en": "Added default workspace, streamlined board and review UI, plus file, image, and skill attachments",
+      "ja": "既定作業領域を追加しボードとレビューを簡素化、ファイル・画像・スキル添付に対応"
+    },
+    {
+      "type": "fix",
+      "zh": "修复空网关路由、远程对话框崩溃、单聊不同步及路由与供应商多项缺陷",
+      "zh-TW": "修復空網關路由、遠端對話框崩潰、單聊不同步及路由與供應商多項缺陷",
+      "en": "Fixed empty-gateway routing, macOS dialog crash, remote chat sync, and routing/provider bugs",
+      "ja": "空ゲートウェイ、macOS ダイアログ落下、遠隔同期とルーティングの不具合を修正"
+    }
+  ]
+}
