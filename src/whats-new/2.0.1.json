@@ -1,0 +1,33 @@
+{
+  "version": "2.0.1",
+  "items": [
+    {
+      "type": "new",
+      "zh": "路由页改为双通道总览：路由组与直连分开画，提供商可展开看模型",
+      "zh-TW": "路由頁改為雙通道總覽：路由組與直連分開畫，供應商可展開看模型",
+      "en": "Routing page is now a two-lane map: route groups and direct links apart, providers expand to models",
+      "ja": "ルーティング画面を二車線表示に。ルートグループと直結を分け、提供元は展開してモデル確認"
+    },
+    {
+      "type": "new",
+      "zh": "输入框可先选引擎、再从二级菜单选具体模型，每个 Bot 单独记住",
+      "zh-TW": "輸入框可先選引擎、再從二級選單選具體模型，每個 Bot 單獨記住",
+      "en": "Pick an engine, then a specific model from a submenu in the composer; each bot remembers its choice",
+      "ja": "入力欄でエンジンを選び、サブメニューからモデルを指定。Bot ごとに記憶"
+    },
+    {
+      "type": "improve",
+      "zh": "订阅可一键直连；ChatGPT 登录自动走系统代理，减少地区报错",
+      "zh-TW": "訂閱可一鍵直連；ChatGPT 登入自動走系統代理，減少地區報錯",
+      "en": "One-click subscription direct; ChatGPT sign-in now follows the system proxy to avoid region errors",
+      "ja": "サブスクをワンクリック直結。ChatGPT ログインはシステムプロキシ経由で地域エラーを軽減"
+    },
+    {
+      "type": "fix",
+      "zh": "修复侧栏双焦点、二级菜单被裁切，官网迁至 usephi.dev",
+      "zh-TW": "修復側欄雙焦點、二級選單被裁切，官網遷至 usephi.dev",
+      "en": "Fixed sidebar double focus and clipped submenus; the website moved to usephi.dev",
+      "ja": "サイドバーの二重フォーカスとサブメニュー欠けを修正。公式サイトは usephi.dev へ"
+    }
+  ]
+}

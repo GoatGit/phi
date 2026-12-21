@@ -1,5 +1,32 @@
 [
   {
+    "version": "2.0.1",
+    "date": "2026-12-22",
+    "items": {
+      "zh": [
+        "路由页改为双通道总览：上方是经 PHI 的路由组，下方是不经 PHI 的直连；提供商与订阅合并成一张卡，点开看具体模型。",
+        "同一应用被多个 Bot 同时使用时显示并发数；点击正在进行的请求，大图会高亮它走过的整条路径。",
+        "输入框的引擎菜单支持二级选择：先选引擎，再选具体模型，每个 Bot 单独记住，选「跟随引擎默认」即可恢复。",
+        "订阅账号可一键直连；ChatGPT 订阅登录自动沿用系统代理，减少地区限制报错。",
+        "修复侧栏同时出现两个选中项、二级菜单被裁切看不到等问题；官网迁移到 usephi.dev。"
+      ],
+      "en": [
+        "The routing page is now a two-lane map: route groups through PHI on top, direct links that bypass PHI below; each provider or subscription is one card you can expand to see models.",
+        "When several bots use the same app at once, nodes show the live count; click an in-flight request to highlight its full path on the map.",
+        "The composer engine menu now has a submenu: pick an engine, then a specific model; each bot remembers it, and \"Follow engine default\" resets it.",
+        "Subscriptions can be connected directly in one click; ChatGPT subscription sign-in now follows the system proxy to avoid region errors.",
+        "Fixed the sidebar showing two selected items and submenus being clipped; the website moved to usephi.dev."
+      ],
+      "ja": [
+        "ルーティング画面を二車線表示に。上段は PHI 経由のルートグループ、下段は PHI を通らない直結。提供元とサブスクは 1 枚のカードにまとめ、展開してモデルを確認できます。",
+        "同じアプリを複数の Bot が同時に使うと並列数を表示。進行中のリクエストをクリックすると、図上で経路全体を強調表示します。",
+        "入力欄のエンジンメニューにサブメニューを追加。エンジンを選んでから具体的なモデルを指定でき、Bot ごとに記憶します。「エンジンの既定に従う」で元に戻せます。",
+        "サブスクをワンクリックで直結可能に。ChatGPT サブスクのログインはシステムプロキシを使い、地域制限エラーを減らしました。",
+        "サイドバーで選択が二重になる問題とサブメニューが切れる問題を修正。公式サイトは usephi.dev に移転しました。"
+      ]
+    }
+  },
+  {
     "version": "1.3.0",
     "date": "2026-11-25",
     "items": {
