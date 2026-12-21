@@ -713,6 +713,19 @@ jobs:
       - name: Fetch zellij sidecar
         run: node scripts/build-zellij.mjs --target=universal-apple-darwin
 
+      # Apple 公证要求 Resources 内所有原生 Mach-O 附件（如 ssh2/cpu-features 的 .node）
+      # 必须使用 Developer ID + secure timestamp + hardened runtime 签名，否则 notarytool 会报 Invalid。
+      - name: Sign native addons in sidecar-connectors
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          find sidecar-connectors/node_modules -type f \( -name '*.node' -o -name '*.dylib' -o -name '*.so' \) | while IFS= read -r bin; do
+            echo "Signing native addon: $bin"
+            codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" "$bin"
+          done
+
       # 只打 .app（连同 updater 的 .app.tar.gz 和 .sig）：发布用的 DMG 在下面由 create-dmg 制作，
       # Tauri 自己的 DMG 从来不上传。失败只重试这一步，不会重编。
       - name: Bundle, sign and notarize (macOS)
