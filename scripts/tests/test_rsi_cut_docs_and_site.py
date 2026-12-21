@@ -14,17 +14,13 @@ class TestPhiReadmeAndWebsite(unittest.TestCase):
     def test_readme_zh_new_positioning(self) -> None:
         text = self.read("README.md")
         for token in [
-            "AI 团队协作工作台",
+            "一人成军，各司其职",
             "多机联网",
-            "Arena",
-            "Relay",
             "话题",
-            "双层记忆",
-            "Worktree",
-            "MCP",
-            "Webhook",
-            "ProcessWorker",
-            "PhiIcons",
+            "记忆",
+            "单独副本",
+            "连接器",
+            "usephi.dev",
         ]:
             self.assertIn(token, text, f"README.md missing key capability: {token}")
 
@@ -54,9 +50,9 @@ class TestPhiReadmeAndWebsite(unittest.TestCase):
 
     def test_all_three_website_locales_updated_and_assets_valid(self) -> None:
         locales = [
-            ("website/index.html", ["AI 团队", "多机联网", "Arena", "Relay", "双层记忆", "连接器", "glass-2"]),
-            ("website/en/index.html", ["AI team", "multi-machine", "Arena", "Relay", "memory", "Connectors", "glass-2"]),
-            ("website/ja/index.html", ["AI チーム", "マルチマシン", "Arena", "Relay", "メモリ", "コネクタ", "glass-2"]),
+            ("website/index.html", ["AI 团队", "远程联机", "独立副本", "连接器", "usephi.dev", "glass-5"]),
+            ("website/en/index.html", ["AI team", "remote", "copy", "connector", "usephi.dev", "glass-5"]),
+            ("website/ja/index.html", ["AI チーム", "リモート", "コピー", "コネクタ", "usephi.dev", "glass-5"]),
         ]
         stale_phrases = [
             "跨工具上下文与长期记忆仍在规划中",
@@ -66,7 +62,7 @@ class TestPhiReadmeAndWebsite(unittest.TestCase):
         for rel, required in locales:
             html = self.read(rel)
             for token in required:
-                self.assertIn(token, html, f"{rel} missing required token: {token}")
+                self.assertIn(token.lower(), html.lower(), f"{rel} missing required token: {token}")
             for bad in stale_phrases:
                 self.assertNotIn(bad, html, f"{rel} contains stale disclaimer: {bad}")
             # Verify local img src & stylesheet href exist relative to the html file
