@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, Pencil, Plus, Trash2, Zap } from "@/components/icons/phiIconSet";
+import {
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Zap,
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {

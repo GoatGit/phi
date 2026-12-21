@@ -136,7 +136,9 @@ pub async fn net_pair_create(
         return Err(data.error.unwrap_or_else(|| "生成配对码失败".into()));
     }
     Ok(PairCreateResult {
-        code: data.code.ok_or_else(|| "配对服务未返回配对码".to_string())?,
+        code: data
+            .code
+            .ok_or_else(|| "配对服务未返回配对码".to_string())?,
         expires_at: data.expires_at.unwrap_or(0),
         expires_in: data.expires_in.unwrap_or(60),
     })
@@ -178,7 +180,9 @@ pub async fn net_pair_accept(
         };
         return Err(msg.to_string());
     }
-    let peer = data.peer.ok_or_else(|| "配对服务未返回对方信息".to_string())?;
+    let peer = data
+        .peer
+        .ok_or_else(|| "配对服务未返回对方信息".to_string())?;
     let node = TrustedNode {
         node_id: peer.node_id,
         display_name: peer.display_name,
@@ -266,10 +270,7 @@ pub async fn net_node_update_permissions(
 }
 
 #[tauri::command]
-pub async fn net_node_revoke(
-    state: State<'_, AppState>,
-    node_id: String,
-) -> Result<bool, String> {
+pub async fn net_node_revoke(state: State<'_, AppState>, node_id: String) -> Result<bool, String> {
     let removed = revoke_trusted_node(state.db.as_ref(), &node_id)?;
     super::transport::evict_peer_connection(node_id.trim()).await;
     Ok(removed)
@@ -578,7 +579,11 @@ pub async fn net_remote_task_list(
     if !resp.ok {
         return Err(resp.error.unwrap_or_else(|| "拉取远端任务失败".into()));
     }
-    Ok(resp.payload.get("tasks").cloned().unwrap_or_else(|| json!([])))
+    Ok(resp
+        .payload
+        .get("tasks")
+        .cloned()
+        .unwrap_or_else(|| json!([])))
 }
 
 #[tauri::command]
@@ -606,7 +611,11 @@ pub async fn net_remote_task_create(
     if !resp.ok {
         return Err(resp.error.unwrap_or_else(|| "创建远端任务失败".into()));
     }
-    Ok(resp.payload.get("task").cloned().unwrap_or_else(|| json!({})))
+    Ok(resp
+        .payload
+        .get("task")
+        .cloned()
+        .unwrap_or_else(|| json!({})))
 }
 
 #[tauri::command]
@@ -634,7 +643,11 @@ pub async fn net_remote_task_update_status(
     if !resp.ok {
         return Err(resp.error.unwrap_or_else(|| "更新远端任务状态失败".into()));
     }
-    Ok(resp.payload.get("task").cloned().unwrap_or_else(|| json!({})))
+    Ok(resp
+        .payload
+        .get("task")
+        .cloned()
+        .unwrap_or_else(|| json!({})))
 }
 
 #[tauri::command]
@@ -685,9 +698,7 @@ pub async fn net_remote_terminal_exec(
 }
 
 #[tauri::command]
-pub async fn net_all_remote_bots(
-    state: State<'_, AppState>,
-) -> Result<Vec<RemoteBotList>, String> {
+pub async fn net_all_remote_bots(state: State<'_, AppState>) -> Result<Vec<RemoteBotList>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
         .filter(|n| n.permissions.chat)
@@ -1035,7 +1046,9 @@ pub async fn net_remote_git_diff(
     )
     .await?;
     if !resp.ok {
-        return Err(resp.error.unwrap_or_else(|| "获取远端 Git Diff 失败".into()));
+        return Err(resp
+            .error
+            .unwrap_or_else(|| "获取远端 Git Diff 失败".into()));
     }
     Ok(resp.payload)
 }
@@ -1131,24 +1144,18 @@ pub async fn net_remote_pty_open(
     let emitter_app = app.clone();
     let emit_node = node_id.clone();
     let emit_sid = session_id.clone();
-    super::transport::open_remote_pty(
-        state.db.clone(),
-        &node_id,
-        session_id,
-        cwd,
-        move |chunk| {
-            let _ = emitter_app.emit(
-                "net:pty-data",
-                json!({
-                    "sessionId": emit_sid,
-                    "nodeId": emit_node,
-                    "ok": chunk.ok,
-                    "payload": chunk.payload,
-                    "error": chunk.error,
-                }),
-            );
-        },
-    )
+    super::transport::open_remote_pty(state.db.clone(), &node_id, session_id, cwd, move |chunk| {
+        let _ = emitter_app.emit(
+            "net:pty-data",
+            json!({
+                "sessionId": emit_sid,
+                "nodeId": emit_node,
+                "ok": chunk.ok,
+                "payload": chunk.payload,
+                "error": chunk.error,
+            }),
+        );
+    })
     .await?;
     Ok(true)
 }
@@ -1361,7 +1368,11 @@ pub async fn net_remote_task_spec_runs(
     if !resp.ok {
         return Err(resp.error.unwrap_or_else(|| "拉取远端运行记录失败".into()));
     }
-    let val = resp.payload.get("runs").cloned().unwrap_or_else(|| json!([]));
+    let val = resp
+        .payload
+        .get("runs")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
     serde_json::from_value(val).map_err(|e| format!("解析远端运行记录失败：{e}"))
 }
 

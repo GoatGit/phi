@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Pencil, Plus, Trash2 } from "@/components/icons/phiIconSet";
+import {
+  ChevronDown,
+  Pencil,
+  Plus,
+  Trash2,
+} from "@/components/icons/phiIconSet";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { getAppLabel } from "@/config/appConfig";
 import {

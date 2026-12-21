@@ -338,11 +338,8 @@ pub fn compute_next_run_at(expr: &str, base_ms: i64) -> Option<i64> {
 
     if let Ok(time) = NaiveTime::parse_from_str(&raw, "%H:%M") {
         let now_local = Local.timestamp_millis_opt(base_ms).single()?;
-        let today = chrono::NaiveDate::from_ymd_opt(
-            now_local.year(),
-            now_local.month(),
-            now_local.day(),
-        )?;
+        let today =
+            chrono::NaiveDate::from_ymd_opt(now_local.year(), now_local.month(), now_local.day())?;
         let today_dt = today.and_time(time);
         let candidate = Local.from_local_datetime(&today_dt).single()?;
         if candidate.timestamp_millis() > base_ms {
@@ -370,8 +367,7 @@ pub fn is_recurring_expr(expr: &str) -> bool {
     if raw.starts_with("once ") {
         return false;
     }
-    if raw.starts_with("every ") || raw.starts_with("daily ") || expr.trim().starts_with("每天")
-    {
+    if raw.starts_with("every ") || raw.starts_with("daily ") || expr.trim().starts_with("每天") {
         return true;
     }
     parse_duration_secs(&raw).is_some() || NaiveTime::parse_from_str(&raw, "%H:%M").is_ok()
@@ -395,8 +391,7 @@ fn parse_duration_secs(s: &str) -> Option<i64> {
     }
 }
 
-const SPEC_SELECT: &str =
-    "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
+const SPEC_SELECT: &str = "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
             participant_bot_ids, workspace_root, board_task_id, max_hops, thread_policy,
             missed_policy, schedule_expr, signal_source, signal_filter,
             enabled, active_run_id, next_run_at, last_run_at, run_count, last_status,
@@ -743,10 +738,7 @@ impl Database {
         }
         let run_id = new_id("tsrun");
         let is_non_recurring_timer = spec.trigger_kind == TriggerKind::Timer
-            && !spec
-                .schedule_expr
-                .as_deref()
-                .is_some_and(is_recurring_expr);
+            && !spec.schedule_expr.as_deref().is_some_and(is_recurring_expr);
 
         // 原子抢占 active_run_id；若为一次性定时任务同时置 enabled=0 防崩溃后永久卡死
         let claimed = conn
@@ -756,12 +748,7 @@ impl Database {
                      enabled = CASE WHEN ?2 = 1 THEN 0 ELSE enabled END,
                      updated_at = ?3
                  WHERE id = ?4 AND active_run_id IS NULL",
-                params![
-                    run_id,
-                    i64::from(is_non_recurring_timer),
-                    now,
-                    spec.id
-                ],
+                params![run_id, i64::from(is_non_recurring_timer), now, spec.id],
             )
             .map_err(db_err)?;
         if claimed == 0 {
@@ -1070,13 +1057,12 @@ async fn execute_task_spec_inner(
         ExecutionPattern::Arena => Some(GroupMode::Arena),
         ExecutionPattern::Relay => Some(GroupMode::Relay),
     };
-    let contender_override = if spec.pattern == ExecutionPattern::Arena
-        && !spec.participant_bot_ids.is_empty()
-    {
-        Some(spec.participant_bot_ids.clone())
-    } else {
-        None
-    };
+    let contender_override =
+        if spec.pattern == ExecutionPattern::Arena && !spec.participant_bot_ids.is_empty() {
+            Some(spec.participant_bot_ids.clone())
+        } else {
+            None
+        };
 
     let content = if continue_relay {
         None
@@ -1183,10 +1169,7 @@ async fn execute_task_spec_inner(
 
     let elapsed = started.elapsed().as_millis() as i64;
     let is_timer = spec.trigger_kind == TriggerKind::Timer;
-    let recurring = spec
-        .schedule_expr
-        .as_deref()
-        .is_some_and(is_recurring_expr);
+    let recurring = spec.schedule_expr.as_deref().is_some_and(is_recurring_expr);
     let next_override = if is_timer && recurring {
         Some(
             spec.schedule_expr
@@ -1229,7 +1212,13 @@ async fn execute_task_spec_inner(
                 "pattern": spec.pattern.as_str(),
             })
             .to_string();
-            ("cancelled", String::new(), Some(e), Some("cancelled"), Some(ckpt))
+            (
+                "cancelled",
+                String::new(),
+                Some(e),
+                Some("cancelled"),
+                Some(ckpt),
+            )
         }
         Err(e) => {
             let ckpt = serde_json::json!({
@@ -1237,7 +1226,13 @@ async fn execute_task_spec_inner(
                 "pattern": spec.pattern.as_str(),
             })
             .to_string();
-            ("error", String::new(), Some(e), Some("execution_error"), Some(ckpt))
+            (
+                "error",
+                String::new(),
+                Some(e),
+                Some("execution_error"),
+                Some(ckpt),
+            )
         }
     };
 
@@ -1254,7 +1249,11 @@ async fn execute_task_spec_inner(
             next_override,
         )
         .map_err(|e| {
-            log::warn!("task_spec finish_run failed spec={} run={}: {e}", spec.id, run.id);
+            log::warn!(
+                "task_spec finish_run failed spec={} run={}: {e}",
+                spec.id,
+                run.id
+            );
             e.to_string()
         })?;
 
@@ -1440,7 +1439,12 @@ mod tests {
         let after_crash = db.get_task_spec_run(&run.id).unwrap().unwrap();
         assert_eq!(after_crash.status, "interrupted");
         assert_eq!(after_crash.error_kind.as_deref(), Some("app_restarted"));
-        assert!(db.get_task_spec(&spec.id).unwrap().unwrap().active_run_id.is_none());
+        assert!(db
+            .get_task_spec(&spec.id)
+            .unwrap()
+            .unwrap()
+            .active_run_id
+            .is_none());
     }
 
     #[test]
@@ -1515,6 +1519,8 @@ mod tests {
             .expect("create spec");
         let now = spec.next_run_at.expect("next_run_at") + 1000;
         assert!(db.claim_due_timer_spec(&spec, now).expect("first claim"));
-        assert!(!db.claim_due_timer_spec(&spec, now).expect("second claim must fail"));
+        assert!(!db
+            .claim_due_timer_spec(&spec, now)
+            .expect("second claim must fail"));
     }
 }

@@ -255,9 +255,7 @@ pub async fn pick_directory(
     builder.pick_folder(move |folder| {
         let _ = tx.send(folder);
     });
-    let result = rx
-        .await
-        .map_err(|e| format!("弹出目录选择器失败: {e}"))?;
+    let result = rx.await.map_err(|e| format!("弹出目录选择器失败: {e}"))?;
 
     match result {
         Some(file_path) => {

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, Check, ChevronDown, Plus, Users } from "@/components/icons/phiIconSet";
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  Plus,
+  Users,
+} from "@/components/icons/phiIconSet";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import { Button } from "@/components/ui/button";

@@ -243,7 +243,11 @@ export function DevicesSection({
                       status?.running ? "bg-success" : "bg-fg-3",
                     )}
                   />
-                  {loading ? "读取中" : status?.running ? "直连已开启" : "未开启"}
+                  {loading
+                    ? "读取中"
+                    : status?.running
+                      ? "直连已开启"
+                      : "未开启"}
                 </span>
               </div>
               {status?.nodeId && (

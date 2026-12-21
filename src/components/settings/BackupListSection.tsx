@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { Pencil, RotateCcw, Check, X, Download, Trash2 } from "@/components/icons/phiIconSet";
+import {
+  Pencil,
+  RotateCcw,
+  Check,
+  X,
+  Download,
+  Trash2,
+} from "@/components/icons/phiIconSet";
 import {
   Dialog,
   DialogContent,

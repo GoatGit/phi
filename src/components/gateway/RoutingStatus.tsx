@@ -9,7 +9,11 @@ import {
   type GatewayTraceQuery,
 } from "@/lib/api/gateway";
 import { getAppLabel } from "@/config/appConfig";
-import { ChevronRight, RefreshCw, SlidersHorizontal } from "@/components/icons/phiIconSet";
+import {
+  ChevronRight,
+  RefreshCw,
+  SlidersHorizontal,
+} from "@/components/icons/phiIconSet";
 import { TraceSection } from "./TraceSection";
 import { RoutingFlow } from "./RoutingFlow";
 import { useDirectSupplierMap } from "./useDirectSupplierMap";

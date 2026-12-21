@@ -49,11 +49,12 @@ import {
 } from "@/components/bots/taskCommands";
 import { taskSpecsApi } from "@/lib/api/taskSpecs";
 
-const MODE_LABELS: Array<{ id: "mention" | "arena" | "relay"; label: string }> = [
-  { id: "mention", label: "@点名" },
-  { id: "arena", label: "同题竞跑" },
-  { id: "relay", label: "自动接力" },
-];
+const MODE_LABELS: Array<{ id: "mention" | "arena" | "relay"; label: string }> =
+  [
+    { id: "mention", label: "@点名" },
+    { id: "arena", label: "同题竞跑" },
+    { id: "relay", label: "自动接力" },
+  ];
 
 export function RemoteGroupChatView({
   group,
@@ -265,8 +266,7 @@ export function RemoteGroupChatView({
         requestId: reqId,
       });
       const replyTurns: RemoteGroupTurn[] = (res.replies ?? []).map((r) => ({
-        id:
-          r.id || `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: r.id || `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: r.status === "error" ? "error" : "assistant",
         senderBotId: r.senderBotId,
         senderName: r.senderName || "Bot",
@@ -718,9 +718,7 @@ export function RemoteGroupChatView({
               <ComposerPlusMenu
                 nodeId={group.nodeId}
                 disabled={sending}
-                onAdd={(items) =>
-                  setAttachments((prev) => [...prev, ...items])
-                }
+                onAdd={(items) => setAttachments((prev) => [...prev, ...items])}
               />
               <div className="flex items-center gap-1 rounded-full border border-border bg-subtle p-0.5">
                 {MODE_LABELS.map((item) => (
@@ -728,11 +726,11 @@ export function RemoteGroupChatView({
                     key={item.id}
                     type="button"
                     onClick={() => {
-                    setMode(item.id);
-                    setDraft((prev) =>
-                      syncDraftPrefixForGroupMode(prev, item.id),
-                    );
-                  }}
+                      setMode(item.id);
+                      setDraft((prev) =>
+                        syncDraftPrefixForGroupMode(prev, item.id),
+                      );
+                    }}
                     className={cn(
                       "rounded-full px-2.5 py-0.5 text-[11px] transition-colors",
                       mode === item.id

@@ -70,7 +70,10 @@ export function CodeFileEditor({
       }),
       EditorView.theme({
         "&": { height: "100%", fontSize: "12px" },
-        ".cm-scroller": { overflow: "auto", fontFamily: "ui-monospace, monospace" },
+        ".cm-scroller": {
+          overflow: "auto",
+          fontFamily: "ui-monospace, monospace",
+        },
       }),
       themeCompartment.of(readDark() ? oneDark : []),
     ];

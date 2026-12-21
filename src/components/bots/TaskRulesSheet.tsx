@@ -32,7 +32,10 @@ import { cn } from "@/lib/utils";
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   running: { label: "运行中", cls: "bg-accent/15 text-accent" },
   ok: { label: "已完成", cls: "bg-success-soft text-success-text" },
-  awaiting_user: { label: "待人工确认", cls: "bg-warning-soft text-warning-text" },
+  awaiting_user: {
+    label: "待人工确认",
+    cls: "bg-warning-soft text-warning-text",
+  },
   interrupted: { label: "已中断", cls: "bg-danger-soft text-danger-text" },
   cancelled: { label: "已取消", cls: "bg-surface text-fg-3" },
   error: { label: "失败", cls: "bg-danger-soft text-danger-text" },
@@ -158,7 +161,9 @@ export function TaskRulesSheet({
       );
       if (run.status === "ok" || run.status === "awaiting_user") {
         toast.success(
-          run.status === "awaiting_user" ? "已暂停等待人工确认" : "任务已触发完成",
+          run.status === "awaiting_user"
+            ? "已暂停等待人工确认"
+            : "任务已触发完成",
         );
       } else {
         toast.error(run.error || "执行失败");
@@ -302,7 +307,9 @@ export function TaskRulesSheet({
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={runningId === spec.id || Boolean(spec.activeRunId)}
+                      disabled={
+                        runningId === spec.id || Boolean(spec.activeRunId)
+                      }
                       onClick={() => void handleRunNow(spec)}
                       className="h-6 gap-1 px-2 text-[11px]"
                     >
@@ -397,7 +404,9 @@ export function TaskRulesSheet({
                                   size="sm"
                                   variant="outline"
                                   disabled={resumingRunId === r.id}
-                                  onClick={() => void handleResumeRun(spec.id, r.id)}
+                                  onClick={() =>
+                                    void handleResumeRun(spec.id, r.id)
+                                  }
                                   className="h-5 shrink-0 gap-1 px-1.5 text-[10px]"
                                 >
                                   {resumingRunId === r.id ? (

@@ -409,10 +409,7 @@ export function RoutingFlow({
     !entry.lane &&
     ((entry.subDirectNodeKeys?.length ?? 0) > 0 ||
       (entry.directNodeKeys?.length ?? 0) > 0);
-  const directLaneApps = useMemo(
-    () => apps.filter(isDirectLaneApp),
-    [apps],
-  );
+  const directLaneApps = useMemo(() => apps.filter(isDirectLaneApp), [apps]);
   const routedLaneApps = useMemo(
     () => apps.filter((entry) => !isDirectLaneApp(entry)),
     [apps],
@@ -672,7 +669,10 @@ export function RoutingFlow({
         (g) => g.id === highlightedTrace.decision?.groupId,
       );
       if (rootGroup) litGroups.add(`group:${rootGroup.id}`);
-      else litGroups.add(`policy:${highlightedTrace.appId}:${highlightedTrace.policy.id}`);
+      else
+        litGroups.add(
+          `policy:${highlightedTrace.appId}:${highlightedTrace.policy.id}`,
+        );
       const ev = highlightedTrace.events.at(-1);
       if (ev) litProviders.add(`provider:${ev.supplierId}`);
       return { apps: litApps, groups: litGroups, providers: litProviders };
@@ -732,7 +732,11 @@ export function RoutingFlow({
             ...(entry.subDirectNodeKeys ?? []),
             ...(entry.directNodeKeys ?? []),
           ];
-          if (allDirect.some((dk) => dk.replace(/^(subdirect|direct):/, "") === sid)) {
+          if (
+            allDirect.some(
+              (dk) => dk.replace(/^(subdirect|direct):/, "") === sid,
+            )
+          ) {
             litApps.add(entry.appId);
           }
         }
@@ -928,513 +932,524 @@ export function RoutingFlow({
             <div className="phi-flow-dual" ref={stageRef}>
               {/* Lane 1 · Routed through PHI (App → φ → Route Group → Provider/Sub) */}
               <div className="phi-flow-stage">
-              {/* Column 1 · apps — configured apps are always present; the
+                {/* Column 1 · apps — configured apps are always present; the
                   latest request adds the colored lane overlay on top. */}
-              <div className="phi-flow-col phi-flow-app-col">
-                <div className="phi-flow-app-tools">
-                  <span id={`${titleId}-apps-label`}>
-                    {t("gateway.flow.apps")}
-                  </span>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <button
-                        type="button"
-                        className="phi-flow-pick"
-                        aria-label={t("gateway.flow.pickApps")}
-                        title={t("gateway.flow.pickApps")}
-                        aria-haspopup="dialog"
-                      >
-                        <ListFilter aria-hidden />
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="w-64 p-2">
-                      <p className="m-0 px-1 pb-1.5 text-caption text-fg-3">
-                        {t("gateway.flow.pickAppsHint")}
-                      </p>
-                      <ul className="m-0 flex max-h-72 list-none flex-col overflow-y-auto p-0">
-                        {apps.map((entry) => {
-                          const checked =
-                            !pickingApps || appSelection.has(entry.appId);
-                          return (
-                            <li key={entry.appId}>
-                              <label className="flex cursor-pointer items-center gap-2 rounded-control px-1.5 py-1.5 text-body text-fg-2 hover:bg-subtle">
-                                <Checkbox
-                                  checked={checked}
-                                  onCheckedChange={() =>
-                                    toggleAppPick(entry.appId)
-                                  }
-                                />
-                                <span className="min-w-0 truncate">
-                                  {appLabel(entry.appId)}
-                                </span>
-                              </label>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="mt-1 w-full justify-start"
-                        disabled={!pickingApps}
-                        onClick={() => setAppSelection(new Set())}
-                      >
-                        {t("gateway.flow.pickAppsReset")}
-                      </Button>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-                <ol
-                  id={`${titleId}-apps`}
-                  ref={listRef}
-                  className="phi-flow-app-list"
-                  /* 展开后列表自己滚：图整体高度有上限，另外三列不会被推出屏幕。 */
-                  data-scroll={appsExpanded ? "true" : undefined}
-                  aria-label={t("gateway.flow.apps")}
-                >
-                  {shownApps.map((entry) => {
-                    const lane = entry.lane;
-                    const playback = lane
-                      ? lanePlayback(lane, timeline, step)
-                      : null;
-                    // System One 是决策协议的虚拟应用：路由目标由组推导，
-                    // 没有可写的应用配置，因此不提供「设置应用路由」。
-                    const routableAppId =
-                      isRoutableAppId(entry.appId) && entry.appId !== "typesafe"
-                        ? entry.appId
-                        : null;
-                    // 三方应用（接入令牌）不在应用配置里，编辑它就是重新签发
-                    // 令牌或删除应用，所以右上角给铅笔而不是路由齿轮。
-                    const editableBinding = entry.binding ?? null;
-                    return (
-                      <li
-                        key={entry.appId}
-                        className="phi-flow-node"
-                        data-flow="app"
-                        data-flow-key={entry.appId}
-                        data-kind="app"
-                        data-app-kind={entry.binding ? "binding" : "builtin"}
-                        data-disabled={
-                          entry.binding?.enabled === false ? "true" : undefined
-                        }
-                        data-has-action={
-                          catalog && routableAppId ? "true" : undefined
-                        }
-                        data-badge={
-                          entry.binding ? t("access.externalBadge") : undefined
-                        }
-                        data-state={
-                          lane
-                            ? playback!.visible
-                              ? laneFinalState(lane)
-                              : "dimmed"
-                            : "idle"
-                        }
-                        {...dimmed(entry.appId)}
-                      >
-                        {lane && (
-                          <span
-                            className="phi-flow-lane-bar"
-                            style={{ background: laneColor(entry.appId) }}
-                            aria-hidden
-                          />
-                        )}
-                        <button
-                          type="button"
-                          className="phi-flow-hit"
-                          aria-label={t("gateway.flow.focusApp", {
-                            app: appLabel(entry.appId),
-                          })}
-                          aria-pressed={focus === entry.appId}
-                          onClick={() => toggleFocusApp(entry.appId)}
-                        >
-                          <span className="phi-flow-app-row">
-                            <ProviderIcon
-                              icon={getAppIconName(entry.appId) ?? undefined}
-                              name={appLabel(entry.appId)}
-                              size={16}
-                              className="phi-flow-app-icon"
-                              showFallback={false}
-                            />
-                            <strong title={appLabel(entry.appId)}>
-                              {appLabel(entry.appId)}
-                            </strong>
-                            {(activeByApp[entry.appId] ?? 0) > 1 && (
-                              <span className="phi-flow-concurrency ms-auto">
-                                {t("gateway.flow.concurrentCount", {
-                                  count: activeByApp[entry.appId],
-                                })}
-                              </span>
-                            )}
-                          </span>
-                          <span
-                            className="truncate text-xs text-fg-3"
-                            title={
-                              lane
-                                ? `${readableRequestModel(lane.trace.requestModel, catalog) || "—"} · ${new Date(lane.trace.createdAt).toLocaleTimeString()}`
-                                : undefined
-                            }
-                          >
-                            {appMetaLabel(entry, catalog) === "off"
-                              ? t("gateway.groups.off")
-                              : appMetaLabel(entry, catalog) === "subDirect"
-                                ? t("gateway.flow.subDirect")
-                                : appMetaLabel(entry, catalog) ===
-                                    "supplierDirect"
-                                  ? t("gateway.flow.supplierDirect")
-                                  : appMetaLabel(entry, catalog) === "connected"
-                                  ? t("gateway.flow.connected")
-                                  : appMetaLabel(entry, catalog) === "noGroup"
-                                    ? t("gateway.flow.noGroup")
-                                    : lane
-                                      ? `${appMetaLabel(entry, catalog) || "—"} · ${new Date(lane.trace.createdAt).toLocaleTimeString()}`
-                                      : t("gateway.flow.idle")}
-                          </span>
-                        </button>
-                        {catalog && routableAppId && (
-                          <button
-                            type="button"
-                            className="phi-flow-action"
-                            aria-label={t("gateway.flow.routeSettingsFor", {
-                              app: appLabel(entry.appId),
-                            })}
-                            title={t("gateway.flow.routeSettings")}
-                            onClick={() => setRouteApp(routableAppId)}
-                          >
-                            <Settings2 aria-hidden />
-                          </button>
-                        )}
-                        {editableBinding && (
-                          <button
-                            type="button"
-                            className="phi-flow-action"
-                            aria-label={t("gateway.flow.editAppFor", {
-                              app: appLabel(entry.appId),
-                            })}
-                            title={t("gateway.flow.editApp")}
-                            onClick={() => setEditKey(editableBinding)}
-                          >
-                            <Pencil aria-hidden />
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-                {!pickingApps && routedLaneApps.length > appLimit && (
-                  <button
-                    type="button"
-                    className="phi-flow-more"
-                    aria-expanded={appsExpanded}
-                    aria-controls={`${titleId}-apps`}
-                    onClick={() => {
-                      setAppsExpanded((value) => !value);
-                      if (listRef.current) listRef.current.scrollTop = 0;
-                    }}
-                  >
-                    <ChevronDown
-                      aria-hidden
-                      className={appsExpanded ? "rotate-180" : undefined}
-                    />
-                    {appsExpanded
-                      ? t("gateway.flow.fewerApps")
-                      : t("gateway.flow.moreApps", {
-                          count: hiddenAppCount,
-                        })}
-                  </button>
-                )}
-                {/* 没有现成接入的应用在这里新建：一个三方应用等于一枚接入令牌，
-                    保存后它就以自己的身份出现在本列与用量页。 */}
-                <button
-                  type="button"
-                  className="phi-flow-add"
-                  onClick={() =>
-                    setKeyDraft(
-                      freshBinding(
-                        apps.some((entry) => entry.binding) ? "" : "PHI",
-                      ),
-                    )
-                  }
-                >
-                  <Plus aria-hidden />
-                  {t("gateway.flow.addApp")}
-                </button>
-              </div>
-              {/* Column 2 · PHI */}
-              <div className="phi-flow-col phi-flow-hub-wrap">
-                <div className="phi-flow-node phi-flow-hub" data-flow="hub">
-                  <PhiFlowLogo />
-                </div>
-                {/* 地址移到卡片外面：卡宽放不下 21 个字符，截成
-                    http://127.0.0.1:30… 就等于让你抄一半。 */}
-                {gatewayAddress && (
-                  <button
-                    type="button"
-                    className="phi-flow-address"
-                    title={t("gateway.flow.copyAddress", {
-                      address: gatewayAddress,
-                    })}
-                    aria-label={t("gateway.flow.copyAddress", {
-                      address: gatewayAddress,
-                    })}
-                    onClick={() => copyGatewayAddress(gatewayAddress)}
-                  >
-                    <span className="phi-flow-address-text">
-                      <span className="phi-flow-address-origin">
-                        {splitGatewayAddress(gatewayAddress)[0]}
-                      </span>
-                      <span className="phi-flow-address-path">
-                        {splitGatewayAddress(gatewayAddress)[1]}
-                      </span>
+                <div className="phi-flow-col phi-flow-app-col">
+                  <div className="phi-flow-app-tools">
+                    <span id={`${titleId}-apps-label`}>
+                      {t("gateway.flow.apps")}
                     </span>
-                    <Copy className="phi-flow-address-icon" aria-hidden />
-                  </button>
-                )}
-              </div>
-              {/* Column 3 · route groups — every catalog group lives here so a
-                  new or not-yet-connected group can still be edited. */}
-              <div className="phi-flow-col">
-                <p className="phi-flow-col-label">{t("gateway.flow.groups")}</p>
-                <ol
-                  className="phi-flow-group-list"
-                  aria-label={t("gateway.flow.groups")}
-                >
-                  {groups.map((group) => {
-                    const editable = catalogGroup(group);
-                    return (
-                      <li
-                        key={group.key}
-                        className="phi-flow-node"
-                        data-flow="group"
-                        data-flow-key={group.key}
-                        data-kind="group"
-                        data-disabled={
-                          group.enabled === false ? "true" : undefined
-                        }
-                        data-has-action={editable ? "true" : undefined}
-                        data-static={
-                          trafficGroups.has(group.key) ? undefined : "true"
-                        }
-                        {...dimmedGroup(group.key)}
-                      >
+                    <Popover>
+                      <PopoverTrigger asChild>
                         <button
                           type="button"
-                          className="phi-flow-node-text cursor-pointer border-0 bg-transparent p-0 text-center"
-                          aria-pressed={focusGroup === group.key}
-                          onClick={() => toggleFocusGroup(group.key)}
+                          className="phi-flow-pick"
+                          aria-label={t("gateway.flow.pickApps")}
+                          title={t("gateway.flow.pickApps")}
+                          aria-haspopup="dialog"
                         >
-                          <strong
-                            className="flex w-full items-center justify-center gap-1.5 truncate"
-                            title={group.name}
+                          <ListFilter aria-hidden />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent align="start" className="w-64 p-2">
+                        <p className="m-0 px-1 pb-1.5 text-caption text-fg-3">
+                          {t("gateway.flow.pickAppsHint")}
+                        </p>
+                        <ul className="m-0 flex max-h-72 list-none flex-col overflow-y-auto p-0">
+                          {apps.map((entry) => {
+                            const checked =
+                              !pickingApps || appSelection.has(entry.appId);
+                            return (
+                              <li key={entry.appId}>
+                                <label className="flex cursor-pointer items-center gap-2 rounded-control px-1.5 py-1.5 text-body text-fg-2 hover:bg-subtle">
+                                  <Checkbox
+                                    checked={checked}
+                                    onCheckedChange={() =>
+                                      toggleAppPick(entry.appId)
+                                    }
+                                  />
+                                  <span className="min-w-0 truncate">
+                                    {appLabel(entry.appId)}
+                                  </span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="mt-1 w-full justify-start"
+                          disabled={!pickingApps}
+                          onClick={() => setAppSelection(new Set())}
+                        >
+                          {t("gateway.flow.pickAppsReset")}
+                        </Button>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                  <ol
+                    id={`${titleId}-apps`}
+                    ref={listRef}
+                    className="phi-flow-app-list"
+                    /* 展开后列表自己滚：图整体高度有上限，另外三列不会被推出屏幕。 */
+                    data-scroll={appsExpanded ? "true" : undefined}
+                    aria-label={t("gateway.flow.apps")}
+                  >
+                    {shownApps.map((entry) => {
+                      const lane = entry.lane;
+                      const playback = lane
+                        ? lanePlayback(lane, timeline, step)
+                        : null;
+                      // System One 是决策协议的虚拟应用：路由目标由组推导，
+                      // 没有可写的应用配置，因此不提供「设置应用路由」。
+                      const routableAppId =
+                        isRoutableAppId(entry.appId) &&
+                        entry.appId !== "typesafe"
+                          ? entry.appId
+                          : null;
+                      // 三方应用（接入令牌）不在应用配置里，编辑它就是重新签发
+                      // 令牌或删除应用，所以右上角给铅笔而不是路由齿轮。
+                      const editableBinding = entry.binding ?? null;
+                      return (
+                        <li
+                          key={entry.appId}
+                          className="phi-flow-node"
+                          data-flow="app"
+                          data-flow-key={entry.appId}
+                          data-kind="app"
+                          data-app-kind={entry.binding ? "binding" : "builtin"}
+                          data-disabled={
+                            entry.binding?.enabled === false
+                              ? "true"
+                              : undefined
+                          }
+                          data-has-action={
+                            catalog && routableAppId ? "true" : undefined
+                          }
+                          data-badge={
+                            entry.binding
+                              ? t("access.externalBadge")
+                              : undefined
+                          }
+                          data-state={
+                            lane
+                              ? playback!.visible
+                                ? laneFinalState(lane)
+                                : "dimmed"
+                              : "idle"
+                          }
+                          {...dimmed(entry.appId)}
+                        >
+                          {lane && (
+                            <span
+                              className="phi-flow-lane-bar"
+                              style={{ background: laneColor(entry.appId) }}
+                              aria-hidden
+                            />
+                          )}
+                          <button
+                            type="button"
+                            className="phi-flow-hit"
+                            aria-label={t("gateway.flow.focusApp", {
+                              app: appLabel(entry.appId),
+                            })}
+                            aria-pressed={focus === entry.appId}
+                            onClick={() => toggleFocusApp(entry.appId)}
                           >
-                            <span className="truncate">{group.name}</span>
-                            {(activeByGroup[group.key] ?? 0) > 1 && (
-                              <span className="phi-flow-concurrency">
-                                {t("gateway.flow.concurrentCount", {
-                                  count: activeByGroup[group.key],
-                                })}
-                              </span>
-                            )}
-                          </strong>
-                          {group.enabled === false ? (
-                            <span className="text-xs text-fg-3">
-                              {t("gateway.groups.off")}
-                            </span>
-                          ) : group.strategy ? (
-                            <span className="text-xs text-fg-3">
-                              {t(
-                                `gateway.groups.strategies.${group.strategy}`,
-                                {
-                                  defaultValue: group.strategy,
-                                },
+                            <span className="phi-flow-app-row">
+                              <ProviderIcon
+                                icon={getAppIconName(entry.appId) ?? undefined}
+                                name={appLabel(entry.appId)}
+                                size={16}
+                                className="phi-flow-app-icon"
+                                showFallback={false}
+                              />
+                              <strong title={appLabel(entry.appId)}>
+                                {appLabel(entry.appId)}
+                              </strong>
+                              {(activeByApp[entry.appId] ?? 0) > 1 && (
+                                <span className="phi-flow-concurrency ms-auto">
+                                  {t("gateway.flow.concurrentCount", {
+                                    count: activeByApp[entry.appId],
+                                  })}
+                                </span>
                               )}
                             </span>
-                          ) : (
-                            <span className="text-xs text-fg-3">
-                              {t("gateway.flow.legacyPolicy")}
+                            <span
+                              className="truncate text-xs text-fg-3"
+                              title={
+                                lane
+                                  ? `${readableRequestModel(lane.trace.requestModel, catalog) || "—"} · ${new Date(lane.trace.createdAt).toLocaleTimeString()}`
+                                  : undefined
+                              }
+                            >
+                              {appMetaLabel(entry, catalog) === "off"
+                                ? t("gateway.groups.off")
+                                : appMetaLabel(entry, catalog) === "subDirect"
+                                  ? t("gateway.flow.subDirect")
+                                  : appMetaLabel(entry, catalog) ===
+                                      "supplierDirect"
+                                    ? t("gateway.flow.supplierDirect")
+                                    : appMetaLabel(entry, catalog) ===
+                                        "connected"
+                                      ? t("gateway.flow.connected")
+                                      : appMetaLabel(entry, catalog) ===
+                                          "noGroup"
+                                        ? t("gateway.flow.noGroup")
+                                        : lane
+                                          ? `${appMetaLabel(entry, catalog) || "—"} · ${new Date(lane.trace.createdAt).toLocaleTimeString()}`
+                                          : t("gateway.flow.idle")}
                             </span>
-                          )}
-                        </button>
-                        {editable && (
-                          <button
-                            type="button"
-                            className="phi-flow-action"
-                            aria-label={t("gateway.groups.editFor", {
-                              name: group.name,
-                            })}
-                            title={t("gateway.groups.edit")}
-                            onClick={() => openGroup(editable)}
-                          >
-                            <Pencil aria-hidden />
                           </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-                {catalog && (
+                          {catalog && routableAppId && (
+                            <button
+                              type="button"
+                              className="phi-flow-action"
+                              aria-label={t("gateway.flow.routeSettingsFor", {
+                                app: appLabel(entry.appId),
+                              })}
+                              title={t("gateway.flow.routeSettings")}
+                              onClick={() => setRouteApp(routableAppId)}
+                            >
+                              <Settings2 aria-hidden />
+                            </button>
+                          )}
+                          {editableBinding && (
+                            <button
+                              type="button"
+                              className="phi-flow-action"
+                              aria-label={t("gateway.flow.editAppFor", {
+                                app: appLabel(entry.appId),
+                              })}
+                              title={t("gateway.flow.editApp")}
+                              onClick={() => setEditKey(editableBinding)}
+                            >
+                              <Pencil aria-hidden />
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {!pickingApps && routedLaneApps.length > appLimit && (
+                    <button
+                      type="button"
+                      className="phi-flow-more"
+                      aria-expanded={appsExpanded}
+                      aria-controls={`${titleId}-apps`}
+                      onClick={() => {
+                        setAppsExpanded((value) => !value);
+                        if (listRef.current) listRef.current.scrollTop = 0;
+                      }}
+                    >
+                      <ChevronDown
+                        aria-hidden
+                        className={appsExpanded ? "rotate-180" : undefined}
+                      />
+                      {appsExpanded
+                        ? t("gateway.flow.fewerApps")
+                        : t("gateway.flow.moreApps", {
+                            count: hiddenAppCount,
+                          })}
+                    </button>
+                  )}
+                  {/* 没有现成接入的应用在这里新建：一个三方应用等于一枚接入令牌，
+                    保存后它就以自己的身份出现在本列与用量页。 */}
                   <button
                     type="button"
                     className="phi-flow-add"
-                    onClick={openNewGroup}
+                    onClick={() =>
+                      setKeyDraft(
+                        freshBinding(
+                          apps.some((entry) => entry.binding) ? "" : "PHI",
+                        ),
+                      )
+                    }
                   >
                     <Plus aria-hidden />
-                    {t("gateway.groups.new")}
+                    {t("gateway.flow.addApp")}
                   </button>
-                )}
-              </div>
-              {/* Column 4 · providers / subscriptions (aggregated, expandable inline) */}
-              <div className="phi-flow-col">
-                <p className="phi-flow-col-label">
-                  {t("gateway.flow.providersColumn")}
-                </p>
-                <ol
-                  className="phi-flow-outlets"
-                  aria-label={t("gateway.flow.providersColumn")}
-                >
-                  {routedProviders.map((provider) => {
-                    const expanded = expandedProviders.has(provider.key);
-                    const hasModels = provider.models.length > 0;
-                    return (
-                      <li
-                        key={provider.key}
-                        className="phi-flow-node flex-col items-stretch"
-                        data-flow="model"
-                        data-flow-key={provider.key}
-                        data-kind="model"
-                        data-state={provider.state ?? undefined}
-                        data-static={provider.state == null ? "true" : undefined}
-                        {...dimmedProvider(provider.key)}
-                      >
-                        <div className="flex w-full items-center justify-between gap-2">
+                </div>
+                {/* Column 2 · PHI */}
+                <div className="phi-flow-col phi-flow-hub-wrap">
+                  <div className="phi-flow-node phi-flow-hub" data-flow="hub">
+                    <PhiFlowLogo />
+                  </div>
+                  {/* 地址移到卡片外面：卡宽放不下 21 个字符，截成
+                    http://127.0.0.1:30… 就等于让你抄一半。 */}
+                  {gatewayAddress && (
+                    <button
+                      type="button"
+                      className="phi-flow-address"
+                      title={t("gateway.flow.copyAddress", {
+                        address: gatewayAddress,
+                      })}
+                      aria-label={t("gateway.flow.copyAddress", {
+                        address: gatewayAddress,
+                      })}
+                      onClick={() => copyGatewayAddress(gatewayAddress)}
+                    >
+                      <span className="phi-flow-address-text">
+                        <span className="phi-flow-address-origin">
+                          {splitGatewayAddress(gatewayAddress)[0]}
+                        </span>
+                        <span className="phi-flow-address-path">
+                          {splitGatewayAddress(gatewayAddress)[1]}
+                        </span>
+                      </span>
+                      <Copy className="phi-flow-address-icon" aria-hidden />
+                    </button>
+                  )}
+                </div>
+                {/* Column 3 · route groups — every catalog group lives here so a
+                  new or not-yet-connected group can still be edited. */}
+                <div className="phi-flow-col">
+                  <p className="phi-flow-col-label">
+                    {t("gateway.flow.groups")}
+                  </p>
+                  <ol
+                    className="phi-flow-group-list"
+                    aria-label={t("gateway.flow.groups")}
+                  >
+                    {groups.map((group) => {
+                      const editable = catalogGroup(group);
+                      return (
+                        <li
+                          key={group.key}
+                          className="phi-flow-node"
+                          data-flow="group"
+                          data-flow-key={group.key}
+                          data-kind="group"
+                          data-disabled={
+                            group.enabled === false ? "true" : undefined
+                          }
+                          data-has-action={editable ? "true" : undefined}
+                          data-static={
+                            trafficGroups.has(group.key) ? undefined : "true"
+                          }
+                          {...dimmedGroup(group.key)}
+                        >
                           <button
                             type="button"
-                            className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-start"
-                            aria-pressed={focusProvider === provider.key}
-                            onClick={() => toggleFocusProvider(provider.key)}
+                            className="phi-flow-node-text cursor-pointer border-0 bg-transparent p-0 text-center"
+                            aria-pressed={focusGroup === group.key}
+                            onClick={() => toggleFocusGroup(group.key)}
                           >
-                            <p
-                              className="flex items-center gap-1.5 truncate text-body font-medium text-fg-1"
-                              title={provider.supplierName}
+                            <strong
+                              className="flex w-full items-center justify-center gap-1.5 truncate"
+                              title={group.name}
                             >
-                              <span className="truncate">
-                                {provider.supplierName}
-                              </span>
-                              {provider.isSubscription && (
-                                <span className="shrink-0 rounded-full bg-action-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-action-text">
-                                  {t("gateway.flow.subscriptionTag")}
-                                </span>
-                              )}
-                            </p>
-                            {hasModels && !expanded && (
-                              <p className="truncate font-mono text-[11px] text-fg-3">
-                                {provider.models[0].model}
-                                {provider.models.length > 1
-                                  ? ` · +${provider.models.length - 1}`
-                                  : ""}
-                              </p>
-                            )}
-                          </button>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            {provider.activeCount > 1 && (
-                              <span className="phi-flow-concurrency">
-                                {t("gateway.flow.concurrentCount", {
-                                  count: provider.activeCount,
-                                })}
-                              </span>
-                            )}
-                            {provider.state === "completed" ? (
-                              <Check
-                                aria-label={t(
-                                  "gateway.trace.outcomes.completed",
-                                )}
-                                className="phi-flow-status-icon"
-                                data-state="completed"
-                              />
-                            ) : provider.state ? (
-                              <span
-                                className="phi-flow-status"
-                                data-state={provider.state}
-                              >
-                                {t(`gateway.flow.states.${provider.state}`)}
-                              </span>
-                            ) : null}
-                            {hasModels && (
-                              <button
-                                type="button"
-                                className="phi-flow-provider-toggle"
-                                aria-expanded={expanded}
-                                aria-label={`${provider.supplierName} ${t("gateway.flow.modelCount", { count: provider.models.length })}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  toggleProviderExpand(provider.key);
-                                }}
-                              >
-                                <span>
-                                  {t("gateway.flow.modelCount", {
-                                    count: provider.models.length,
+                              <span className="truncate">{group.name}</span>
+                              {(activeByGroup[group.key] ?? 0) > 1 && (
+                                <span className="phi-flow-concurrency">
+                                  {t("gateway.flow.concurrentCount", {
+                                    count: activeByGroup[group.key],
                                   })}
                                 </span>
-                                <ChevronRight
-                                  aria-hidden
-                                  className={
-                                    expanded
-                                      ? "size-3 rotate-90 transition-transform"
-                                      : "size-3 transition-transform"
-                                  }
-                                />
-                              </button>
+                              )}
+                            </strong>
+                            {group.enabled === false ? (
+                              <span className="text-xs text-fg-3">
+                                {t("gateway.groups.off")}
+                              </span>
+                            ) : group.strategy ? (
+                              <span className="text-xs text-fg-3">
+                                {t(
+                                  `gateway.groups.strategies.${group.strategy}`,
+                                  {
+                                    defaultValue: group.strategy,
+                                  },
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-fg-3">
+                                {t("gateway.flow.legacyPolicy")}
+                              </span>
                             )}
-                          </div>
-                        </div>
-                        {hasModels && expanded && (
-                          <ul className="phi-flow-provider-models">
-                            {provider.models.map((item) => (
-                              <li
-                                key={item.key}
-                                className="phi-flow-provider-model-row"
+                          </button>
+                          {editable && (
+                            <button
+                              type="button"
+                              className="phi-flow-action"
+                              aria-label={t("gateway.groups.editFor", {
+                                name: group.name,
+                              })}
+                              title={t("gateway.groups.edit")}
+                              onClick={() => openGroup(editable)}
+                            >
+                              <Pencil aria-hidden />
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {catalog && (
+                    <button
+                      type="button"
+                      className="phi-flow-add"
+                      onClick={openNewGroup}
+                    >
+                      <Plus aria-hidden />
+                      {t("gateway.groups.new")}
+                    </button>
+                  )}
+                </div>
+                {/* Column 4 · providers / subscriptions (aggregated, expandable inline) */}
+                <div className="phi-flow-col">
+                  <p className="phi-flow-col-label">
+                    {t("gateway.flow.providersColumn")}
+                  </p>
+                  <ol
+                    className="phi-flow-outlets"
+                    aria-label={t("gateway.flow.providersColumn")}
+                  >
+                    {routedProviders.map((provider) => {
+                      const expanded = expandedProviders.has(provider.key);
+                      const hasModels = provider.models.length > 0;
+                      return (
+                        <li
+                          key={provider.key}
+                          className="phi-flow-node flex-col items-stretch"
+                          data-flow="model"
+                          data-flow-key={provider.key}
+                          data-kind="model"
+                          data-state={provider.state ?? undefined}
+                          data-static={
+                            provider.state == null ? "true" : undefined
+                          }
+                          {...dimmedProvider(provider.key)}
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-start"
+                              aria-pressed={focusProvider === provider.key}
+                              onClick={() => toggleFocusProvider(provider.key)}
+                            >
+                              <p
+                                className="flex items-center gap-1.5 truncate text-body font-medium text-fg-1"
+                                title={provider.supplierName}
                               >
-                                <span
-                                  className="truncate font-mono text-fg-1"
-                                  title={item.model}
-                                >
-                                  {item.model}
+                                <span className="truncate">
+                                  {provider.supplierName}
                                 </span>
-                                <span className="flex shrink-0 items-center gap-1.5">
-                                  {item.activeCount > 0 && (
-                                    <span className="phi-flow-concurrency">
-                                      {t("gateway.flow.concurrentCount", {
-                                        count: item.activeCount,
-                                      })}
-                                    </span>
+                                {provider.isSubscription && (
+                                  <span className="shrink-0 rounded-full bg-action-soft px-1.5 py-0.5 text-[10px] font-medium leading-none text-action-text">
+                                    {t("gateway.flow.subscriptionTag")}
+                                  </span>
+                                )}
+                              </p>
+                              {hasModels && !expanded && (
+                                <p className="truncate font-mono text-[11px] text-fg-3">
+                                  {provider.models[0].model}
+                                  {provider.models.length > 1
+                                    ? ` · +${provider.models.length - 1}`
+                                    : ""}
+                                </p>
+                              )}
+                            </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {provider.activeCount > 1 && (
+                                <span className="phi-flow-concurrency">
+                                  {t("gateway.flow.concurrentCount", {
+                                    count: provider.activeCount,
+                                  })}
+                                </span>
+                              )}
+                              {provider.state === "completed" ? (
+                                <Check
+                                  aria-label={t(
+                                    "gateway.trace.outcomes.completed",
                                   )}
-                                  {item.state === "completed" ? (
-                                    <Check
-                                      aria-label={t(
-                                        "gateway.trace.outcomes.completed",
-                                      )}
-                                      className="phi-flow-status-icon"
-                                      data-state="completed"
-                                    />
-                                  ) : item.state ? (
-                                    <span
-                                      className="phi-flow-status"
-                                      data-state={item.state}
-                                    >
-                                      {t(`gateway.flow.states.${item.state}`)}
-                                    </span>
-                                  ) : null}
+                                  className="phi-flow-status-icon"
+                                  data-state="completed"
+                                />
+                              ) : provider.state ? (
+                                <span
+                                  className="phi-flow-status"
+                                  data-state={provider.state}
+                                >
+                                  {t(`gateway.flow.states.${provider.state}`)}
                                 </span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              </div>
+                              ) : null}
+                              {hasModels && (
+                                <button
+                                  type="button"
+                                  className="phi-flow-provider-toggle"
+                                  aria-expanded={expanded}
+                                  aria-label={`${provider.supplierName} ${t("gateway.flow.modelCount", { count: provider.models.length })}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    toggleProviderExpand(provider.key);
+                                  }}
+                                >
+                                  <span>
+                                    {t("gateway.flow.modelCount", {
+                                      count: provider.models.length,
+                                    })}
+                                  </span>
+                                  <ChevronRight
+                                    aria-hidden
+                                    className={
+                                      expanded
+                                        ? "size-3 rotate-90 transition-transform"
+                                        : "size-3 transition-transform"
+                                    }
+                                  />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {hasModels && expanded && (
+                            <ul className="phi-flow-provider-models">
+                              {provider.models.map((item) => (
+                                <li
+                                  key={item.key}
+                                  className="phi-flow-provider-model-row"
+                                >
+                                  <span
+                                    className="truncate font-mono text-fg-1"
+                                    title={item.model}
+                                  >
+                                    {item.model}
+                                  </span>
+                                  <span className="flex shrink-0 items-center gap-1.5">
+                                    {item.activeCount > 0 && (
+                                      <span className="phi-flow-concurrency">
+                                        {t("gateway.flow.concurrentCount", {
+                                          count: item.activeCount,
+                                        })}
+                                      </span>
+                                    )}
+                                    {item.state === "completed" ? (
+                                      <Check
+                                        aria-label={t(
+                                          "gateway.trace.outcomes.completed",
+                                        )}
+                                        className="phi-flow-status-icon"
+                                        data-state="completed"
+                                      />
+                                    ) : item.state ? (
+                                      <span
+                                        className="phi-flow-status"
+                                        data-state={item.state}
+                                      >
+                                        {t(`gateway.flow.states.${item.state}`)}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
               </div>
               {/* Lane 2 · Direct channel (bypasses PHI straight across) */}
               {shownDirectApps.length > 0 && directProviders.length > 0 && (
@@ -1664,9 +1679,7 @@ export function RoutingFlow({
                 <g data-region="model">
                   {[...staticOutletEdges.entries()].map(([key, edge]) => {
                     if (
-                      visibleOutlets
-                        .get(edge.groupKey)
-                        ?.has(edge.providerKey)
+                      visibleOutlets.get(edge.groupKey)?.has(edge.providerKey)
                     )
                       return null;
                     const from = groupBox(edge.groupKey);
@@ -1828,7 +1841,10 @@ export function RoutingFlow({
           </span>
           {directNodes.length > 0 && (
             <span className="phi-flow-key">
-              <span className="phi-flow-line phi-flow-line-direct" aria-hidden />
+              <span
+                className="phi-flow-line phi-flow-line-direct"
+                aria-hidden
+              />
               {t("gateway.flow.lineDirect")}
             </span>
           )}

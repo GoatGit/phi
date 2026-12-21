@@ -2450,7 +2450,9 @@ function App() {
           remoteGroups={remoteNodes.groups}
           remoteWorkspaces={remoteNodes.workspaces}
           selectedRemoteKey={selectedRemoteKey}
-          onSelectRemoteBot={(rb) => setSelectedRemote({ kind: "bot", bot: rb })}
+          onSelectRemoteBot={(rb) =>
+            setSelectedRemote({ kind: "bot", bot: rb })
+          }
           onSelectRemoteGroup={(rg) =>
             setSelectedRemote({ kind: "group", group: rg })
           }

@@ -847,90 +847,92 @@ export function RemoteWorkspaceView({
                 />
               ) : (
                 <>
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <Terminal className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
-                  <Input
-                    value={cmd}
-                    disabled={Boolean(runningStreamId)}
-                    onChange={(e) => setCmd(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void handleRunCmd();
-                    }}
-                    placeholder={`在 ${workspace.name} 实时执行命令…`}
-                    className="h-9 ps-8 font-mono text-[12px]"
-                  />
-                </div>
-                {runningStreamId ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handleStopCmd}
-                    className="h-9 px-3.5 text-[12px]"
-                  >
-                    <Square className="me-1 h-3 w-3 fill-current" />
-                    停止
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={!cmd.trim()}
-                    onClick={() => void handleRunCmd()}
-                    className="h-9 px-3.5 text-[12px]"
-                  >
-                    运行
-                  </Button>
-                )}
-              </div>
-              {(streamLines.length > 0 || streamMeta || runningStreamId) && (
-                <div className="overflow-hidden rounded-panel border border-border bg-surface">
-                  <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
-                    <span className="tabular-nums">
-                      {runningStreamId
-                        ? "实时输出中…"
-                        : streamMeta?.cancelled
-                          ? "已中止"
-                          : `exit ${streamMeta?.exitCode ?? 0}${
-                              streamMeta?.elapsedMs != null
-                                ? ` · ${(streamMeta.elapsedMs / 1000).toFixed(2)}s`
-                                : ""
-                            }`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyOutput()}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface hover:text-fg-1"
-                    >
-                      {copiedOut ? (
-                        <>
-                          <Check className="h-3 w-3" />
-                          已复制
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          复制
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <pre className="max-h-96 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
-                    {streamLines.map((line, i) => (
-                      <div
-                        key={i}
-                        className={cn(
-                          line.stream === "stderr" && "text-danger-text",
-                        )}
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Terminal className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+                      <Input
+                        value={cmd}
+                        disabled={Boolean(runningStreamId)}
+                        onChange={(e) => setCmd(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleRunCmd();
+                        }}
+                        placeholder={`在 ${workspace.name} 实时执行命令…`}
+                        className="h-9 ps-8 font-mono text-[12px]"
+                      />
+                    </div>
+                    {runningStreamId ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleStopCmd}
+                        className="h-9 px-3.5 text-[12px]"
                       >
-                        {line.data || " "}
+                        <Square className="me-1 h-3 w-3 fill-current" />
+                        停止
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!cmd.trim()}
+                        onClick={() => void handleRunCmd()}
+                        className="h-9 px-3.5 text-[12px]"
+                      >
+                        运行
+                      </Button>
+                    )}
+                  </div>
+                  {(streamLines.length > 0 ||
+                    streamMeta ||
+                    runningStreamId) && (
+                    <div className="overflow-hidden rounded-panel border border-border bg-surface">
+                      <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
+                        <span className="tabular-nums">
+                          {runningStreamId
+                            ? "实时输出中…"
+                            : streamMeta?.cancelled
+                              ? "已中止"
+                              : `exit ${streamMeta?.exitCode ?? 0}${
+                                  streamMeta?.elapsedMs != null
+                                    ? ` · ${(streamMeta.elapsedMs / 1000).toFixed(2)}s`
+                                    : ""
+                                }`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyOutput()}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface hover:text-fg-1"
+                        >
+                          {copiedOut ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              已复制
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              复制
+                            </>
+                          )}
+                        </button>
                       </div>
-                    ))}
-                    <div ref={termBottomRef} />
-                  </pre>
-                </div>
-              )}
+                      <pre className="max-h-96 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
+                        {streamLines.map((line, i) => (
+                          <div
+                            key={i}
+                            className={cn(
+                              line.stream === "stderr" && "text-danger-text",
+                            )}
+                          >
+                            {line.data || " "}
+                          </div>
+                        ))}
+                        <div ref={termBottomRef} />
+                      </pre>
+                    </div>
+                  )}
                 </>
               )}
             </section>

@@ -266,9 +266,7 @@ pub async fn export_session_markdown<R: tauri::Runtime>(
         .save_file(move |file| {
             let _ = tx.send(file);
         });
-    let picked = rx
-        .await
-        .map_err(|e| format!("打开保存对话框失败: {e}"))?;
+    let picked = rx.await.map_err(|e| format!("打开保存对话框失败: {e}"))?;
 
     let Some(picked) = picked else {
         return Ok(None);

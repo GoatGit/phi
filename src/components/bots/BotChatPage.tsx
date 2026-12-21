@@ -62,10 +62,7 @@ import {
 import { BotMarkdown } from "./BotMarkdown";
 import { BotMemoryDialog } from "./BotMemoryDialog";
 import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
-import {
-  AttachmentChipsRow,
-  ComposerPlusMenu,
-} from "./ComposerPlusMenu";
+import { AttachmentChipsRow, ComposerPlusMenu } from "./ComposerPlusMenu";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import {
@@ -119,7 +116,10 @@ const stepsByThread = new Map<string, CapturedThreadStep[]>();
 const inFlightListeners = new Set<() => void>();
 const completedThreadListeners = new Set<(threadId: string) => void>();
 
-function mergePendingOptimistic(threadId: string, rows: BotMessage[]): BotMessage[] {
+function mergePendingOptimistic(
+  threadId: string,
+  rows: BotMessage[],
+): BotMessage[] {
   const pending = pendingOptimisticByThread.get(threadId);
   if (!pending) return rows;
   if (rows.some((m) => m.id === pending.id)) return rows;
@@ -339,9 +339,8 @@ export function BotChatPage({
   >([]);
   const [expandedStepIdx, setExpandedStepIdx] = useState<number | null>(null);
   const [stepsDrawerOpen, setStepsDrawerOpen] = useState(false);
-  const [persistedStepsMap, setPersistedStepsMap] = useState<
-    Record<string, PersistedStep[]>
-  >(readPersistedSteps);
+  const [persistedStepsMap, setPersistedStepsMap] =
+    useState<Record<string, PersistedStep[]>>(readPersistedSteps);
   const [expandedMsgStepsId, setExpandedMsgStepsId] = useState<string | null>(
     null,
   );
@@ -594,13 +593,16 @@ export function BotChatPage({
     ? engineOverrides[activeEngineBot.id]
     : undefined;
   const activeEngineId = activeEngineBot
-    ? (activeEngineOverride?.appId ?? activeEngineBot.appId ?? "claude").trim() ||
-      "claude"
+    ? (
+        activeEngineOverride?.appId ??
+        activeEngineBot.appId ??
+        "claude"
+      ).trim() || "claude"
     : "claude";
   const activeChatModel = activeEngineBot
     ? activeEngineOverride !== undefined
       ? activeEngineOverride.chatModel
-      : (activeEngineBot.chatModel?.trim() || null)
+      : activeEngineBot.chatModel?.trim() || null
     : null;
   const displayEngineModel = activeChatModel ?? resolvedEngineModel;
 
@@ -682,7 +684,7 @@ export function BotChatPage({
       const prevChatModel =
         prevOverride !== undefined
           ? prevOverride.chatModel
-          : (targetBot.chatModel?.trim() || null);
+          : targetBot.chatModel?.trim() || null;
       const normalizedModel = nextChatModel?.trim() || null;
       if (nextAppId === prevAppId && normalizedModel === prevChatModel) return;
 
@@ -1098,9 +1100,10 @@ export function BotChatPage({
         }
       }
 
-      const attachBlock = !overrideText && !continueRelay
-        ? formatAttachmentsForPrompt(attachments)
-        : "";
+      const attachBlock =
+        !overrideText && !continueRelay
+          ? formatAttachmentsForPrompt(attachments)
+          : "";
       const text = [rawInput, attachBlock].filter(Boolean).join("\n\n");
       if (!continueRelay && !text) return;
       if (!overrideText && !continueRelay && attachments.length > 0) {
@@ -1125,7 +1128,8 @@ export function BotChatPage({
       setModePickerOpen(null);
 
       // 乐观插入用户问题气泡，并写入模块级 map，避免切走再切回或思考期间问题「消失」
-      const optimisticId = text && !continueRelay ? `optimistic-${Date.now()}` : null;
+      const optimisticId =
+        text && !continueRelay ? `optimistic-${Date.now()}` : null;
       stepsByThread.delete(sentThreadId);
       if (optimisticId && !continueRelay) {
         const optimisticMsg: BotMessage = {
@@ -1230,7 +1234,14 @@ export function BotChatPage({
                   : [];
             if (chosen.length > 0) {
               patch[reply.id] = chosen.map(
-                ({ stepIndex, state, toolName, summary, output, durationMs }) => ({
+                ({
+                  stepIndex,
+                  state,
+                  toolName,
+                  summary,
+                  output,
+                  durationMs,
+                }) => ({
                   stepIndex,
                   state,
                   toolName,
@@ -1483,7 +1494,8 @@ export function BotChatPage({
           targetKind,
           targetId,
           participantBotIds: res.participantBotIds,
-          workspaceRoot: activeThread?.workspaceRoot ?? defaultWorkspace ?? null,
+          workspaceRoot:
+            activeThread?.workspaceRoot ?? defaultWorkspace ?? null,
           threadPolicy: res.threadPolicy,
           maxHops: res.maxHops,
           scheduleExpr: res.scheduleExpr,
@@ -1497,7 +1509,9 @@ export function BotChatPage({
             toast.error(e instanceof Error ? e.message : String(e));
           });
         } else {
-          toast.success(`已启用${res.triggerKind === "timer" ? "定时" : "信号"}任务规则`);
+          toast.success(
+            `已启用${res.triggerKind === "timer" ? "定时" : "信号"}任务规则`,
+          );
         }
       } catch (e) {
         toast.error(e instanceof Error ? e.message : String(e));
@@ -1534,7 +1548,10 @@ export function BotChatPage({
           setSlashIndex((i) => (i - 1 + matched.length) % matched.length);
           return;
         }
-        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !parseSlashTaskInput(draft))) {
+        if (
+          e.key === "Tab" ||
+          (e.key === "Enter" && !e.shiftKey && !parseSlashTaskInput(draft))
+        ) {
           e.preventDefault();
           const chosen = matched[slashIndex % matched.length];
           applySlashCommandSelection(chosen.command);
@@ -2144,47 +2161,49 @@ export function BotChatPage({
                     )}
                     <MessageBubble
                       message={msg}
-                  allBots={allBots}
-                  mountedWorkspaceRoot={activeThread?.workspaceRoot ?? null}
-                  sending={sending}
-                  onSelectArenaWinner={handlePickArenaWinner}
-                  onContinueRelay={(steering) =>
-                    void handleSend(steering || undefined, true)
-                  }
-                  onDismissRelay={() => void handleDismissRelay()}
-                  onPromoteToTask={(content, botId) =>
-                    void handlePromoteToTask(content, botId)
-                  }
-                  onAppendMemory={(botId, scope, content) =>
-                    void handleAppendMemory(botId, scope, content)
-                  }
-                  onQuoteReply={(content) => {
-                    const excerpt =
-                      content
-                        .split(/\r\n?|\n/)
-                        .map((l) => l.trim())
-                        .find((l) => l.length > 0)
-                        ?.slice(0, 140) ?? "";
-                    if (!excerpt) return;
-                    setDraft((prev) =>
-                      prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`,
-                    );
-                    requestAnimationFrame(() => textareaRef.current?.focus());
-                  }}
-                  onRetry={() => {
-                    const prevUser = [...messages.slice(0, msgIdx)]
-                      .reverse()
-                      .find((m) => m.senderKind === "user");
-                    const isRelayRetry =
-                      targetKind === "group" && msg.hopIndex > 0;
-                    if (isRelayRetry) {
-                      void handleSend(undefined, true);
-                    } else if (prevUser) {
-                      void handleSend(prevUser.content, false);
-                    }
-                  }}
-                  onOpenWorkspaceBoard={onOpenWorkspaceBoard}
-                />
+                      allBots={allBots}
+                      mountedWorkspaceRoot={activeThread?.workspaceRoot ?? null}
+                      sending={sending}
+                      onSelectArenaWinner={handlePickArenaWinner}
+                      onContinueRelay={(steering) =>
+                        void handleSend(steering || undefined, true)
+                      }
+                      onDismissRelay={() => void handleDismissRelay()}
+                      onPromoteToTask={(content, botId) =>
+                        void handlePromoteToTask(content, botId)
+                      }
+                      onAppendMemory={(botId, scope, content) =>
+                        void handleAppendMemory(botId, scope, content)
+                      }
+                      onQuoteReply={(content) => {
+                        const excerpt =
+                          content
+                            .split(/\r\n?|\n/)
+                            .map((l) => l.trim())
+                            .find((l) => l.length > 0)
+                            ?.slice(0, 140) ?? "";
+                        if (!excerpt) return;
+                        setDraft((prev) =>
+                          prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`,
+                        );
+                        requestAnimationFrame(() =>
+                          textareaRef.current?.focus(),
+                        );
+                      }}
+                      onRetry={() => {
+                        const prevUser = [...messages.slice(0, msgIdx)]
+                          .reverse()
+                          .find((m) => m.senderKind === "user");
+                        const isRelayRetry =
+                          targetKind === "group" && msg.hopIndex > 0;
+                        if (isRelayRetry) {
+                          void handleSend(undefined, true);
+                        } else if (prevUser) {
+                          void handleSend(prevUser.content, false);
+                        }
+                      }}
+                      onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+                    />
                   </div>
                 );
               })
@@ -2680,8 +2699,13 @@ export function BotChatPage({
                 <TaskConfirmCard
                   initial={pendingTaskDraft}
                   targetKind={targetKind}
-                  availableBots={allBots.map((b) => ({ id: b.id, name: b.name }))}
-                  defaultTargetBotId={targetKind === "bot" ? bot?.id : undefined}
+                  availableBots={allBots.map((b) => ({
+                    id: b.id,
+                    name: b.name,
+                  }))}
+                  defaultTargetBotId={
+                    targetKind === "bot" ? bot?.id : undefined
+                  }
                   submitting={taskSubmitting}
                   onConfirm={(res) => void handleConfirmTask(res)}
                   onCancel={() => setPendingTaskDraft(null)}

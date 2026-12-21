@@ -85,7 +85,8 @@ export function getBotState(key: string): RemoteBotState {
     const savedThread = readJson<string>(`${BOT_STORAGE_PREFIX}${key}:thread`);
     state = {
       messages: Array.isArray(saved) ? saved : [],
-      threadId: typeof savedThread === "string" && savedThread ? savedThread : null,
+      threadId:
+        typeof savedThread === "string" && savedThread ? savedThread : null,
       sending: false,
       activeRequestId: null,
     };

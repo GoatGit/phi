@@ -173,7 +173,8 @@ export function TaskConfirmCard({
         {triggerKind === "timer" && (
           <div className="space-y-1">
             <span className="text-[11px] text-fg-3">
-              定时规则（支持 every 30m / every 2h / daily 09:00 / once 2026-12-22 09:00）
+              定时规则（支持 every 30m / every 2h / daily 09:00 / once
+              2026-12-22 09:00）
             </span>
             <Input
               value={scheduleExpr}
@@ -276,7 +277,9 @@ export function TaskConfirmCard({
                 max={5}
                 value={maxHops}
                 onChange={(e) =>
-                  setMaxHops(Math.min(5, Math.max(1, Number(e.target.value) || 1)))
+                  setMaxHops(
+                    Math.min(5, Math.max(1, Number(e.target.value) || 1)),
+                  )
                 }
                 className="h-6 w-12 rounded border border-border bg-surface px-1.5 text-center font-mono text-[11px] text-fg-1"
               />
@@ -305,9 +308,13 @@ export function TaskConfirmCard({
                 triggerKind,
                 pattern,
                 scheduleExpr:
-                  triggerKind === "timer" ? scheduleExpr.trim() || "daily 09:00" : null,
+                  triggerKind === "timer"
+                    ? scheduleExpr.trim() || "daily 09:00"
+                    : null,
                 signalSource:
-                  triggerKind === "signal" ? signalSource.trim() || "gmail" : null,
+                  triggerKind === "signal"
+                    ? signalSource.trim() || "gmail"
+                    : null,
                 signalFilter:
                   triggerKind === "signal" ? signalFilter.trim() || null : null,
                 participantBotIds: pattern !== "solo" ? participants : [],

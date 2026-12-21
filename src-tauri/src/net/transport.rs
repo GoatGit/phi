@@ -57,7 +57,8 @@ fn next_pty_conn_id() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-fn active_pty_sessions() -> &'static Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>> {
+fn active_pty_sessions(
+) -> &'static Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>> {
     static PTYS: OnceLock<Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>>> =
         OnceLock::new();
     PTYS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -242,7 +243,10 @@ pub(crate) fn read_workspace_file_safe(
 }
 
 /// 解析并校验工作区内相对路径，严格禁止 `..` 或符号链接逃逸出工作区根目录。
-pub(crate) fn resolve_workspace_subpath(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn resolve_workspace_subpath(
+    root: &std::path::Path,
+    rel: &str,
+) -> Result<std::path::PathBuf, String> {
     let canonical_root = root
         .canonicalize()
         .map_err(|e| format!("无法访问工作区目录：{e}"))?;
@@ -263,7 +267,10 @@ pub(crate) fn resolve_workspace_subpath(root: &std::path::Path, rel: &str) -> Re
 /// 原子检查缓存或占位进行中请求：
 /// - `Some(resp)` 表示命中已完成的幂等缓存；
 /// - `None` 表示当前调用已获得执行权。
-async fn check_or_reserve_idempotency(key: &str, req_id: &str) -> Result<Option<MeshResponse>, MeshResponse> {
+async fn check_or_reserve_idempotency(
+    key: &str,
+    req_id: &str,
+) -> Result<Option<MeshResponse>, MeshResponse> {
     {
         let mut cache = idempotency_cache().lock().await;
         cache.retain(|_, (ts, _)| ts.elapsed() < IDEMPOTENCY_TTL);
@@ -374,11 +381,7 @@ pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
         }
         // accept 循环结束说明端点已关闭：清理全局槽位，便于后续自动重连重新绑定
         let mut guard = runtime_slot().lock().await;
-        if guard
-            .endpoint
-            .as_ref()
-            .is_some_and(|ep| ep.is_closed())
-        {
+        if guard.endpoint.as_ref().is_some_and(|ep| ep.is_closed()) {
             guard.endpoint = None;
         }
     });
@@ -420,7 +423,9 @@ pub fn start_background_supervisor(db: Arc<Database>) {
                         let mut guard = runtime_slot().lock().await;
                         guard.last_error = Some(err.clone());
                     }
-                    log::warn!("[phi-net] 自动启动/重连 P2P 节点失败，{retry_delay_secs}s 后重试: {err}");
+                    log::warn!(
+                        "[phi-net] 自动启动/重连 P2P 节点失败，{retry_delay_secs}s 后重试: {err}"
+                    );
                     tokio::time::sleep(Duration::from_secs(retry_delay_secs)).await;
                     retry_delay_secs = (retry_delay_secs * 2).min(60);
                 }
@@ -480,8 +485,7 @@ async fn handle_connection(
                 return;
             }
             if req.op == "terminal.pty" {
-                handle_terminal_pty(&remote_owned, req, db_inner.as_ref(), &mut send, recv)
-                    .await;
+                handle_terminal_pty(&remote_owned, req, db_inner.as_ref(), &mut send, recv).await;
                 let _ = send.finish();
                 return;
             }
@@ -607,8 +611,7 @@ async fn handle_terminal_stream(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = match cmd.spawn()
-    {
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             if let Some(ref k) = stream_key {
@@ -855,7 +858,9 @@ async fn handle_terminal_pty(
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut child_stdin = child.stdin.take();
     let (tx_out, mut rx_out) = tokio::sync::mpsc::channel::<(&'static str, String)>(128);
-    let spawn_pump = |reader_opt: Option<tokio::process::ChildStdout>, kind: &'static str, tx: tokio::sync::mpsc::Sender<(&'static str, String)>| {
+    let spawn_pump = |reader_opt: Option<tokio::process::ChildStdout>,
+                      kind: &'static str,
+                      tx: tokio::sync::mpsc::Sender<(&'static str, String)>| {
         if let Some(mut reader) = reader_opt {
             tokio::spawn(async move {
                 let mut buf = [0u8; 4096];
@@ -1320,8 +1325,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 Ok(spec) => {
                     if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
                         use tauri::Emitter;
-                        let _ = app_handle
-                            .emit("taskspec:updated", json!({ "specId": spec.id }));
+                        let _ = app_handle.emit("taskspec:updated", json!({ "specId": spec.id }));
                     }
                     MeshResponse {
                         id: req.id,
@@ -1357,8 +1361,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 Ok(spec) => {
                     if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
                         use tauri::Emitter;
-                        let _ = app_handle
-                            .emit("taskspec:updated", json!({ "specId": spec.id }));
+                        let _ = app_handle.emit("taskspec:updated", json!({ "specId": spec.id }));
                     }
                     MeshResponse {
                         id: req.id,
@@ -1409,7 +1412,11 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("permission-denied:chat".into()),
                 };
             }
-            let spec_id = req.payload.get("specId").and_then(Value::as_str).unwrap_or("");
+            let spec_id = req
+                .payload
+                .get("specId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let limit = req
                 .payload
                 .get("limit")
@@ -1448,7 +1455,11 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("remote-app-not-ready".into()),
                 };
             };
-            let run_id = req.payload.get("runId").and_then(Value::as_str).unwrap_or("");
+            let run_id = req
+                .payload
+                .get("runId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             match crate::bots::task_specs::resume_task_spec_run(&app_handle, db, run_id).await {
                 Ok(run) => MeshResponse {
                     id: req.id,
@@ -1579,9 +1590,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .get("content")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            if !continue_relay
-                && content.as_deref().unwrap_or("").trim().is_empty()
-            {
+            if !continue_relay && content.as_deref().unwrap_or("").trim().is_empty() {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
@@ -1589,16 +1598,16 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("empty-content".into()),
                 };
             }
-            let mode_override = req
-                .payload
-                .get("mode")
-                .and_then(Value::as_str)
-                .and_then(|s| match s {
-                    "mention" => Some(crate::bots::model::GroupMode::Mention),
-                    "arena" => Some(crate::bots::model::GroupMode::Arena),
-                    "relay" => Some(crate::bots::model::GroupMode::Relay),
-                    _ => None,
-                });
+            let mode_override =
+                req.payload
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .and_then(|s| match s {
+                        "mention" => Some(crate::bots::model::GroupMode::Mention),
+                        "arena" => Some(crate::bots::model::GroupMode::Arena),
+                        "relay" => Some(crate::bots::model::GroupMode::Relay),
+                        _ => None,
+                    });
             let max_hops_override = req
                 .payload
                 .get("maxHops")
@@ -2077,19 +2086,18 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .to_string();
                 let portable_key =
                     crate::bots::domain::resolve_workspace_ref(&node_id, path).portable_key;
-                let (open_tasks, done_tasks) =
-                    match crate::tasks::commands::open_in(db, &root)
-                        .and_then(|ws| crate::tasks::repository::list(&ws))
-                    {
-                        Ok(tasks) => {
-                            let done = tasks
-                                .iter()
-                                .filter(|t| t.status.eq_ignore_ascii_case("done"))
-                                .count();
-                            (tasks.len().saturating_sub(done), done)
-                        }
-                        Err(_) => (0, 0),
-                    };
+                let (open_tasks, done_tasks) = match crate::tasks::commands::open_in(db, &root)
+                    .and_then(|ws| crate::tasks::repository::list(&ws))
+                {
+                    Ok(tasks) => {
+                        let done = tasks
+                            .iter()
+                            .filter(|t| t.status.eq_ignore_ascii_case("done"))
+                            .count();
+                        (tasks.len().saturating_sub(done), done)
+                    }
+                    Err(_) => (0, 0),
+                };
                 items.push(json!({
                     "nodeId": node_id,
                     "nodeName": node_name,
@@ -2266,7 +2274,11 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let res = crate::tasks::commands::open_in(db, root).and_then(|ws| {
                 let fp = match expected_fp {
                     Some(f) => f,
-                    None => crate::tasks::repository::read(&ws, task_id)?.task.fingerprint,
+                    None => {
+                        crate::tasks::repository::read(&ws, task_id)?
+                            .task
+                            .fingerprint
+                    }
                 };
                 crate::tasks::repository::set_status(&ws, task_id, status, &fp)
             });
@@ -2420,12 +2432,11 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             };
             let rel_owned = rel.to_string();
-            let res = tokio::task::spawn_blocking(move || {
-                list_workspace_dir_safe(&ws_root, &rel_owned)
-            })
-            .await
-            .map_err(|e| format!("目录读取任务失败：{e}"))
-            .and_then(|r| r);
+            let res =
+                tokio::task::spawn_blocking(move || list_workspace_dir_safe(&ws_root, &rel_owned))
+                    .await
+                    .map_err(|e| format!("目录读取任务失败：{e}"))
+                    .and_then(|r| r);
             match res {
                 Ok((entries, truncated)) => MeshResponse {
                     id: req.id,
@@ -2482,12 +2493,11 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             };
             let rel_owned = rel.to_string();
-            let res = tokio::task::spawn_blocking(move || {
-                read_workspace_file_safe(&ws_root, &rel_owned)
-            })
-            .await
-            .map_err(|e| format!("文件读取任务失败：{e}"))
-            .and_then(|r| r);
+            let res =
+                tokio::task::spawn_blocking(move || read_workspace_file_safe(&ws_root, &rel_owned))
+                    .await
+                    .map_err(|e| format!("文件读取任务失败：{e}"))
+                    .and_then(|r| r);
             match res {
                 Ok((content, size, truncated, is_binary)) => MeshResponse {
                     id: req.id,
@@ -2551,9 +2561,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped())
                     .kill_on_drop(true);
-                async move {
-                    tokio::time::timeout(Duration::from_secs(15), cmd.output()).await
-                }
+                async move { tokio::time::timeout(Duration::from_secs(15), cmd.output()).await }
             };
             let status_out = run_git(&["status", "--short", "--branch"]).await;
             let (is_repo, status_text) = match status_out {
@@ -3033,7 +3041,10 @@ where
         }
         let _ = send.finish();
         let mut sessions = active_pty_sessions().lock().await;
-        if sessions.get(&sid_writer).is_some_and(|(id, _)| *id == my_conn_id) {
+        if sessions
+            .get(&sid_writer)
+            .is_some_and(|(id, _)| *id == my_conn_id)
+        {
             sessions.remove(&sid_writer);
         }
     });
@@ -3052,7 +3063,10 @@ where
             }
         }
         let mut sessions = active_pty_sessions().lock().await;
-        if sessions.get(&sid_reader).is_some_and(|(id, _)| *id == my_conn_id) {
+        if sessions
+            .get(&sid_reader)
+            .is_some_and(|(id, _)| *id == my_conn_id)
+        {
             sessions.remove(&sid_reader);
         }
     });
@@ -3096,7 +3110,14 @@ pub async fn close_remote_pty(session_id: &str) -> bool {
 
 pub async fn ping_peer(db: Arc<Database>, target_node_id: &str) -> PingResult {
     let target_clean = target_node_id.trim();
-    match call_peer(db.clone(), target_clean, "node.ping", json!({}), Duration::from_secs(8)).await
+    match call_peer(
+        db.clone(),
+        target_clean,
+        "node.ping",
+        json!({}),
+        Duration::from_secs(8),
+    )
+    .await
     {
         Ok((resp, rtt_ms)) if resp.ok => {
             let path = {
@@ -3352,8 +3373,7 @@ mod tests {
     fn read_workspace_file_safe_detects_binary_and_truncates_utf8() {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("bin.dat"), [0u8, 1, 2, 3]).expect("write bin");
-        let (_, _, _, is_bin) =
-            read_workspace_file_safe(dir.path(), "bin.dat").expect("read bin");
+        let (_, _, _, is_bin) = read_workspace_file_safe(dir.path(), "bin.dat").expect("read bin");
         assert!(is_bin);
 
         let big = "中".repeat(100_000); // 300 KB UTF-8

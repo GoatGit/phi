@@ -275,7 +275,11 @@ export const netApi = {
       expectedFingerprint: params.expectedFingerprint ?? null,
     });
   },
-  async remoteConnectors(nodeId: string): Promise<Array<{ id: string; name: string; tags: string[]; homepage: string | null }>> {
+  async remoteConnectors(
+    nodeId: string,
+  ): Promise<
+    Array<{ id: string; name: string; tags: string[]; homepage: string | null }>
+  > {
     return await invoke("net_remote_connectors", { nodeId });
   },
   async remoteTerminalExec(params: {
@@ -346,7 +350,9 @@ export const netApi = {
     nodeId: string,
     root: string,
     path?: string,
-  ): Promise<Array<{ name: string; path: string; isDir: boolean; size: number }>> {
+  ): Promise<
+    Array<{ name: string; path: string; isDir: boolean; size: number }>
+  > {
     return await invoke("net_remote_fs_list", {
       nodeId,
       root,

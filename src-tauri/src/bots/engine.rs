@@ -1035,7 +1035,10 @@ fn parse_agy_stream_event(line: &str) -> Option<AgyStreamEvent> {
             Some(AgyStreamEvent::Delta(delta.to_string()))
         }
         "tool" => {
-            let step_index = su.get("step_index").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let step_index = su
+                .get("step_index")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
             let state = su
                 .get("state")
                 .and_then(serde_json::Value::as_str)
@@ -1122,7 +1125,8 @@ async fn invoke_antigravity_cli(
     let stderr_handle = child.stderr.take().map(|err| {
         tokio::spawn(async move {
             let mut buf = String::new();
-            let _ = tokio::io::AsyncReadExt::read_to_string(&mut BufReader::new(err), &mut buf).await;
+            let _ =
+                tokio::io::AsyncReadExt::read_to_string(&mut BufReader::new(err), &mut buf).await;
             buf
         })
     });
@@ -1205,7 +1209,11 @@ async fn invoke_antigravity_cli(
                 normalized_model,
             ));
         }
-        let detail = if !stderr.is_empty() { stderr } else { final_text };
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else {
+            final_text
+        };
         return Err(format!(
             "agy-failed (exit {:?}): {}",
             status.code(),
@@ -1362,409 +1370,418 @@ pub async fn send_message(
     }
     let work_fut = async {
         Ok::<_, AppError>(match thread.target_kind {
-        ThreadTargetKind::Bot => {
-            let bot = settings
-                .agent(&thread.target_id)
-                .ok_or_else(|| AppError::InvalidInput("bot-not-found".into()))?;
-            let mem = compose_dual_memory_prompt(&bot.id, workspace_root);
-            let sys = compose_bot_system_prompt(
-                &bot,
-                workspace_root,
-                workspace_snapshot.as_deref(),
-                mem.as_deref(),
-                None,
-            );
-            let prompt = compose_user_prompt(&history_before, &user_text);
+            ThreadTargetKind::Bot => {
+                let bot = settings
+                    .agent(&thread.target_id)
+                    .ok_or_else(|| AppError::InvalidInput("bot-not-found".into()))?;
+                let mem = compose_dual_memory_prompt(&bot.id, workspace_root);
+                let sys = compose_bot_system_prompt(
+                    &bot,
+                    workspace_root,
+                    workspace_snapshot.as_deref(),
+                    mem.as_deref(),
+                    None,
+                );
+                let prompt = compose_user_prompt(&history_before, &user_text);
 
-            let reply_msg = match invoke_bot_chat_with_stream(app, &bot, &sys, &prompt, Some(thread_id)).await {
-                Ok((text, duration_ms, model)) => {
-                    let mut attachments = Vec::new();
-                    if let Some(node) = &node_ident {
-                        attachments.push(BotAttachment::ExecutionMeta {
-                            node_id: node.node_id.clone(),
-                            node_name: node.display_name.clone(),
-                            engine_id: bot.app_id.clone(),
-                            model,
-                            workspace_key: workspace_key.clone(),
-                        });
-                    }
-                    BotMessage {
-                        id: String::new(),
-                        thread_id: thread.id.clone(),
-                        sender_kind: MessageSenderKind::Bot,
-                        sender_bot_id: Some(bot.id.clone()),
-                        sender_name: bot.name.clone(),
-                        content: text,
-                        attachments,
-                        status: MessageStatus::Done,
-                        hop_index: 0,
-                        duration_ms: Some(duration_ms),
-                        created_at: now_ms(),
-                    }
-                }
-                Err(err) => BotMessage {
-                    id: String::new(),
-                    thread_id: thread.id.clone(),
-                    sender_kind: MessageSenderKind::Bot,
-                    sender_bot_id: Some(bot.id.clone()),
-                    sender_name: bot.name.clone(),
-                    content: err,
-                    attachments: Vec::new(),
-                    status: MessageStatus::Error,
-                    hop_index: 0,
-                    duration_ms: None,
-                    created_at: now_ms(),
-                },
-            };
-            let saved = db.insert_bot_message(reply_msg)?;
-            (vec![saved], false)
-        }
-        ThreadTargetKind::Group => {
-            let mut group = db
-                .get_bot_group(&thread.target_id)?
-                .ok_or_else(|| AppError::InvalidInput("group-not-found".into()))?;
-            normalize_group_with_lead_host(&mut group);
-            let members: Vec<RouterAgent> = group
-                .member_bot_ids
-                .iter()
-                .filter_map(|id| settings.agent(id))
-                .collect();
-            if members.is_empty() {
-                return Err(AppError::InvalidInput("group-has-no-valid-members".into()));
-            }
-
-            let effective_mode = if continue_relay {
-                GroupMode::Relay
-            } else {
-                mode_override.unwrap_or(group.mode)
-            };
-            let effective_max_hops = max_hops_override.unwrap_or(group.max_hops).clamp(
-                crate::bots::model::MIN_RELAY_HOPS,
-                crate::bots::model::MAX_RELAY_HOPS,
-            );
-
-            let mut effective_group = group.clone();
-            effective_group.mode = effective_mode;
-            effective_group.max_hops = effective_max_hops;
-
-            match effective_mode {
-                GroupMode::Mention => {
-                    let routing = parse_mentions(
-                        &user_text,
-                        &members,
-                        effective_group.lead_bot_id.as_deref(),
-                    );
-                    let prompt = compose_user_prompt(&history_before, &user_text);
-                    let targets: Vec<RouterAgent> = routing
-                        .target_bot_ids
-                        .iter()
-                        .filter_map(|id| members.iter().find(|m| &m.id == id).cloned())
-                        .collect();
-
-                    let mut set = JoinSet::new();
-                    for (idx, bot) in targets.into_iter().enumerate() {
-                        let app_clone = app.clone();
-                        let ws_owned = workspace_root.map(str::to_string);
-                        let snap_owned = workspace_snapshot.clone();
-                        let group_clone = effective_group.clone();
-                        let members_clone = members.clone();
-                        let prompt_clone = prompt.clone();
-                        set.spawn(async move {
-                            let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
-                            let sys = compose_bot_system_prompt(
-                                &bot,
-                                ws_owned.as_deref(),
-                                snap_owned.as_deref(),
-                                mem.as_deref(),
-                                Some((&group_clone, &members_clone)),
-                            );
-                            let res = invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
-                            (idx, bot, res)
-                        });
-                    }
-
-                    let mut ordered = Vec::new();
-                    while let Some(joined) = set.join_next().await {
-                        if let Ok(item) = joined {
-                            ordered.push(item);
-                        }
-                    }
-                    ordered.sort_by_key(|(idx, _, _)| *idx);
-
-                    let mut saved_replies = Vec::new();
-                    for (i, (_, bot, res)) in ordered.into_iter().enumerate() {
-                        let mut attachments = Vec::new();
-                        if i == 0 {
-                            if let Some(note) = &routing.routing_note {
-                                attachments.push(BotAttachment::RoutingNote { note: note.clone() });
+                let reply_msg =
+                    match invoke_bot_chat_with_stream(app, &bot, &sys, &prompt, Some(thread_id))
+                        .await
+                    {
+                        Ok((text, duration_ms, model)) => {
+                            let mut attachments = Vec::new();
+                            if let Some(node) = &node_ident {
+                                attachments.push(BotAttachment::ExecutionMeta {
+                                    node_id: node.node_id.clone(),
+                                    node_name: node.display_name.clone(),
+                                    engine_id: bot.app_id.clone(),
+                                    model,
+                                    workspace_key: workspace_key.clone(),
+                                });
                             }
-                        }
-                        let msg = match res {
-                            Ok((text, duration_ms, model)) => {
-                                if let Some(node) = &node_ident {
-                                    attachments.push(BotAttachment::ExecutionMeta {
-                                        node_id: node.node_id.clone(),
-                                        node_name: node.display_name.clone(),
-                                        engine_id: bot.app_id.clone(),
-                                        model,
-                                        workspace_key: workspace_key.clone(),
-                                    });
-                                }
-                                BotMessage {
-                                    id: String::new(),
-                                    thread_id: thread.id.clone(),
-                                    sender_kind: MessageSenderKind::Bot,
-                                    sender_bot_id: Some(bot.id.clone()),
-                                    sender_name: bot.name.clone(),
-                                    content: text,
-                                    attachments,
-                                    status: MessageStatus::Done,
-                                    hop_index: 0,
-                                    duration_ms: Some(duration_ms),
-                                    created_at: now_ms(),
-                                }
-                            }
-                            Err(err) => BotMessage {
+                            BotMessage {
                                 id: String::new(),
                                 thread_id: thread.id.clone(),
                                 sender_kind: MessageSenderKind::Bot,
                                 sender_bot_id: Some(bot.id.clone()),
                                 sender_name: bot.name.clone(),
-                                content: err,
+                                content: text,
                                 attachments,
-                                status: MessageStatus::Error,
+                                status: MessageStatus::Done,
                                 hop_index: 0,
-                                duration_ms: None,
+                                duration_ms: Some(duration_ms),
                                 created_at: now_ms(),
-                            },
-                        };
-                        saved_replies.push(db.insert_bot_message(msg)?);
-                    }
-                    (saved_replies, false)
-                }
-                GroupMode::Arena => {
-                    let contenders = select_arena_contenders(&members, contender_bot_ids)?;
-                    let prompt = compose_user_prompt(&history_before, &user_text);
-
-                    let mut set = JoinSet::new();
-                    for (idx, bot) in contenders.into_iter().enumerate() {
-                        let app_clone = app.clone();
-                        let ws_owned = workspace_root.map(str::to_string);
-                        let snap_owned = workspace_snapshot.clone();
-                        let group_clone = effective_group.clone();
-                        let members_clone = members.clone();
-                        let prompt_clone = prompt.clone();
-                        set.spawn(async move {
-                            let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
-                            let sys = compose_bot_system_prompt(
-                                &bot,
-                                ws_owned.as_deref(),
-                                snap_owned.as_deref(),
-                                mem.as_deref(),
-                                Some((&group_clone, &members_clone)),
-                            );
-                            let res = invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
-                            (idx, bot, res)
-                        });
-                    }
-
-                    let mut ordered = Vec::new();
-                    while let Some(joined) = set.join_next().await {
-                        if let Ok(item) = joined {
-                            ordered.push(item);
-                        }
-                    }
-                    ordered.sort_by_key(|(idx, _, _)| *idx);
-
-                    let mut candidates = Vec::new();
-                    let mut all_failed = true;
-                    let mut first_meta: Option<(String, String)> = None;
-                    for (_, bot, res) in ordered {
-                        let engine_id = bot.app_id.clone();
-                        match res {
-                            Ok((text, duration_ms, model)) if !text.trim().is_empty() => {
-                                all_failed = false;
-                                if first_meta.is_none() {
-                                    first_meta = Some((engine_id, model.clone()));
-                                }
-                                candidates.push(ArenaCandidateReply {
-                                    bot_id: bot.id,
-                                    bot_name: bot.name,
-                                    bot_avatar: bot.avatar,
-                                    model,
-                                    content: text,
-                                    duration_ms,
-                                    error: None,
-                                });
-                            }
-                            Ok((_, duration_ms, model)) => {
-                                candidates.push(ArenaCandidateReply {
-                                    bot_id: bot.id,
-                                    bot_name: bot.name,
-                                    bot_avatar: bot.avatar,
-                                    model,
-                                    content: String::new(),
-                                    duration_ms,
-                                    error: Some("empty-bot-reply".into()),
-                                });
-                            }
-                            Err(err) => {
-                                let resolved_model =
-                                    resolve_bot_model_for_db(db, &bot).unwrap_or_default();
-                                candidates.push(ArenaCandidateReply {
-                                    bot_id: bot.id,
-                                    bot_name: bot.name,
-                                    bot_avatar: bot.avatar,
-                                    model: resolved_model,
-                                    content: String::new(),
-                                    duration_ms: 0,
-                                    error: Some(err),
-                                });
                             }
                         }
-                    }
-
-                    let summary = format_arena_summary(&candidates, all_failed);
-                    let mut arena_attachments = vec![BotAttachment::ArenaCompare {
-                        candidates,
-                        winner_bot_id: None,
-                        worktree_arena_task_id: None,
-                    }];
-                    if let (Some(node), Some((engine_id, model))) = (&node_ident, first_meta) {
-                        arena_attachments.push(BotAttachment::ExecutionMeta {
-                            node_id: node.node_id.clone(),
-                            node_name: node.display_name.clone(),
-                            engine_id,
-                            model,
-                            workspace_key: workspace_key.clone(),
-                        });
-                    }
-                    let arena_msg = db.insert_bot_message(BotMessage {
-                        id: String::new(),
-                        thread_id: thread.id.clone(),
-                        sender_kind: MessageSenderKind::Bot,
-                        sender_bot_id: None,
-                        sender_name: format!("{} · Arena", effective_group.name),
-                        content: summary,
-                        attachments: arena_attachments,
-                        status: if all_failed {
-                            MessageStatus::Error
-                        } else {
-                            MessageStatus::Done
+                        Err(err) => BotMessage {
+                            id: String::new(),
+                            thread_id: thread.id.clone(),
+                            sender_kind: MessageSenderKind::Bot,
+                            sender_bot_id: Some(bot.id.clone()),
+                            sender_name: bot.name.clone(),
+                            content: err,
+                            attachments: Vec::new(),
+                            status: MessageStatus::Error,
+                            hop_index: 0,
+                            duration_ms: None,
+                            created_at: now_ms(),
                         },
-                        hop_index: 0,
-                        duration_ms: None,
-                        created_at: now_ms(),
-                    })?;
-                    (vec![arena_msg], false)
-                }
-                GroupMode::Relay => {
-                    let valid_lead = effective_group
-                        .lead_bot_id
-                        .as_deref()
-                        .filter(|id| members.iter().any(|m| m.id == *id));
-
-                    let (start_bot_id, initial_prompt) = if continue_relay {
-                        let (candidate, prompt) = resolve_relay_resume(
-                            &history_before,
-                            valid_lead,
-                            &members[0].id,
-                            &user_text,
-                        );
-                        let valid_target = if members.iter().any(|m| m.id == candidate) {
-                            candidate
-                        } else {
-                            valid_lead.unwrap_or(&members[0].id).to_string()
-                        };
-                        (valid_target, prompt)
-                    } else {
-                        let start_id = valid_lead.unwrap_or(&members[0].id).to_string();
-                        (start_id, compose_user_prompt(&history_before, &user_text))
                     };
+                let saved = db.insert_bot_message(reply_msg)?;
+                (vec![saved], false)
+            }
+            ThreadTargetKind::Group => {
+                let mut group = db
+                    .get_bot_group(&thread.target_id)?
+                    .ok_or_else(|| AppError::InvalidInput("group-not-found".into()))?;
+                normalize_group_with_lead_host(&mut group);
+                let members: Vec<RouterAgent> = group
+                    .member_bot_ids
+                    .iter()
+                    .filter_map(|id| settings.agent(id))
+                    .collect();
+                if members.is_empty() {
+                    return Err(AppError::InvalidInput("group-has-no-valid-members".into()));
+                }
 
-                    let app_ref = app;
-                    let ws_ref = workspace_root;
-                    let snap_ref = workspace_snapshot.as_deref();
-                    let group_ref = &effective_group;
-                    let members_ref = &members;
-                    let mut saved_replies: Vec<BotMessage> = Vec::new();
-                    let mut cleared_awaiting = false;
-                    let (_outcomes, awaiting) = run_relay_loop_with_meta_and_hook(
-                        members_ref,
-                        &start_bot_id,
-                        effective_max_hops,
-                        &initial_prompt,
-                        |bot, _hop, hop_prompt| {
-                            let bot_clone = bot.clone();
-                            let prompt_owned = hop_prompt.to_string();
-                            let ws_owned = ws_ref.map(str::to_string);
-                            let snap_owned = snap_ref.map(str::to_string);
-                            let group_clone = group_ref.clone();
-                            let members_owned = members_ref.to_vec();
-                            let app_clone = app_ref.clone();
-                            async move {
-                                let mem =
-                                    compose_dual_memory_prompt(&bot_clone.id, ws_owned.as_deref());
+                let effective_mode = if continue_relay {
+                    GroupMode::Relay
+                } else {
+                    mode_override.unwrap_or(group.mode)
+                };
+                let effective_max_hops = max_hops_override.unwrap_or(group.max_hops).clamp(
+                    crate::bots::model::MIN_RELAY_HOPS,
+                    crate::bots::model::MAX_RELAY_HOPS,
+                );
+
+                let mut effective_group = group.clone();
+                effective_group.mode = effective_mode;
+                effective_group.max_hops = effective_max_hops;
+
+                match effective_mode {
+                    GroupMode::Mention => {
+                        let routing = parse_mentions(
+                            &user_text,
+                            &members,
+                            effective_group.lead_bot_id.as_deref(),
+                        );
+                        let prompt = compose_user_prompt(&history_before, &user_text);
+                        let targets: Vec<RouterAgent> = routing
+                            .target_bot_ids
+                            .iter()
+                            .filter_map(|id| members.iter().find(|m| &m.id == id).cloned())
+                            .collect();
+
+                        let mut set = JoinSet::new();
+                        for (idx, bot) in targets.into_iter().enumerate() {
+                            let app_clone = app.clone();
+                            let ws_owned = workspace_root.map(str::to_string);
+                            let snap_owned = workspace_snapshot.clone();
+                            let group_clone = effective_group.clone();
+                            let members_clone = members.clone();
+                            let prompt_clone = prompt.clone();
+                            set.spawn(async move {
+                                let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
                                 let sys = compose_bot_system_prompt(
-                                    &bot_clone,
+                                    &bot,
                                     ws_owned.as_deref(),
                                     snap_owned.as_deref(),
                                     mem.as_deref(),
-                                    Some((&group_clone, &members_owned)),
+                                    Some((&group_clone, &members_clone)),
                                 );
-                                invoke_bot_chat(&app_clone, &bot_clone, &sys, &prompt_owned).await
+                                let res =
+                                    invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                                (idx, bot, res)
+                            });
+                        }
+
+                        let mut ordered = Vec::new();
+                        while let Some(joined) = set.join_next().await {
+                            if let Ok(item) = joined {
+                                ordered.push(item);
                             }
-                        },
-                        |step| {
-                            // 逐跳即时落库：即使后续跳崩溃、取消或超时，已完成跳的成果仍完整保留
-                            if !cleared_awaiting && step.status != MessageStatus::Error {
-                                cleared_awaiting = true;
-                                if let Err(err) = db.dismiss_relay_awaiting(&thread.id) {
-                                    log::warn!("dismiss relay awaiting failed: {err}");
+                        }
+                        ordered.sort_by_key(|(idx, _, _)| *idx);
+
+                        let mut saved_replies = Vec::new();
+                        for (i, (_, bot, res)) in ordered.into_iter().enumerate() {
+                            let mut attachments = Vec::new();
+                            if i == 0 {
+                                if let Some(note) = &routing.routing_note {
+                                    attachments
+                                        .push(BotAttachment::RoutingNote { note: note.clone() });
                                 }
                             }
-                            let attachments = build_relay_message_attachments(
-                                step,
-                                node_ident.as_ref(),
-                                workspace_key.clone(),
-                            );
-                            match db.insert_bot_message(BotMessage {
-                                id: String::new(),
-                                thread_id: thread.id.clone(),
-                                sender_kind: MessageSenderKind::Bot,
-                                sender_bot_id: Some(step.bot_id.clone()),
-                                sender_name: step.bot_name.clone(),
-                                content: step.content.clone(),
-                                attachments,
-                                status: step.status,
-                                hop_index: step.hop_index,
-                                duration_ms: Some(step.duration_ms),
-                                created_at: now_ms(),
-                            }) {
-                                Ok(msg) => {
-                                    saved_replies.push(msg);
-                                    use tauri::Emitter;
-                                    let _ = app_ref.emit(
-                                        "bot:thread-updated",
-                                        serde_json::json!({
-                                            "threadId": thread.id,
-                                            "targetKind": thread.target_kind.as_str(),
-                                            "targetId": thread.target_id,
-                                        }),
-                                    );
+                            let msg = match res {
+                                Ok((text, duration_ms, model)) => {
+                                    if let Some(node) = &node_ident {
+                                        attachments.push(BotAttachment::ExecutionMeta {
+                                            node_id: node.node_id.clone(),
+                                            node_name: node.display_name.clone(),
+                                            engine_id: bot.app_id.clone(),
+                                            model,
+                                            workspace_key: workspace_key.clone(),
+                                        });
+                                    }
+                                    BotMessage {
+                                        id: String::new(),
+                                        thread_id: thread.id.clone(),
+                                        sender_kind: MessageSenderKind::Bot,
+                                        sender_bot_id: Some(bot.id.clone()),
+                                        sender_name: bot.name.clone(),
+                                        content: text,
+                                        attachments,
+                                        status: MessageStatus::Done,
+                                        hop_index: 0,
+                                        duration_ms: Some(duration_ms),
+                                        created_at: now_ms(),
+                                    }
+                                }
+                                Err(err) => BotMessage {
+                                    id: String::new(),
+                                    thread_id: thread.id.clone(),
+                                    sender_kind: MessageSenderKind::Bot,
+                                    sender_bot_id: Some(bot.id.clone()),
+                                    sender_name: bot.name.clone(),
+                                    content: err,
+                                    attachments,
+                                    status: MessageStatus::Error,
+                                    hop_index: 0,
+                                    duration_ms: None,
+                                    created_at: now_ms(),
+                                },
+                            };
+                            saved_replies.push(db.insert_bot_message(msg)?);
+                        }
+                        (saved_replies, false)
+                    }
+                    GroupMode::Arena => {
+                        let contenders = select_arena_contenders(&members, contender_bot_ids)?;
+                        let prompt = compose_user_prompt(&history_before, &user_text);
+
+                        let mut set = JoinSet::new();
+                        for (idx, bot) in contenders.into_iter().enumerate() {
+                            let app_clone = app.clone();
+                            let ws_owned = workspace_root.map(str::to_string);
+                            let snap_owned = workspace_snapshot.clone();
+                            let group_clone = effective_group.clone();
+                            let members_clone = members.clone();
+                            let prompt_clone = prompt.clone();
+                            set.spawn(async move {
+                                let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
+                                let sys = compose_bot_system_prompt(
+                                    &bot,
+                                    ws_owned.as_deref(),
+                                    snap_owned.as_deref(),
+                                    mem.as_deref(),
+                                    Some((&group_clone, &members_clone)),
+                                );
+                                let res =
+                                    invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                                (idx, bot, res)
+                            });
+                        }
+
+                        let mut ordered = Vec::new();
+                        while let Some(joined) = set.join_next().await {
+                            if let Ok(item) = joined {
+                                ordered.push(item);
+                            }
+                        }
+                        ordered.sort_by_key(|(idx, _, _)| *idx);
+
+                        let mut candidates = Vec::new();
+                        let mut all_failed = true;
+                        let mut first_meta: Option<(String, String)> = None;
+                        for (_, bot, res) in ordered {
+                            let engine_id = bot.app_id.clone();
+                            match res {
+                                Ok((text, duration_ms, model)) if !text.trim().is_empty() => {
+                                    all_failed = false;
+                                    if first_meta.is_none() {
+                                        first_meta = Some((engine_id, model.clone()));
+                                    }
+                                    candidates.push(ArenaCandidateReply {
+                                        bot_id: bot.id,
+                                        bot_name: bot.name,
+                                        bot_avatar: bot.avatar,
+                                        model,
+                                        content: text,
+                                        duration_ms,
+                                        error: None,
+                                    });
+                                }
+                                Ok((_, duration_ms, model)) => {
+                                    candidates.push(ArenaCandidateReply {
+                                        bot_id: bot.id,
+                                        bot_name: bot.name,
+                                        bot_avatar: bot.avatar,
+                                        model,
+                                        content: String::new(),
+                                        duration_ms,
+                                        error: Some("empty-bot-reply".into()),
+                                    });
                                 }
                                 Err(err) => {
-                                    log::warn!("incremental relay hop persist failed: {err}");
+                                    let resolved_model =
+                                        resolve_bot_model_for_db(db, &bot).unwrap_or_default();
+                                    candidates.push(ArenaCandidateReply {
+                                        bot_id: bot.id,
+                                        bot_name: bot.name,
+                                        bot_avatar: bot.avatar,
+                                        model: resolved_model,
+                                        content: String::new(),
+                                        duration_ms: 0,
+                                        error: Some(err),
+                                    });
                                 }
                             }
-                        },
-                    )
-                    .await;
+                        }
 
-                    (saved_replies, awaiting)
+                        let summary = format_arena_summary(&candidates, all_failed);
+                        let mut arena_attachments = vec![BotAttachment::ArenaCompare {
+                            candidates,
+                            winner_bot_id: None,
+                            worktree_arena_task_id: None,
+                        }];
+                        if let (Some(node), Some((engine_id, model))) = (&node_ident, first_meta) {
+                            arena_attachments.push(BotAttachment::ExecutionMeta {
+                                node_id: node.node_id.clone(),
+                                node_name: node.display_name.clone(),
+                                engine_id,
+                                model,
+                                workspace_key: workspace_key.clone(),
+                            });
+                        }
+                        let arena_msg = db.insert_bot_message(BotMessage {
+                            id: String::new(),
+                            thread_id: thread.id.clone(),
+                            sender_kind: MessageSenderKind::Bot,
+                            sender_bot_id: None,
+                            sender_name: format!("{} · Arena", effective_group.name),
+                            content: summary,
+                            attachments: arena_attachments,
+                            status: if all_failed {
+                                MessageStatus::Error
+                            } else {
+                                MessageStatus::Done
+                            },
+                            hop_index: 0,
+                            duration_ms: None,
+                            created_at: now_ms(),
+                        })?;
+                        (vec![arena_msg], false)
+                    }
+                    GroupMode::Relay => {
+                        let valid_lead = effective_group
+                            .lead_bot_id
+                            .as_deref()
+                            .filter(|id| members.iter().any(|m| m.id == *id));
+
+                        let (start_bot_id, initial_prompt) = if continue_relay {
+                            let (candidate, prompt) = resolve_relay_resume(
+                                &history_before,
+                                valid_lead,
+                                &members[0].id,
+                                &user_text,
+                            );
+                            let valid_target = if members.iter().any(|m| m.id == candidate) {
+                                candidate
+                            } else {
+                                valid_lead.unwrap_or(&members[0].id).to_string()
+                            };
+                            (valid_target, prompt)
+                        } else {
+                            let start_id = valid_lead.unwrap_or(&members[0].id).to_string();
+                            (start_id, compose_user_prompt(&history_before, &user_text))
+                        };
+
+                        let app_ref = app;
+                        let ws_ref = workspace_root;
+                        let snap_ref = workspace_snapshot.as_deref();
+                        let group_ref = &effective_group;
+                        let members_ref = &members;
+                        let mut saved_replies: Vec<BotMessage> = Vec::new();
+                        let mut cleared_awaiting = false;
+                        let (_outcomes, awaiting) = run_relay_loop_with_meta_and_hook(
+                            members_ref,
+                            &start_bot_id,
+                            effective_max_hops,
+                            &initial_prompt,
+                            |bot, _hop, hop_prompt| {
+                                let bot_clone = bot.clone();
+                                let prompt_owned = hop_prompt.to_string();
+                                let ws_owned = ws_ref.map(str::to_string);
+                                let snap_owned = snap_ref.map(str::to_string);
+                                let group_clone = group_ref.clone();
+                                let members_owned = members_ref.to_vec();
+                                let app_clone = app_ref.clone();
+                                async move {
+                                    let mem = compose_dual_memory_prompt(
+                                        &bot_clone.id,
+                                        ws_owned.as_deref(),
+                                    );
+                                    let sys = compose_bot_system_prompt(
+                                        &bot_clone,
+                                        ws_owned.as_deref(),
+                                        snap_owned.as_deref(),
+                                        mem.as_deref(),
+                                        Some((&group_clone, &members_owned)),
+                                    );
+                                    invoke_bot_chat(&app_clone, &bot_clone, &sys, &prompt_owned)
+                                        .await
+                                }
+                            },
+                            |step| {
+                                // 逐跳即时落库：即使后续跳崩溃、取消或超时，已完成跳的成果仍完整保留
+                                if !cleared_awaiting && step.status != MessageStatus::Error {
+                                    cleared_awaiting = true;
+                                    if let Err(err) = db.dismiss_relay_awaiting(&thread.id) {
+                                        log::warn!("dismiss relay awaiting failed: {err}");
+                                    }
+                                }
+                                let attachments = build_relay_message_attachments(
+                                    step,
+                                    node_ident.as_ref(),
+                                    workspace_key.clone(),
+                                );
+                                match db.insert_bot_message(BotMessage {
+                                    id: String::new(),
+                                    thread_id: thread.id.clone(),
+                                    sender_kind: MessageSenderKind::Bot,
+                                    sender_bot_id: Some(step.bot_id.clone()),
+                                    sender_name: step.bot_name.clone(),
+                                    content: step.content.clone(),
+                                    attachments,
+                                    status: step.status,
+                                    hop_index: step.hop_index,
+                                    duration_ms: Some(step.duration_ms),
+                                    created_at: now_ms(),
+                                }) {
+                                    Ok(msg) => {
+                                        saved_replies.push(msg);
+                                        use tauri::Emitter;
+                                        let _ = app_ref.emit(
+                                            "bot:thread-updated",
+                                            serde_json::json!({
+                                                "threadId": thread.id,
+                                                "targetKind": thread.target_kind.as_str(),
+                                                "targetId": thread.target_id,
+                                            }),
+                                        );
+                                    }
+                                    Err(err) => {
+                                        log::warn!("incremental relay hop persist failed: {err}");
+                                    }
+                                }
+                            },
+                        )
+                        .await;
+
+                        (saved_replies, awaiting)
+                    }
                 }
             }
-        }
         })
     };
     let work_outcome = tokio::select! {
@@ -2038,7 +2055,8 @@ mod tests {
     fn parse_agy_stream_delta_extracts_agent_response_only() {
         let init_line = r#"{"event":"init","conversation_id":"c1"}"#;
         assert_eq!(parse_agy_stream_delta(init_line), None);
-        let user_line = r#"{"event":"step_update","step_update":{"step_type":"user_input","text_delta":"hi"}}"#;
+        let user_line =
+            r#"{"event":"step_update","step_update":{"step_type":"user_input","text_delta":"hi"}}"#;
         assert_eq!(parse_agy_stream_delta(user_line), None);
         let resp_line = r#"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"你好"}}"#;
         assert_eq!(parse_agy_stream_delta(resp_line).as_deref(), Some("你好"));

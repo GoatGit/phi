@@ -508,18 +508,20 @@ export function WorkspacePage({
             })}
           </div>
 
-          {canSpawn && terminals.hasSavedLayout && rootSessions.length === 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              disabled={launching}
-              onClick={() => void terminals.restoreSavedLayout()}
-              className="shrink-0 text-[11.5px] text-fg-2 hover:text-fg-1"
-            >
-              恢复上次布局
-            </Button>
-          )}
+          {canSpawn &&
+            terminals.hasSavedLayout &&
+            rootSessions.length === 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                disabled={launching}
+                onClick={() => void terminals.restoreSavedLayout()}
+                className="shrink-0 text-[11.5px] text-fg-2 hover:text-fg-1"
+              >
+                恢复上次布局
+              </Button>
+            )}
 
           {canSpawn && activeTerminal && (
             <DropdownMenu>

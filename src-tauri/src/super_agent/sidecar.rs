@@ -394,10 +394,7 @@ impl SidecarEpisode {
             match recv_within(&mut *channel, deadline).await {
                 Ok(Some(line)) => match serde_json::from_str::<DiscussionInbound>(&line) {
                     Ok(DiscussionInbound::Delta { delta, full_text }) => {
-                        on_event(
-                            "delta",
-                            json!({ "delta": delta, "fullText": full_text }),
-                        );
+                        on_event("delta", json!({ "delta": delta, "fullText": full_text }));
                     }
                     Ok(DiscussionInbound::Step {
                         step_index,

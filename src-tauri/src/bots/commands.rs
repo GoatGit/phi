@@ -569,9 +569,7 @@ pub async fn task_spec_fire_signal(
     source: String,
     detail: String,
 ) -> Result<usize, String> {
-    Ok(
-        crate::bots::task_specs::fire_signal_event(app, state.db.clone(), source, detail).await,
-    )
+    Ok(crate::bots::task_specs::fire_signal_event(app, state.db.clone(), source, detail).await)
 }
 
 #[cfg(test)]

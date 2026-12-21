@@ -96,7 +96,16 @@ export function parseSlashTaskInput(raw: string): ParsedTaskDraft | null {
     }
   } else if (def.triggerKind === "signal") {
     const tokens = rest.split(/\s+/);
-    const known = ["gmail", "github", "slack", "linear", "notion", "discord", "feishu", "webhook"];
+    const known = [
+      "gmail",
+      "github",
+      "slack",
+      "linear",
+      "notion",
+      "discord",
+      "feishu",
+      "webhook",
+    ];
     const firstLower = (tokens[0] ?? "").toLowerCase();
     if (known.includes(firstLower) || firstLower.startsWith("connector:")) {
       signalSource = firstLower;

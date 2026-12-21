@@ -20,7 +20,10 @@ const safeIdPart = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "_");
 export const isSubDirectGroupId = (id: string | null | undefined): boolean =>
   Boolean(id && id.startsWith(SUB_DIRECT_GROUP_PREFIX));
 
-export const subDirectGroupIdFor = (appId: string, supplierId: string): string =>
+export const subDirectGroupIdFor = (
+  appId: string,
+  supplierId: string,
+): string =>
   `${SUB_DIRECT_GROUP_PREFIX}${safeIdPart(appId)}.${safeIdPart(supplierId)}`.slice(
     0,
     200,
@@ -524,7 +527,13 @@ export function buildRoutingFlow(
           const sid = member.key.split("|")[0] ?? "";
           // 订阅直连只出现在第 3 列「直连」分区，不强制展开到第 4 列模型列。
           const nodeKey = `subdirect:${sid}`;
-          upsertDirectNode(nodeKey, "subscription", member.supplierName, true, []);
+          upsertDirectNode(
+            nodeKey,
+            "subscription",
+            member.supplierName,
+            true,
+            [],
+          );
           if (!nodeKeys.includes(nodeKey)) nodeKeys.push(nodeKey);
         }
         subDirectByApp.set(
@@ -673,7 +682,9 @@ export function buildRoutingFlow(
         key: pKey,
         supplierId,
         supplierName: outlet.supplierName,
-        isSubscription: Boolean(outlet.isSubscription ?? isSupplierSub(supplierId)),
+        isSubscription: Boolean(
+          outlet.isSubscription ?? isSupplierSub(supplierId),
+        ),
         models: [],
         state: null,
         activeCount: 0,

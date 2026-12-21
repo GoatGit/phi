@@ -98,10 +98,7 @@ export const taskSpecsApi = {
     });
   },
 
-  async create(
-    input: CreateTaskSpecInput,
-    nodeId?: string,
-  ): Promise<TaskSpec> {
+  async create(input: CreateTaskSpecInput, nodeId?: string): Promise<TaskSpec> {
     if (nodeId) {
       return await invoke("net_remote_task_spec_create", {
         nodeId,

@@ -56,7 +56,8 @@ export function RemotePtyPanel({
         });
       } else if (kind === "exit") {
         setOutput(
-          (prev) => `${prev}\n[会话已结束 · exit ${msg.payload?.exitCode ?? 0}]\n`,
+          (prev) =>
+            `${prev}\n[会话已结束 · exit ${msg.payload?.exitCode ?? 0}]\n`,
         );
         activeSidRef.current = null;
         setSessionId(null);
@@ -193,7 +194,10 @@ export function RemotePtyPanel({
         }}
         className="h-80 overflow-auto rounded-panel border border-border bg-surface p-3 font-mono text-[11.5px] leading-relaxed text-fg-1"
       >
-        {output || (sessionId ? "等待输出…" : "点击「打开交互会话」启动远程全双工 Shell")}
+        {output ||
+          (sessionId
+            ? "等待输出…"
+            : "点击「打开交互会话」启动远程全双工 Shell")}
       </pre>
 
       {sessionId && (

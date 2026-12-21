@@ -1,10 +1,4 @@
-import {
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-} from "react";
+import { useId, useMemo, useRef, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { MonitorSmartphone } from "lucide-react";
 import {
@@ -514,9 +508,7 @@ function MainDirectory({
                 group={item.group}
                 bots={bots}
                 collapsed={collapsed}
-                selected={
-                  !selectedRemoteKey && activeGroupId === item.group.id
-                }
+                selected={!selectedRemoteKey && activeGroupId === item.group.id}
                 onSelect={() => onSelectGroup?.(item.group.id)}
                 onEdit={onEditGroup ? () => onEditGroup(item.group) : undefined}
                 onDelete={
@@ -597,7 +589,9 @@ function MainDirectory({
                 key={key}
                 className={cn(
                   "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
-                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+                  selected
+                    ? "phi-glass-pill font-medium"
+                    : "phi-glass-nav-item",
                 )}
               >
                 <button
@@ -651,7 +645,9 @@ function MainDirectory({
                     aria-current={selected ? "page" : undefined}
                     className={cn(
                       "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
-                      selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+                      selected
+                        ? "phi-glass-pill text-fg-1"
+                        : "phi-glass-nav-item",
                     )}
                   >
                     <Users aria-hidden className="h-[18px] w-[18px]" />
@@ -664,7 +660,9 @@ function MainDirectory({
                 key={key}
                 className={cn(
                   "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
-                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+                  selected
+                    ? "phi-glass-pill font-medium"
+                    : "phi-glass-nav-item",
                 )}
               >
                 <button
@@ -783,7 +781,9 @@ function MainDirectory({
                     aria-current={selected ? "page" : undefined}
                     className={cn(
                       "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
-                      selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+                      selected
+                        ? "phi-glass-pill text-fg-1"
+                        : "phi-glass-nav-item",
                     )}
                   >
                     <FolderGit2 className="h-4 w-4" strokeWidth={1.6} />
@@ -796,7 +796,9 @@ function MainDirectory({
                 key={key}
                 className={cn(
                   "mx-2.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
-                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+                  selected
+                    ? "phi-glass-pill font-medium"
+                    : "phi-glass-nav-item",
                 )}
               >
                 <button

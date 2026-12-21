@@ -353,215 +353,221 @@ export const SessionDiff = memo(function SessionDiff({
         tabIndex={0}
         className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-      {viewMode === "split" ? (
-        <div className="min-w-[680px] py-1">
-          {splitRows.map((row, index) => {
-            if (row.type === "file") {
-              return (
-                <div
-                  key={index}
-                  className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
-                >
-                  {formatPath ? formatPath(row.path) : row.path}
-                </div>
-              );
-            }
-            if (row.type === "gap") {
-              return (
-                <div
-                  key={index}
-                  aria-hidden
-                  className="select-none px-3 leading-5 text-fg-3"
-                >
-                  ⋮
-                </div>
-              );
-            }
-            const renderCell = (
-              cell:
-                | { type: "del" | "add" | "context"; text: string; lineNo?: number }
-                | undefined,
-              side: "old" | "new",
-            ) => {
-              const clickable =
-                Boolean(onLineClick) &&
-                Boolean(cell) &&
-                row.path !== "" &&
-                cell?.lineNo !== undefined;
-              const annotated =
-                annotatedLines !== undefined &&
-                cell?.lineNo !== undefined &&
-                annotatedLines.has(annotationKey(row.path, side, cell.lineNo));
-              return (
-                <div
-                  role={clickable ? "button" : undefined}
-                  tabIndex={clickable ? 0 : undefined}
-                  onClick={
-                    clickable && cell?.lineNo !== undefined
-                      ? () =>
-                          onLineClick?.({
-                            path: row.path,
-                            line: cell.lineNo!,
-                            side,
-                          })
-                      : undefined
-                  }
-                  onKeyDown={
-                    clickable && cell?.lineNo !== undefined
-                      ? (event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
+        {viewMode === "split" ? (
+          <div className="min-w-[680px] py-1">
+            {splitRows.map((row, index) => {
+              if (row.type === "file") {
+                return (
+                  <div
+                    key={index}
+                    className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
+                  >
+                    {formatPath ? formatPath(row.path) : row.path}
+                  </div>
+                );
+              }
+              if (row.type === "gap") {
+                return (
+                  <div
+                    key={index}
+                    aria-hidden
+                    className="select-none px-3 leading-5 text-fg-3"
+                  >
+                    ⋮
+                  </div>
+                );
+              }
+              const renderCell = (
+                cell:
+                  | {
+                      type: "del" | "add" | "context";
+                      text: string;
+                      lineNo?: number;
+                    }
+                  | undefined,
+                side: "old" | "new",
+              ) => {
+                const clickable =
+                  Boolean(onLineClick) &&
+                  Boolean(cell) &&
+                  row.path !== "" &&
+                  cell?.lineNo !== undefined;
+                const annotated =
+                  annotatedLines !== undefined &&
+                  cell?.lineNo !== undefined &&
+                  annotatedLines.has(
+                    annotationKey(row.path, side, cell.lineNo),
+                  );
+                return (
+                  <div
+                    role={clickable ? "button" : undefined}
+                    tabIndex={clickable ? 0 : undefined}
+                    onClick={
+                      clickable && cell?.lineNo !== undefined
+                        ? () =>
                             onLineClick?.({
                               path: row.path,
                               line: cell.lineNo!,
                               side,
-                            });
+                            })
+                        : undefined
+                    }
+                    onKeyDown={
+                      clickable && cell?.lineNo !== undefined
+                        ? (event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              onLineClick?.({
+                                path: row.path,
+                                line: cell.lineNo!,
+                                side,
+                              });
+                            }
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      "flex min-w-0 flex-1 leading-5",
+                      cell ? ROW_TONE[cell.type] : "bg-subtle/40",
+                      side === "old" && "border-e border-border/60",
+                      clickable && "cursor-pointer hover:bg-subtle",
+                      annotated && "ring-1 ring-inset ring-ring",
+                    )}
+                  >
+                    {hasNumbers && (
+                      <span className="w-9 shrink-0 select-none pe-1.5 text-right tabular-nums text-fg-3">
+                        {cell?.lineNo ?? ""}
+                      </span>
+                    )}
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "w-4 shrink-0 select-none text-center",
+                        cell?.type === "add" && "text-success-text",
+                        cell?.type === "del" && "text-danger-text",
+                      )}
+                    >
+                      {cell ? SIGN[cell.type] : ""}
+                    </span>
+                    <span className="min-w-0 flex-1 overflow-x-auto whitespace-pre pe-2 text-fg-1">
+                      {cell
+                        ? searchQuery
+                          ? highlightText(cell.text, searchQuery)
+                          : cell.text
+                        : ""}
+                    </span>
+                  </div>
+                );
+              };
+              return (
+                <div key={index} className="grid grid-cols-2">
+                  {renderCell(row.left, "old")}
+                  {renderCell(row.right, "new")}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="min-w-max py-1">
+            {lines.map((line, index, all) => {
+              if (line.type === "file") {
+                return (
+                  <div
+                    key={index}
+                    className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
+                  >
+                    {formatPath ? formatPath(line.path) : line.path}
+                  </div>
+                );
+              }
+              if (line.type === "gap") {
+                return (
+                  <div
+                    key={index}
+                    aria-hidden
+                    className="select-none px-3 leading-5 text-fg-3"
+                  >
+                    ⋮
+                  </div>
+                );
+              }
+              // 行号跟着补丁里的文件小节走：补丁是多个文件拼起来的，
+              // 只认「最近一个文件标题」才知道这一行属于哪个文件。
+              const path = (() => {
+                for (let cursor = index; cursor >= 0; cursor -= 1) {
+                  const candidate = all[cursor];
+                  if (candidate?.type === "file") return candidate.path;
+                }
+                return "";
+              })();
+              const side = line.type === "del" ? "old" : "new";
+              const number = side === "old" ? line.oldNo : line.newNo;
+              const clickable =
+                Boolean(onLineClick) && path !== "" && number !== undefined;
+              const annotated =
+                annotatedLines !== undefined &&
+                number !== undefined &&
+                annotatedLines.has(annotationKey(path, side, number));
+              return (
+                <div
+                  key={index}
+                  role={clickable ? "button" : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  onClick={
+                    clickable
+                      ? () => onLineClick?.({ path, line: number!, side })
+                      : undefined
+                  }
+                  onKeyDown={
+                    clickable
+                      ? (event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            onLineClick?.({ path, line: number!, side });
                           }
                         }
                       : undefined
                   }
                   className={cn(
-                    "flex min-w-0 flex-1 leading-5",
-                    cell ? ROW_TONE[cell.type] : "bg-subtle/40",
-                    side === "old" && "border-e border-border/60",
+                    "flex leading-5",
+                    ROW_TONE[line.type],
                     clickable && "cursor-pointer hover:bg-subtle",
                     annotated && "ring-1 ring-inset ring-ring",
                   )}
                 >
                   {hasNumbers && (
-                    <span className="w-9 shrink-0 select-none pe-1.5 text-right tabular-nums text-fg-3">
-                      {cell?.lineNo ?? ""}
-                    </span>
+                    <>
+                      <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
+                        {line.type === "add" ? "" : (line.oldNo ?? "")}
+                      </span>
+                      <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
+                        {line.type === "del" ? "" : (line.newNo ?? "")}
+                      </span>
+                    </>
                   )}
                   <span
                     aria-hidden
                     className={cn(
-                      "w-4 shrink-0 select-none text-center",
-                      cell?.type === "add" && "text-success-text",
-                      cell?.type === "del" && "text-danger-text",
+                      "w-5 shrink-0 select-none text-center",
+                      line.type === "add" && "text-success-text",
+                      line.type === "del" && "text-danger-text",
                     )}
                   >
-                    {cell ? SIGN[cell.type] : ""}
+                    {SIGN[line.type]}
                   </span>
-                  <span className="min-w-0 flex-1 overflow-x-auto whitespace-pre pe-2 text-fg-1">
-                    {cell
-                      ? searchQuery
-                        ? highlightText(cell.text, searchQuery)
-                        : cell.text
-                      : ""}
+                  <span className="sr-only">
+                    {line.type === "add" ? "+" : line.type === "del" ? "-" : ""}
+                  </span>
+                  <span className="whitespace-pre pe-3 text-fg-1">
+                    {searchQuery
+                      ? highlightText(line.text, searchQuery)
+                      : line.text}
                   </span>
                 </div>
               );
-            };
-            return (
-              <div key={index} className="grid grid-cols-2">
-                {renderCell(row.left, "old")}
-                {renderCell(row.right, "new")}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="min-w-max py-1">
-        {lines.map((line, index, all) => {
-          if (line.type === "file") {
-            return (
-              <div
-                key={index}
-                className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
-              >
-                {formatPath ? formatPath(line.path) : line.path}
-              </div>
-            );
-          }
-          if (line.type === "gap") {
-            return (
-              <div
-                key={index}
-                aria-hidden
-                className="select-none px-3 leading-5 text-fg-3"
-              >
-                ⋮
-              </div>
-            );
-          }
-          // 行号跟着补丁里的文件小节走：补丁是多个文件拼起来的，
-          // 只认「最近一个文件标题」才知道这一行属于哪个文件。
-          const path = (() => {
-            for (let cursor = index; cursor >= 0; cursor -= 1) {
-              const candidate = all[cursor];
-              if (candidate?.type === "file") return candidate.path;
-            }
-            return "";
-          })();
-          const side = line.type === "del" ? "old" : "new";
-          const number = side === "old" ? line.oldNo : line.newNo;
-          const clickable =
-            Boolean(onLineClick) && path !== "" && number !== undefined;
-          const annotated =
-            annotatedLines !== undefined &&
-            number !== undefined &&
-            annotatedLines.has(annotationKey(path, side, number));
-          return (
-            <div
-              key={index}
-              role={clickable ? "button" : undefined}
-              tabIndex={clickable ? 0 : undefined}
-              onClick={
-                clickable
-                  ? () => onLineClick?.({ path, line: number!, side })
-                  : undefined
-              }
-              onKeyDown={
-                clickable
-                  ? (event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onLineClick?.({ path, line: number!, side });
-                      }
-                    }
-                  : undefined
-              }
-              className={cn(
-                "flex leading-5",
-                ROW_TONE[line.type],
-                clickable && "cursor-pointer hover:bg-subtle",
-                annotated && "ring-1 ring-inset ring-ring",
-              )}
-            >
-              {hasNumbers && (
-                <>
-                  <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
-                    {line.type === "add" ? "" : (line.oldNo ?? "")}
-                  </span>
-                  <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
-                    {line.type === "del" ? "" : (line.newNo ?? "")}
-                  </span>
-                </>
-              )}
-              <span
-                aria-hidden
-                className={cn(
-                  "w-5 shrink-0 select-none text-center",
-                  line.type === "add" && "text-success-text",
-                  line.type === "del" && "text-danger-text",
-                )}
-              >
-                {SIGN[line.type]}
-              </span>
-              <span className="sr-only">
-                {line.type === "add" ? "+" : line.type === "del" ? "-" : ""}
-              </span>
-              <span className="whitespace-pre pe-3 text-fg-1">
-                {searchQuery
-                  ? highlightText(line.text, searchQuery)
-                  : line.text}
-              </span>
-            </div>
-          );
-        })}
-        </div>
-      )}
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

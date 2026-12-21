@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { ChevronRight, FolderOpen, Trash2 } from "@/components/icons/phiIconSet";
+import {
+  ChevronRight,
+  FolderOpen,
+  Trash2,
+} from "@/components/icons/phiIconSet";
 import {
   Dialog,
   DialogContent,

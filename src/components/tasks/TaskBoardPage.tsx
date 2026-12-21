@@ -817,7 +817,8 @@ export function TaskBoardPage({
     };
 
     const isDefaultWs = Boolean(
-      activeRoot && activeRoot.replace(/\\/g, "/").endsWith("/workspace/default"),
+      activeRoot &&
+        activeRoot.replace(/\\/g, "/").endsWith("/workspace/default"),
     );
     const visibleSpecs = allTaskSpecs.filter((spec) => {
       // 只集中展示属于当前工作区的自动化/协作任务（未绑定目录的旧规则归入默认工作区）
@@ -935,10 +936,7 @@ export function TaskBoardPage({
         </div>
         {visibleSpecs.length > 0 && (
           <div
-            className={cn(
-              "flex flex-wrap gap-2",
-              embedded ? "px-0.5" : "px-4",
-            )}
+            className={cn("flex flex-wrap gap-2", embedded ? "px-0.5" : "px-4")}
           >
             {visibleSpecs.map((spec) => {
               const busySpec = specBusyId === spec.id;
@@ -2028,19 +2026,22 @@ function TaskCardView({
             </time>
           )}
           {/* 一行里不把每个指派人都铺开；过滤已删除的内部 ID（如 agent-uwyfe5），避免脏数据外露 */}
-          {!compact && (task.assignees?.length ?? 0) > 0 ? (() => {
-            const firstId = task.assignees?.[0] ?? "";
-            const friendly = agentNamesById.get(firstId);
-            if (!friendly && /^agent-[a-z0-9]+$/i.test(firstId)) return null;
-            return (
-              <span className="truncate">
-                {friendly ?? firstId}
-                {(task.assignees?.length ?? 0) > 1
-                  ? ` +${(task.assignees?.length ?? 0) - 1}`
-                  : ""}
-              </span>
-            );
-          })() : null}
+          {!compact && (task.assignees?.length ?? 0) > 0
+            ? (() => {
+                const firstId = task.assignees?.[0] ?? "";
+                const friendly = agentNamesById.get(firstId);
+                if (!friendly && /^agent-[a-z0-9]+$/i.test(firstId))
+                  return null;
+                return (
+                  <span className="truncate">
+                    {friendly ?? firstId}
+                    {(task.assignees?.length ?? 0) > 1
+                      ? ` +${(task.assignees?.length ?? 0) - 1}`
+                      : ""}
+                  </span>
+                );
+              })()
+            : null}
         </span>
       </button>
       {task.kind === "discussion" ? (

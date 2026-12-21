@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { Globe, Info, Loader2, Pencil, Plus, Trash2 } from "@/components/icons/phiIconSet";
+import {
+  Globe,
+  Info,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { HelpTip } from "@/components/ui/help-tip";

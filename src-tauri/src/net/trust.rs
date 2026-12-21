@@ -49,7 +49,11 @@ pub fn upsert_trusted_node(db: &Database, node: TrustedNode) -> Result<TrustedNo
     Ok(node)
 }
 
-pub fn rename_trusted_node(db: &Database, node_id: &str, name: &str) -> Result<TrustedNode, String> {
+pub fn rename_trusted_node(
+    db: &Database,
+    node_id: &str,
+    name: &str,
+) -> Result<TrustedNode, String> {
     let clean = name.trim();
     if clean.is_empty() {
         return Err("设备名称不能为空".into());

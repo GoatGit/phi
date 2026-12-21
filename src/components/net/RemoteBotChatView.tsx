@@ -117,7 +117,11 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
             ? base
             : [
                 ...base,
-                { id: `u-${Date.now()}`, role: "user" as const, content: clean },
+                {
+                  id: `u-${Date.now()}`,
+                  role: "user" as const,
+                  content: clean,
+                },
               ],
       };
     });
@@ -469,7 +473,9 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
                       !parseSlashTaskInput(draft))
                   ) {
                     e.preventDefault();
-                    setDraft(`${matched[slashIndex % matched.length].command} `);
+                    setDraft(
+                      `${matched[slashIndex % matched.length].command} `,
+                    );
                     setSlashIndex(0);
                     return;
                   }
@@ -488,9 +494,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
               <ComposerPlusMenu
                 nodeId={bot.nodeId}
                 disabled={sending}
-                onAdd={(items) =>
-                  setAttachments((prev) => [...prev, ...items])
-                }
+                onAdd={(items) => setAttachments((prev) => [...prev, ...items])}
               />
               <span className="rounded-full border border-border bg-subtle px-2.5 py-0.5 text-[11px] text-fg-2">
                 {botEngineLabel(bot.appId || "antigravity")} · {machineLabel}

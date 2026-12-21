@@ -53,7 +53,9 @@ export function SlashCommandMenu({
               }}
               className={cn(
                 "flex w-full items-center gap-2.5 rounded-control px-2.5 py-1.5 text-start transition-colors",
-                active ? "bg-surface-alt text-fg-1" : "text-fg-2 hover:bg-surface-alt/70",
+                active
+                  ? "bg-surface-alt text-fg-1"
+                  : "text-fg-2 hover:bg-surface-alt/70",
               )}
             >
               <Icon className="h-3.5 w-3.5 shrink-0 text-accent" />

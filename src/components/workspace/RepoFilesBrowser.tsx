@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, ChevronLeft, Copy, FileText, Folder, RefreshCw, Save } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  Copy,
+  FileText,
+  Folder,
+  RefreshCw,
+  Save,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -167,9 +175,7 @@ export function RepoFilesBrowser({ root }: { root: string }) {
               加载中…
             </div>
           ) : entries.length === 0 ? (
-            <div className="py-8 text-center text-[12px] text-fg-3">
-              空目录
-            </div>
+            <div className="py-8 text-center text-[12px] text-fg-3">空目录</div>
           ) : (
             <div className="space-y-0.5">
               {entries.map((entry) => (

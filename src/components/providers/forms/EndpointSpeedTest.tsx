@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Zap, Loader2, Plus, X, AlertCircle, Save } from "@/components/icons/phiIconSet";
+import {
+  Zap,
+  Loader2,
+  Plus,
+  X,
+  AlertCircle,
+  Save,
+} from "@/components/icons/phiIconSet";
 import type { AppId } from "@/lib/api";
 import { vscodeApi } from "@/lib/api/vscode";
 import { Button } from "@/components/ui/button";

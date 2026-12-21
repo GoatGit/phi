@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
-import { ChevronRight, ExternalLink, Sparkles } from "@/components/icons/phiIconSet";
+import {
+  ChevronRight,
+  ExternalLink,
+  Sparkles,
+} from "@/components/icons/phiIconSet";
 import {
   Dialog,
   DialogContent,

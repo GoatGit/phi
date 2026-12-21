@@ -47,9 +47,7 @@ export function ComposerPlusMenu({
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
 
-  const pickPaths = async (
-    kind: "file" | "folder" | "image",
-  ) => {
+  const pickPaths = async (kind: "file" | "folder" | "image") => {
     try {
       const selected = await open({
         directory: kind === "folder",
