@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Mic } from "lucide-react";
 import {
   ArrowUp,
   AtSign,
@@ -31,6 +32,11 @@ import {
   stripAwaitUserMarker,
 } from "../lib/pairing";
 import { SimpleMarkdown, renderInlineNodes } from "./SimpleMarkdown";
+import {
+  transcribeMobileAudio,
+  useVoiceRecorder,
+  type RecordedAudio,
+} from "../lib/useVoiceRecorder";
 
 export interface ChatTarget {
   kind: "bot" | "group";
@@ -95,6 +101,51 @@ export function ChatTab({
   const [threadId, setThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<RemoteMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const voiceRecorder = useVoiceRecorder();
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceQuotaOpen, setVoiceQuotaOpen] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  const runVoiceTranscribe = async (audio: RecordedAudio) => {
+    setTranscribing(true);
+    setVoiceError(null);
+    try {
+      const text = await transcribeMobileAudio(audio, node.nodeId);
+      if (text) {
+        setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text));
+      } else {
+        setVoiceError("未识别到清晰语音");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("quota_exhausted") || msg.includes("not_configured")) {
+        setVoiceQuotaOpen(true);
+      } else if (msg.includes("rate_limited")) {
+        setVoiceError("请求过于频繁，请稍后再试");
+      } else if (msg.includes("budget_paused")) {
+        setVoiceError("免费语音通道暂时繁忙，请在桌面端配置自有 Key");
+      } else {
+        setVoiceError("语音转写失败，请稍后重试");
+      }
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const toggleVoiceInput = async () => {
+    if (voiceRecorder.recording) {
+      const audio = voiceRecorder.stop();
+      if (audio) await runVoiceTranscribe(audio);
+      return;
+    }
+    try {
+      await voiceRecorder.start((audio) => {
+        void runVoiceTranscribe(audio);
+      });
+    } catch {
+      setVoiceError("无法访问麦克风，请在系统设置中授权");
+    }
+  };
   const [groupMode, setGroupMode] = useState<"mention" | "arena" | "relay">("mention");
   const [maxHops, setMaxHops] = useState(2);
   const [attachments, setAttachments] = useState<AttachmentChip[]>([]);
@@ -874,19 +925,65 @@ export function ChatTab({
               <Square size={12} fill="currentColor" />
             </button>
           ) : (
-            <button
-              type="button"
-              className="pm-pill-send"
-              aria-label="发送"
-              disabled={!selected || (!draft.trim() && attachments.length === 0)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void handleSend()}
-            >
-              <ArrowUp size={17} strokeWidth={2.2} />
-            </button>
+            <>
+              <button
+                type="button"
+                className="pm-pill-icon pm-pill-icon-sub"
+                aria-label={voiceRecorder.recording ? "停止录音" : "语音输入"}
+                disabled={!selected || transcribing}
+                style={
+                  voiceRecorder.recording
+                    ? { color: "#ef4444" }
+                    : undefined
+                }
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void toggleVoiceInput()}
+              >
+                {voiceRecorder.recording ? (
+                  <Square size={12} fill="currentColor" />
+                ) : (
+                  <Mic size={16} strokeWidth={1.9} />
+                )}
+              </button>
+              <button
+                type="button"
+                className="pm-pill-send"
+                aria-label="发送"
+                disabled={!selected || (!draft.trim() && attachments.length === 0)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handleSend()}
+              >
+                <ArrowUp size={17} strokeWidth={2.2} />
+              </button>
+            </>
           )}
         </div>
       </div>
+
+      {voiceError && (
+        <div
+          role="alert"
+          style={{
+            marginTop: 6,
+            fontSize: 12,
+            color: "#ef4444",
+            textAlign: "center",
+          }}
+        >
+          {voiceError}
+        </div>
+      )}
+
+      <BottomSheet
+        open={voiceQuotaOpen}
+        title="语音转写暂不可用"
+        onClose={() => setVoiceQuotaOpen(false)}
+      >
+        <div style={{ padding: "8px 16px 20px", fontSize: 13, lineHeight: 1.6 }}>
+          免费语音体验额度已用完（或中转服务尚未部署）。请在桌面端配置兼容 OpenAI
+          的语音转写端点后继续使用。
+        </div>
+      </BottomSheet>
     </div>
   );
 }
