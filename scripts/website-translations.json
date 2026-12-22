@@ -415,16 +415,6 @@
     "普段使っているツールに幅広く対応。"
   ],
   [
-    "选你的电脑系统，装上就能试。",
-    "Pick your platform and try it in minutes.",
-    "お使いの OS を選んで、すぐ試せます。"
-  ],
-  [
-    "所有安装包都在 GitHub 发布页，点下面直接前往。",
-    "Every installer is hosted on GitHub Releases.",
-    "インストーラーはすべて GitHub リリースページにあります。"
-  ],
-  [
     "苹果芯片 / Intel",
     "Apple Silicon / Intel",
     "Apple Silicon / Intel"
@@ -728,5 +718,45 @@
     "隐私政策",
     "Privacy Policy",
     "プライバシーポリシー"
+  ],
+  [
+    "随时随地，装上就能用。",
+    "Install on desktop or mobile and start right away.",
+    "デスクトップでもモバイルでも、すぐに始められます。"
+  ],
+  [
+    "桌面端与 Android 安装包均托管在 GitHub 发布页，iOS 已提交 App Store 审核。",
+    "Desktop and Android packages are hosted on GitHub Releases. iOS is under App Store review.",
+    "デスクトップ版と Android 版は GitHub Releases で配布中。iOS 版は App Store 審査中です。"
+  ],
+  [
+    "桌面端",
+    "Desktop",
+    "デスクトップ"
+  ],
+  [
+    "手机端",
+    "Mobile",
+    "モバイル"
+  ],
+  [
+    "直下 APK，首次安装需允许未知来源",
+    "Direct APK download; allow unknown sources on first install",
+    "APK 直接ダウンロード（初回は提供元不明アプリの許可が必要）"
+  ],
+  [
+    "审核中",
+    "In Review",
+    "審査中"
+  ],
+  [
+    "App Store · iOS 15 及以上",
+    "App Store · iOS 15 or later",
+    "App Store · iOS 15 以降"
+  ],
+  [
+    "已提交审核，过审后开放下载",
+    "Submitted for review — available after approval",
+    "審査提出済み・承認後にダウンロード可能"
   ]
 ]

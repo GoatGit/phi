@@ -23,7 +23,7 @@
   {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PHI", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://usephi.dev/ja/", "inLanguage": "ja", "description": "AI チーム協業ワークベンチ：役割分担、別コピーでの並列作業、1,788 の内蔵コネクタ、複数 PC リモート連携。契約持ち込み・手数料ゼロ・オープンソース無料。"}
   </script>
   <link rel="icon" type="image/svg+xml" href="../assets/phi-app.svg">
-  <link rel="stylesheet" href="../css/style.css?v=glass-5">
+  <link rel="stylesheet" href="../css/style.css?v=glass-6">
 </head>
 <body>
   <a class="skip-link" href="#main">本文へスキップ</a>
@@ -351,12 +351,18 @@
     </section>
 
     <section class="download reveal" id="download">
-      <h2>お使いの OS を選んで、すぐ試せます。</h2>
-      <p>インストーラーはすべて GitHub リリースページにあります。</p>
+      <h2>デスクトップでもモバイルでも、すぐに始められます。</h2>
+      <p>デスクトップ版と Android 版は GitHub Releases で配布中。iOS 版は App Store 審査中です。</p>
+      <p class="dl-group-label">デスクトップ</p>
       <div class="dl-grid">
         <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>macOS <span>↗</span></strong><span>Apple Silicon / Intel</span><small>macOS 13 以降推奨</small></a>
         <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Windows <span>↗</span></strong><span>x64 / ARM64</span><small>インストーラー / ポータブル版</small></a>
         <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Linux <span>↗</span></strong><span>x64 / ARM64</span><small>AppImage / deb / rpm</small></a>
+      </div>
+      <p class="dl-group-label">モバイル</p>
+      <div class="dl-grid dl-grid-mobile">
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/download/mobile-v0.1.0/PHI-0.1.0-arm64-v8a.apk"><strong>Android <span>↓</span></strong><span>arm64-v8a · v0.1.0</span><small>APK 直接ダウンロード（初回は提供元不明アプリの許可が必要）</small></a>
+        <div class="dl-card dl-card-pending"><strong>iOS <span>審査中</span></strong><span>App Store · iOS 15 以降</span><small>審査提出済み・承認後にダウンロード可能</small></div>
       </div>
       <p class="dl-note">ソースからのビルドは <a href="https://github.com/GoatGit/phi/blob/main/CONTRIBUTING.md">こちら ↗</a> · ご要望・不具合は <a href="https://github.com/GoatGit/phi/issues">GitHub Issues</a>。</p>
     </section>

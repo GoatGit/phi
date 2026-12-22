@@ -23,7 +23,7 @@
   {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PHI", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://usephi.dev/", "inLanguage": "zh-CN", "description": "AI 团队协作工作台：多角色分工、独立副本安全并行、1,788 款连接器、多台电脑远程联机。自带订阅零加价，开源免费。"}
   </script>
   <link rel="icon" type="image/svg+xml" href="assets/phi-app.svg">
-  <link rel="stylesheet" href="css/style.css?v=glass-5">
+  <link rel="stylesheet" href="css/style.css?v=glass-6">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -351,12 +351,18 @@
     </section>
 
     <section class="download reveal" id="download">
-      <h2>选你的电脑系统，装上就能试。</h2>
-      <p>所有安装包都在 GitHub 发布页，点下面直接前往。</p>
+      <h2>随时随地，装上就能用。</h2>
+      <p>桌面端与 Android 安装包均托管在 GitHub 发布页，iOS 已提交 App Store 审核。</p>
+      <p class="dl-group-label">桌面端</p>
       <div class="dl-grid">
         <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>macOS <span>↗</span></strong><span>苹果芯片 / Intel</span><small>推荐 macOS 13 及以上</small></a>
         <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Windows <span>↗</span></strong><span>x64 / ARM64</span><small>安装版与便携版都有</small></a>
         <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Linux <span>↗</span></strong><span>x64 / ARM64</span><small>AppImage / deb / rpm</small></a>
+      </div>
+      <p class="dl-group-label">手机端</p>
+      <div class="dl-grid dl-grid-mobile">
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/download/mobile-v0.1.0/PHI-0.1.0-arm64-v8a.apk"><strong>Android <span>↓</span></strong><span>arm64-v8a · v0.1.0</span><small>直下 APK，首次安装需允许未知来源</small></a>
+        <div class="dl-card dl-card-pending"><strong>iOS <span>审核中</span></strong><span>App Store · iOS 15 及以上</span><small>已提交审核，过审后开放下载</small></div>
       </div>
       <p class="dl-note">想自己编译？看 <a href="https://github.com/GoatGit/phi/blob/main/CONTRIBUTING.md">源码构建说明 ↗</a> · 遇到问题欢迎到 <a href="https://github.com/GoatGit/phi/issues">这里反馈</a>。</p>
     </section>
