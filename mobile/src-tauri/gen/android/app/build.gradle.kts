@@ -36,13 +36,13 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank()
     && file(releaseStoreFile).exists()
 
 android {
-    compileSdk = 37
+    compileSdk = 36
     namespace = "dev.usephi.mobile"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "dev.usephi.mobile"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "0.1.0")
     }
