@@ -4,6 +4,7 @@ import { Check, Crown } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -124,8 +125,8 @@ export function GroupEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="phi-glass-popover max-w-[480px] gap-5 rounded-[20px] p-6">
-        <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
+      <DialogContent className="max-w-[480px] overflow-hidden">
+        <DialogHeader>
           <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
             {isEditing
               ? t("bots.groupEditor.editTitle")
@@ -136,8 +137,12 @@ export function GroupEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* 1. 群组名称 */}
+        <form
+          onSubmit={handleSubmit}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <DialogBody className="space-y-5">
+            {/* 1. 群组名称 */}
           <div className="space-y-1.5">
             <label
               htmlFor="group-name-input"
@@ -230,7 +235,9 @@ export function GroupEditorDialog({
             )}
           </div>
 
-          <DialogFooter className="gap-2 border-t-0 px-0 pb-0 pt-1">
+          </DialogBody>
+
+          <DialogFooter className="gap-2 border-t border-border">
             <Button
               type="button"
               variant="ghost"

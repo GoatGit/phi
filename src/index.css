@@ -1659,6 +1659,181 @@ html[data-window-active="false"] .status-heartbeat {
   animation: pi-thinking-popover-out 150ms cubic-bezier(0.4, 0, 1, 1);
 }
 
+/* ── 统一浮层动效系统（进慢退快、锚点缩放、纯 GPU transform/opacity） ── */
+@keyframes phi-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes phi-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes phi-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, calc(-50% + 10px), 0) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+  }
+}
+
+@keyframes phi-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-50%, calc(-50% + 6px), 0) scale(0.975);
+  }
+}
+
+@keyframes phi-dialog-fullscreen-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes phi-dialog-fullscreen-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.99);
+  }
+}
+
+@keyframes phi-sheet-in {
+  from {
+    opacity: 0.9;
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes phi-sheet-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0.85;
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes phi-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes phi-popover-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.phi-overlay {
+  will-change: opacity;
+}
+.phi-overlay[data-state="open"] {
+  animation: phi-overlay-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.phi-overlay[data-state="closed"] {
+  animation: phi-overlay-out 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.phi-dialog-content {
+  will-change: transform, opacity;
+}
+.phi-dialog-content[data-state="open"] {
+  animation: phi-dialog-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.phi-dialog-content[data-state="closed"] {
+  animation: phi-dialog-out 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.phi-dialog-fullscreen {
+  will-change: transform, opacity;
+}
+.phi-dialog-fullscreen[data-state="open"] {
+  animation: phi-dialog-fullscreen-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.phi-dialog-fullscreen[data-state="closed"] {
+  animation: phi-dialog-fullscreen-out 140ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.phi-sheet-content {
+  will-change: transform, opacity;
+}
+.phi-sheet-content[data-state="open"] {
+  animation: phi-sheet-in 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.phi-sheet-content[data-state="closed"] {
+  animation: phi-sheet-out 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.phi-popover-motion {
+  transform-origin: var(
+    --radix-popover-content-transform-origin,
+    var(--radix-dropdown-menu-content-transform-origin, center)
+  );
+  will-change: transform, opacity;
+}
+.phi-popover-motion[data-state="open"],
+.phi-popover-motion[data-state="delayed-open"],
+.phi-popover-motion[data-state="instant-open"] {
+  animation: phi-popover-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.phi-popover-motion[data-state="closed"] {
+  animation: phi-popover-out 100ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.phi-tooltip-motion {
+  transform-origin: var(--radix-tooltip-content-transform-origin, center);
+  will-change: transform, opacity;
+}
+.phi-tooltip-motion[data-state="delayed-open"],
+.phi-tooltip-motion[data-state="instant-open"] {
+  animation: phi-popover-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.phi-tooltip-motion[data-state="closed"] {
+  animation: phi-popover-out 90ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .status-heartbeat {
     opacity: 1;
@@ -1670,8 +1845,14 @@ html[data-window-active="false"] .status-heartbeat {
     opacity: 1;
   }
 
-  .pi-thinking-popover[data-state] {
-    animation: none;
+  .pi-thinking-popover[data-state],
+  .phi-overlay[data-state],
+  .phi-dialog-content[data-state],
+  .phi-dialog-fullscreen[data-state],
+  .phi-sheet-content[data-state],
+  .phi-popover-motion[data-state],
+  .phi-tooltip-motion[data-state] {
+    animation: none !important;
   }
 
   /* 系统开了「减少动态效果」：颜色 / 位移过渡一律即时完成，
@@ -1687,7 +1868,11 @@ html[data-window-active="false"] .status-heartbeat {
      只能按 class 文本片段匹配，不能写 .animate-in。 */
   [class*="animate-in"],
   [class*="animate-out"],
-  [class*="animate-accordion-"] {
+  [class*="animate-accordion-"],
+  .animate-fade-in,
+  .animate-slide-up,
+  .animate-slide-down,
+  .animate-slide-in-right {
     animation: none !important;
   }
 }

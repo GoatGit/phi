@@ -4,7 +4,6 @@ import { Columns2, FolderX, X } from "@/components/icons/phiIconSet";
 import {
   PhiFolder as Folder,
   PhiFolderGit as FolderGit2,
-  PhiFolderOpen as FolderOpen,
   PhiPlus as Plus,
   PhiTerminal as TerminalIcon,
 } from "@/components/icons/PhiIcons";
@@ -24,7 +23,6 @@ import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, getAppDisplayName } from "@/components/shell/AppGlyph";
 import { PageTabs } from "@/components/ui/page-tabs";
 import { Button } from "@/components/ui/button";
-import { HoverTip } from "@/components/ui/hover-tip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -407,18 +405,6 @@ export function WorkspacePage({
       >
         {displayName}
       </span>
-      {!isMissing && (
-        <HoverTip content={`${t("tasks.worktree.reveal")} · ${workspace.root}`}>
-          <button
-            type="button"
-            aria-label={t("tasks.worktree.reveal")}
-            onClick={() => onRevealWorkspace(workspace.root)}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-          >
-            <FolderOpen aria-hidden className="h-3.5 w-3.5" />
-          </button>
-        </HoverTip>
-      )}
     </div>
   );
 
@@ -507,21 +493,6 @@ export function WorkspacePage({
               );
             })}
           </div>
-
-          {canSpawn &&
-            terminals.hasSavedLayout &&
-            rootSessions.length === 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="compact"
-                disabled={launching}
-                onClick={() => void terminals.restoreSavedLayout()}
-                className="shrink-0 text-[11.5px] text-fg-2 hover:text-fg-1"
-              >
-                恢复上次布局
-              </Button>
-            )}
 
           {canSpawn && activeTerminal && (
             <DropdownMenu>
@@ -637,6 +608,17 @@ export function WorkspacePage({
               </p>
               {canSpawn && (
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
+                  {terminals.hasSavedLayout && (
+                    <Button
+                      type="button"
+                      variant="solid"
+                      size="compact"
+                      disabled={launching}
+                      onClick={() => void terminals.restoreSavedLayout()}
+                    >
+                      恢复上次布局
+                    </Button>
+                  )}
                   {supportedApps.slice(0, 6).map((appId) => (
                     <Button
                       key={appId}
@@ -777,7 +759,10 @@ export function WorkspacePage({
             onWorkspacesChanged={onWorkspacesChanged}
           />
         ) : tab === "files" ? (
-          <RepoFilesBrowser root={workspace.root} />
+          <RepoFilesBrowser
+            root={workspace.root}
+            onRevealWorkspace={isMissing ? undefined : onRevealWorkspace}
+          />
         ) : tab === "terminal" ? (
           renderTerminalTab()
         ) : (

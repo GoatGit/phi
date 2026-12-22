@@ -1467,15 +1467,17 @@ export function TaskBoardPage({
             ))}
           </div>
         )}
-        <AutoRouterPanel
-          status={router.status}
-          statuses={board?.statuses ?? []}
-          roots={workspaces.map((entry) => entry.root)}
-          terminalApps={terminalApps}
-          error={router.error}
-          onSave={router.saveSettings}
-          onRunNow={router.runNow}
-        />
+        {viewMode !== "review" && (
+          <AutoRouterPanel
+            status={router.status}
+            statuses={board?.statuses ?? []}
+            roots={workspaces.map((entry) => entry.root)}
+            terminalApps={terminalApps}
+            error={router.error}
+            onSave={router.saveSettings}
+            onRunNow={router.runNow}
+          />
+        )}
         {!isControlledRoot && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1542,16 +1544,18 @@ export function TaskBoardPage({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        <HoverTip content={t("tasks.refresh")}>
-          <Button
-            variant="ghost"
-            size="icon-compact"
-            aria-label={t("tasks.refresh")}
-            onClick={() => void reload()}
-          >
-            <RefreshCw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-          </Button>
-        </HoverTip>
+        {viewMode !== "review" && (
+          <HoverTip content={t("tasks.refresh")}>
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              aria-label={t("tasks.refresh")}
+              onClick={() => void reload()}
+            >
+              <RefreshCw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+            </Button>
+          </HoverTip>
+        )}
       </>
     ) : null;
 
@@ -1566,9 +1570,15 @@ export function TaskBoardPage({
       )}
     >
       {embedded ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {headerActions}
-        </div>
+        !(
+          viewMode === "review" &&
+          controlledViewMode !== undefined &&
+          isControlledRoot
+        ) && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {headerActions}
+          </div>
+        )
       ) : (
         <AppPageHeader
           variant="page"

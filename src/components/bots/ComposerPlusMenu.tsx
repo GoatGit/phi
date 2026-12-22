@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,7 +20,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -135,59 +138,71 @@ export function ComposerPlusMenu({
       </DropdownMenu>
 
       <Dialog open={skillDialogOpen} onOpenChange={setSkillDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md overflow-hidden" aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle className="text-[14px]">
               选择技能{nodeId ? "（远程机器）" : ""}
             </DialogTitle>
           </DialogHeader>
-          <Input
-            value={skillQuery}
-            onChange={(e) => setSkillQuery(e.target.value)}
-            placeholder="搜索已安装技能…"
-            className="h-8 text-[12px]"
-          />
-          <div className="max-h-64 space-y-1 overflow-y-auto pt-1">
-            {skillsLoading ? (
-              <div className="flex items-center justify-center py-8 text-[12px] text-fg-3">
-                <Loader2 className="me-2 h-4 w-4 animate-spin" />
-                加载技能列表中…
-              </div>
-            ) : filteredSkills.length === 0 ? (
-              <div className="py-8 text-center text-[12px] text-fg-3">
-                未找到匹配的技能
-              </div>
-            ) : (
-              filteredSkills.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => {
-                    onAdd([
-                      {
-                        id: `skill-${s.id}-${Date.now()}`,
-                        kind: "skill",
-                        name: s.name,
-                        value: s.directory || s.id,
-                        meta: s.description,
-                      },
-                    ]);
-                    setSkillDialogOpen(false);
-                  }}
-                  className="flex w-full flex-col items-start rounded-control px-2.5 py-2 text-start transition-colors hover:bg-surface-alt"
-                >
-                  <span className="text-[12.5px] font-medium text-fg-1">
-                    {s.name}
-                  </span>
-                  {s.description && (
-                    <span className="line-clamp-1 text-[11px] text-fg-3">
-                      {s.description}
+          <DialogBody className="space-y-2">
+            <Input
+              value={skillQuery}
+              onChange={(e) => setSkillQuery(e.target.value)}
+              placeholder="搜索已安装技能…"
+              className="h-8 text-[12px]"
+            />
+            <div className="max-h-64 space-y-1 overflow-y-auto pt-1">
+              {skillsLoading ? (
+                <div className="flex items-center justify-center py-8 text-[12px] text-fg-3">
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                  加载技能列表中…
+                </div>
+              ) : filteredSkills.length === 0 ? (
+                <div className="py-8 text-center text-[12px] text-fg-3">
+                  未找到匹配的技能
+                </div>
+              ) : (
+                filteredSkills.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      onAdd([
+                        {
+                          id: `skill-${s.id}-${Date.now()}`,
+                          kind: "skill",
+                          name: s.name,
+                          value: s.directory || s.id,
+                          meta: s.description,
+                        },
+                      ]);
+                      setSkillDialogOpen(false);
+                    }}
+                    className="flex w-full flex-col items-start rounded-control px-2.5 py-2 text-start transition-colors hover:bg-surface-alt"
+                  >
+                    <span className="text-[12.5px] font-medium text-fg-1">
+                      {s.name}
                     </span>
-                  )}
-                </button>
-              ))
-            )}
-          </div>
+                    {s.description && (
+                      <span className="line-clamp-1 text-[11px] text-fg-3">
+                        {s.description}
+                      </span>
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
+          </DialogBody>
+          <DialogFooter className="border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setSkillDialogOpen(false)}
+            >
+              关闭
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

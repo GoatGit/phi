@@ -748,7 +748,6 @@ export function SessionReader({
           onLaunch={onLaunch}
           onCopy={onCopy}
           onCopyMarkdown={copyMarkdown}
-          onExportMarkdown={exportMarkdownFile}
           onOpenTerminalSettings={onOpenTerminalSettings}
           onReload={onReload}
           onDelete={onDelete}

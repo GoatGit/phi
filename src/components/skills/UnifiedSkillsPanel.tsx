@@ -931,46 +931,48 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     setStatusFilter("updates");
   };
 
+  const headerMeta = (
+    <>
+      <HelpTip title={t("skillsPage.helpTitle")}>
+        {t("skillsPage.help")}
+      </HelpTip>
+      {/* 已安装数量只写在页签上；页头只留可点的「N 个可更新」 */}
+      {loadOk && nUpdates > 0 && (
+        <span className="ms-2 flex items-center whitespace-nowrap text-body">
+          {/* 可点：把表格筛到可更新的项，再点恢复；「全部更新」在搜索框旁 */}
+          <HoverTip
+            content={
+              updatesOnly
+                ? t("skillsPage.headerUpdatesClear")
+                : t("skillsPage.headerUpdatesShow")
+            }
+          >
+            <button
+              type="button"
+              aria-pressed={updatesOnly}
+              onClick={toggleUpdatesFilter}
+              className={cn(
+                "-mx-1 inline-flex h-6 items-center rounded-control px-1.5 text-body font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                updatesOnly
+                  ? "bg-selected text-fg-1"
+                  : "text-fg-2 underline decoration-border-strong underline-offset-[3px] hover:bg-subtle hover:text-fg-1",
+              )}
+            >
+              {t("skillsPage.headerUpdates", { count: nUpdates })}
+            </button>
+          </HoverTip>
+        </span>
+      )}
+    </>
+  );
+
   const header = (
     <AppPageHeader
       leading={onBack && <PageHeaderBackButton onClick={onBack} />}
       icon={tabs ? undefined : <SkillsIcon size={20} />}
       title={tabs ? null : "Skills"}
       tabs={tabs}
-      titleExtra={
-        <>
-          <HelpTip title={t("skillsPage.helpTitle")}>
-            {t("skillsPage.help")}
-          </HelpTip>
-          {/* 已安装数量只写在页签上；页头只留可点的「N 个可更新」 */}
-          {loadOk && nUpdates > 0 && (
-            <span className="ms-2 flex items-center whitespace-nowrap text-body">
-              {/* 可点：把表格筛到可更新的项，再点恢复；「全部更新」在搜索框旁 */}
-              <HoverTip
-                content={
-                  updatesOnly
-                    ? t("skillsPage.headerUpdatesClear")
-                    : t("skillsPage.headerUpdatesShow")
-                }
-              >
-                <button
-                  type="button"
-                  aria-pressed={updatesOnly}
-                  onClick={toggleUpdatesFilter}
-                  className={cn(
-                    "-mx-1 inline-flex h-6 items-center rounded-control px-1.5 text-body font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    updatesOnly
-                      ? "bg-selected text-fg-1"
-                      : "text-fg-2 underline decoration-border-strong underline-offset-[3px] hover:bg-subtle hover:text-fg-1",
-                  )}
-                >
-                  {t("skillsPage.headerUpdates", { count: nUpdates })}
-                </button>
-              </HoverTip>
-            </span>
-          )}
-        </>
-      }
+      titleExtra={tabs ? undefined : headerMeta}
       actions={
         <>
           <DropdownMenu>
@@ -988,9 +990,6 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[220px]">
-              <DropdownMenuItem onSelect={() => setView("discover")}>
-                {t("skillsPage.addMenu.discover")}
-              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void handleInstallFromZip()}>
                 {t("skillsPage.addMenu.zip")}
               </DropdownMenuItem>
@@ -1011,12 +1010,14 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               </DropdownMenuTrigger>
             </HoverTip>
             <DropdownMenuContent align="end" className="min-w-[200px]">
-              <DropdownMenuItem
-                disabled={controlsDisabled || nInstalled === 0}
-                onSelect={() => void handleCheckUpdates()}
-              >
-                {t("skills.checkUpdates")}
-              </DropdownMenuItem>
+              {nUpdates > 0 && (
+                <DropdownMenuItem
+                  disabled={controlsDisabled || nInstalled === 0}
+                  onSelect={() => void handleCheckUpdates()}
+                >
+                  {t("skills.checkUpdates")}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 disabled={controlsDisabled}
                 onSelect={() => void handleOpenRestoreFromBackup()}
@@ -1069,7 +1070,12 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
           label: t("skillsPage.viewDiscover"),
         },
       ]}
-      trailing={<div ref={setTabsTrailingSlot} className="flex items-center" />}
+      trailing={
+        <div className="flex items-center gap-2">
+          {tabs && headerMeta}
+          <div ref={setTabsTrailingSlot} className="flex items-center" />
+        </div>
+      }
     />
   );
 

@@ -90,7 +90,6 @@ export function GatewayPage({
 }: GatewayPageProps = {}) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<GatewayTab>(initialTab);
-  const [createOpen, setCreateOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const selectTab = (next: GatewayTab) => {
@@ -163,8 +162,6 @@ export function GatewayPage({
                   <ResourcePoolSection
                     catalog={catalog}
                     onOpenPolicy={openPolicy}
-                    createOpen={createOpen}
-                    onCreateOpenChange={setCreateOpen}
                   />
                 )
               }

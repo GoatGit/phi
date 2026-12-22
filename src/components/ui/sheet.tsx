@@ -45,12 +45,12 @@ const SheetContent = React.forwardRef<
     ref,
   ) => (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-[6px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+      <DialogPrimitive.Overlay className="phi-overlay fixed inset-0 z-50 bg-overlay backdrop-blur-[6px]" />
       <DialogPrimitive.Content
         ref={ref}
         style={{ width, ...style }}
         className={cn(
-          "phi-glass-popover fixed inset-y-0 end-0 z-50 flex max-w-[100vw] flex-col overflow-hidden rounded-s-dialog border-s text-fg-1 outline-none duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:slide-out-to-right-4 data-[state=open]:slide-in-from-right-4",
+          "phi-glass-popover phi-sheet-content fixed inset-y-0 end-0 z-50 flex max-w-[100vw] flex-col overflow-hidden rounded-s-dialog border-s text-fg-1 outline-none",
           className,
         )}
         onInteractOutside={(event) => {
@@ -101,7 +101,7 @@ const SheetPageContent = React.forwardRef<
   >
     <DialogPrimitive.Content
       ref={ref}
-      className="absolute inset-0 z-[60] flex flex-col bg-app text-fg-1 outline-none"
+      className="phi-dialog-fullscreen absolute inset-0 z-[60] flex flex-col bg-app text-fg-1 outline-none"
       onInteractOutside={(event) => event.preventDefault()}
       {...props}
     >

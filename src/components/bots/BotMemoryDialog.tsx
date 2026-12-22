@@ -4,6 +4,7 @@ import { ChevronDown, Folder, Globe } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -192,8 +193,8 @@ export function BotMemoryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="phi-glass-popover max-w-[560px] gap-4 rounded-[20px] p-6">
-        <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
+      <DialogContent className="max-w-[560px] overflow-hidden">
+        <DialogHeader>
           <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
             {t("bots.memory.title", { name: botName })}
           </DialogTitle>
@@ -202,11 +203,12 @@ export function BotMemoryDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div
-          role="tablist"
-          aria-label={t("bots.memory.button")}
-          className="phi-glass-track flex gap-1 rounded-[14px] p-1"
-        >
+        <DialogBody className="space-y-4">
+          <div
+            role="tablist"
+            aria-label={t("bots.memory.button")}
+            className="phi-glass-track flex gap-1 rounded-[14px] p-1"
+          >
           <button
             type="button"
             role="tab"
@@ -362,7 +364,9 @@ export function BotMemoryDialog({
           </div>
         )}
 
-        <DialogFooter className="gap-2 border-t-0 px-0 pb-0 pt-1">
+        </DialogBody>
+
+        <DialogFooter className="gap-2 border-t border-border">
           <Button
             type="button"
             variant="ghost"

@@ -9,12 +9,14 @@ import {
   FileText,
   Film,
   Folder,
+  FolderOpen,
   Image as ImageIcon,
   Music,
   Presentation,
   RefreshCw,
   Save,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -69,7 +71,14 @@ function fileIconFor(path: string) {
   }
 }
 
-export function RepoFilesBrowser({ root }: { root: string }) {
+export function RepoFilesBrowser({
+  root,
+  onRevealWorkspace,
+}: {
+  root: string;
+  onRevealWorkspace?: (root: string) => void;
+}) {
+  const { t } = useTranslation();
   const [cwdRel, setCwdRel] = useState("");
   const [entries, setEntries] = useState<FsEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -259,9 +268,24 @@ export function RepoFilesBrowser({ root }: { root: string }) {
           disabled={loading}
           onClick={() => void loadDir(cwdRel)}
           className="h-7 px-2 text-[12px]"
+          aria-label={t("tasks.refresh")}
+          title={t("tasks.refresh")}
         >
           <RefreshCw className="h-3.5 w-3.5" />
         </Button>
+        {onRevealWorkspace && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => onRevealWorkspace(root)}
+            className="h-7 px-2 text-[12px]"
+            aria-label={`${t("tasks.worktree.reveal")} · ${root}`}
+            title={`${t("tasks.worktree.reveal")} · ${root}`}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-3">
         <div className="overflow-y-auto rounded-panel border border-border bg-surface p-2 md:col-span-1">

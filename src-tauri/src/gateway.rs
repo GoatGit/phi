@@ -254,6 +254,14 @@ fn normalize_group_apps(catalog: &mut Catalog) {
             .collect();
         let mut changed = false;
         for index in 0..catalog.groups.len() {
+            // 内部订阅直连组（phi-subdirect.<app>.<supplier>）只服务创建它的单个应用，
+            // 不能按协议推导扩成全部应用，否则两个应用直连同一订阅时会触发同名冲突。
+            if catalog.groups[index]
+                .id
+                .starts_with(routing::SUB_DIRECT_GROUP_PREFIX)
+            {
+                continue;
+            }
             let members = catalog.groups[index].members.clone();
             let suppliers = &catalog.suppliers;
             let inferred = routing_app_ids()

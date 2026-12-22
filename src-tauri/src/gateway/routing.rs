@@ -670,11 +670,17 @@ pub fn group_policy(
     })
 }
 
+/// 内部订阅直连组 id 前缀：用于承载单应用的订阅账号直连（不对外暴露为 `group/<组名>` 别名）。
+pub const SUB_DIRECT_GROUP_PREFIX: &str = "phi-subdirect.";
+
 /// 客户端拿到的组别名是用户起的组名，重名会让别名指向不确定的组。这里只在
 /// 「同一个应用可见的组」范围内判重——不同应用各有一个同名组是允许的。
+/// 内部 `phi-subdirect.*` 组只绑定单个订阅直连，不参与组别名判重。
 pub fn validate_aliases(catalog: &Catalog) -> Result<(), AppError> {
     let mut seen: Vec<(&RouteGroup, String)> = Vec::new();
-    for group in catalog.groups.iter().filter(|group| group.enabled) {
+    for group in catalog.groups.iter().filter(|group| {
+        group.enabled && !group.id.starts_with(SUB_DIRECT_GROUP_PREFIX)
+    }) {
         if !group
             .app_ids
             .iter()

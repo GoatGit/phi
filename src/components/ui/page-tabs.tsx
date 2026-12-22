@@ -116,7 +116,7 @@ export function PageTabs<T extends string>({
                 small
                   ? "inline-flex items-center gap-1.5 text-caption"
                   : large
-                    ? "-mb-px text-page"
+                    ? "-mb-px text-strong"
                     : "-mb-px text-body",
                 "border-transparent",
                 selected

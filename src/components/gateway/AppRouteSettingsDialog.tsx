@@ -315,10 +315,13 @@ function RouteChoice({
       title={option.note}
       onClick={() => onSelect(option.value)}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-control border border-transparent px-2.5 py-2 text-start transition-colors",
+        "flex w-full items-center gap-2.5 rounded-control border px-2.5 py-2 text-start transition-colors",
         "hover:bg-subtle",
-        "disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent",
-        selected && "bg-subtle",
+        selected && option.disabled
+          ? "border-warning/40 bg-warning-soft/50 opacity-90 cursor-not-allowed"
+          : selected
+            ? "border-transparent bg-subtle"
+            : "border-transparent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent",
       )}
     >
       <span className="flex size-4 shrink-0 items-center justify-center text-action-text">
@@ -329,7 +332,7 @@ function RouteChoice({
           {option.label}
         </span>
         {option.note && (
-          <span className="block truncate text-caption text-fg-3">
+          <span className="line-clamp-2 block text-caption leading-snug text-fg-3">
             {option.note}
           </span>
         )}

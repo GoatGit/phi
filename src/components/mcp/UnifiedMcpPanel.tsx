@@ -596,7 +596,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
         title={tabs ? null : "MCP"}
         tabs={tabs}
         titleExtra={
-          <HelpTip title={t("mcpPage.helpTitle")}>{t("mcpPage.help")}</HelpTip>
+          tabs ? undefined : (
+            <HelpTip title={t("mcpPage.helpTitle")}>
+              {t("mcpPage.help")}
+            </HelpTip>
+          )
         }
         actions={
           <>
@@ -663,6 +667,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
       <div id="main-content" className="flex min-h-0 flex-1 flex-col">
         {showList && (
           <div className="flex h-14 shrink-0 items-center gap-3 px-6">
+            {tabs && (
+              <HelpTip title={t("mcpPage.helpTitle")}>
+                {t("mcpPage.help")}
+              </HelpTip>
+            )}
             <MatrixSearch
               collapsible
               className="w-[320px] min-w-[180px] shrink"

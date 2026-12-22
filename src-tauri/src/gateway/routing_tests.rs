@@ -833,3 +833,17 @@ fn published_models_flattens_the_connected_group_for_any_app() {
     // 未接入的应用没有可发布模型，不能凭空给出别家的名单。
     assert!(published_models(&c, "hermes").is_empty());
 }
+
+#[test]
+fn subdirect_groups_with_same_subscription_name_do_not_clash_in_validate_aliases() {
+    let mut c = catalog();
+    let mut g1 = c.groups[0].clone();
+    g1.id = format!("{SUB_DIRECT_GROUP_PREFIX}codex.sup1");
+    g1.name = "ChatGPT (Codex)".into();
+    g1.app_ids = vec!["codex".into(), "pi".into()];
+    let mut g2 = g1.clone();
+    g2.id = format!("{SUB_DIRECT_GROUP_PREFIX}pi.sup1");
+    g2.app_ids = vec!["pi".into()];
+    c.groups = vec![g1, g2];
+    assert!(validate_aliases(&c).is_ok());
+}

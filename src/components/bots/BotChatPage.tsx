@@ -2004,6 +2004,7 @@ export function BotChatPage({
         </div>
       ) : (
         <AppPageHeader
+          variant="app"
           truncateTitle
           title={
             <span className="flex min-w-0 items-center gap-2">
@@ -2011,7 +2012,7 @@ export function BotChatPage({
                 <AgentAvatar
                   agentId={bot.id}
                   avatar={bot.avatar}
-                  size={30}
+                  size={24}
                   className="rounded-[24%]"
                 />
               ) : (

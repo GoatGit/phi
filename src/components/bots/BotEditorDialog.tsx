@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -366,7 +367,7 @@ export function BotEditorDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="phi-glass-popover max-w-[540px] gap-5 rounded-[20px] p-6"
+        className="max-w-[540px] overflow-hidden"
         onEscapeKeyDown={(e) => {
           if (avatarPickerOpen) {
             e.preventDefault();
@@ -377,7 +378,7 @@ export function BotEditorDialog({
           }
         }}
       >
-        <DialogHeader className="space-y-1 px-0 pb-0 pt-0">
+        <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-fg-1">
             <span>
               {isEditing
@@ -396,8 +397,12 @@ export function BotEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* 1. 身份头：大头像（点击弹选） + 名称 */}
+        <form
+          onSubmit={handleSubmit}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          <DialogBody className="space-y-5">
+            {/* 1. 身份头：大头像（点击弹选） + 名称 */}
           <div className="flex items-center gap-4">
             <div ref={pickerRef} className="relative shrink-0">
               <button
@@ -869,7 +874,9 @@ export function BotEditorDialog({
             </div>
           )}
 
-          <DialogFooter className="gap-2 border-t-0 px-0 pb-0 pt-1">
+          </DialogBody>
+
+          <DialogFooter className="gap-2 border-t border-border">
             <Button
               type="button"
               variant="ghost"

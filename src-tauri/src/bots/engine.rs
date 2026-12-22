@@ -25,14 +25,13 @@ use crate::Database;
 /// 单次 Bot 回复等待上限。
 const BOT_REPLY_DEADLINE: Duration = Duration::from_secs(600);
 
-fn active_bot_runs() -> &'static tokio::sync::Mutex<
+/// 线程 id → 正在进行的回复（序号 + 取消信号）。
+type ActiveBotRuns = tokio::sync::Mutex<
     std::collections::HashMap<String, Vec<(u64, tokio::sync::oneshot::Sender<()>)>>,
-> {
-    static RUNS: std::sync::OnceLock<
-        tokio::sync::Mutex<
-            std::collections::HashMap<String, Vec<(u64, tokio::sync::oneshot::Sender<()>)>>,
-        >,
-    > = std::sync::OnceLock::new();
+>;
+
+fn active_bot_runs() -> &'static ActiveBotRuns {
+    static RUNS: std::sync::OnceLock<ActiveBotRuns> = std::sync::OnceLock::new();
     RUNS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -640,7 +639,7 @@ pub fn compose_bot_system_prompt(
     }
 
     if let Some(mem) = memory_block.map(str::trim).filter(|s| !s.is_empty()) {
-        sys.push_str("\n");
+        sys.push('\n');
         sys.push_str(mem);
     }
 
@@ -947,7 +946,7 @@ fn normalize_agy_model_name(raw: &str) -> String {
     trimmed.to_string()
 }
 
-fn find_agy_binary() -> Option<std::path::PathBuf> {
+pub(crate) fn find_agy_binary() -> Option<std::path::PathBuf> {
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
             let candidate = dir.join("agy");
@@ -1294,6 +1293,7 @@ pub(crate) async fn invoke_bot_chat_with_stream(
 /// 协作模式与接力跳数支持按单次发送动态指定（`mode_override` / `max_hops_override`），
 /// 同一个群组可在同一对话流中随时切换 `@点名`、同题竞跑或自动接力；
 /// `continue_relay == true` 时固定按 `GroupMode::Relay` 续跑。
+#[allow(clippy::too_many_arguments)]
 pub async fn send_message(
     app: &tauri::AppHandle,
     db: &Database,

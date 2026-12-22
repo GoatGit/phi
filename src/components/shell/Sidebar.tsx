@@ -221,12 +221,12 @@ function SidebarTopBar({
         aria-label={label}
         aria-expanded={!collapsed}
         style={NO_DRAG}
-        className="phi-glass-nav-item flex h-7 w-7 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:text-fg-1 active:scale-[0.96]"
+        className="phi-glass-nav-item flex h-6 w-6 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:text-fg-1 active:scale-[0.96]"
       >
         <svg
           aria-hidden="true"
           viewBox="0 0 256 256"
-          className="size-[18px]"
+          className="size-[16px]"
           fill="currentColor"
         >
           <path d="M216 40H40a16 16 0 0 0-16 16v144a16 16 0 0 0 16 16h176a16 16 0 0 0 16-16V56a16 16 0 0 0-16-16M40 56h40v144H40Zm176 144H96V56h120z" />
@@ -236,20 +236,20 @@ function SidebarTopBar({
   );
 
   const brand = (
-    <span className="pointer-events-none me-auto flex min-w-0 items-center gap-2">
+    <span className="pointer-events-none me-auto flex min-w-0 items-center gap-1.5">
       <img
         src={phiLogoLight}
         alt=""
         draggable={false}
-        className="size-[20px] shrink-0 dark:hidden"
+        className="size-[16px] shrink-0 dark:hidden"
       />
       <img
         src={phiLogoDark}
         alt=""
         draggable={false}
-        className="hidden size-[20px] shrink-0 dark:block"
+        className="hidden size-[16px] shrink-0 dark:block"
       />
-      <span className="text-[16px] font-semibold leading-none tracking-[0.08em] text-fg-1">
+      <span className="text-[13px] font-semibold leading-none tracking-[0.06em] text-fg-1">
         PHI
       </span>
     </span>
@@ -271,11 +271,11 @@ function SidebarTopBar({
         aria-label={usageTip}
         style={NO_DRAG}
         className={cn(
-          "flex h-7 w-7 items-center justify-center rounded-control text-fg-3 transition-[background-color,box-shadow,color,scale] hover:text-fg-1 active:scale-[0.96]",
+          "flex h-6 w-6 items-center justify-center rounded-control text-fg-3 transition-[background-color,box-shadow,color,scale] hover:text-fg-1 active:scale-[0.96]",
           usageSelected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
         )}
       >
-        <ChartColumn aria-hidden className="h-[16px] w-[16px]" />
+        <ChartColumn aria-hidden className="h-[15px] w-[15px]" />
       </button>
     </HoverTip>
   );
@@ -302,7 +302,7 @@ function SidebarTopBar({
     return (
       <>
         <div
-          className="h-[22px] shrink-0"
+          className="h-[36px] shrink-0"
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         />
@@ -317,7 +317,7 @@ function SidebarTopBar({
           </>
         ) : (
           <div
-            className="mb-[18px] flex h-[24px] shrink-0 items-center gap-0.5 pe-2.5 ps-[18px]"
+            className="mb-[14px] flex h-[28px] shrink-0 items-center gap-1 pe-[7px] ps-[12px]"
             {...DRAG_REGION_ATTR}
             style={DRAG_REGION_STYLE as React.CSSProperties}
           >
@@ -454,7 +454,7 @@ function MainDirectory({
       >
         {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
         {!collapsed && (
-          <div className="mb-1 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
+          <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
             <span className="text-[11px] font-medium text-fg-3">
               {t("nav.botsGroup")}
             </span>
@@ -588,7 +588,7 @@ function MainDirectory({
               <div
                 key={key}
                 className={cn(
-                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  "mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
                   selected
                     ? "phi-glass-pill font-medium"
                     : "phi-glass-nav-item",
@@ -659,7 +659,7 @@ function MainDirectory({
               <div
                 key={key}
                 className={cn(
-                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  "mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
                   selected
                     ? "phi-glass-pill font-medium"
                     : "phi-glass-nav-item",
@@ -707,9 +707,9 @@ function MainDirectory({
         </div>
 
         {/* ── 中下区：工作区（目录）列表 ────────────────────────────── */}
-        <div className="mx-[18px] my-2.5 shrink-0 border-t border-border" />
+        <div className="mx-[12px] my-2.5 shrink-0 border-t border-border" />
         {!collapsed && (
-          <div className="mb-1 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
+          <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
             <span className="text-[11px] font-medium text-fg-3">
               {t("nav.workspacesGroup")}
             </span>
@@ -795,7 +795,7 @@ function MainDirectory({
               <div
                 key={key}
                 className={cn(
-                  "mx-2.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  "mx-1.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
                   selected
                     ? "phi-glass-pill font-medium"
                     : "phi-glass-nav-item",
@@ -836,7 +836,7 @@ function MainDirectory({
       </div>
 
       {/* ── 底部固定区：系统基础能力紧凑 Dock ───────────────────────── */}
-      <div className="mx-3 shrink-0 border-t border-border/60" />
+      <div className="mx-[12px] shrink-0 border-t border-border/60" />
       <div className="shrink-0 pb-2 pt-1.5">
         {pinnedPluginEntries.length > 0 && (
           <div className="mb-1 flex flex-col gap-0.5">
@@ -902,7 +902,7 @@ function MainDirectory({
             />
           </div>
         ) : (
-          <div className="mx-2.5 grid grid-cols-5 gap-1">
+          <div className="mx-1.5 grid grid-cols-5 gap-1">
             <DockButton
               selected={routingSelected}
               icon={Route}
@@ -987,7 +987,7 @@ function DockButton({
           <span
             aria-hidden
             className={cn(
-              "absolute end-2 top-1.5 h-2 w-2 rounded-full",
+              "absolute end-1.5 top-1 h-1.5 w-1.5 rounded-full ring-2 ring-sidebar",
               dotFill,
             )}
           />
@@ -1042,7 +1042,7 @@ function BotNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -1162,7 +1162,7 @@ function BotGroupNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -1367,7 +1367,7 @@ function WorkspaceNavItem({
     <div className="flex flex-col">
       <div
         className={cn(
-          "group relative mx-2.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+          "group relative mx-1.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
           selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
         )}
       >

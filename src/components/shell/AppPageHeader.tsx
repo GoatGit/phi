@@ -85,7 +85,7 @@ export function AppPageHeader({
             {...DRAG_REGION_ATTR}
             className={cn(
               "m-0 whitespace-nowrap",
-              variant === "app" ? "text-title" : "text-page",
+              variant === "app" ? "text-strong font-semibold" : "text-heading-sm",
               truncateTitle && "min-w-0 truncate",
             )}
           >

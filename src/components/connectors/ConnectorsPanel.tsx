@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -600,7 +601,7 @@ export function ConnectorsPanel({
           if (!open) setToolsPreview(null);
         }}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="overflow-hidden sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>
               {toolsPreview
@@ -616,7 +617,7 @@ export function ConnectorsPanel({
             </DialogDescription>
           </DialogHeader>
           {toolsPreview && !toolsPreview.loading && (
-            <div className="max-h-80 space-y-1.5 overflow-y-auto">
+            <DialogBody className="max-h-80 space-y-1.5">
               {toolsPreview.result?.tools.length ? (
                 toolsPreview.result.tools.map((tool) => (
                   <div
@@ -640,9 +641,9 @@ export function ConnectorsPanel({
                     : "No tools returned yet. Authorize apps in the OpenConnector console first."}
                 </p>
               )}
-            </div>
+            </DialogBody>
           )}
-          <DialogFooter>
+          <DialogFooter className="border-t border-border">
             <Button
               type="button"
               variant="outline"
@@ -774,8 +775,11 @@ function ConnectorConfigDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <DialogContent className="overflow-hidden sm:max-w-lg">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
           <DialogHeader>
             <div className="flex items-center gap-3">
               <ConnectorLogo
@@ -803,7 +807,7 @@ function ConnectorConfigDialog({
             </div>
           </DialogHeader>
 
-          <div className="space-y-3">
+          <DialogBody className="space-y-3">
             {connector.fields.map((field) => {
               const label = zh ? field.labelZh : field.labelEn;
               const placeholder = zh
@@ -901,9 +905,9 @@ function ConnectorConfigDialog({
                 {errorMsg}
               </p>
             )}
-          </div>
+          </DialogBody>
 
-          <DialogFooter className="flex-wrap items-center justify-between gap-2 sm:justify-between">
+          <DialogFooter className="flex-wrap items-center justify-between gap-2 border-t border-border sm:justify-between">
             <a
               href={connector.docsUrl}
               target="_blank"

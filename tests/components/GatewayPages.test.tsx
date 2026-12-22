@@ -1005,11 +1005,7 @@ describe("gateway resource to request workflow", () => {
       };
       mount(
         kind === "supplier" ? (
-          <ResourcePoolSection
-            catalog={catalog}
-            createOpen={false}
-            onCreateOpenChange={vi.fn()}
-          />
+          <ResourcePoolSection catalog={catalog} />
         ) : (
           <GroupSection catalog={catalog} onOpenTraces={vi.fn()} />
         ),
