@@ -1,0 +1,892 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowUp,
+  AtSign,
+  ChevronRight,
+  FileText,
+  Folder,
+  Plus,
+  Sparkles,
+  Square,
+  X,
+} from "./icons/phiIconSet";
+import { BottomSheet, OptionSheet } from "./BottomSheet";
+import {
+  mobileApi,
+  readMobileCache,
+  writeMobileCache,
+  type RemoteBot,
+  type RemoteGroup,
+  type RemoteMessage,
+  type RemoteSkill,
+  type RemoteWorkspace,
+  type TrustedNode,
+} from "../lib/api";
+import {
+  formatMobileError,
+  generateRequestId,
+  hasAwaitUserSignal,
+  resolveBotMentions,
+  splitUserMessageAttachments,
+  stripAwaitUserMarker,
+} from "../lib/pairing";
+import { SimpleMarkdown, renderInlineNodes } from "./SimpleMarkdown";
+
+export interface ChatTarget {
+  kind: "bot" | "group";
+  id: string;
+  name: string;
+  appId?: string;
+  mode?: string;
+  maxHops?: number;
+  memberBotIds?: string[];
+}
+
+interface AttachmentChip {
+  id: string;
+  kind: "file" | "skill";
+  name: string;
+  value: string;
+}
+
+const GROUP_MODE_OPTIONS = [
+  ["mention", "@点名"],
+  ["arena", "同题竞跑"],
+  ["relay", "自动接力"],
+] as const;
+
+export function ChatTab({
+  node,
+  onConnected,
+  selectedTarget,
+  onSelectTarget,
+  onTargetsLoaded,
+  newChatToken,
+}: {
+  node: TrustedNode;
+  onConnected?: () => void;
+  selectedTarget?: ChatTarget | null;
+  onSelectTarget?: (target: ChatTarget) => void;
+  onTargetsLoaded?: (bots: RemoteBot[], groups: RemoteGroup[]) => void;
+  newChatToken?: number;
+}) {
+  const cacheKey = `chat-targets:${node.nodeId}`;
+  const [bots, setBots] = useState<RemoteBot[]>(
+    () => readMobileCache<{ bots: RemoteBot[] }>(cacheKey)?.bots ?? [],
+  );
+  const [groups, setGroups] = useState<RemoteGroup[]>(
+    () => readMobileCache<{ groups: RemoteGroup[] }>(cacheKey)?.groups ?? [],
+  );
+  const wsListCacheKey = `workspaces:${node.nodeId}`;
+  const [workspaces, setWorkspaces] = useState<RemoteWorkspace[]>(
+    () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey) ?? [],
+  );
+  const [selectedWs, setSelectedWs] = useState<string>("");
+  const [internalSelected, setInternalSelected] = useState<ChatTarget | null>(null);
+  const selected = selectedTarget !== undefined ? selectedTarget : internalSelected;
+  const setSelected = useCallback(
+    (next: ChatTarget) => {
+      if (onSelectTarget) onSelectTarget(next);
+      else setInternalSelected(next);
+    },
+    [onSelectTarget],
+  );
+
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<RemoteMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [groupMode, setGroupMode] = useState<"mention" | "arena" | "relay">("mention");
+  const [maxHops, setMaxHops] = useState(2);
+  const [attachments, setAttachments] = useState<AttachmentChip[]>([]);
+  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [panel, setPanel] = useState<"none" | "plus" | "ws" | "files" | "skills">("none");
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [skills, setSkills] = useState<RemoteSkill[]>([]);
+  const [skillQuery, setSkillQuery] = useState("");
+  const [fsDir, setFsDir] = useState("");
+  const [fsEntries, setFsEntries] = useState<Array<{ name: string; isDir: boolean; size?: number }>>([]);
+  const [panelLoading, setPanelLoading] = useState(false);
+  const [panelError, setPanelError] = useState<string | null>(null);
+
+  const activeRequestIdRef = useRef<string | null>(null);
+  const threadSeqRef = useRef(0);
+  const panelSeqRef = useRef(0);
+  const targetKeyRef = useRef<string | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastNewChatTokenRef = useRef(newChatToken ?? 0);
+
+  const selectedKey = selected ? `${selected.kind}:${selected.id}` : null;
+  const wsCacheKey = selectedKey ? `chat-ws:${node.nodeId}:${selectedKey}` : null;
+
+  useEffect(() => {
+    targetKeyRef.current = selectedKey;
+  }, [selectedKey]);
+
+  // 响应抽屉 / 顶栏「新对话」动作
+  useEffect(() => {
+    if (newChatToken === undefined || newChatToken === lastNewChatTokenRef.current) return;
+    lastNewChatTokenRef.current = newChatToken;
+    threadSeqRef.current++;
+    setThreadId(null);
+    setMessages([]);
+    setAttachments([]);
+    setError(null);
+    setPanel("none");
+    setMentionOpen(false);
+    textareaRef.current?.focus();
+  }, [newChatToken]);
+
+  const loadTargets = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [bRes, gRes, wRes] = await Promise.all([
+        mobileApi.remoteBots(node.nodeId),
+        mobileApi.remoteGroups(node.nodeId),
+        mobileApi.remoteWorkspaces(node.nodeId).catch((e) => {
+          setError(formatMobileError(e));
+          return null;
+        }),
+      ]);
+      const nextBots = bRes.bots ?? [];
+      const nextGroups = gRes.groups ?? [];
+      setBots(nextBots);
+      setGroups(nextGroups);
+      if (wRes) {
+        const nextWs = wRes.workspaces ?? [];
+        setWorkspaces(nextWs);
+        writeMobileCache(wsListCacheKey, nextWs);
+      }
+      writeMobileCache(cacheKey, { bots: nextBots, groups: nextGroups });
+      onTargetsLoaded?.(nextBots, nextGroups);
+      onConnected?.();
+      if (!targetKeyRef.current) {
+        if (nextBots[0]) {
+          setSelected({ kind: "bot", id: nextBots[0].id, name: nextBots[0].name, appId: nextBots[0].appId });
+        } else if (nextGroups[0]) {
+          setSelected({
+            kind: "group",
+            id: nextGroups[0].id,
+            name: nextGroups[0].name,
+            mode: nextGroups[0].mode,
+            maxHops: nextGroups[0].maxHops,
+            memberBotIds: nextGroups[0].memberBotIds,
+          });
+        }
+      }
+    } catch (e) {
+      setError(formatMobileError(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [node.nodeId, cacheKey, wsListCacheKey, onConnected, onTargetsLoaded, setSelected]);
+
+  useEffect(() => {
+    void loadTargets();
+  }, [loadTargets]);
+
+  useEffect(() => {
+    setThreadId(null);
+    setMessages([]);
+    setMentionOpen(false);
+    setPanel("none");
+    setAttachments([]);
+    panelSeqRef.current++;
+    if (!selected) return;
+    if (selected.kind === "group") {
+      const m = selected.mode;
+      setGroupMode(m === "arena" || m === "relay" ? m : "mention");
+      setMaxHops(Math.min(5, Math.max(1, selected.maxHops ?? 2)));
+    }
+    const cachedWs = readMobileCache<string>(`chat-ws:${node.nodeId}:${selected.kind}:${selected.id}`);
+    setSelectedWs(cachedWs ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, node.nodeId]);
+
+  const loadThread = useCallback(
+    async (target: ChatTarget) => {
+      const seq = ++threadSeqRef.current;
+      const targetWsKey = `chat-ws:${node.nodeId}:${target.kind}:${target.id}`;
+      try {
+        const tRes = await mobileApi.remoteThreads(node.nodeId, target.kind, target.id);
+        if (seq !== threadSeqRef.current) return;
+        const first = tRes.threads?.[0];
+        if (!first) {
+          setThreadId(null);
+          setMessages([]);
+          return;
+        }
+        setThreadId(first.id);
+        const cachedOverride = readMobileCache<string>(targetWsKey);
+        if (first.workspaceRoot && cachedOverride === null) {
+          setSelectedWs(first.workspaceRoot);
+        }
+        const mRes = await mobileApi.remoteMessages(node.nodeId, first.id);
+        if (seq !== threadSeqRef.current) return;
+        setMessages(mRes.messages ?? []);
+      } catch (e) {
+        if (seq === threadSeqRef.current) setError(formatMobileError(e));
+      }
+    },
+    [node.nodeId],
+  );
+
+  useEffect(() => {
+    if (selected) void loadThread(selected);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, loadThread]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, sending]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(120, Math.max(36, el.scrollHeight))}px`;
+  }, [draft]);
+
+  const handleWorkspaceChange = (root: string) => {
+    if (root === selectedWs) {
+      setPanel("none");
+      return;
+    }
+    setSelectedWs(root);
+    if (wsCacheKey) writeMobileCache(wsCacheKey, root);
+    panelSeqRef.current++;
+    setThreadId(null);
+    setMessages([]);
+    setFsDir("");
+    setPanelError(null);
+    setPanel("none");
+  };
+
+  const openSkills = async () => {
+    const seq = ++panelSeqRef.current;
+    setMentionOpen(false);
+    setPanel("skills");
+    setSkillQuery("");
+    setPanelError(null);
+    setPanelLoading(true);
+    try {
+      const res = await mobileApi.remoteSkills(node.nodeId);
+      if (seq !== panelSeqRef.current) return;
+      setSkills(res.skills ?? []);
+    } catch (e) {
+      if (seq !== panelSeqRef.current) return;
+      setPanelError(formatMobileError(e));
+      setSkills([]);
+    } finally {
+      if (seq === panelSeqRef.current) setPanelLoading(false);
+    }
+  };
+
+  const openFiles = async (dir = "") => {
+    if (!selectedWs) {
+      setPanel("none");
+      setError("请先在「+」中选择工作区");
+      return;
+    }
+    const seq = ++panelSeqRef.current;
+    const reqWs = selectedWs;
+    setMentionOpen(false);
+    setPanel("files");
+    setFsDir(dir);
+    setPanelError(null);
+    setPanelLoading(true);
+    try {
+      const res = await mobileApi.remoteFsList(node.nodeId, reqWs, dir || undefined);
+      if (seq !== panelSeqRef.current) return;
+      setFsEntries(res.entries ?? []);
+    } catch (e) {
+      if (seq !== panelSeqRef.current) return;
+      setPanelError(formatMobileError(e));
+      setFsEntries([]);
+    } finally {
+      if (seq === panelSeqRef.current) setPanelLoading(false);
+    }
+  };
+
+  const groupMembers = useMemo(() => {
+    if (selected?.kind !== "group") return [];
+    const ids = new Set(selected.memberBotIds ?? []);
+    return ids.size > 0 ? bots.filter((b) => ids.has(b.id)) : bots;
+  }, [selected, bots]);
+
+  const handleSend = async (overrideText?: string, continueRelay = false) => {
+    if (!selected || sending) return;
+    const bodyText = (overrideText ?? draft).trim();
+    if (!bodyText && attachments.length === 0 && !continueRelay) return;
+    const sentAttachments = !overrideText ? [...attachments] : [];
+    const prefix =
+      sentAttachments.length > 0
+        ? sentAttachments
+            .map((a) => (a.kind === "file" ? `[引用文件: ${a.value}]` : `[引用技能: ${a.name}]`))
+            .join("\n") + (bodyText ? "\n\n" : "")
+        : "";
+    const text = `${prefix}${bodyText}`.trim();
+    if (!overrideText) {
+      setDraft("");
+      setAttachments([]);
+    }
+    setMentionOpen(false);
+    setPanel("none");
+    const reqTargetKey = `${selected.kind}:${selected.id}`;
+    const requestId = generateRequestId();
+    activeRequestIdRef.current = requestId;
+    setSending(true);
+    setError(null);
+    const optimisticId = `local-${Date.now()}`;
+    if (text) {
+      setMessages((prev) => [
+        ...prev,
+        { id: optimisticId, senderKind: "user", senderName: "我", content: text },
+      ]);
+    }
+    try {
+      const workspaceRoot = selectedWs || null;
+      if (selected.kind === "bot") {
+        const res = await mobileApi.sendBot({
+          nodeId: node.nodeId,
+          appId: selected.appId || "claude",
+          botId: selected.id,
+          prompt: text,
+          threadId,
+          workspaceRoot,
+          requestId,
+        });
+        if (activeRequestIdRef.current !== requestId || targetKeyRef.current !== reqTargetKey) return;
+        if (res.threadId) setThreadId(res.threadId);
+        setMessages((prev) => [
+          ...prev,
+          { id: `bot-${Date.now()}`, senderKind: "bot", senderName: selected.name, content: res.text },
+        ]);
+      } else {
+        const res = await mobileApi.sendGroup({
+          nodeId: node.nodeId,
+          groupId: selected.id,
+          threadId,
+          workspaceRoot,
+          content: text || undefined,
+          mode: groupMode,
+          maxHops: groupMode === "relay" ? maxHops : undefined,
+          continueRelay,
+          requestId,
+        });
+        if (activeRequestIdRef.current !== requestId || targetKeyRef.current !== reqTargetKey) return;
+        setThreadId(res.threadId);
+        setMessages((prev) => [
+          ...prev,
+          ...res.replies.map((r) => ({
+            id: r.id,
+            senderKind: "bot" as const,
+            senderName: r.senderName,
+            content: r.content,
+          })),
+        ]);
+      }
+    } catch (e) {
+      if (activeRequestIdRef.current !== requestId) return;
+      if (targetKeyRef.current === reqTargetKey) {
+        setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      }
+      if (!overrideText && bodyText) setDraft(bodyText);
+      if (!overrideText && sentAttachments.length > 0) setAttachments(sentAttachments);
+      setError(formatMobileError(e));
+    } finally {
+      if (activeRequestIdRef.current === requestId) {
+        activeRequestIdRef.current = null;
+        setSending(false);
+      }
+    }
+  };
+
+  const awaitingMsg = [...messages]
+    .reverse()
+    .find((m) => m.senderKind === "bot" && hasAwaitUserSignal(m.content));
+
+  const filteredSkills = skills.filter((s) => {
+    const q = skillQuery.trim().toLowerCase();
+    return !q || s.name.toLowerCase().includes(q) || (s.description ?? "").toLowerCase().includes(q);
+  });
+
+  const insertMention = (token: string) => {
+    const el = textareaRef.current;
+    if (el && typeof el.selectionStart === "number") {
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      const before = draft.slice(0, start);
+      const after = draft.slice(end);
+      const replaceStart = before.endsWith("@") ? before.length - 1 : before.length;
+      const lead = replaceStart > 0 && !/\s/.test(draft[replaceStart - 1] ?? "") ? " " : "";
+      setDraft(`${draft.slice(0, replaceStart)}${lead}${token} ${after}`);
+    } else {
+      setDraft((prev) =>
+        prev.endsWith("@")
+          ? `${prev.slice(0, -1)}${token} `
+          : `${prev}${prev && !prev.endsWith(" ") ? " " : ""}${token} `,
+      );
+    }
+    setMentionOpen(false);
+    textareaRef.current?.focus();
+  };
+
+  const activeWsName = workspaces.find((w) => w.root === selectedWs)?.name;
+  const activeModeLabel =
+    selected?.kind === "group" && groupMode !== "mention"
+      ? `${GROUP_MODE_OPTIONS.find(([id]) => id === groupMode)?.[1]}${groupMode === "relay" ? ` ${maxHops}跳` : ""}`
+      : null;
+
+  return (
+    <div className="pm-chat-canvas">
+      {/* 对话主视口：全屏无边框阅读体验 */}
+      <div className="pm-chat-stream">
+        {error && (
+          <div className="pm-card" style={{ borderColor: "var(--danger)", marginBottom: 8 }}>
+            <span style={{ color: "var(--danger-text)", fontSize: 12 }}>{error}</span>
+          </div>
+        )}
+
+        {!selected && !loading ? (
+          <div className="pm-hero-empty">
+            <div className="pm-hero-title">准备就绪</div>
+            <div className="pm-muted">点左上角菜单选择要指挥的 Bot 或群组</div>
+          </div>
+        ) : messages.length === 0 ? (
+          <div className="pm-hero-empty">
+            <div className="pm-hero-title">询问 {selected?.name}</div>
+            <div className="pm-muted">
+              {activeWsName ? `当前工作区：${activeWsName}` : "点「+」可选择工作区、文件或技能"}
+            </div>
+          </div>
+        ) : (
+          <div className="pm-msg-list">
+            {messages.map((m) => {
+              const stripped = stripAwaitUserMarker(m.content);
+              const fmtMention = (tok: string) => resolveBotMentions(tok, bots);
+              if (m.senderKind === "user") {
+                const { attachments: msgAtts, body } = splitUserMessageAttachments(stripped);
+                return (
+                  <div key={m.id} className="pm-msg pm-msg-user">
+                    {msgAtts.length > 0 && (
+                      <div className="pm-user-atts">
+                        {msgAtts.map((a, idx) => (
+                          <span key={idx} className="pm-user-att-pill">
+                            {a.kind === "file" ? <FileText size={11} /> : <Sparkles size={11} />}
+                            <span>{a.label}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {body && <div className="pm-user-text">{renderInlineNodes(body, `u-${m.id}`, fmtMention)}</div>}
+                  </div>
+                );
+              }
+              return (
+                <div key={m.id} className="pm-msg pm-msg-bot">
+                  <div className="pm-msg-author">{m.senderName}</div>
+                  <SimpleMarkdown text={stripped} transformText={fmtMention} />
+                </div>
+              );
+            })}
+            {awaitingMsg && (
+              <div className="pm-card pm-stack" style={{ borderColor: "var(--warning)", background: "var(--warning-soft)" }}>
+                <div className="pm-row">
+                  <Sparkles size={14} color="var(--warning-text)" />
+                  <span className="pm-title" style={{ fontSize: 13 }}>等待你拍板</span>
+                </div>
+                <div className="pm-row">
+                  <button
+                    type="button"
+                    className="pm-btn pm-btn-primary pm-btn-sm"
+                    onClick={() => void handleSend("确认，按方案继续执行", selected?.kind === "group")}
+                  >
+                    同意继续
+                  </button>
+                  <button
+                    type="button"
+                    className="pm-btn pm-btn-sm"
+                    onClick={() => setDraft("先暂停，补充一点修改意见：")}
+                  >
+                    暂缓修改
+                  </button>
+                </div>
+              </div>
+            )}
+            {sending && <div className="pm-msg pm-msg-bot pm-muted">正在思考…</div>}
+            <div ref={endRef} />
+          </div>
+        )}
+      </div>
+
+      {/* 底部悬浮区：精简状态条 + 扁平 @提及弹出条 + ChatGPT 同款悬浮胶囊输入栏 */}
+      <div className="pm-pill-dock">
+        {mentionOpen && selected?.kind === "group" && (
+          <div className="pm-mention-popover">
+            <div className="pm-mention-head">
+              <span className="pm-muted">提及</span>
+              <button type="button" className="pm-link-btn" onClick={() => setMentionOpen(false)}>
+                关闭
+              </button>
+            </div>
+            <div className="pm-mention-list">
+              <button
+                type="button"
+                className="pm-mention-item"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertMention("@全体")}
+              >
+                <span className="pm-mention-name">@全体</span>
+                <span className="pm-mention-sub">群内所有成员</span>
+              </button>
+              {groupMembers.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className="pm-mention-item"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertMention(`@${b.name}`)}
+                >
+                  <span className="pm-mention-name">@{b.name}</span>
+                  {b.description && <span className="pm-mention-sub">{b.description}</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <BottomSheet
+          open={panel === "plus"}
+          title="上下文与模式"
+          onClose={() => {
+            panelSeqRef.current++;
+            setPanel("none");
+          }}
+        >
+          <div className="pm-group">
+            <button
+              type="button"
+              className="pm-group-row pm-group-btn"
+              onClick={() => setPanel("ws")}
+            >
+              <span className="pm-row">
+                <Folder size={16} className="pm-row-icon" />
+                <span>工作区</span>
+              </span>
+              <span className="pm-row" style={{ gap: 4 }}>
+                <span className="pm-muted pm-truncate" style={{ maxWidth: 140 }}>
+                  {activeWsName || "默认"}
+                </span>
+                <ChevronRight size={15} className="pm-row-icon" />
+              </span>
+            </button>
+            <button
+              type="button"
+              className="pm-group-row pm-group-btn"
+              onClick={() => void openFiles("")}
+            >
+              <span className="pm-row">
+                <FileText size={16} className="pm-row-icon" />
+                <span>引用文件</span>
+              </span>
+              <ChevronRight size={15} className="pm-row-icon" />
+            </button>
+            <button
+              type="button"
+              className="pm-group-row pm-group-btn"
+              onClick={() => void openSkills()}
+            >
+              <span className="pm-row">
+                <Sparkles size={16} className="pm-row-icon" />
+                <span>引用技能</span>
+              </span>
+              <ChevronRight size={15} className="pm-row-icon" />
+            </button>
+          </div>
+
+          {selected?.kind === "group" && (
+            <div className="pm-sheet-section">
+              <div className="pm-section-label">协作模式</div>
+              <div className="pm-segmented" role="radiogroup" aria-label="群组协作模式">
+                {GROUP_MODE_OPTIONS.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={groupMode === id}
+                    className={`pm-seg-btn ${groupMode === id ? "pm-seg-btn-active" : ""}`}
+                    onClick={() => setGroupMode(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {groupMode === "relay" && (
+                <div className="pm-row-between" style={{ marginTop: 10 }}>
+                  <span className="pm-muted">最大接力跳数</span>
+                  <div className="pm-hop-stepper" role="radiogroup" aria-label="接力跳数">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        role="radio"
+                        aria-checked={maxHops === n}
+                        className={`pm-hop-btn ${maxHops === n ? "pm-hop-btn-active" : ""}`}
+                        onClick={() => setMaxHops(n)}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </BottomSheet>
+
+        <OptionSheet
+          open={panel === "ws"}
+          title="选择工作区"
+          value={workspaces.some((w) => w.root === selectedWs) ? selectedWs : ""}
+          options={[
+            { value: "", label: "默认工作区" },
+            ...workspaces.map((ws) => ({ value: ws.root, label: ws.name })),
+          ]}
+          onSelect={handleWorkspaceChange}
+          onClose={() => setPanel("none")}
+        />
+
+        <BottomSheet
+          open={panel === "files"}
+          title={fsDir ? fsDir : "引用文件"}
+          onClose={() => {
+            panelSeqRef.current++;
+            setPanel("none");
+          }}
+        >
+          <div className="pm-option-list">
+            {fsDir && (
+              <button
+                type="button"
+                className="pm-option-row"
+                onClick={() => void openFiles(fsDir.split("/").slice(0, -1).join("/"))}
+              >
+                <span className="pm-row">
+                  <Folder size={15} className="pm-row-icon" />
+                  <span className="pm-option-label">.. 上一级</span>
+                </span>
+              </button>
+            )}
+            {panelError ? (
+              <div className="pm-banner pm-banner-err">{panelError}</div>
+            ) : panelLoading ? (
+              <div className="pm-sheet-empty">加载中…</div>
+            ) : fsEntries.length === 0 ? (
+              <div className="pm-sheet-empty">目录为空</div>
+            ) : (
+              fsEntries.map((entry) => {
+                const fullRel = fsDir ? `${fsDir}/${entry.name}` : entry.name;
+                return (
+                  <button
+                    key={fullRel}
+                    type="button"
+                    className="pm-option-row"
+                    onClick={() => {
+                      if (entry.isDir) void openFiles(fullRel);
+                      else {
+                        setAttachments((prev) => [
+                          ...prev,
+                          { id: `file-${Date.now()}-${entry.name}`, kind: "file", name: entry.name, value: fullRel },
+                        ]);
+                        setPanel("none");
+                      }
+                    }}
+                  >
+                    <span className="pm-row" style={{ minWidth: 0, flex: 1 }}>
+                      {entry.isDir ? (
+                        <Folder size={15} className="pm-row-icon" />
+                      ) : (
+                        <FileText size={15} className="pm-row-icon" />
+                      )}
+                      <span className="pm-option-label pm-truncate">{entry.name}</span>
+                    </span>
+                    {entry.isDir && <ChevronRight size={15} className="pm-row-icon" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </BottomSheet>
+
+        <BottomSheet
+          open={panel === "skills"}
+          title="引用技能"
+          onClose={() => {
+            panelSeqRef.current++;
+            setPanel("none");
+          }}
+        >
+          <input
+            className="pm-input"
+            placeholder="搜索技能…"
+            value={skillQuery}
+            onChange={(e) => setSkillQuery(e.target.value)}
+            style={{ marginBottom: 8 }}
+          />
+          <div className="pm-option-list">
+            {panelError ? (
+              <div className="pm-banner pm-banner-err">{panelError}</div>
+            ) : panelLoading ? (
+              <div className="pm-sheet-empty">加载中…</div>
+            ) : filteredSkills.length === 0 ? (
+              <div className="pm-sheet-empty">没有匹配技能</div>
+            ) : (
+              filteredSkills.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="pm-option-row"
+                  onClick={() => {
+                    setAttachments((prev) => [
+                      ...prev,
+                      { id: `skill-${s.id}-${Date.now()}`, kind: "skill", name: s.name, value: s.directory || s.id },
+                    ]);
+                    setPanel("none");
+                  }}
+                >
+                  <span className="pm-option-main">
+                    <span className="pm-option-label">{s.name}</span>
+                    {s.description && <span className="pm-option-meta">{s.description}</span>}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </BottomSheet>
+
+        {(activeWsName || activeModeLabel || attachments.length > 0) && (
+          <div className="pm-chips">
+            {activeWsName && (
+              <button
+                type="button"
+                className="pm-attach-chip"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setPanel("plus")}
+              >
+                <Folder size={11} />
+                <span>{activeWsName}</span>
+              </button>
+            )}
+            {activeModeLabel && (
+              <button
+                type="button"
+                className="pm-attach-chip"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setPanel("plus")}
+              >
+                <span>{activeModeLabel}</span>
+              </button>
+            )}
+            {attachments.map((att) => (
+              <span key={att.id} className="pm-attach-chip">
+                {att.kind === "file" ? <FileText size={11} /> : <Sparkles size={11} />}
+                <span>{att.name}</span>
+                <button
+                  type="button"
+                  aria-label={`移除 ${att.name}`}
+                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                >
+                  <X size={10} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="pm-pill-composer">
+          <button
+            type="button"
+            className="pm-pill-icon"
+            aria-label="添加工作区、文件或技能"
+            onClick={() => {
+              textareaRef.current?.blur();
+              setMentionOpen(false);
+              setPanelError(null);
+              setPanel((p) => (p === "none" ? "plus" : "none"));
+            }}
+          >
+            <Plus size={18} strokeWidth={1.9} />
+          </button>
+          {selected?.kind === "group" && (
+            <button
+              type="button"
+              className="pm-pill-icon pm-pill-icon-sub"
+              aria-label="提及成员"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setPanel("none");
+                setMentionOpen((o) => !o);
+              }}
+            >
+              <AtSign size={15} strokeWidth={1.9} />
+            </button>
+          )}
+          <textarea
+            ref={textareaRef}
+            className="pm-pill-input"
+            placeholder={selected ? `询问 ${selected.name}` : "先打开菜单选择对象"}
+            value={draft}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDraft(val);
+              const caret = e.target.selectionStart ?? val.length;
+              const beforeCaret = val.slice(0, caret);
+              if (selected?.kind === "group" && /(^|[\s([（，。；：、！？])@$/.test(beforeCaret)) {
+                setMentionOpen(true);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleSend();
+              }
+            }}
+            rows={1}
+          />
+          {sending ? (
+            <button
+              type="button"
+              className="pm-pill-send pm-pill-stop"
+              aria-label="停止回复"
+              onClick={() => {
+                if (activeRequestIdRef.current) {
+                  void mobileApi.cancelRun(node.nodeId, activeRequestIdRef.current).catch(() => undefined);
+                }
+                activeRequestIdRef.current = null;
+                setSending(false);
+              }}
+            >
+              <Square size={12} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="pm-pill-send"
+              aria-label="发送"
+              disabled={!selected || (!draft.trim() && attachments.length === 0)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void handleSend()}
+            >
+              <ArrowUp size={17} strokeWidth={2.2} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

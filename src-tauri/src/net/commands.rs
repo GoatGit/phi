@@ -150,12 +150,10 @@ pub async fn net_pair_accept(
     code: String,
     origin: Option<String>,
 ) -> Result<TrustedNode, String> {
-    let clean_code = code.trim();
-    if clean_code.len() != 6 || !clean_code.chars().all(|c| c.is_ascii_digit()) {
-        return Err("请输入 6 位数字配对码".into());
-    }
+    let parsed = phi_mesh_core::protocol::PairingPayload::parse_input(&code)?;
+    let clean_code = parsed.code.as_str();
     let node_id = ensure_started(state.db.clone()).await?;
-    let base = broker_origin(origin);
+    let base = broker_origin(origin.or(parsed.origin));
     let resp = http_client()?
         .post(format!("{base}/pair/accept"))
         .json(&json!({

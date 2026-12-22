@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tokio::sync::Mutex;
 
-const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
+use phi_mesh_core::client::detect_connection_path;
+use phi_mesh_core::framing::{read_frame, write_frame};
+use phi_mesh_core::protocol::ops;
 const IDEMPOTENCY_TTL: Duration = Duration::from_secs(600);
 const IDEMPOTENCY_MAX_ENTRIES: usize = 512;
 
@@ -57,10 +59,11 @@ fn next_pty_conn_id() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-fn active_pty_sessions(
-) -> &'static Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>> {
-    static PTYS: OnceLock<Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>>> =
-        OnceLock::new();
+/// 会话 id → (序号, 远端 PTY 请求通道)。
+type ActivePtySessions = Mutex<HashMap<String, (u64, tokio::sync::mpsc::Sender<MeshRequest>)>>;
+
+fn active_pty_sessions() -> &'static ActivePtySessions {
+    static PTYS: OnceLock<ActivePtySessions> = OnceLock::new();
     PTYS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -126,20 +129,6 @@ async fn kill_child_group(child: &mut tokio::process::Child) {
             .await;
     }
     let _ = child.kill().await;
-}
-
-/// 真实探测 iroh QUIC 连接当前选中的路径是直连 UDP（direct）还是 Relay 中继（relay）。
-fn detect_connection_path(conn: &Connection) -> String {
-    let paths = conn.paths();
-    if let Some(selected) = paths.iter().find(|p| p.is_selected()) {
-        if selected.is_ip() {
-            return "direct".to_string();
-        }
-        if selected.is_relay() {
-            return "relay".to_string();
-        }
-    }
-    "unknown".to_string()
 }
 
 /// 在 UTF-8 合法边界处按字节上限截断，避免从多字节字符中间劈开。
@@ -434,6 +423,23 @@ pub fn start_background_supervisor(db: Arc<Database>) {
     });
 }
 
+/// 解析远端对话请求的 `workspaceRoot`：仅允许已登记在 PC 上的工作区（防路径注入与未授权探测）。
+fn resolve_requested_workspace(
+    db: &Database,
+    remote_id: &str,
+    raw: Option<&str>,
+    fallback: Option<String>,
+) -> Result<Option<String>, String> {
+    let Some(clean) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(fallback);
+    };
+    if !peer_can_tasks(db, remote_id) {
+        return Err("permission-denied:tasks".into());
+    }
+    let ws = crate::tasks::commands::open_in(db, clean)?;
+    Ok(Some(ws.root.to_string_lossy().to_string()))
+}
+
 fn peer_can_chat(db: &Database, remote_id: &str) -> bool {
     list_trusted_nodes(db)
         .into_iter()
@@ -479,12 +485,12 @@ async fn handle_connection(
             let Ok(req) = read_frame::<MeshRequest>(&mut recv).await else {
                 return;
             };
-            if req.op == "terminal.stream" {
+            if req.op == ops::TERMINAL_STREAM {
                 handle_terminal_stream(&remote_owned, req, db_inner.as_ref(), &mut send).await;
                 let _ = send.finish();
                 return;
             }
-            if req.op == "terminal.pty" {
+            if req.op == ops::TERMINAL_PTY {
                 handle_terminal_pty(&remote_owned, req, db_inner.as_ref(), &mut send, recv).await;
                 let _ = send.finish();
                 return;
@@ -991,7 +997,7 @@ async fn handle_terminal_pty(
 
 async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshResponse {
     match req.op.as_str() {
-        "node.hello" | "node.ping" => {
+        ops::NODE_HELLO | ops::NODE_PING => {
             if !is_trusted(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1012,7 +1018,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
-        "engine.list" => {
+        ops::ENGINE_LIST => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1036,7 +1042,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "bot.list" => {
+        ops::BOT_LIST => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1071,7 +1077,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
-        "run.cancel" => {
+        ops::RUN_CANCEL => {
             if !is_trusted(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1103,7 +1109,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
-        "thread.list" => {
+        ops::THREAD_LIST => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1158,7 +1164,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "thread.messages" => {
+        ops::THREAD_MESSAGES => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1196,7 +1202,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "group.list" => {
+        ops::GROUP_LIST => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1233,7 +1239,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
-        "skill.list" => {
+        ops::SKILL_LIST => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1270,7 +1276,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "taskspec.list" => {
+        ops::TASKSPEC_LIST => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1300,7 +1306,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "taskspec.create" => {
+        ops::TASKSPEC_CREATE => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1342,7 +1348,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "taskspec.toggle" => {
+        ops::TASKSPEC_TOGGLE => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1378,7 +1384,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "taskspec.delete" => {
+        ops::TASKSPEC_DELETE => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1403,7 +1409,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "taskspec.runs" => {
+        ops::TASKSPEC_RUNS => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1438,7 +1444,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "taskspec.resume" => {
+        ops::TASKSPEC_RESUME => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1475,7 +1481,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "taskspec.run" => {
+        ops::TASKSPEC_RUN => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1531,7 +1537,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "group.send" => {
+        ops::GROUP_SEND => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1619,6 +1625,26 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+            let requested_group_ws = if incoming_thread_id.is_none() {
+                match resolve_requested_workspace(
+                    db,
+                    remote_id,
+                    req.payload.get("workspaceRoot").and_then(Value::as_str),
+                    group.default_workspace.clone(),
+                ) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(e),
+                        };
+                    }
+                }
+            } else {
+                None
+            };
             let thread_id = if let Some(tid) = incoming_thread_id {
                 match db.get_bot_thread(tid) {
                     Ok(Some(t))
@@ -1653,11 +1679,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     }
                 }
             } else {
+                let ws_root = requested_group_ws.unwrap_or_else(|| group.default_workspace.clone());
                 match db.create_bot_thread(
                     crate::bots::model::ThreadTargetKind::Group,
                     &group.id,
                     None,
-                    group.default_workspace.clone(),
+                    ws_root,
                 ) {
                     Ok(t) => t.id,
                     Err(e) => {
@@ -1784,7 +1811,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
             resp
         }
-        "bot.invoke" => {
+        ops::BOT_INVOKE => {
             if !peer_can_chat(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -1858,11 +1885,35 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 let aid = b.app_id.clone();
                 (b, sys, aid)
             } else {
-                let mut fallback = crate::super_agent::model::RouterAgent::default();
-                fallback.id = "remote-invoke".into();
-                fallback.name = "Remote Bot".into();
-                fallback.app_id = app_id.clone();
+                let fallback = crate::super_agent::model::RouterAgent {
+                    id: "remote-invoke".into(),
+                    name: "Remote Bot".into(),
+                    app_id: app_id.clone(),
+                    ..Default::default()
+                };
                 (fallback, system.to_string(), app_id.clone())
+            };
+
+            // 在幂等占位前校验 workspaceRoot，避免未授权探测或残留 inflight 占位
+            let requested_bot_ws = if is_real_bot {
+                match resolve_requested_workspace(
+                    db,
+                    remote_id,
+                    req.payload.get("workspaceRoot").and_then(Value::as_str),
+                    probe_bot.default_workspace.clone(),
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(e),
+                        };
+                    }
+                }
+            } else {
+                probe_bot.default_workspace.clone()
             };
 
             if let Some(ref key) = request_id {
@@ -1899,7 +1950,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         crate::bots::model::ThreadTargetKind::Bot,
                         &probe_bot.id,
                         if title.is_empty() { None } else { Some(title) },
-                        probe_bot.default_workspace.clone(),
+                        requested_bot_ws.clone(),
                     )
                     .ok()
                     .map(|t| t.id)
@@ -2064,7 +2115,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
             resp
         }
-        "workspace.list" => {
+        ops::WORKSPACE_LIST => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2115,7 +2166,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
-        "task.list" => {
+        ops::TASK_LIST => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2155,7 +2206,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "task.create" => {
+        ops::TASK_CREATE => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2229,7 +2280,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "task.update_status" => {
+        ops::TASK_UPDATE_STATUS => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2297,7 +2348,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "task.read" => {
+        ops::TASK_READ => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2343,7 +2394,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "task.delete" => {
+        ops::TASK_DELETE => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2392,7 +2443,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "fs.list" => {
+        ops::FS_LIST => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2452,7 +2503,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "fs.read" => {
+        ops::FS_READ => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2519,7 +2570,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
-        "git.diff" => {
+        ops::GIT_DIFF => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2563,7 +2614,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .kill_on_drop(true);
                 async move { tokio::time::timeout(Duration::from_secs(15), cmd.output()).await }
             };
-            let status_out = run_git(&["status", "--short", "--branch"]).await;
+            let status_out = run_git(&["-c", "core.quotePath=false", "status", "--short", "--branch"]).await;
             let (is_repo, status_text) = match status_out {
                 Ok(Ok(o)) if o.status.success() => {
                     (true, String::from_utf8_lossy(&o.stdout).to_string())
@@ -2600,7 +2651,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
-        "connector.list" => {
+        ops::CONNECTOR_LIST => {
             if !peer_can_connectors(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -2633,7 +2684,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 error: None,
             }
         }
-        "terminal.exec" => {
+        ops::TERMINAL_EXEC => {
             if !peer_can_terminal(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -3150,42 +3201,6 @@ pub async fn ping_peer(db: Arc<Database>, target_node_id: &str) -> PingResult {
             error: Some(err),
         },
     }
-}
-
-async fn write_frame<T: serde::Serialize>(
-    send: &mut iroh::endpoint::SendStream,
-    value: &T,
-) -> Result<(), String> {
-    let bytes = serde_json::to_vec(value).map_err(|e| format!("序列化失败：{e}"))?;
-    if bytes.len() > MAX_FRAME_LEN {
-        return Err("帧超过大小限制".into());
-    }
-    let len = (bytes.len() as u32).to_be_bytes();
-    send.write_all(&len)
-        .await
-        .map_err(|e| format!("写入长度头失败：{e}"))?;
-    send.write_all(&bytes)
-        .await
-        .map_err(|e| format!("写入消息体失败：{e}"))?;
-    Ok(())
-}
-
-async fn read_frame<T: serde::de::DeserializeOwned>(
-    recv: &mut iroh::endpoint::RecvStream,
-) -> Result<T, String> {
-    let mut len_buf = [0u8; 4];
-    recv.read_exact(&mut len_buf)
-        .await
-        .map_err(|e| format!("读取长度头失败：{e}"))?;
-    let len = u32::from_be_bytes(len_buf) as usize;
-    if len == 0 || len > MAX_FRAME_LEN {
-        return Err("帧长度无效".into());
-    }
-    let mut buf = vec![0u8; len];
-    recv.read_exact(&mut buf)
-        .await
-        .map_err(|e| format!("读取消息体失败：{e}"))?;
-    serde_json::from_slice(&buf).map_err(|e| format!("解析帧失败：{e}"))
 }
 
 #[cfg(test)]

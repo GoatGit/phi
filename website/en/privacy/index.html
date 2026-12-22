@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f4ef">
+  <title>Privacy Policy — PHI</title>
+  <meta name="description" content="PHI Privacy Policy for desktop and mobile (iOS / Android): local-first storage, end-to-end encrypted P2P connections, no ads, no third-party tracking.">
+  <link rel="canonical" href="https://usephi.dev/en/privacy/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/privacy/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/privacy/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/privacy/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/privacy/">
+  <meta property="og:title" content="Privacy Policy — PHI">
+  <meta property="og:description" content="PHI Privacy Policy for desktop and mobile (iOS / Android): local-first storage, end-to-end encrypted P2P connections, no ads, no third-party tracking.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usephi.dev/en/privacy/">
+  <meta property="og:locale" content="en_US">
+  <link rel="icon" type="image/svg+xml" href="../../assets/phi-app.svg">
+  <link rel="stylesheet" href="../../css/style.css?v=glass-5">
+  <style>
+    .policy-wrap { max-width: 760px; margin: 0 auto; padding: 64px 0 88px; }
+    .policy-wrap h1 { font-size: clamp(2rem, 4.5vw, 2.75rem); letter-spacing: -0.025em; margin: 0 0 10px; }
+    .policy-meta { color: var(--muted, #6b7280); font-size: 0.92rem; margin: 0 0 36px; }
+    .policy-wrap h2 { font-size: 1.2rem; margin: 32px 0 10px; letter-spacing: -0.01em; }
+    .policy-wrap p, .policy-wrap li { line-height: 1.75; color: var(--fg-2, inherit); font-size: 0.98rem; }
+    .policy-wrap ul { padding-left: 1.35rem; margin: 8px 0 12px; display: grid; gap: 6px; }
+    .policy-note { margin-top: 32px; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--border, rgba(127,127,127,0.22)); background: var(--surface, rgba(127,127,127,0.06)); font-size: 0.94rem; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../"><img class="logo-light" src="../../assets/phi-logo-light.png" width="22" height="22" alt=""><img class="logo-dark" src="../../assets/phi-logo-dark.png" width="22" height="22" alt=""><span>PHI</span></a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="../#features">Capabilities</a>
+        <a href="../#apps">Supported Tools</a>
+        <a href="../#faq">FAQ</a>
+      </nav>
+      <div class="header-right">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+        <select class="lang-select" aria-label="Switch language" onchange="if (this.value) window.location.href = this.value;">
+          <option value="../../privacy/" lang="zh-CN">中文</option>
+          <option value="./" lang="en" selected>English</option>
+          <option value="../../ja/privacy/" lang="ja">日本語</option>
+        </select>
+        <a class="btn-sm" href="../#download">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <article class="policy-wrap">
+      <h1>Privacy Policy</h1>
+      <p class="policy-meta">Applies to: PHI Desktop (macOS / Windows / Linux), PHI Mobile (iOS / Android), and usephi.dev · Last updated: December 23, 2026</p>
+
+      <p>PHI ("we") respects your privacy. PHI is built on a <strong>local-first</strong> and <strong>end-to-end encrypted peer-to-peer (P2P)</strong> architecture. It requires no cloud account, sells no personal data, and includes no third-party advertising or behavioral tracking SDKs.</p>
+
+      <h2>1. Data We Process</h2>
+      <ul>
+        <li><strong>Local configuration and history</strong>: Workspace paths, bot and group settings, task boards, chat history, and AI provider keys remain stored exclusively on your own devices under your control.</li>
+        <li><strong>Device pairing identifiers</strong>: When you enable multi-device or mobile pairing, each device generates a local cryptographic keypair and node ID. Your trusted peer list is stored locally (for example, <code>trusted_nodes.json</code> inside the iOS app sandbox).</li>
+        <li><strong>Pairing signaling (pairing moment only)</strong>: When establishing trust with a 6-digit pairing code, the short-lived code and node ID are exchanged over HTTPS and discarded once expired or consumed. No chat messages or source code are sent through signaling.</li>
+        <li><strong>Optional wake notification token</strong>: Only when you explicitly enable wake notifications and provide a device token is that zero-payload token registered. Wake signals never contain message bodies or code.</li>
+      </ul>
+
+      <h2>2. End-to-End Transport and Relays</h2>
+      <p>Once devices trust each other, conversations, tasks, and review diffs travel over an <strong>end-to-end encrypted QUIC / TLS channel (iroh)</strong>. On a local network or direct route, traffic flows directly between your devices. When NAT traversal requires a relay, the relay forwards only encrypted ciphertext and cannot inspect plaintext contents.</p>
+
+      <h2>3. Third-Party AI Services and Connectors</h2>
+      <p>When you configure and invoke third-party AI model providers, subscriptions, or external connectors on desktop, requests are sent directly according to your configuration and are governed by those providers' own privacy policies. PHI does not intercept or collect your prompts, code, or API keys.</p>
+
+      <h2>4. System Permissions</h2>
+      <ul>
+        <li><strong>Local Network (iOS)</strong>: Used solely to discover and connect directly to your paired PHI desktop on the same LAN.</li>
+        <li><strong>Network Access</strong>: Used for P2P connections, initial pairing signaling, and requests you explicitly trigger.</li>
+        <li><strong>Notifications (optional)</strong>: Used only when enabled to alert you when a task completes or awaits your approval.</li>
+      </ul>
+
+      <h2>5. What We Do Not Do</h2>
+      <ul>
+        <li>We do not require a centralized PHI account.</li>
+        <li>We do not collect advertising identifiers (IDFA / AAID) or bundle third-party analytics or ad SDKs.</li>
+        <li>We do not store your chat history, tasks, code diffs, or local files on PHI servers.</li>
+      </ul>
+
+      <h2>6. Control and Deletion</h2>
+      <p>You can revoke any paired device from the Devices screen on mobile or desktop at any time. Uninstalling the app deletes all local keys, trusted peer lists, and cached data inside the app sandbox.</p>
+
+      <h2>7. Updates and Contact</h2>
+      <p>Material changes to this policy will be posted on this page with an updated revision date. If you have questions or privacy-related requests, please reach us at:</p>
+      <div class="policy-note">
+        GitHub Issues: <a href="https://github.com/GoatGit/phi/issues">https://github.com/GoatGit/phi/issues</a><br>
+        Website: <a href="https://usephi.dev/">https://usephi.dev/</a>
+      </div>
+    </article>
+  </main>
+
+  <footer class="wrap">
+    <div class="footer-top">
+      <a class="brand" href="../"><img class="logo-light" src="../../assets/phi-logo-light.png" width="18" height="18" alt=""><img class="logo-dark" src="../../assets/phi-logo-dark.png" width="18" height="18" alt=""><span>PHI</span></a>
+      <div class="footer-links">
+        <a href="https://github.com/GoatGit/phi">GitHub</a>
+        <a href="https://github.com/GoatGit/phi/releases">Releases</a>
+        <a href="https://github.com/GoatGit/phi/issues">Feedback</a>
+        <a href="./" aria-current="page">Privacy Policy</a>
+        <a href="https://github.com/GoatGit/phi/blob/main/LICENSE">MIT License</a>
+      </div>
+    </div>
+    <p class="credits">© 2026 PHI · MIT License. Third-party names and icons belong to their respective owners and indicate compatibility only.</p>
+  </footer>
+
+  <script src="../../js/main.js?v=glass-5" defer></script>
+</body>
+</html>

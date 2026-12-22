@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f4ef">
+  <title>プライバシーポリシー — PHI</title>
+  <meta name="description" content="PHI デスクトップおよびモバイル（iOS / Android）のプライバシーポリシー：ローカルファースト、エンドツーエンド暗号化 P2P 接続、広告・第三者トラッキングなし。">
+  <link rel="canonical" href="https://usephi.dev/ja/privacy/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/privacy/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/privacy/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/privacy/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/privacy/">
+  <meta property="og:title" content="プライバシーポリシー — PHI">
+  <meta property="og:description" content="PHI デスクトップおよびモバイル（iOS / Android）のプライバシーポリシー：ローカルファースト、エンドツーエンド暗号化 P2P 接続、広告・第三者トラッキングなし。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usephi.dev/ja/privacy/">
+  <meta property="og:locale" content="ja_JP">
+  <link rel="icon" type="image/svg+xml" href="../../assets/phi-app.svg">
+  <link rel="stylesheet" href="../../css/style.css?v=glass-5">
+  <style>
+    .policy-wrap { max-width: 760px; margin: 0 auto; padding: 64px 0 88px; }
+    .policy-wrap h1 { font-size: clamp(2rem, 4.5vw, 2.75rem); letter-spacing: -0.025em; margin: 0 0 10px; }
+    .policy-meta { color: var(--muted, #6b7280); font-size: 0.92rem; margin: 0 0 36px; }
+    .policy-wrap h2 { font-size: 1.2rem; margin: 32px 0 10px; letter-spacing: -0.01em; }
+    .policy-wrap p, .policy-wrap li { line-height: 1.75; color: var(--fg-2, inherit); font-size: 0.98rem; }
+    .policy-wrap ul { padding-left: 1.35rem; margin: 8px 0 12px; display: grid; gap: 6px; }
+    .policy-note { margin-top: 32px; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--border, rgba(127,127,127,0.22)); background: var(--surface, rgba(127,127,127,0.06)); font-size: 0.94rem; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へスキップ</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../"><img class="logo-light" src="../../assets/phi-logo-light.png" width="22" height="22" alt=""><img class="logo-dark" src="../../assets/phi-logo-dark.png" width="22" height="22" alt=""><span>PHI</span></a>
+      <nav class="nav-links" aria-label="メインナビゲーション">
+        <a href="../#features">主な機能</a>
+        <a href="../#apps">対応ツール</a>
+        <a href="../#faq">よくある質問</a>
+      </nav>
+      <div class="header-right">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="ライト・ダークテーマを切り替え" title="テーマ切り替え">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+        <select class="lang-select" aria-label="言語を切り替え" onchange="if (this.value) window.location.href = this.value;">
+          <option value="../../privacy/" lang="zh-CN">中文</option>
+          <option value="../../en/privacy/" lang="en">English</option>
+          <option value="./" lang="ja" selected>日本語</option>
+        </select>
+        <a class="btn-sm" href="../#download">ダウンロード</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <article class="policy-wrap">
+      <h1>プライバシーポリシー</h1>
+      <p class="policy-meta">対象：PHI デスクトップ（macOS / Windows / Linux）、PHI モバイル（iOS / Android）、usephi.dev · 最終更新：2026 年 12 月 23 日</p>
+
+      <p>PHI（以下「当プロジェクト」）は利用者のプライバシーを尊重します。PHI は<strong>ローカルファースト</strong>かつ<strong>エンドツーエンド暗号化 P2P 接続</strong>で設計されており、クラウドアカウント登録は不要で、個人データの販売や広告・行動追跡 SDK の組み込みは行っていません。</p>
+
+      <h2>1. 取り扱うデータ</h2>
+      <ul>
+        <li><strong>ローカル設定・履歴</strong>：ワークスペースパス、Bot・グループ設定、タスクボード、会話履歴、AI プロバイダーキーは利用者自身の端末内にのみ保存されます。</li>
+        <li><strong>ペアリング識別情報</strong>：複数端末やモバイル連携を有効にすると、各端末で暗号鍵ペアとノード ID がローカル生成されます。信頼済み端末リストも端末内（iOS サンドボックス内の <code>trusted_nodes.json</code> など）にのみ保存されます。</li>
+        <li><strong>ペアリング用シグナリング（初回接続時のみ）</strong>：6 桁のペアリングコードで信頼関係を確立する際、一時コードとノード ID が HTTPS 経由で交換され、期限切れまたは使用後に破棄されます。会話本文やコードは送信されません。</li>
+        <li><strong>任意の通知トークン</strong>：利用者が明示的に通知を有効にしてデバイストークンを登録した場合にのみ、本文を含まない起動用トークンを登録します。</li>
+      </ul>
+
+      <h2>2. エンドツーエンド暗号化通信とリレー</h2>
+      <p>信頼関係が確立された端末間の会話・タスク・差分データは、<strong>エンドツーエンド暗号化 QUIC / TLS チャネル（iroh）</strong>で送受信されます。同一 LAN や直接接続が可能な場合は端末間を直接通信し、NAT 越えのためリレーを経由する場合でも暗号化されたデータのみが中継され、平文の内容は読み取られません。</p>
+
+      <h2>3. 第三者 AI サービスおよびコネクター</h2>
+      <p>利用者がデスクトップ側で第三者の AI モデルプロバイダー、サブスクリプション、外部コネクターを設定・利用した場合、リクエストは設定に従って各提供元へ直接送信され、提供元のプライバシーポリシーが適用されます。PHI がプロンプト、コード、API キーを中間収集することはありません。</p>
+
+      <h2>4. システム権限</h2>
+      <ul>
+        <li><strong>ローカルネットワーク（iOS）</strong>：同一 LAN 内のペアリング済みデスクトップ版 PHI を発見・直接接続するためにのみ使用します。</li>
+        <li><strong>ネットワークアクセス</strong>：P2P 接続、初回ペアリングのシグナリング、および利用者が操作した通信に使用します。</li>
+        <li><strong>通知（任意）</strong>：有効化した場合にタスク完了や確認待ちの通知にのみ使用します。</li>
+      </ul>
+
+      <h2>5. 行わないこと</h2>
+      <ul>
+        <li>PHI 独自の中央アカウント登録を要求しません。</li>
+        <li>広告識別子（IDFA / AAID）の収集や第三者解析・広告 SDK の組み込みを行いません。</li>
+        <li>会話履歴、タスク、コード差分、ローカルファイルを PHI サーバー上に保存しません。</li>
+      </ul>
+
+      <h2>6. データの管理と削除</h2>
+      <p>モバイルまたはデスクトップの「デバイス」画面からいつでもペアリングを解除できます。アプリを削除すると、サンドボックス内の鍵・信頼リスト・キャッシュデータはすべて削除されます。</p>
+
+      <h2>7. 改定とお問い合わせ</h2>
+      <p>本ポリシーを改定した場合は本ページで更新日と内容をお知らせします。ご質問やプライバシーに関するお問い合わせは以下までご連絡ください。</p>
+      <div class="policy-note">
+        GitHub Issues：<a href="https://github.com/GoatGit/phi/issues">https://github.com/GoatGit/phi/issues</a><br>
+        公式サイト：<a href="https://usephi.dev/">https://usephi.dev/</a>
+      </div>
+    </article>
+  </main>
+
+  <footer class="wrap">
+    <div class="footer-top">
+      <a class="brand" href="../"><img class="logo-light" src="../../assets/phi-logo-light.png" width="18" height="18" alt=""><img class="logo-dark" src="../../assets/phi-logo-dark.png" width="18" height="18" alt=""><span>PHI</span></a>
+      <div class="footer-links">
+        <a href="https://github.com/GoatGit/phi">GitHub</a>
+        <a href="https://github.com/GoatGit/phi/releases">リリース</a>
+        <a href="https://github.com/GoatGit/phi/issues">フィードバック</a>
+        <a href="./" aria-current="page">プライバシーポリシー</a>
+        <a href="https://github.com/GoatGit/phi/blob/main/LICENSE">MIT ライセンス</a>
+      </div>
+    </div>
+    <p class="credits">© 2026 PHI · MIT ライセンス。ページ内の第三者名称およびアイコンは各所有者に帰属し、互換サポートの表示のみを目的としています。</p>
+  </footer>
+
+  <script src="../../js/main.js?v=glass-5" defer></script>
+</body>
+</html>

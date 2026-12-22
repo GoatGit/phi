@@ -1,0 +1,469 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Bell,
+  ChevronRight,
+  Laptop,
+  Plus,
+  RefreshCw,
+  Terminal,
+  Trash2,
+} from "./icons/phiIconSet";
+import {
+  mobileApi,
+  type MobilePrefs,
+  type NetStatus,
+  type RemoteTerminalResult,
+  type TrustedNode,
+} from "../lib/api";
+import { formatMobileError, parsePairingInput, shortNodeId } from "../lib/pairing";
+
+export function DevicesTab({
+  status,
+  nodes,
+  selectedNodeId,
+  prefs,
+  theme,
+  onThemeChange,
+  onSelectNode,
+  onRefresh,
+}: {
+  status: NetStatus | null;
+  nodes: TrustedNode[];
+  selectedNodeId: string | null;
+  prefs: MobilePrefs;
+  theme: "system" | "light" | "dark";
+  onThemeChange: (mode: "system" | "light" | "dark") => void;
+  onSelectNode: (nodeId: string) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const [pairMode, setPairMode] = useState<"code" | "link">("code");
+  const [pairInput, setPairInput] = useState("");
+  const [pairFocused, setPairFocused] = useState(false);
+  const [pairing, setPairing] = useState(false);
+  const [pingingId, setPingingId] = useState<string | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const otpRef = useRef<HTMLInputElement | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [cmd, setCmd] = useState("");
+  const [termOut, setTermOut] = useState<RemoteTerminalResult | null>(null);
+  const [runningCmd, setRunningCmd] = useState(false);
+
+  const [pushToken, setPushToken] = useState(prefs.pushToken ?? "");
+  const [pushEnabled, setPushEnabled] = useState(prefs.pushEnabled);
+  const [showPushToken, setShowPushToken] = useState(false);
+  useEffect(() => {
+    setPushToken(prefs.pushToken ?? "");
+    setPushEnabled(prefs.pushEnabled);
+  }, [prefs.pushToken, prefs.pushEnabled]);
+
+  const selectedNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
+
+  const handlePair = async (overrideInput?: string) => {
+    const raw = (overrideInput ?? pairInput).trim();
+    const effectiveMode = /^phi:\/\/pair\?/i.test(raw) ? "link" : pairMode;
+    const parsed = parsePairingInput(raw);
+    if (!parsed) {
+      setError(effectiveMode === "code" ? "请输入完整的 6 位数字配对码" : "请输入完整的 phi://pair?... 配对链接");
+      return;
+    }
+    setPairing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const peer = await mobileApi.pairAccept(raw, parsed.origin);
+      setPairInput("");
+      setPairMode("code");
+      setNotice(`已配对设备「${peer.displayName}」`);
+      await onRefresh();
+      onSelectNode(peer.nodeId);
+    } catch (e) {
+      setError(formatMobileError(e));
+    } finally {
+      setPairing(false);
+    }
+  };
+
+  const handlePing = async (nodeId: string) => {
+    setPingingId(nodeId);
+    setError(null);
+    try {
+      const res = await mobileApi.pingNode(nodeId);
+      setNotice(
+        res.ok
+          ? `连接正常 · ${res.rttMs ?? "?"}ms（${res.path === "direct" ? "直连" : res.path === "relay" ? "中继" : "未知"}）`
+          : `连接失败：${res.error ?? "离线"}`,
+      );
+      await onRefresh();
+    } catch (e) {
+      setError(formatMobileError(e));
+    } finally {
+      setPingingId(null);
+    }
+  };
+
+  const handleRevoke = async (nodeId: string) => {
+    try {
+      await mobileApi.revokeNode(nodeId);
+      setConfirmRevokeId(null);
+      setNotice("已移除该设备");
+      await onRefresh();
+    } catch (e) {
+      setError(formatMobileError(e));
+    }
+  };
+
+  const handleExec = async () => {
+    if (!selectedNode || !cmd.trim() || runningCmd) return;
+    setRunningCmd(true);
+    setError(null);
+    try {
+      const out = await mobileApi.remoteTerminalExec(
+        selectedNode.nodeId,
+        cmd.trim(),
+      );
+      setTermOut(out);
+    } catch (e) {
+      setError(formatMobileError(e));
+    } finally {
+      setRunningCmd(false);
+    }
+  };
+
+  const handleSavePush = async (nextEnabled: boolean) => {
+    const prev = pushEnabled;
+    setPushEnabled(nextEnabled);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await mobileApi.registerPushToken(pushToken.trim(), nextEnabled);
+      setPushEnabled(updated.pushEnabled);
+      setPushToken(updated.pushToken ?? "");
+      setNotice(nextEnabled ? "已开启无正文唤醒通知" : "已关闭唤醒通知");
+      await onRefresh();
+    } catch (e) {
+      setPushEnabled(prev);
+      setError(formatMobileError(e));
+    }
+  };
+
+  return (
+    <div className="pm-stack" style={{ gap: 16 }}>
+      <div className="pm-group">
+        <div className="pm-group-row">
+          <div className="pm-task-main">
+            <div className="pm-row" style={{ gap: 7 }}>
+              <span className={`pm-status-dot ${status?.running ? "pm-status-dot-ok" : ""}`} />
+              <span className="pm-title">{status?.displayName ?? "PHI"}</span>
+            </div>
+            <div className="pm-task-meta pm-mono">
+              {status?.nodeId ? shortNodeId(status.nodeId) : "未启动"} · {status?.platform ?? "mobile"}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="pm-btn pm-btn-sm pm-btn-subtle"
+            aria-label="重新连接"
+            onClick={() =>
+              void mobileApi
+                .reconnectAll()
+                .then(() => onRefresh())
+                .catch((e) => setError(formatMobileError(e)))
+            }
+          >
+            <RefreshCw size={13} />
+            重连
+          </button>
+        </div>
+      </div>
+
+      {notice && <div className="pm-banner pm-banner-ok" style={{ color: "var(--success-text)" }}>{notice}</div>}
+      {error && <div className="pm-banner pm-banner-err" style={{ color: "var(--danger-text)" }}>{error}</div>}
+
+      <div className="pm-section-block">
+        <div className="pm-row-between" style={{ padding: "0 4px 6px" }}>
+          <span className="pm-section-label" style={{ padding: 0 }}>
+            {pairMode === "code" ? "配对 · 6 位数字码" : "配对 · 链接"}
+          </span>
+          <button
+            type="button"
+            className="pm-link-btn"
+            onClick={() => {
+              setPairMode((m) => (m === "code" ? "link" : "code"));
+              setPairInput("");
+              setError(null);
+            }}
+          >
+            {pairMode === "code" ? "粘贴配对链接" : "改用 6 位码"}
+          </button>
+        </div>
+        <div className="pm-group pm-group-pad">
+          {pairMode === "code" ? (
+            <div className="pm-stack" style={{ gap: 10 }}>
+              <div className="pm-otp-wrap" onClick={() => otpRef.current?.focus()}>
+                <input
+                  ref={otpRef}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="one-time-code"
+                  disabled={pairing}
+                  aria-label="6 位数字配对码"
+                  className="pm-otp-native"
+                  value={pairInput}
+                  onFocus={() => setPairFocused(true)}
+                  onBlur={() => setPairFocused(false)}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData.getData("text").trim();
+                    if (/^phi:\/\/pair\?/i.test(pasted)) {
+                      e.preventDefault();
+                      setPairMode("link");
+                      setPairInput(pasted);
+                      void handlePair(pasted);
+                    } else {
+                      const digits = pasted.replace(/\D/g, "").slice(0, 6);
+                      if (digits) {
+                        e.preventDefault();
+                        setPairInput(digits);
+                        if (digits.length === 6 && !pairing) {
+                          otpRef.current?.blur();
+                          void handlePair(digits);
+                        }
+                      }
+                    }
+                  }}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (/^phi:\/\/pair\?/i.test(raw.trim())) {
+                      setPairMode("link");
+                      setPairInput(raw.trim());
+                      void handlePair(raw.trim());
+                      return;
+                    }
+                    const digits = raw.replace(/\D/g, "").slice(0, 6);
+                    setPairInput(digits);
+                    if (digits.length === 6 && !pairing) {
+                      otpRef.current?.blur();
+                      void handlePair(digits);
+                    }
+                  }}
+                />
+                <div className="pm-otp-slots" aria-hidden>
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <span
+                      key={i}
+                      className={`pm-otp-slot ${pairInput[i] ? "pm-otp-slot-filled" : ""} ${
+                        pairFocused && i === Math.min(pairInput.length, 5) ? "pm-otp-slot-active" : ""
+                      }`}
+                    >
+                      {pairInput[i] ?? ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              {pairInput.length > 0 && (
+                <button
+                  type="button"
+                  className="pm-btn pm-btn-primary pm-btn-block"
+                  disabled={pairInput.length !== 6 || pairing}
+                  onClick={() => void handlePair()}
+                >
+                  <Plus size={14} />
+                  <span>{pairing ? "配对中…" : "确认配对"}</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="pm-row">
+              <input
+                type="url"
+                className="pm-input pm-mono"
+                placeholder="phi://pair?code=..."
+                value={pairInput}
+                onChange={(e) => setPairInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void handlePair()}
+              />
+              <button
+                type="button"
+                className="pm-btn pm-btn-primary"
+                disabled={!pairInput.trim() || pairing}
+                onClick={() => void handlePair()}
+              >
+                配对
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="pm-section-block">
+        <div className="pm-section-label">已配对 · {nodes.length}</div>
+        {nodes.length === 0 ? (
+          <div className="pm-note">暂无已配对电脑</div>
+        ) : (
+          <div className="pm-group">
+            {nodes.map((node) => {
+              const active = node.nodeId === selectedNodeId;
+              const perms = [
+                node.permissions.chat && "对话",
+                node.permissions.tasks && "任务",
+                node.permissions.terminal && "终端",
+                node.permissions.connectors && "连接器",
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <div key={node.nodeId} className={`pm-group-row pm-device-row ${active ? "pm-device-row-active" : ""}`}>
+                  <button
+                    type="button"
+                    className="pm-device-select"
+                    onClick={() => onSelectNode(node.nodeId)}
+                  >
+                    <Laptop size={16} className="pm-row-icon" />
+                    <div className="pm-task-main">
+                      <div className="pm-row" style={{ gap: 6 }}>
+                        <span className="pm-task-title pm-truncate">{node.displayName}</span>
+                        {node.lastRttMs != null && (
+                          <span className="pm-task-meta">
+                            {node.lastPath === "direct" ? "直连" : "中继"} {node.lastRttMs}ms
+                          </span>
+                        )}
+                      </div>
+                      <div className="pm-task-meta pm-truncate">
+                        {perms || node.platform}
+                      </div>
+                    </div>
+                  </button>
+                  <div className="pm-row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="pm-icon-btn"
+                      aria-label={`测试 ${node.displayName}`}
+                      disabled={pingingId === node.nodeId}
+                      onClick={() => void handlePing(node.nodeId)}
+                    >
+                      <RefreshCw size={14} />
+                    </button>
+                    {confirmRevokeId === node.nodeId ? (
+                      <>
+                        <button type="button" className="pm-btn pm-btn-sm pm-btn-danger" onClick={() => void handleRevoke(node.nodeId)}>
+                          确认
+                        </button>
+                        <button type="button" className="pm-link-btn" onClick={() => setConfirmRevokeId(null)}>
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pm-icon-btn pm-icon-btn-danger"
+                        aria-label={`移除 ${node.displayName}`}
+                        onClick={() => setConfirmRevokeId(node.nodeId)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {selectedNode?.permissions.terminal && (
+        <div className="pm-section-block">
+          <div className="pm-section-label">快捷终端 · {selectedNode.displayName}</div>
+          <div className="pm-group pm-group-pad pm-stack" style={{ gap: 8 }}>
+            <div className="pm-row">
+              <Terminal size={14} className="pm-row-icon" />
+              <input
+                className="pm-input pm-mono"
+                placeholder="git status"
+                value={cmd}
+                onChange={(e) => setCmd(e.target.value)}
+              />
+              <button
+                type="button"
+                className="pm-btn pm-btn-sm pm-btn-primary"
+                disabled={!cmd.trim() || runningCmd}
+                onClick={() => void handleExec()}
+              >
+                运行
+              </button>
+            </div>
+            {termOut && (
+              <pre className="pm-diff">
+                {termOut.stdout || termOut.stderr || `退出码 ${termOut.exitCode ?? 0}`}
+              </pre>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="pm-section-block">
+        <div className="pm-section-label">偏好设置</div>
+        <div className="pm-group">
+          <div className="pm-group-row pm-group-pad-sm">
+            <div className="pm-segmented" style={{ width: "100%" }} role="radiogroup" aria-label="外观模式">
+              {(
+                [
+                  ["system", "跟随系统"],
+                  ["light", "浅色"],
+                  ["dark", "深色"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === id}
+                  className={`pm-seg-btn ${theme === id ? "pm-seg-btn-active" : ""}`}
+                  onClick={() => onThemeChange(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="pm-group-row">
+            <span className="pm-row">
+              <Bell size={15} className="pm-row-icon" />
+              <span>唤醒通知</span>
+            </span>
+            <button
+              type="button"
+              className={`pm-btn pm-btn-sm ${pushEnabled ? "pm-btn-primary" : "pm-btn-subtle"}`}
+              onClick={() => void handleSavePush(!pushEnabled)}
+            >
+              {pushEnabled ? "已开启" : "未开启"}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="pm-group-row pm-group-btn"
+            onClick={() => setShowPushToken((v) => !v)}
+          >
+            <span className="pm-muted">推送令牌（高级）</span>
+            <ChevronRight
+              size={14}
+              className="pm-row-icon"
+              style={{ transform: showPushToken ? "rotate(90deg)" : undefined, transition: "transform 150ms ease" }}
+            />
+          </button>
+          {showPushToken && (
+            <div className="pm-group-row pm-group-pad-sm">
+              <input
+                className="pm-input pm-mono"
+                placeholder="Device token"
+                value={pushToken}
+                onChange={(e) => setPushToken(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

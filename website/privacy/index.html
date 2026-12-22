@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f4ef">
+  <title>隐私政策 — PHI</title>
+  <meta name="description" content="PHI 桌面端与移动端（iOS / Android）隐私政策：本地优先、端到端 P2P 加密直连、无广告、无第三方追踪。">
+  <link rel="canonical" href="https://usephi.dev/privacy/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/privacy/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/privacy/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/privacy/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/privacy/">
+  <meta property="og:title" content="隐私政策 — PHI">
+  <meta property="og:description" content="PHI 桌面端与移动端（iOS / Android）隐私政策：本地优先、端到端 P2P 加密直连、无广告、无第三方追踪。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usephi.dev/privacy/">
+  <meta property="og:locale" content="zh_CN">
+  <link rel="icon" type="image/svg+xml" href="../assets/phi-app.svg">
+  <link rel="stylesheet" href="../css/style.css?v=glass-5">
+  <style>
+    .policy-wrap { max-width: 760px; margin: 0 auto; padding: 64px 0 88px; }
+    .policy-wrap h1 { font-size: clamp(2rem, 4.5vw, 2.75rem); letter-spacing: -0.025em; margin: 0 0 10px; }
+    .policy-meta { color: var(--muted, #6b7280); font-size: 0.92rem; margin: 0 0 36px; }
+    .policy-wrap h2 { font-size: 1.2rem; margin: 32px 0 10px; letter-spacing: -0.01em; }
+    .policy-wrap p, .policy-wrap li { line-height: 1.75; color: var(--fg-2, inherit); font-size: 0.98rem; }
+    .policy-wrap ul { padding-left: 1.35rem; margin: 8px 0 12px; display: grid; gap: 6px; }
+    .policy-note { margin-top: 32px; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--border, rgba(127,127,127,0.22)); background: var(--surface, rgba(127,127,127,0.06)); font-size: 0.94rem; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="../"><img class="logo-light" src="../assets/phi-logo-light.png" width="22" height="22" alt=""><img class="logo-dark" src="../assets/phi-logo-dark.png" width="22" height="22" alt=""><span>PHI</span></a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="../#features">核心能力</a>
+        <a href="../#apps">支持的工具</a>
+        <a href="../#faq">常见问题</a>
+      </nav>
+      <div class="header-right">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换深浅色主题" title="切换深浅色">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+        <select class="lang-select" aria-label="切换语言" onchange="if (this.value) window.location.href = this.value;">
+          <option value="./" lang="zh-CN" selected>中文</option>
+          <option value="../en/privacy/" lang="en">English</option>
+          <option value="../ja/privacy/" lang="ja">日本語</option>
+        </select>
+        <a class="btn-sm" href="../#download">下载</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <article class="policy-wrap">
+      <h1>隐私政策</h1>
+      <p class="policy-meta">适用范围：PHI 桌面端（macOS / Windows / Linux）、PHI 移动端（iOS / Android）及官网 usephi.dev · 最后更新：2026 年 12 月 23 日</p>
+
+      <p>PHI（“我们”）重视并尊重你的隐私。PHI 采用<strong>本地优先（Local-First）</strong>与<strong>端到端加密点对点（P2P）</strong>架构，不强制注册云端账号，不出售个人数据，也不集成第三方广告或行为追踪 SDK。</p>
+
+      <h2>1. 我们处理哪些数据</h2>
+      <ul>
+        <li><strong>本地配置与会话记录</strong>：你的工作区路径、Bot 与群组配置、任务看板、对话历史以及 AI 供应商密钥均仅保存在你自己的设备上，由你完全掌控。</li>
+        <li><strong>设备配对与联机标识</strong>：当你启用多机或手机联机时，设备会在本地生成加密密钥对与节点 ID，配对信任列表仅存储于本机（如 iOS 沙盒内的 <code>trusted_nodes.json</code>）。</li>
+        <li><strong>配对信令（仅配对瞬间）</strong>：使用 6 位配对码建立首次信任时，短期配对码与节点 ID 会通过加密配对信令服务（HTTPS）交换并在过期或使用后自动清除，不包含任何聊天内容或代码。</li>
+        <li><strong>可选唤醒通知令牌</strong>：仅在你主动开启推送通知并填入设备令牌时，才会向信令服务登记零正文的唤醒令牌；通知本身不包含对话正文或代码内容。</li>
+      </ul>
+
+      <h2>2. 端到端传输与中继</h2>
+      <p>设备建立信任后，移动端与桌面端之间的对话、任务与审阅数据通过 <strong>QUIC / TLS 端到端加密通道（iroh）</strong>传输。在局域网或可直连网络下流量直接在你的设备之间流动；当受 NAT 限制需要经过中继节点时，中继仅转发加密密文，无法读取明文内容。</p>
+
+      <h2>3. 第三方 AI 服务与连接器</h2>
+      <p>当你主动在桌面端配置并调用第三方大模型供应商、订阅服务或外部应用连接器时，相应的请求内容会按你的配置直接发送至对应服务商，并受该服务商自身隐私政策约束。PHI 不会在中间截留或收集你的提示词、代码或 API 密钥。</p>
+
+      <h2>4. 系统权限说明</h2>
+      <ul>
+        <li><strong>本地网络权限（iOS）</strong>：仅用于发现并直连同一局域网内你已配对的桌面端 PHI。</li>
+        <li><strong>网络访问权限</strong>：用于 P2P 远程连接、首次配对信令交换以及你主动发起的第三方服务调用。</li>
+        <li><strong>通知权限（可选）</strong>：仅在你主动开启时用于接收任务完成或等待确认的提醒。</li>
+      </ul>
+
+      <h2>5. 我们不做的事</h2>
+      <ul>
+        <li>不要求注册或登录 PHI 中心化账号。</li>
+        <li>不收集广告标识符（IDFA / AAID），不接入第三方分析或广告 SDK。</li>
+        <li>不在 PHI 服务器上持久化存储你的对话历史、任务内容、代码差异或本地文件。</li>
+      </ul>
+
+      <h2>6. 数据控制与删除</h2>
+      <p>你可以随时在移动端「设备」页撤销任意已配对电脑的信任授权，或在桌面端撤销移动端权限；卸载应用即可清除本机沙盒内保存的全部节点密钥、信任列表与缓存数据。</p>
+
+      <h2>7. 政策更新与联系我们</h2>
+      <p>如本隐私政策有重大变更，我们将在此页面更新修订日期与内容。如对隐私保护有任何疑问、建议或数据相关请求，请通过以下方式联系我们：</p>
+      <div class="policy-note">
+        GitHub Issues：<a href="https://github.com/GoatGit/phi/issues">https://github.com/GoatGit/phi/issues</a><br>
+        项目主页：<a href="https://usephi.dev/">https://usephi.dev/</a>
+      </div>
+    </article>
+  </main>
+
+  <footer class="wrap">
+    <div class="footer-top">
+      <a class="brand" href="../"><img class="logo-light" src="../assets/phi-logo-light.png" width="18" height="18" alt=""><img class="logo-dark" src="../assets/phi-logo-dark.png" width="18" height="18" alt=""><span>PHI</span></a>
+      <div class="footer-links">
+        <a href="https://github.com/GoatGit/phi">GitHub</a>
+        <a href="https://github.com/GoatGit/phi/releases">发布记录</a>
+        <a href="https://github.com/GoatGit/phi/issues">反馈</a>
+        <a href="./" aria-current="page">隐私政策</a>
+        <a href="https://github.com/GoatGit/phi/blob/main/LICENSE">MIT 协议</a>
+      </div>
+    </div>
+    <p class="credits">© 2026 PHI · MIT 开源协议。页面中的第三方名称与图标归各自所有，仅表示兼容支持。</p>
+  </footer>
+
+  <script src="../js/main.js?v=glass-5" defer></script>
+</body>
+</html>

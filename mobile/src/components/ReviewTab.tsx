@@ -1,0 +1,230 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, RefreshCw, RotateCcw } from "./icons/phiIconSet";
+import { OptionSheet } from "./BottomSheet";
+import {
+  mobileApi,
+  readMobileCache,
+  writeMobileCache,
+  type RemoteTask,
+  type RemoteWorkspace,
+  type TrustedNode,
+} from "../lib/api";
+import { formatMobileError, parseGitStatusFiles, parseUnifiedDiff } from "../lib/pairing";
+
+export function ReviewTab({
+  node,
+  onConnected,
+}: {
+  node: TrustedNode;
+  onConnected?: () => void;
+}) {
+  const wsListCacheKey = `workspaces:${node.nodeId}`;
+  const [workspaces, setWorkspaces] = useState<RemoteWorkspace[]>(
+    () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey) ?? [],
+  );
+  const [activeRoot, setActiveRoot] = useState(
+    () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey)?.[0]?.root ?? "",
+  );
+  const [wsLoading, setWsLoading] = useState(false);
+  const [isRepo, setIsRepo] = useState(true);
+  const [statusRaw, setStatusRaw] = useState("");
+  const [rawDiff, setRawDiff] = useState("");
+  const [reviewTasks, setReviewTasks] = useState<RemoteTask[]>([]);
+  const [wsPickerOpen, setWsPickerOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const diffSeqRef = useRef(0);
+
+  const loadWorkspaces = useCallback(async () => {
+    setWsLoading(true);
+    setError(null);
+    try {
+      const res = await mobileApi.remoteWorkspaces(node.nodeId);
+      const list = res.workspaces ?? [];
+      setWorkspaces(list);
+      writeMobileCache(wsListCacheKey, list);
+      setActiveRoot((prev) => (prev && list.some((w) => w.root === prev) ? prev : list[0]?.root || ""));
+    } catch (e) {
+      setError(formatMobileError(e));
+    } finally {
+      setWsLoading(false);
+    }
+  }, [node.nodeId, wsListCacheKey]);
+
+  useEffect(() => {
+    void loadWorkspaces();
+  }, [loadWorkspaces]);
+
+  const loadDiff = useCallback(async () => {
+    if (!activeRoot) return;
+    const seq = ++diffSeqRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const [dRes, tRes] = await Promise.all([
+        mobileApi.remoteGitDiff(node.nodeId, activeRoot),
+        mobileApi.remoteTasks(node.nodeId, activeRoot),
+      ]);
+      if (seq !== diffSeqRef.current) return;
+      setIsRepo(dRes.isRepo !== false);
+      setStatusRaw(dRes.status ?? "");
+      setRawDiff(dRes.diff ?? "");
+      setReviewTasks(
+        (tRes.tasks ?? []).filter((t) => t.status === "In Review"),
+      );
+      onConnected?.();
+    } catch (e) {
+      if (seq === diffSeqRef.current) setError(formatMobileError(e));
+    } finally {
+      if (seq === diffSeqRef.current) setLoading(false);
+    }
+  }, [node.nodeId, activeRoot]);
+
+  useEffect(() => {
+    void loadDiff();
+  }, [loadDiff]);
+
+  const files = parseGitStatusFiles(statusRaw);
+  const diffLines = parseUnifiedDiff(rawDiff);
+
+  const decideTask = async (taskId: string, nextStatus: "Done" | "In Progress") => {
+    try {
+      await mobileApi.updateTaskStatus(node.nodeId, activeRoot, taskId, nextStatus);
+      await loadDiff();
+    } catch (e) {
+      setError(formatMobileError(e));
+    }
+  };
+
+  const activeWs = workspaces.find((w) => w.root === activeRoot);
+
+  return (
+    <div className="pm-stack">
+      <div className="pm-row-between">
+        <button
+          type="button"
+          className="pm-picker-btn"
+          aria-label="选择审阅工作区"
+          onClick={() => {
+            setWsPickerOpen(true);
+            if (workspaces.length === 0 && !wsLoading) void loadWorkspaces();
+          }}
+        >
+          <span className="pm-truncate">{activeWs ? activeWs.name : wsLoading ? "加载中…" : "暂无工作区"}</span>
+          <ChevronDown size={14} className="pm-row-icon" />
+        </button>
+        <button
+          type="button"
+          className="pm-btn pm-btn-subtle"
+          aria-label="刷新变更"
+          disabled={loading || wsLoading}
+          onClick={() => void (activeRoot ? loadDiff() : loadWorkspaces())}
+        >
+          <RefreshCw size={15} />
+        </button>
+      </div>
+
+      {error && (
+        <div className="pm-card" style={{ borderColor: "var(--danger)" }}>
+          <span style={{ color: "var(--danger-text)", fontSize: 12 }}>{error}</span>
+        </div>
+      )}
+
+      {reviewTasks.length > 0 && (
+        <div className="pm-section-block">
+          <div className="pm-section-label">待审阅 · {reviewTasks.length}</div>
+          <div className="pm-group">
+            {reviewTasks.map((task) => (
+              <div key={task.id} className="pm-group-row pm-task-row">
+                <div className="pm-task-main">
+                  <div className="pm-task-title">{task.title}</div>
+                </div>
+                <div className="pm-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="pm-btn pm-btn-sm pm-btn-primary"
+                    onClick={() => void decideTask(task.id, "Done")}
+                  >
+                    <Check size={13} />
+                    通过
+                  </button>
+                  <button
+                    type="button"
+                    className="pm-btn pm-btn-sm pm-btn-danger"
+                    onClick={() => void decideTask(task.id, "In Progress")}
+                  >
+                    <RotateCcw size={13} />
+                    退回
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {files.length > 0 && (
+        <div className="pm-section-block">
+          <div className="pm-section-label">变更文件 · {files.length}</div>
+          <div className="pm-group">
+            {files.map((f) => {
+              const isConflict = f.status === "UU" || f.status === "AA" || f.status === "DD";
+              const shortTag = isConflict ? "!" : f.status === "??" ? "U" : f.status.slice(0, 1);
+              const tagTone = isConflict || shortTag === "D"
+                ? "pm-file-tag-del"
+                : shortTag === "A" || shortTag === "U"
+                  ? "pm-file-tag-add"
+                  : "pm-file-tag-mod";
+              return (
+                <div key={`${f.status}:${f.path}`} className="pm-group-row pm-file-row">
+                  <span className={`pm-file-tag ${tagTone}`}>{shortTag}</span>
+                  <span className="pm-file-path pm-mono">{f.path}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {isRepo === false ? (
+        <div className="pm-empty">当前工作区不是 Git 仓库</div>
+      ) : diffLines.length === 0 ? (
+        <div className="pm-note">
+          {files.length > 0 && files.every((f) => f.status === "??")
+            ? "仅有未跟踪文件变更，暂无 diff 内容"
+            : files.length > 0
+              ? "暂无可展示的 diff 内容"
+              : "没有未提交的变更"}
+        </div>
+      ) : (
+        <pre className="pm-diff" aria-label="代码变更 diff">
+          {diffLines.map((line, i) => (
+            <span
+              key={i}
+              className={`pm-diff-line ${
+                line.kind === "add"
+                  ? "pm-diff-add"
+                  : line.kind === "del"
+                    ? "pm-diff-del"
+                    : line.kind === "hunk"
+                      ? "pm-diff-hunk"
+                      : ""
+              }`}
+            >
+              {line.text || " "}
+            </span>
+          ))}
+        </pre>
+      )}
+      <OptionSheet
+        open={wsPickerOpen}
+        title="选择工作区"
+        value={activeRoot}
+        options={workspaces.map((ws) => ({ value: ws.root, label: ws.name }))}
+        onSelect={setActiveRoot}
+        onClose={() => setWsPickerOpen(false)}
+        emptyText={wsLoading ? "加载工作区中…" : error ? error : "暂无工作区，请确认 PC 端 PHI 已启动"}
+      />
+    </div>
+  );
+}

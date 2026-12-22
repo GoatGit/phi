@@ -1,0 +1,289 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, Play, Plus, RefreshCw } from "./icons/phiIconSet";
+import { OptionSheet } from "./BottomSheet";
+import {
+  mobileApi,
+  readMobileCache,
+  writeMobileCache,
+  type RemoteTask,
+  type RemoteTaskSpec,
+  type RemoteWorkspace,
+  type TrustedNode,
+} from "../lib/api";
+
+import { formatMobileError } from "../lib/pairing";
+
+const STATUS_OPTIONS = ["To Do", "In Progress", "In Review", "Done"] as const;
+const STATUS_LABELS: Record<string, string> = {
+  "To Do": "待办",
+  "In Progress": "进行中",
+  "In Review": "待审阅",
+  Done: "已完成",
+};
+
+export function TasksTab({
+  node,
+  onConnected,
+}: {
+  node: TrustedNode;
+  onConnected?: () => void;
+}) {
+  const wsListCacheKey = `workspaces:${node.nodeId}`;
+  const [workspaces, setWorkspaces] = useState<RemoteWorkspace[]>(
+    () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey) ?? [],
+  );
+  const [activeRoot, setActiveRoot] = useState<string>(
+    () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey)?.[0]?.root ?? "",
+  );
+  const [wsLoading, setWsLoading] = useState(false);
+  const [tasks, setTasks] = useState<RemoteTask[]>([]);
+  const [specs, setSpecs] = useState<RemoteTaskSpec[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [newTitle, setNewTitle] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [wsPickerOpen, setWsPickerOpen] = useState(false);
+  const [statusTask, setStatusTask] = useState<RemoteTask | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const boardSeqRef = useRef(0);
+
+  const loadWorkspaces = useCallback(async () => {
+    setWsLoading(true);
+    setError(null);
+    try {
+      const res = await mobileApi.remoteWorkspaces(node.nodeId);
+      const list = res.workspaces ?? [];
+      setWorkspaces(list);
+      writeMobileCache(wsListCacheKey, list);
+      setActiveRoot((prev) => (prev && list.some((w) => w.root === prev) ? prev : list[0]?.root || ""));
+    } catch (e) {
+      setError(formatMobileError(e));
+    } finally {
+      setWsLoading(false);
+    }
+  }, [node.nodeId, wsListCacheKey]);
+
+  useEffect(() => {
+    void loadWorkspaces();
+  }, [loadWorkspaces]);
+
+  const loadBoard = useCallback(async () => {
+    if (!activeRoot) return;
+    const seq = ++boardSeqRef.current;
+    setError(null);
+    try {
+      const [tRes, sRes] = await Promise.all([
+        mobileApi.remoteTasks(node.nodeId, activeRoot),
+        mobileApi.remoteTaskSpecs(node.nodeId),
+      ]);
+      if (seq !== boardSeqRef.current) return;
+      setTasks(tRes.tasks ?? []);
+      setSpecs((sRes.specs ?? []).filter((s) => !s.workspaceRoot || s.workspaceRoot === activeRoot));
+      onConnected?.();
+    } catch (e) {
+      if (seq === boardSeqRef.current) setError(formatMobileError(e));
+    }
+  }, [node.nodeId, activeRoot]);
+
+  useEffect(() => {
+    void loadBoard();
+  }, [loadBoard]);
+
+  const handleCreate = async () => {
+    const title = newTitle.trim();
+    if (!activeRoot || !title || creating) return;
+    setCreating(true);
+    try {
+      await mobileApi.createTask(node.nodeId, activeRoot, title);
+      setNewTitle("");
+      await loadBoard();
+    } catch (e) {
+      setError(formatMobileError(e));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleStatusChange = async (taskId: string, nextStatus: string) => {
+    try {
+      await mobileApi.updateTaskStatus(node.nodeId, activeRoot, taskId, nextStatus);
+      await loadBoard();
+    } catch (e) {
+      setError(formatMobileError(e));
+    }
+  };
+
+  const visibleTasks =
+    statusFilter === "all"
+      ? tasks
+      : tasks.filter((t) => t.status === statusFilter);
+
+  const activeWs = workspaces.find((w) => w.root === activeRoot);
+
+  return (
+    <div className="pm-stack">
+      <div className="pm-row-between">
+        <button
+          type="button"
+          className="pm-picker-btn"
+          aria-label="选择工作区"
+          onClick={() => {
+            setWsPickerOpen(true);
+            if (workspaces.length === 0 && !wsLoading) void loadWorkspaces();
+          }}
+        >
+          <span className="pm-truncate">{activeWs ? activeWs.name : wsLoading ? "加载中…" : "暂无工作区"}</span>
+          {activeWs && <span className="pm-muted">{activeWs.openTasks}</span>}
+          <ChevronDown size={14} className="pm-row-icon" />
+        </button>
+        <button
+          type="button"
+          className="pm-btn pm-btn-subtle"
+          aria-label="刷新任务"
+          onClick={() => void (activeRoot ? loadBoard() : loadWorkspaces())}
+        >
+          <RefreshCw size={15} />
+        </button>
+      </div>
+
+      {error && (
+        <div className="pm-card" style={{ borderColor: "var(--danger)" }}>
+          <span style={{ color: "var(--danger-text)", fontSize: 12 }}>{error}</span>
+        </div>
+      )}
+
+      <div className="pm-row">
+        <input
+          className="pm-input"
+          placeholder="新建任务标题…"
+          value={newTitle}
+          onChange={(e) => setNewTitle(e.target.value)}
+        />
+        <button
+          type="button"
+          className="pm-btn pm-btn-primary"
+          disabled={!activeRoot || !newTitle.trim() || creating}
+          onClick={() => void handleCreate()}
+        >
+          <Plus size={15} />
+          添加
+        </button>
+      </div>
+
+      <div className="pm-chips">
+        {["all", ...STATUS_OPTIONS].map((s) => (
+          <button
+            key={s}
+            type="button"
+            className={`pm-chip ${statusFilter === s ? "pm-chip-active" : ""}`}
+            onClick={() => setStatusFilter(s)}
+          >
+            {s === "all" ? `全部 ${tasks.length}` : STATUS_LABELS[s] ?? s}
+          </button>
+        ))}
+      </div>
+
+      {visibleTasks.length === 0 ? (
+        <div className="pm-empty">当前筛选下没有任务</div>
+      ) : (
+        <div className="pm-group">
+          {visibleTasks.map((task) => (
+            <div key={task.id} className="pm-group-row pm-task-row">
+              <div className="pm-task-main">
+                <div className="pm-task-title">{task.title}</div>
+                {task.assignees?.length ? (
+                  <div className="pm-task-meta">{task.assignees.join(" · ")}</div>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="pm-picker-btn pm-picker-btn-sm"
+                aria-label={`修改任务 ${task.title} 状态`}
+                onClick={() => setStatusTask(task)}
+              >
+                <span>{STATUS_LABELS[task.status] ?? task.status}</span>
+                <ChevronDown size={12} className="pm-row-icon" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {specs.length > 0 && (
+        <div className="pm-section-block">
+          <div className="pm-section-label">自动化任务</div>
+          <div className="pm-group">
+            {specs.map((spec) => (
+              <div key={spec.id} className="pm-group-row pm-task-row">
+                <div className="pm-task-main">
+                  <div className="pm-task-title">{spec.title}</div>
+                  <div className="pm-task-meta">
+                    {spec.triggerKind ?? "rule"} · {spec.enabled ? "运行中" : "已暂停"}
+                    {spec.lastStatus ? ` · ${spec.lastStatus}` : ""}
+                  </div>
+                </div>
+                <div className="pm-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="pm-btn pm-btn-sm pm-btn-subtle"
+                    onClick={() =>
+                      void mobileApi
+                        .toggleTaskSpec(node.nodeId, spec.id, !spec.enabled)
+                        .then(() => loadBoard())
+                        .catch((e) => setError(formatMobileError(e)))
+                    }
+                  >
+                    {spec.enabled ? "暂停" : "启用"}
+                  </button>
+                  <button
+                    type="button"
+                    className="pm-btn pm-btn-sm pm-btn-primary"
+                    aria-label={`立即运行 ${spec.title}`}
+                    onClick={() =>
+                      void mobileApi
+                        .runTaskSpec(node.nodeId, spec.id)
+                        .then(() => loadBoard())
+                        .catch((e) => setError(formatMobileError(e)))
+                    }
+                  >
+                    <Play size={12} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      <OptionSheet
+        open={wsPickerOpen}
+        title="选择工作区"
+        value={activeRoot}
+        options={workspaces.map((ws) => ({
+          value: ws.root,
+          label: ws.name,
+          meta: `${ws.openTasks} 待办`,
+        }))}
+        onSelect={setActiveRoot}
+        onClose={() => setWsPickerOpen(false)}
+        emptyText={wsLoading ? "加载工作区中…" : error ? error : "暂无工作区，请确认 PC 端 PHI 已启动"}
+      />
+      <OptionSheet
+        open={Boolean(statusTask)}
+        title="更新状态"
+        value={statusTask?.status ?? ""}
+        options={(statusTask && !STATUS_OPTIONS.includes(statusTask.status as (typeof STATUS_OPTIONS)[number])
+          ? [statusTask.status, ...STATUS_OPTIONS]
+          : [...STATUS_OPTIONS]
+        ).map((opt) => ({
+          value: opt,
+          label: STATUS_LABELS[opt] ?? opt,
+        }))}
+        onSelect={(next) => {
+          if (!statusTask) return;
+          if (next === statusTask.status) return;
+          void handleStatusChange(statusTask.id, next);
+        }}
+        onClose={() => setStatusTask(null)}
+      />
+    </div>
+  );
+}
