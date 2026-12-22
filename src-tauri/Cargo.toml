@@ -1,6 +1,6 @@
 [package]
 name = "phi"
-version = "2.0.1"
+version = "2.0.2"
 description = "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
 authors = ["Jason Young"]
 license = "MIT"
@@ -123,6 +123,9 @@ rquickjs = { version = "0.8", features = ["bindgen"] }
 # Keep message verification while accepting that signedness difference.
 objc2 = { version = "0.5", features = ["relax-sign-encoding"] }
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSButton", "NSControl", "NSResponder", "NSEvent", "NSScreen"] }
+
+[dependencies.cpal]
+version = "0.15"
 
 # dev 构建只用行号表代替完整调试信息：体积大幅缩小（磁盘紧张时的取舍），
 # backtrace 仍带符号和行号，足以定位崩溃；需要完整调试信息时删除本段即可。

@@ -18,5 +18,9 @@
   <!-- macOS local-network privacy prompt for LAN API endpoints -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>PHI needs access to your local network to connect to local API endpoints.</string>
+
+  <!-- macOS microphone privacy prompt for voice-to-text input -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>PHI needs access to your microphone for voice input and speech-to-text transcription.</string>
 </dict>
 </plist>

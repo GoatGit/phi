@@ -41,6 +41,7 @@ pub mod mcp_router;
 pub mod mode;
 mod model_capabilities;
 pub mod net;
+pub mod voice;
 mod openclaw_config;
 mod opencode_config;
 mod panic_hook;
@@ -1654,6 +1655,12 @@ pub fn run() {
             net::commands::workspace_fs_list,
             net::commands::workspace_fs_read,
             net::commands::workspace_fs_read_binary,
+            voice::voice_start_recording,
+            voice::voice_stop_recording,
+            voice::voice_cancel_recording,
+            voice::voice_transcribe,
+            voice::voice_get_settings,
+            voice::voice_save_settings,
             net::commands::workspace_fs_write,
             net::commands::net_remote_skills,
             net::commands::net_remote_task_specs,
@@ -1767,6 +1774,9 @@ pub fn run() {
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,
+            commands::check_app_update,
+            commands::download_app_update,
+            commands::get_app_update_state,
             commands::install_update_and_restart,
             commands::check_app_update_available,
             commands::check_for_updates,

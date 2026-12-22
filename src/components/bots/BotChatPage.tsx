@@ -63,6 +63,7 @@ import { BotMarkdown } from "./BotMarkdown";
 import { BotMemoryDialog } from "./BotMemoryDialog";
 import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import { AttachmentChipsRow, ComposerPlusMenu } from "./ComposerPlusMenu";
+import { VoiceInputButton } from "./VoiceInputButton";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import {
@@ -3082,8 +3083,14 @@ export function BotChatPage({
                 )}
               </div>
 
-              {/* 右侧：克制胶囊发送按钮（快捷键提示收敛至 tooltip） */}
+              {/* 右侧：语音输入 + 克制胶囊发送按钮（快捷键提示收敛至 tooltip） */}
               <div className="flex items-center">
+                <VoiceInputButton
+                  disabled={sending || !activeThread}
+                  onTranscribed={(text) =>
+                    setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text))
+                  }
+                />
                 {(() => {
                   const canSend =
                     !sending && Boolean(draft.trim()) && Boolean(activeThread);
