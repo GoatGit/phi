@@ -408,6 +408,7 @@ pub async fn net_all_remote_engines(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn net_remote_bot_invoke(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -830,6 +831,7 @@ pub async fn net_all_remote_groups(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn net_remote_group_send(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1169,6 +1171,87 @@ pub async fn net_remote_pty_write(session_id: String, data: String) -> Result<bo
 #[tauri::command]
 pub async fn net_remote_pty_close(session_id: String) -> Result<bool, String> {
     Ok(super::transport::close_remote_pty(&session_id).await)
+}
+
+fn mime_for_extension(path: &str) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else if lower.ends_with(".ico") {
+        "image/x-icon"
+    } else if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
+    } else if lower.ends_with(".m4a") {
+        "audio/mp4"
+    } else if lower.ends_with(".aac") {
+        "audio/aac"
+    } else if lower.ends_with(".ogg") {
+        "audio/ogg"
+    } else if lower.ends_with(".flac") {
+        "audio/flac"
+    } else if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else if lower.ends_with(".webm") {
+        "video/webm"
+    } else if lower.ends_with(".mov") {
+        "video/quicktime"
+    } else if lower.ends_with(".docx") {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    } else if lower.ends_with(".xlsx") {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    } else if lower.ends_with(".pptx") {
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// 读取工作区内二进制文件（图片 / 音视频 / PDF / Office OpenXML），返回 base64 与 MIME（上限 16 MiB）。
+#[tauri::command]
+pub async fn workspace_fs_read_binary(
+    state: State<'_, AppState>,
+    root: String,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    const MAX_BINARY_BYTES: u64 = 16 * 1024 * 1024;
+    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let rel = path.trim().to_string();
+    tokio::task::spawn_blocking(move || {
+        use base64::Engine as _;
+        let target = super::transport::resolve_workspace_subpath(&ws.root, &rel)?;
+        let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
+        if !meta.is_file() {
+            return Err("target-is-not-file".into());
+        }
+        if meta.len() > MAX_BINARY_BYTES {
+            return Err("文件超过 16MB 预览上限，请使用外部应用打开".into());
+        }
+        let bytes = std::fs::read(&target).map_err(|e| format!("读取文件失败：{e}"))?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let mime = mime_for_extension(&rel);
+        Ok::<serde_json::Value, String>(json!({
+            "path": rel,
+            "mimeType": mime,
+            "base64": encoded,
+            "size": bytes.len(),
+        }))
+    })
+    .await
+    .map_err(|e| format!("读取二进制文件失败：{e}"))?
 }
 
 #[tauri::command]

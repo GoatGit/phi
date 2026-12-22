@@ -1653,6 +1653,7 @@ pub fn run() {
             net::commands::net_remote_pty_close,
             net::commands::workspace_fs_list,
             net::commands::workspace_fs_read,
+            net::commands::workspace_fs_read_binary,
             net::commands::workspace_fs_write,
             net::commands::net_remote_skills,
             net::commands::net_remote_task_specs,

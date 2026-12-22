@@ -2,45 +2,28 @@ import { useEffect, useRef } from "react";
 import { EditorView, basicSetup } from "codemirror";
 import { Compartment, EditorState } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
 import { oneDark } from "@codemirror/theme-one-dark";
-
-function languageExtensionFor(path: string) {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".json") || lower.endsWith(".jsonc")) return json();
-  if (lower.endsWith(".md") || lower.endsWith(".mdx")) return markdown();
-  if (
-    lower.endsWith(".ts") ||
-    lower.endsWith(".tsx") ||
-    lower.endsWith(".js") ||
-    lower.endsWith(".jsx") ||
-    lower.endsWith(".mjs") ||
-    lower.endsWith(".cjs")
-  ) {
-    return javascript({
-      jsx: lower.endsWith(".jsx") || lower.endsWith(".tsx"),
-      typescript: lower.endsWith(".ts") || lower.endsWith(".tsx"),
-    });
-  }
-  return null;
-}
+import { loadLanguageExtension } from "./codeLanguage";
 
 export function CodeFileEditor({
   path,
   value,
   onChange,
   onSave,
+  readOnly = false,
+  wrap = false,
 }: {
   path: string;
   value: string;
-  onChange: (next: string) => void;
-  onSave: () => void;
+  onChange?: (next: string) => void;
+  onSave?: () => void;
+  readOnly?: boolean;
+  wrap?: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartmentRef = useRef(new Compartment());
+  const langCompartmentRef = useRef(new Compartment());
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   onChangeRef.current = onChange;
@@ -50,22 +33,22 @@ export function CodeFileEditor({
     const parent = hostRef.current;
     if (!parent) return;
     const themeCompartment = themeCompartmentRef.current;
+    const langCompartment = langCompartmentRef.current;
     const readDark = () => document.documentElement.classList.contains("dark");
-    const lang = languageExtensionFor(path);
     const extensions = [
       basicSetup,
       keymap.of([
         {
           key: "Mod-s",
           run: () => {
-            onSaveRef.current();
+            onSaveRef.current?.();
             return true;
           },
         },
       ]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
-          onChangeRef.current(update.state.doc.toString());
+          onChangeRef.current?.(update.state.doc.toString());
         }
       }),
       EditorView.theme({
@@ -76,14 +59,27 @@ export function CodeFileEditor({
         },
       }),
       themeCompartment.of(readDark() ? oneDark : []),
+      langCompartment.of([]),
     ];
-    if (lang) extensions.push(lang);
+    if (readOnly) {
+      extensions.push(EditorState.readOnly.of(true));
+    }
+    if (wrap) {
+      extensions.push(EditorView.lineWrapping);
+    }
 
     const view = new EditorView({
       state: EditorState.create({ doc: value, extensions }),
       parent,
     });
     viewRef.current = view;
+
+    // 语言包按需懒加载，加载完成后再挂上高亮
+    let cancelled = false;
+    void loadLanguageExtension(path).then((lang) => {
+      if (cancelled || !lang || viewRef.current !== view) return;
+      view.dispatch({ effects: langCompartment.reconfigure(lang) });
+    });
 
     const observer = new MutationObserver(() => {
       if (viewRef.current !== view) return;
@@ -97,13 +93,14 @@ export function CodeFileEditor({
     });
 
     return () => {
+      cancelled = true;
       observer.disconnect();
       view.destroy();
       viewRef.current = null;
     };
-    // 仅在切换文件时重建编辑器实例，避免每次输入丢失光标
+    // 仅在切换文件或模式时重建编辑器实例，避免每次输入丢失光标
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [path, readOnly, wrap]);
 
   useEffect(() => {
     const view = viewRef.current;
