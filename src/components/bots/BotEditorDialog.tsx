@@ -31,6 +31,7 @@ import {
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
 import {
   loadAgentPresets,
+  pickCrossReviewEngine,
   sanitizeBotTemplate,
   TIER_ROUTING_PRESETS,
 } from "@/lib/agentPresets";
@@ -585,6 +586,17 @@ export function BotEditorDialog({
                   </button>
                 );
               })}
+              {(() => {
+                const alt = pickCrossReviewEngine(
+                  draft.appId || "claude",
+                  BOT_ENGINE_OPTIONS.map((o) => o.id),
+                );
+                return alt ? (
+                  <span className="ms-auto text-[10.5px] text-fg-3">
+                    交叉审阅建议：{botEngineLabel(alt)}
+                  </span>
+                ) : null;
+              })()}
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption font-medium text-fg-2">

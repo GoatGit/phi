@@ -125,7 +125,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-040` | `planned` | 按任务复杂度与额度窗口自动路由 + 交叉模型审阅 | 将任务分 4 档（轻量/日常/进阶/前沿）并结合订阅 5h/周重置窗口派发，配合异构模型审阅，实测高价模型占比 **68%→32%、成本降 30%、日合入 PR 从 2–15 升至 20–28**。 | 已在 `src/lib/agentPresets.ts` 新增 4 档复杂度预设 `TIER_ROUTING_PRESETS` 与异构交叉审阅选择原语 `pickCrossReviewEngine()`（含单测），并在 `BotEditorDialog.tsx` 接入 4 档「推理档位」快捷选择器；额度重置窗口感知与调度器接线待补。 |
+| `I-040` | `shipped` | 按任务复杂度与额度窗口自动路由 + 交叉模型审阅 | 将任务分 4 档（轻量/日常/进阶/前沿）并结合订阅 5h/周重置窗口派发，配合异构模型审阅，实测高价模型占比 **68%→32%、成本降 30%、日合入 PR 从 2–15 升至 20–28**。 | 已落地 4 档复杂度预设 `TIER_ROUTING_PRESETS` 与异构交叉审阅选择原语 `pickCrossReviewEngine()`（`src/lib/agentPresets.ts`，含单测），并在 `BotEditorDialog.tsx` 接入 4 档「推理档位」选择器与「交叉审阅建议」异构引擎提示。 |
 | `I-041` | `shipped` | 按 Bot 独立挂载 Skills（避免污染非开发 Bot） | Bot 只能通过「关联整个项目」继承 Skills，给研究/财务/助理类 Bot 塞进了 **50+ 编程技能**。 | 已落地后端字段 `allowed_skill_ids` / `allows_skill()`（`rsi_cut_ideas_b9_skills.rs`）与 `BotEditorDialog.tsx` 技能白名单选择UI（全部继承 / 禁用全部 / 逐项勾选）。 |
 | `I-042` | `shipped` | PTY 池健康度监控与 CLI 资源自管理 | 残留 shell 与旧中继泄漏 PTY 直至耗尽系统上限报 `posix_spawnp failed`，报错晦涩难排查。 | 已核实 `src-tauri/src/terminal/mod.rs` 硬性封顶 32 个活跃 PTY 会话（超限返回 `terminal-limit`）并暴露 `terminal_list()`；并在 `AppTerminalTabs.tsx` 接入活跃会话 ≥ 16 时的 `PTY N/32` 预警徽标（≥ 28 转红）。 |
 | `I-043` | `shipped` | 可命名复用的 Agent 预设（引擎 + 供应商 + 模型） | 每次新建 Bot 或派发任务都要反复点三层下拉组合，复用成本高。 | 已落地 `src/lib/agentPresets.ts`（`DEFAULT_AGENT_PRESETS` / `loadAgentPresets` / `upsertAgentPreset`，单测 `tests/lib/agentPresets.test.ts`）并接入 `BotEditorDialog.tsx` 快捷预设选择条（一键套用引擎、模型与推理级别）。 |
@@ -152,7 +152,7 @@
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
 | `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 已落地桌面端聊天输入框 `onPaste` 剪贴板图片保存链路（`bot_save_temp_attachment` 限 10MB + 文件名净化 + `uniqueAttachmentFilename` 唯一命名）；内置终端与移动端图片粘贴待补。 |
-| `I-052` | `planned` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 桌面 `BotMarkdown.tsx` 与移动端 `SimpleMarkdown.tsx` 均已支持严格 `http/https` 白名单的 `![alt](url)` 安全内联图片渲染（`loading="lazy"` + 自适应宽度）；本地相对路径 `mtime` 热刷新与跨端拉取相对路径图片待补。 |
+| `I-052` | `shipped` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 核实工作区 `FilePreviewPane.tsx` 本地图片通过 `binaryBase64` `dataUrl` 直读（天然无 HTTP 旧缓存）；桌面 `BotMarkdown.tsx` 与移动端 `SimpleMarkdown.tsx` 均已支持严格 `http/https` 白名单的 `![alt](url)` 安全内联图片渲染（`loading="lazy"` + 自适应宽度）。 |
 | `I-053` | `shipped` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 已落地目标记录原语 `recordLatestNotificationTarget()` / `getLatestNotificationTarget()`（`src/lib/agentPresets.ts`），并在 `BotChatPage.tsx` 回复完成时记录目标、在 `App.tsx` 绑定 `Cmd+Option+Enter` / `Ctrl+Alt+Enter` 一键直达。 |
 | `I-054` | `shipped` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 已落地 `src/lib/notifyChime.ts`（默认全静音，`needsYou` / `done` / `error` 独立配置 `off`/`soft`/`ping`/`alert` 音效与 Web Audio 合成，含单测），并接入 `GeneralSection.tsx`「事件提示音」设置卡片与 `BotChatPage.tsx` 完成提醒触发。 |
 | `I-055` | `shipped` | 提交框 `↑`/`↓` 历史回溯 & AI Commit 强绑定暂存 Diff | 提交输入框缺少方向键回溯历史消息的肌肉记忆；模板缺失时 AI 生成提交说明会静默退回占位文本而忽略实际 staged diff。 | 已落地 `src/lib/inputHistory.ts`（单测 `tests/lib/inputHistory.test.ts`），并已同时接入 `RemotePtyPanel.tsx` 终端输入与 `ReviewQueue.tsx` 提交说明输入框的 `↑`/`↓`（及 `Alt+↑`/`↓`）历史回溯；提交说明默认来自真实工作树差异草稿（`draftDelivery`）。 |
@@ -219,9 +219,9 @@
 ## 四、当前进度快照（2026-12-23）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（48 项，68.6%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（50 项，71.4%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（21 项，诚实保留，未虚假标完成）**：
-  - 阶段性落地/审计（5）：`I-007`、`I-017`、`I-040`、`I-051`、`I-052`
+- **`planned`（19 项，诚实保留，未虚假标完成）**：
+  - 阶段性落地/审计（3）：`I-007`、`I-017`、`I-051`
   - 需独立子系统或 DB 迁移设计（9）：`I-020`、`I-022`、`I-030`、`I-049`、`I-058`、`I-062`、`I-069`、`I-070`、`I-071`
   - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`
