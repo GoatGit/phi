@@ -969,31 +969,86 @@ export function ChatTab({
               fsEntries.map((entry) => {
                 const fullRel = fsDir ? `${fsDir}/${entry.name}` : entry.name;
                 return (
-                  <button
-                    key={fullRel}
-                    type="button"
-                    className="pm-option-row"
-                    onClick={() => {
-                      if (entry.isDir) void openFiles(fullRel);
-                      else {
-                        setAttachments((prev) => [
-                          ...prev,
-                          { id: `file-${Date.now()}-${entry.name}`, kind: "file", name: entry.name, value: fullRel },
-                        ]);
-                        setPanel("none");
-                      }
-                    }}
-                  >
-                    <span className="pm-row" style={{ minWidth: 0, flex: 1 }}>
-                      {entry.isDir ? (
-                        <Folder size={19} className="pm-row-icon" />
-                      ) : (
-                        <FileText size={19} className="pm-row-icon" />
-                      )}
-                      <span className="pm-option-label pm-truncate">{entry.name}</span>
-                    </span>
-                    {entry.isDir && <ChevronRight size={18} className="pm-row-icon" />}
-                  </button>
+                  <div key={fullRel} className="pm-option-row" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        minWidth: 0,
+                        flex: 1,
+                        background: "transparent",
+                        border: "none",
+                        color: "inherit",
+                        padding: 0,
+                        textAlign: "left",
+                        cursor: "pointer",
+                      }}
+                      onClick={() => {
+                        if (entry.isDir) void openFiles(fullRel);
+                        else {
+                          setAttachments((prev) => [
+                            ...prev,
+                            { id: `file-${Date.now()}-${entry.name}`, kind: "file", name: entry.name, value: fullRel },
+                          ]);
+                          setPanel("none");
+                        }
+                      }}
+                    >
+                      <span className="pm-row" style={{ minWidth: 0, flex: 1 }}>
+                        {entry.isDir ? (
+                          <Folder size={19} className="pm-row-icon" />
+                        ) : (
+                          <FileText size={19} className="pm-row-icon" />
+                        )}
+                        <span className="pm-option-label pm-truncate">{entry.name}</span>
+                      </span>
+                    </button>
+                    {entry.isDir ? (
+                      <ChevronRight size={18} className="pm-row-icon" />
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`下载 ${entry.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void mobileApi
+                            .remoteFsRead(node.nodeId, selectedWs, fullRel)
+                            .then((res) => {
+                              const content = res.content ?? "";
+                              const blob = new Blob([content], {
+                                type: "text/plain;charset=utf-8",
+                              });
+                              const url = URL.createObjectURL(blob);
+                              const link = document.createElement("a");
+                              link.href = url;
+                              link.download = entry.name;
+                              document.body.appendChild(link);
+                              link.click();
+                              link.remove();
+                              setTimeout(() => URL.revokeObjectURL(url), 1000);
+                              if (res.truncated) {
+                                setPanelError("文件较大，已按安全上限截断下载");
+                              }
+                            })
+                            .catch((err) => setPanelError(formatMobileError(err)));
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "1px solid var(--border)",
+                          borderRadius: 6,
+                          color: "var(--fg-2)",
+                          fontSize: 11,
+                          padding: "2px 8px",
+                          flexShrink: 0,
+                          cursor: "pointer",
+                        }}
+                      >
+                        下载
+                      </button>
+                    )}
+                  </div>
                 );
               })
             )}
