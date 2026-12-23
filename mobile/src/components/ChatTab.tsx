@@ -403,12 +403,21 @@ export function ChatTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey, loadThread]);
 
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
   useEffect(() => {
     if (!endRef.current) return;
-    if (!forceScrollRef.current && !isNearBottomRef.current) return;
-    const behavior = forceScrollRef.current ? "auto" : "smooth";
+    // 尊重用户阅读与输入状态：未主动发送时，不在离底或输入草稿期间强制滚底（I-066）
+    if (
+      !forceScrollRef.current &&
+      (!isNearBottomRef.current || draftRef.current.trim().length > 0)
+    ) {
+      return;
+    }
     forceScrollRef.current = false;
-    endRef.current.scrollIntoView({ behavior, block: "end" });
+    // 统一使用瞬时锚定，避免移动端 WebView 高频更新时 smooth 动画产生来回跳动
+    endRef.current.scrollIntoView({ behavior: "auto", block: "end" });
   }, [messages.length, sending]);
 
   const handleStreamScroll = useCallback(() => {
