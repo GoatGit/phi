@@ -330,6 +330,17 @@ export function BotChatPage({
     };
   }, []);
   const [draft, setDraft] = useState("");
+  const draftDirtyRef = useRef(false);
+  draftDirtyRef.current = draft.trim().length > 0;
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!draftDirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
   const [streamingReply, setStreamingReply] = useState<{
     threadId: string;
     botId: string;
