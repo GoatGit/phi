@@ -106,7 +106,7 @@ pub struct MobilePrefs {
 pub struct MobileState {
     config_root: PathBuf,
     trust: Arc<dyn TrustStore>,
-    mesh: MeshClient,
+    mesh: std::sync::Arc<MeshClient>,
 }
 
 impl MobileState {
@@ -117,7 +117,7 @@ impl MobileState {
         Self {
             config_root,
             trust,
-            mesh: MeshClient::new(),
+            mesh: std::sync::Arc::new(MeshClient::new()),
         }
     }
 
@@ -278,13 +278,20 @@ async fn mobile_ping_node(
 async fn mobile_reconnect_all(state: State<'_, MobileState>) -> Result<Vec<PingResult>, String> {
     state.mesh.reset_connections().await;
     let nodes = state.trust.list();
-    let mut results = Vec::with_capacity(nodes.len());
+    // 并行探测全部已配对节点，避免串行等待离线节点超时导致回前台卡顿 4–8s（I-064）
+    let mut set = tokio::task::JoinSet::new();
     for node in nodes {
-        let ping = state
-            .mesh
-            .ping_peer(&state.config_root, &state.trust, &node.node_id)
-            .await;
-        results.push(ping);
+        let mesh = state.mesh.clone();
+        let config_root = state.config_root.clone();
+        let trust = state.trust.clone();
+        let node_id = node.node_id.clone();
+        set.spawn(async move { mesh.ping_peer(&config_root, &trust, &node_id).await });
+    }
+    let mut results = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(ping) = joined {
+            results.push(ping);
+        }
     }
     Ok(results)
 }
