@@ -31,6 +31,7 @@ import {
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
 import { connectorsApi } from "@/lib/api/connectors";
 import { mcpApi } from "@/lib/api/mcp";
+import { taskSpecsApi, type ComposerSkillItem } from "@/lib/api/taskSpecs";
 import { ConnectorLogo } from "@/components/connectors/ConnectorLogo";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
 import { CONNECTOR_CATALOG, getConnectorName } from "@/config/connectors";
@@ -113,7 +114,26 @@ export function BotEditorDialog({
     useState<BotPromptCategoryId>("all");
   const [templateQuery, setTemplateQuery] = useState("");
   const [connectorQuery, setConnectorQuery] = useState("");
+  const [availableSkills, setAvailableSkills] = useState<ComposerSkillItem[]>(
+    [],
+  );
   const [engineModels, setEngineModels] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void taskSpecsApi
+      .listSkills()
+      .then((list) => {
+        if (alive) setAvailableSkills(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (alive) setAvailableSkills([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
   const [connectedConnectors, setConnectedConnectors] = useState<
     Array<{
       id: string;
@@ -870,6 +890,105 @@ export function BotEditorDialog({
                       })}
                     </div>
                   )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Bot 级技能白名单（I-041）：避免非开发 Bot 被编程技能污染上下文 */}
+          {(availableSkills.length > 0 ||
+            Array.isArray(draft.allowedSkillIds)) && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-caption font-medium text-fg-2">
+                  {i18n.language.toLowerCase().startsWith("zh")
+                    ? "可用技能（Skills）"
+                    : "Allowed Skills"}
+                  {availableSkills.length > 0 && (
+                    <span className="ms-1.5 rounded-md bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-fg-3">
+                      {draft.allowedSkillIds == null
+                        ? `${availableSkills.length}`
+                        : `${draft.allowedSkillIds.length}/${availableSkills.length}`}
+                    </span>
+                  )}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={draft.allowedSkillIds == null}
+                    onClick={() =>
+                      setDraft((prev) => ({ ...prev, allowedSkillIds: null }))
+                    }
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                      draft.allowedSkillIds == null
+                        ? "border-action bg-action-soft text-action"
+                        : "border-border bg-subtle text-fg-2 hover:text-fg-1",
+                    )}
+                  >
+                    {i18n.language.toLowerCase().startsWith("zh")
+                      ? "全部继承"
+                      : "All"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={
+                      Array.isArray(draft.allowedSkillIds) &&
+                      draft.allowedSkillIds.length === 0
+                    }
+                    onClick={() =>
+                      setDraft((prev) => ({ ...prev, allowedSkillIds: [] }))
+                    }
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                      Array.isArray(draft.allowedSkillIds) &&
+                        draft.allowedSkillIds.length === 0
+                        ? "border-danger bg-danger-soft text-danger-text"
+                        : "border-border bg-subtle text-fg-2 hover:text-fg-1",
+                    )}
+                  >
+                    {i18n.language.toLowerCase().startsWith("zh")
+                      ? "禁用全部"
+                      : "None"}
+                  </button>
+                </div>
+              </div>
+              {availableSkills.length > 0 && (
+                <div className="flex max-h-[120px] flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-border bg-subtle p-2">
+                  {availableSkills.map((skill) => {
+                    const inheritedAll = draft.allowedSkillIds == null;
+                    const checked =
+                      inheritedAll ||
+                      (draft.allowedSkillIds?.includes(skill.id) ?? false);
+                    return (
+                      <button
+                        key={skill.id}
+                        type="button"
+                        aria-pressed={checked}
+                        title={skill.description || skill.id}
+                        onClick={() =>
+                          setDraft((prev) => {
+                            const current =
+                              prev.allowedSkillIds == null
+                                ? availableSkills.map((s) => s.id)
+                                : prev.allowedSkillIds;
+                            const next = current.includes(skill.id)
+                              ? current.filter((id) => id !== skill.id)
+                              : [...current, skill.id];
+                            return { ...prev, allowedSkillIds: next };
+                          })
+                        }
+                        className={cn(
+                          "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                          checked
+                            ? "border-action bg-action-soft text-action"
+                            : "border-border bg-surface text-fg-2 hover:text-fg-1",
+                        )}
+                      >
+                        {skill.name || skill.id}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

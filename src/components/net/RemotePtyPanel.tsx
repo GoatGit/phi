@@ -5,6 +5,12 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { netApi } from "@/lib/api/net";
+import {
+  createInputHistory,
+  pushInputHistory,
+  stepInputHistoryDown,
+  stepInputHistoryUp,
+} from "@/lib/inputHistory";
 
 interface PtyDataEvent {
   sessionId: string;
@@ -32,6 +38,7 @@ export function RemotePtyPanel({
   const [output, setOutput] = useState("");
   const [lineInput, setLineInput] = useState("");
   const activeSidRef = useRef<string | null>(null);
+  const historyRef = useRef(createInputHistory());
   const mountedRef = useRef(true);
   const preRef = useRef<HTMLPreElement>(null);
   const stickToBottomRef = useRef(true);
@@ -215,9 +222,24 @@ export function RemotePtyPanel({
             onChange={(e) => setLineInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                const res = stepInputHistoryUp(historyRef.current, lineInput);
+                historyRef.current = res.state;
+                setLineInput(res.value);
+                return;
+              }
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                const res = stepInputHistoryDown(historyRef.current, lineInput);
+                historyRef.current = res.state;
+                setLineInput(res.value);
+                return;
+              }
               if (e.key === "Enter") {
                 e.preventDefault();
                 const text = lineInput;
+                historyRef.current = pushInputHistory(historyRef.current, text);
                 setLineInput("");
                 void handleSend(`${text}\n`);
               }
