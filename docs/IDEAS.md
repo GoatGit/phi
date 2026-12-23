@@ -97,7 +97,7 @@
 | `I-029` | `shipped` | 「打开目录即用」轻量入口（反膨胀、降决策疲劳） | 重度流程工具强制先建项目、配 worktree、过弹窗，做小改动显得官僚且界面渐趋臃肿，部分用户因此弃用。 | 已落地：`workspace_fs_*` 与 `validate_registered_workspace` 支持无 `backlog/` 的普通目录直接打开、浏览、预览与编辑（修复 `no-backlog`）。 |
 | `I-030` | `planned` | 工作区级本地模型覆盖（隐私项目不污染全局） | 用户希望为特定敏感仓库单独锁定本地推理端点（如本地 OpenAI 兼容服务 / 离线模型），不改动全局默认供应商。 | 支持在工作区配置中可选覆盖默认供应商/路由规则，切换工作区自动生效且不影响其他项目。 |
 | `I-031` | `shipped` | 子 Worktree 一键合并回父分支 & 从已有分支重建树 | 完成后仍需切回终端手动 `git` 合并或重建工作树，流程割裂。 | 已核实 `ReviewQueue.tsx` 支持一键 `squash` / `merge` / `pr` 交付回父分支；已落地 `list_local_branches()` / `create_from_branch()`、`router_worktree_branches` / `router_worktree_create_from_branch`、`superAgentApi` 及 `AutoRouterPanel.tsx`「从分支建树」选择器（含参数注入防护单测）。 |
-| `I-032` | `planned` | 移动端触发「AI 解冲突」必须走结构化任务链路 | 从移动端触发 AI 解冲突时，若直接把多行提示词塞进桌面端裸终端，会被 shell 误拆成命令执行且手机端毫无反馈。 | 远端触发任何 AI 修复/解冲突操作统一走结构化任务接口，实时回传状态与结果到发起端。 |
+| `I-032` | `shipped` | 移动端触发「AI 解冲突」必须走结构化任务链路 | 从移动端触发 AI 解冲突时，若直接把多行提示词塞进桌面端裸终端，会被 shell 误拆成命令执行且手机端毫无反馈。 | 已在移动端 `ReviewTab.tsx` 检测到冲突文件（`UU`/`AA`/`DD`）时提供「AI 解冲突」按钮，直接通过 `mobileApi.createTask()` 创建结构化任务卡片下发桌面端并刷新审阅状态，绝不向裸终端拼接多行命令。 |
 
 #### P2 / 性能细节
 

@@ -180,7 +180,40 @@ export function ReviewTab({
 
       {files.length > 0 && (
         <div className="pm-section-block">
-          <div className="pm-section-label">变更文件 · {files.length}</div>
+          <div className="pm-row-between">
+            <div className="pm-section-label">变更文件 · {files.length}</div>
+            {files.some((f) => f.status === "UU" || f.status === "AA" || f.status === "DD") && (
+              <button
+                type="button"
+                className="pm-btn pm-btn-sm pm-btn-primary"
+                disabled={Boolean(busyTaskIds["__resolve_conflict__"])}
+                onClick={() => {
+                  const conflictFiles = files
+                    .filter((f) => f.status === "UU" || f.status === "AA" || f.status === "DD")
+                    .map((f) => f.path);
+                  setBusyTaskIds((prev) => ({ ...prev, __resolve_conflict__: true }));
+                  void mobileApi
+                    .createTask(
+                      node.nodeId,
+                      activeRoot,
+                      `解决合并冲突（${conflictFiles.length} 个文件）`,
+                      `请通过结构化任务排查并解决以下冲突文件：\n${conflictFiles.map((p) => `- ${p}`).join("\n")}`,
+                    )
+                    .then(() => loadDiff())
+                    .catch((e) => setError(formatMobileError(e)))
+                    .finally(() => {
+                      setBusyTaskIds((prev) => {
+                        const next = { ...prev };
+                        delete next.__resolve_conflict__;
+                        return next;
+                      });
+                    });
+                }}
+              >
+                {busyTaskIds["__resolve_conflict__"] ? "创建中…" : "AI 解冲突"}
+              </button>
+            )}
+          </div>
           <div className="pm-group">
             {files.map((f) => {
               const isConflict = f.status === "UU" || f.status === "AA" || f.status === "DD";
