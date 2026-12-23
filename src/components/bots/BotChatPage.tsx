@@ -65,6 +65,8 @@ import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import { AttachmentChipsRow, ComposerPlusMenu } from "./ComposerPlusMenu";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { estimateContextWatermark } from "@/lib/contextBudget";
+import { recordLatestNotificationTarget } from "@/lib/agentPresets";
+import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import {
@@ -620,6 +622,14 @@ export function BotChatPage({
         "claude"
       ).trim() || "claude"
     : "claude";
+  const { data: allMcpServers } = useAllMcpServers();
+  const readyMcpCount = useMemo(() => {
+    if (!allMcpServers) return null;
+    const servers = Object.values(allMcpServers);
+    if (servers.length === 0) return null;
+    const key = activeEngineId as keyof (typeof servers)[number]["apps"];
+    return servers.filter((srv) => Boolean(srv.apps?.[key])).length;
+  }, [allMcpServers, activeEngineId]);
   const activeChatModel = activeEngineBot
     ? activeEngineOverride !== undefined
       ? activeEngineOverride.chatModel
@@ -1238,6 +1248,11 @@ export function BotChatPage({
         setThreads((prev) =>
           prev.map((th) => (th.id === res.thread.id ? res.thread : th)),
         );
+        recordLatestNotificationTarget({
+          kind: targetKind,
+          id: targetId,
+          threadId: sentThreadId,
+        });
         // 即使组件在等待期间被卸载再切回，也通过 completedThreadListeners 通知当前视图拉取最新消息
         if (activeThreadIdRef.current === sentThreadId) {
           setMessages((prev) => {
@@ -3267,6 +3282,21 @@ export function BotChatPage({
                       })}
                     </DropdownMenuContent>
                   </DropdownMenu>
+                )}
+                {readyMcpCount !== null && (
+                  <span
+                    title={`当前引擎（${botEngineLabel(activeEngineId)}）已启用 ${readyMcpCount} 个 MCP 服务`}
+                    className="hidden h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border/60 bg-subtle px-2 text-[10.5px] font-medium text-fg-3 xl:inline-flex"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        readyMcpCount > 0 ? "bg-success-text" : "bg-control-off",
+                      )}
+                    />
+                    <span>MCP {readyMcpCount}</span>
+                  </span>
                 )}
               </div>
 

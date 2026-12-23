@@ -29,6 +29,7 @@ import {
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
+import { loadAgentPresets } from "@/lib/agentPresets";
 import { connectorsApi } from "@/lib/api/connectors";
 import { mcpApi } from "@/lib/api/mcp";
 import { taskSpecsApi, type ComposerSkillItem } from "@/lib/api/taskSpecs";
@@ -314,6 +315,10 @@ export function BotEditorDialog({
   }, [avatarPickerOpen]);
 
   const isEditing = Boolean(initialBot?.id);
+  const agentPresets = useMemo(
+    () => (open ? loadAgentPresets() : []),
+    [open],
+  );
 
   const featuredTemplates = useMemo(
     () =>
@@ -511,6 +516,42 @@ export function BotEditorDialog({
 
           {/* 2. 底层引擎（模型自动跟随引擎走，不再单独暴露模型输入框） */}
           <div className="space-y-2">
+            {agentPresets.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-fg-3">
+                  快捷预设：
+                </span>
+                {agentPresets.map((preset) => {
+                  const matched =
+                    (draft.appId || "claude") === preset.engine &&
+                    (draft.reasoningEffort ?? null) ===
+                      (preset.reasoningEffort ?? null);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      title={preset.description || preset.name}
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          appId: preset.engine,
+                          model: preset.model ?? "",
+                          reasoningEffort: preset.reasoningEffort ?? null,
+                        }))
+                      }
+                      className={cn(
+                        "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                        matched
+                          ? "border-action bg-action-soft text-action"
+                          : "border-border/70 bg-subtle text-fg-2 hover:text-fg-1",
+                      )}
+                    >
+                      {preset.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption font-medium text-fg-2">
                 {t("bots.editor.engine")}

@@ -95,6 +95,7 @@ import { BotChatPage } from "@/components/bots/BotChatPage";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
 import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
 import { botsApi, type BotGroup, type ThreadTargetKind } from "@/lib/api/bots";
+import { getLatestNotificationTarget } from "@/lib/agentPresets";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { sessionsApi } from "@/lib/api/sessions";
 import {
@@ -1114,6 +1115,27 @@ function App() {
       if (mod && event.key === ",") {
         event.preventDefault();
         openSettingsRef.current("general");
+        return;
+      }
+      if (mod && event.altKey && event.key === "Enter") {
+        event.preventDefault();
+        const latest = getLatestNotificationTarget();
+        if (!latest) {
+          toast.info("暂无最新通知可直达");
+          return;
+        }
+        if (latest.kind === "bot") {
+          if (latest.threadId) setPreferredBotThreadId(latest.threadId);
+          setCurrentView(botView(latest.id));
+        } else if (latest.kind === "group") {
+          if (latest.threadId) setPreferredBotThreadId(latest.threadId);
+          setCurrentView(groupView(latest.id));
+        } else if (latest.kind === "review") {
+          selectWorkspaceRef.current(latest.id);
+          setCurrentView(workspaceView("review"));
+        } else {
+          selectWorkspaceRef.current(latest.id);
+        }
       }
     };
 
