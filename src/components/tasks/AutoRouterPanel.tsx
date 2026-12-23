@@ -145,6 +145,10 @@ function WorktreeCleanupRow({
 }) {
   const [scanning, setScanning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  const [branchPickerOpen, setBranchPickerOpen] = useState(false);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [selectedBranch, setSelectedBranch] = useState("");
+  const [creatingTree, setCreatingTree] = useState(false);
   const [summary, setSummary] = useState<{
     count: number;
     bytes: number;
@@ -215,7 +219,8 @@ function WorktreeCleanupRow({
   };
 
   return (
-    <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-2.5 py-2">
+    <div className="space-y-2 rounded-lg border border-border bg-subtle px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2">
       <div className="min-w-0">
         <div className="text-caption font-medium text-fg-2">工作树磁盘占用</div>
         <div className="text-[10.5px] text-fg-3">
@@ -260,7 +265,80 @@ function WorktreeCleanupRow({
         >
           {cleaning ? "清理中…" : "一键清理"}
         </Button>
+        {roots.length > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-[11px]"
+            onClick={() => {
+              const nextOpen = !branchPickerOpen;
+              setBranchPickerOpen(nextOpen);
+              if (nextOpen && branches.length === 0) {
+                void superAgentApi
+                  .worktreeBranches(roots[0])
+                  .then((list) => {
+                    setBranches(list);
+                    if (list[0]) setSelectedBranch(list[0]);
+                  })
+                  .catch((err) =>
+                    toast.error(err instanceof Error ? err.message : String(err)),
+                  );
+              }
+            }}
+          >
+            从分支建树
+          </Button>
+        )}
       </div>
+      </div>
+      {branchPickerOpen && (
+        <div className="flex items-center gap-1.5 border-t border-border/60 pt-2">
+          <select
+            aria-label="选择已有本地分支"
+            value={selectedBranch}
+            onChange={(e) => setSelectedBranch(e.target.value)}
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-canvas px-1.5 text-[11px] text-fg-1"
+          >
+            {branches.length === 0 ? (
+              <option value="">无可用分支</option>
+            ) : (
+              branches.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))
+            )}
+          </select>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 shrink-0 px-2 text-[11px]"
+            disabled={creatingTree || !selectedBranch || roots.length === 0}
+            onClick={() => {
+              setCreatingTree(true);
+              void superAgentApi
+                .worktreeCreateFromBranch(
+                  roots[0],
+                  selectedBranch,
+                  selectedBranch,
+                )
+                .then((createdPath) => {
+                  toast.success(`已创建工作树：${createdPath}`);
+                  setBranchPickerOpen(false);
+                  void scan();
+                })
+                .catch((err) =>
+                  toast.error(err instanceof Error ? err.message : String(err)),
+                )
+                .finally(() => setCreatingTree(false));
+            }}
+          >
+            {creatingTree ? "创建中…" : "创建"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
