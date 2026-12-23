@@ -72,6 +72,31 @@ struct BrokerInboxResp {
     error: Option<String>,
 }
 
+/// 统一校验 Broker HTTP 状态并反序列化 JSON，避免 4xx/5xx HTML/文本触发晦涩解析报错。
+async fn read_broker_json<T: serde::de::DeserializeOwned>(
+    resp: reqwest::Response,
+    action: &str,
+) -> Result<T, String> {
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("{action}失败（HTTP {status}）"));
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|e| format!("解析{action}响应失败：{e}"))
+}
+
+fn translate_broker_error(code: Option<&str>, fallback: &str) -> String {
+    match code {
+        Some("code_expired_or_not_found") => "配对码不存在或已过期".into(),
+        Some("code_already_used") => "配对码已被使用".into(),
+        Some("cannot_pair_with_self") => "不能与当前设备配对".into(),
+        Some("rate_limited") => "请求过于频繁，请稍后再试".into(),
+        Some(other) if !other.trim().is_empty() => other.to_string(),
+        _ => fallback.to_string(),
+    }
+}
+
 pub async fn pair_create(
     origin: Option<&str>,
     node_id: &str,
@@ -89,12 +114,9 @@ pub async fn pair_create(
         .send()
         .await
         .map_err(|e| format!("连接配对服务失败：{e}"))?;
-    let data: BrokerPairCreateResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析配对响应失败：{e}"))?;
+    let data: BrokerPairCreateResp = read_broker_json(resp, "配对").await?;
     if !data.ok {
-        return Err(data.error.unwrap_or_else(|| "生成配对码失败".into()));
+        return Err(translate_broker_error(data.error.as_deref(), "生成配对码失败"));
     }
     Ok(PairCreateResult {
         code: data
@@ -128,19 +150,9 @@ pub async fn pair_accept(
         .send()
         .await
         .map_err(|e| format!("连接配对服务失败：{e}"))?;
-    let data: BrokerPairAcceptResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析配对响应失败：{e}"))?;
+    let data: BrokerPairAcceptResp = read_broker_json(resp, "配对").await?;
     if !data.ok {
-        let msg = match data.error.as_deref() {
-            Some("code_expired_or_not_found") => "配对码不存在或已过期",
-            Some("code_already_used") => "配对码已被使用",
-            Some("cannot_pair_with_self") => "不能与当前设备配对",
-            Some(other) => other,
-            None => "配对失败",
-        };
-        return Err(msg.to_string());
+        return Err(translate_broker_error(data.error.as_deref(), "配对失败"));
     }
     let peer = data.peer.ok_or_else(|| "配对响应缺少对端信息".to_string())?;
     Ok(TrustedNode {
@@ -167,12 +179,9 @@ pub async fn pair_poll(
         .send()
         .await
         .map_err(|e| format!("轮询配对状态失败：{e}"))?;
-    let data: BrokerPairPollResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析轮询响应失败：{e}"))?;
+    let data: BrokerPairPollResp = read_broker_json(resp, "轮询配对").await?;
     if !data.ok {
-        return Err(data.error.unwrap_or_else(|| "轮询配对失败".into()));
+        return Err(translate_broker_error(data.error.as_deref(), "轮询配对失败"));
     }
     let status = data.status.unwrap_or_else(|| "expired".into());
     let peer = data.peer.map(|p| TrustedNode {
@@ -200,16 +209,12 @@ pub async fn register_push_token(
         .send()
         .await
         .map_err(|e| format!("注册推送令牌失败：{e}"))?;
-    let val: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析推送注册响应失败：{e}"))?;
+    let val: serde_json::Value = read_broker_json(resp, "推送注册").await?;
     if val.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        return Err(val
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("注册推送令牌失败")
-            .to_string());
+        return Err(translate_broker_error(
+            val.get("error").and_then(|v| v.as_str()),
+            "注册推送令牌失败",
+        ));
     }
     Ok(())
 }
@@ -259,12 +264,9 @@ pub async fn send_wake_signal(
         .send()
         .await
         .map_err(|e| format!("发送唤醒信号失败：{e}"))?;
-    let data: BrokerWakeResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析唤醒响应失败：{e}"))?;
+    let data: BrokerWakeResp = read_broker_json(resp, "唤醒").await?;
     if !data.ok {
-        return Err(data.error.unwrap_or_else(|| "发送唤醒信号失败".into()));
+        return Err(translate_broker_error(data.error.as_deref(), "发送唤醒信号失败"));
     }
     Ok((data.delivered, data.reason))
 }
@@ -281,12 +283,9 @@ pub async fn poll_wake_inbox(
         .send()
         .await
         .map_err(|e| format!("拉取唤醒队列失败：{e}"))?;
-    let data: BrokerInboxResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析唤醒队列失败：{e}"))?;
+    let data: BrokerInboxResp = read_broker_json(resp, "唤醒队列").await?;
     if !data.ok {
-        return Err(data.error.unwrap_or_else(|| "拉取唤醒队列失败".into()));
+        return Err(translate_broker_error(data.error.as_deref(), "拉取唤醒队列失败"));
     }
     Ok(data.events)
 }

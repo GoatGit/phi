@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Copy } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -320,13 +320,25 @@ function renderInline(text: string): ReactNode[] {
 function CodeCard({ lang, code }: { lang: string; code: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDiff =
     lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch";
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code).catch(() => undefined);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 1500);
   };
 
   return (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -74,28 +74,38 @@ export function TaskRulesSheet({
   const [runningId, setRunningId] = useState<string | null>(null);
   const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [expandedSpecId, setExpandedSpecId] = useState<string | null>(null);
+  const expandedSpecIdRef = useRef<string | null>(null);
+  expandedSpecIdRef.current = expandedSpecId;
+  const loadSeqRef = useRef(0);
+  const runsSeqRef = useRef(0);
   const [runsBySpec, setRunsBySpec] = useState<Record<string, TaskSpecRun[]>>(
     {},
   );
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const list = await taskSpecsApi.list({ nodeId, targetKind, targetId });
+      if (seq !== loadSeqRef.current) return;
       setSpecs(list);
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [nodeId, targetId, targetKind]);
 
   const loadRuns = useCallback(
     async (specId: string) => {
+      const seq = ++runsSeqRef.current;
       try {
         const list = await taskSpecsApi.runs(specId, 12, nodeId);
+        if (seq !== runsSeqRef.current) return;
         setRunsBySpec((prev) => ({ ...prev, [specId]: list }));
       } catch (e) {
+        if (seq !== runsSeqRef.current) return;
         toast.error(e instanceof Error ? e.message : String(e));
       }
     },
@@ -113,7 +123,7 @@ export function TaskRulesSheet({
       // 远端规则打开时轻量轮询保持状态同步
       const timer = setInterval(() => {
         void load();
-        if (expandedSpecId) void loadRuns(expandedSpecId);
+        if (expandedSpecIdRef.current) void loadRuns(expandedSpecIdRef.current);
       }, 5000);
       return () => clearInterval(timer);
     }
@@ -122,7 +132,7 @@ export function TaskRulesSheet({
     void listen("taskspec:updated", () => {
       if (disposed) return;
       void load();
-      if (expandedSpecId) void loadRuns(expandedSpecId);
+      if (expandedSpecIdRef.current) void loadRuns(expandedSpecIdRef.current);
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
@@ -131,7 +141,7 @@ export function TaskRulesSheet({
       disposed = true;
       unlisten?.();
     };
-  }, [open, nodeId, expandedSpecId, load, loadRuns]);
+  }, [open, nodeId, load, loadRuns]);
 
   const handleToggle = async (spec: TaskSpec) => {
     try {

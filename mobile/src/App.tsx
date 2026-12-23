@@ -165,7 +165,14 @@ export function App() {
         .finally(() => {
           visibilityInFlightRef.current = false;
         });
-      void mobileApi.pollWakeInbox().catch(() => undefined);
+      void mobileApi
+        .pollWakeInbox()
+        .then((events) => {
+          if (Array.isArray(events) && events.length > 0) {
+            void refresh();
+          }
+        })
+        .catch(() => undefined);
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);

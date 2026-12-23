@@ -1130,74 +1130,93 @@ async fn invoke_antigravity_cli(
         .spawn()
         .map_err(|e| format!("agy-spawn-failed: 启动 agy 失败：{e}"))?;
 
-    let stderr_handle = child.stderr.take().map(|err| {
+    let mut stderr_handle = child.stderr.take().map(|err| {
         tokio::spawn(async move {
-            let mut buf = String::new();
-            let _ =
-                tokio::io::AsyncReadExt::read_to_string(&mut BufReader::new(err), &mut buf).await;
-            buf
+            use tokio::io::AsyncReadExt;
+            let mut buf = Vec::new();
+            let _ = err.take(64 * 1024).read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).into_owned()
         })
     });
-
-    let mut accumulated = String::new();
-    let mut fallback_response = String::new();
-    if let Some(stdout) = child.stdout.take() {
-        let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            match parse_agy_stream_event(&line) {
-                Some(AgyStreamEvent::Delta(delta)) => {
-                    accumulated.push_str(&delta);
-                    if let Some((app, thread_id, bot)) = stream_ctx {
-                        let _ = app.emit(
-                            "bot:stream-delta",
-                            serde_json::json!({
-                                "threadId": thread_id,
-                                "botId": bot.id,
-                                "botName": bot.name,
-                                "delta": delta,
-                                "fullText": accumulated,
-                            }),
-                        );
-                    }
-                }
-                Some(AgyStreamEvent::Tool {
-                    step_index,
-                    state,
-                    tool_name,
-                    summary,
-                    output,
-                    duration_ms,
-                }) => {
-                    if let Some((app, thread_id, bot)) = stream_ctx {
-                        let _ = app.emit(
-                            "bot:stream-step",
-                            serde_json::json!({
-                                "threadId": thread_id,
-                                "botId": bot.id,
-                                "botName": bot.name,
-                                "stepIndex": step_index,
-                                "state": state,
-                                "toolName": tool_name,
-                                "summary": summary,
-                                "output": output,
-                                "durationMs": duration_ms,
-                            }),
-                        );
-                    }
-                }
-                Some(AgyStreamEvent::Result(resp)) => {
-                    fallback_response = resp;
-                }
-                None => {}
+    struct AbortOnDrop(Option<tokio::task::AbortHandle>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            if let Some(h) = self.0.take() {
+                h.abort();
             }
         }
     }
+    let _stderr_guard = AbortOnDrop(stderr_handle.as_ref().map(|h| h.abort_handle()));
 
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("agy-wait-failed: {e}"))?;
-    let stderr = match stderr_handle {
+    let mut accumulated = String::new();
+    let mut fallback_response = String::new();
+    let stdout_pipe = child.stdout.take();
+    let wait_res = tokio::time::timeout(std::time::Duration::from_secs(195), async {
+        if let Some(stdout) = stdout_pipe {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match parse_agy_stream_event(&line) {
+                    Some(AgyStreamEvent::Delta(delta)) => {
+                        accumulated.push_str(&delta);
+                        if let Some((app, thread_id, bot)) = stream_ctx {
+                            let _ = app.emit(
+                                "bot:stream-delta",
+                                serde_json::json!({
+                                    "threadId": thread_id,
+                                    "botId": bot.id,
+                                    "botName": bot.name,
+                                    "delta": delta,
+                                    "fullText": accumulated,
+                                }),
+                            );
+                        }
+                    }
+                    Some(AgyStreamEvent::Tool {
+                        step_index,
+                        state,
+                        tool_name,
+                        summary,
+                        output,
+                        duration_ms,
+                    }) => {
+                        if let Some((app, thread_id, bot)) = stream_ctx {
+                            let _ = app.emit(
+                                "bot:stream-step",
+                                serde_json::json!({
+                                    "threadId": thread_id,
+                                    "botId": bot.id,
+                                    "botName": bot.name,
+                                    "stepIndex": step_index,
+                                    "state": state,
+                                    "toolName": tool_name,
+                                    "summary": summary,
+                                    "output": output,
+                                    "durationMs": duration_ms,
+                                }),
+                            );
+                        }
+                    }
+                    Some(AgyStreamEvent::Result(resp)) => {
+                        fallback_response = resp;
+                    }
+                    None => {}
+                }
+            }
+        }
+        child
+            .wait()
+            .await
+            .map_err(|e| format!("agy-wait-failed: {e}"))
+    })
+    .await;
+    let status = match wait_res {
+        Ok(res) => res?,
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err("agy-timeout: Antigravity 执行超时，已中止".into());
+        }
+    };
+    let stderr = match stderr_handle.take() {
         Some(h) => h.await.unwrap_or_default().trim().to_string(),
         None => String::new(),
     };
@@ -1378,6 +1397,26 @@ pub async fn send_message(
             .or_default()
             .push((run_id, cancel_tx));
     }
+    struct ActiveBotRunGuard {
+        thread_key: String,
+        run_id: u64,
+    }
+    impl Drop for ActiveBotRunGuard {
+        fn drop(&mut self) {
+            if let Ok(mut runs) = active_bot_runs().try_lock() {
+                if let Some(list) = runs.get_mut(&self.thread_key) {
+                    list.retain(|(id, _)| *id != self.run_id);
+                    if list.is_empty() {
+                        runs.remove(&self.thread_key);
+                    }
+                }
+            }
+        }
+    }
+    let _active_run_guard = ActiveBotRunGuard {
+        thread_key: thread_key.clone(),
+        run_id,
+    };
     let work_fut = async {
         Ok::<_, AppError>(match thread.target_kind {
             ThreadTargetKind::Bot => {

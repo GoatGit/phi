@@ -52,6 +52,8 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const searchSeqRef = useRef(0);
 
   // List state
   const [files, setFiles] = useState<DailyMemoryFileInfo[]>([]);
@@ -105,15 +107,20 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
         setSearching(false);
         return;
       }
+      const seq = ++searchSeqRef.current;
       setSearching(true);
       try {
         const results = await workspaceApi.searchDailyMemoryFiles(query.trim());
+        if (seq !== searchSeqRef.current) return;
         setSearchResults(results);
       } catch (err) {
+        if (seq !== searchSeqRef.current) return;
         console.error("Failed to search daily memory files:", err);
         toast.error(t("workspace.dailyMemory.searchFailed"));
       } finally {
-        setSearching(false);
+        if (seq === searchSeqRef.current) {
+          setSearching(false);
+        }
       }
     },
     [t],
@@ -158,7 +165,10 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
     if (!isOpen || editingFile) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // 仅在焦点位于每日记忆面板内部时拦截 Cmd/Ctrl+F，避免劫持页面其他区域查找
       if ((e.metaKey || e.ctrlKey) && e.key === "f") {
+        const root = panelRef.current;
+        if (!root || !root.contains(document.activeElement)) return;
         e.preventDefault();
         if (!isSearchOpen) {
           openSearch();
@@ -357,7 +367,7 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
         title={t("workspace.dailyMemory.title")}
         onClose={handleClose}
       >
-        <div className="space-y-4">
+        <div ref={panelRef} className="space-y-4">
           {/* Header with path, search, and create button */}
           <div className="flex items-center justify-between gap-2">
             <HoverTip content={t("workspace.openDirectory")}>

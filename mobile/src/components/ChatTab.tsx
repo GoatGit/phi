@@ -268,6 +268,16 @@ export function ChatTab({
         const nextWs = wRes.workspaces ?? [];
         setWorkspaces(nextWs);
         writeMobileCache(wsListCacheKey, nextWs);
+        // 清理已从 PC 移除的过期工作区缓存，防止持续请求不存在路径
+        setSelectedWs((prev) => {
+          if (!prev) return prev;
+          const stillExists = nextWs.some((w) => w.root === prev);
+          if (!stillExists) {
+            if (wsCacheKey) writeMobileCache(wsCacheKey, "");
+            return "";
+          }
+          return prev;
+        });
       }
       writeMobileCache(cacheKey, { bots: nextBots, groups: nextGroups });
       onTargetsLoaded?.(nextBots, nextGroups);
@@ -392,6 +402,7 @@ export function ChatTab({
     panelSeqRef.current++;
     setThreadId(null);
     setMessages([]);
+    setAttachments((prev) => prev.filter((a) => a.kind !== "file"));
     setFsDir("");
     setPanelError(null);
     setPanel("none");
@@ -537,13 +548,13 @@ export function ChatTab({
     }
   };
 
-  const awaitingMsg = useMemo(
-    () =>
-      [...messages]
-        .reverse()
-        .find((m) => m.senderKind === "bot" && hasAwaitUserSignal(m.content)),
-    [messages],
-  );
+  const awaitingMsg = useMemo(() => {
+    const latest = [...messages]
+      .reverse()
+      .find((m) => m.senderKind !== "system");
+    if (!latest || latest.senderKind !== "bot") return undefined;
+    return hasAwaitUserSignal(latest.content) ? latest : undefined;
+  }, [messages]);
 
   const fmtMention = useCallback(
     (tok: string) => resolveBotMentions(tok, bots),
@@ -1084,19 +1095,6 @@ export function ChatTab({
                   <Mic size={22} strokeWidth={1.95} />
                 )}
               </button>
-              {!voiceRecorder.recording &&
-                (draft.trim().length > 0 || attachments.length > 0) && (
-                  <button
-                    type="button"
-                    className="pm-pill-send"
-                    aria-label="发送消息"
-                    disabled={!selected || transcribing}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => void handleSend()}
-                  >
-                    <ArrowUp size={16} strokeWidth={2.2} />
-                  </button>
-                )}
             </>
           )}
         </div>

@@ -231,7 +231,7 @@ pub(crate) fn read_workspace_file_safe(
     Ok((content, meta.len(), truncated, false))
 }
 
-/// 解析并校验工作区内相对路径，严格禁止 `..` 或符号链接逃逸出工作区根目录。
+/// 解析并校验工作区内相对路径，严格禁止 `..`、盘符、根路径或符号链接逃逸出工作区根目录。
 pub(crate) fn resolve_workspace_subpath(
     root: &std::path::Path,
     rel: &str,
@@ -239,11 +239,26 @@ pub(crate) fn resolve_workspace_subpath(
     let canonical_root = root
         .canonicalize()
         .map_err(|e| format!("无法访问工作区目录：{e}"))?;
-    let clean = rel.trim().trim_start_matches('/').trim_start_matches('\\');
+    let trimmed = rel.trim();
+    if trimmed.is_empty() || trimmed == "." {
+        return Ok(canonical_root);
+    }
+    let clean = trimmed.trim_start_matches('/').trim_start_matches('\\');
     if clean.is_empty() || clean == "." {
         return Ok(canonical_root);
     }
-    let joined = canonical_root.join(clean);
+    let rel_path = std::path::Path::new(clean);
+    for comp in rel_path.components() {
+        match comp {
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::ParentDir => {
+                return Err("path-outside-workspace".into());
+            }
+            std::path::Component::CurDir | std::path::Component::Normal(_) => {}
+        }
+    }
+    let joined = canonical_root.join(rel_path);
     let canonical = joined
         .canonicalize()
         .map_err(|e| format!("路径不存在或不可访问：{e}"))?;
@@ -2733,16 +2748,17 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let started = Instant::now();
             let shell = if cfg!(windows) { "cmd" } else { "sh" };
             let flag = if cfg!(windows) { "/C" } else { "-lc" };
-            let child = match tokio::process::Command::new(shell)
-                .arg(flag)
+            let mut cmd = tokio::process::Command::new(shell);
+            cmd.arg(flag)
                 .arg(command)
                 .current_dir(&cwd_path)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-            {
+                .kill_on_drop(true);
+            #[cfg(unix)]
+            cmd.process_group(0);
+            let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
                     return MeshResponse {
@@ -2753,26 +2769,56 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     };
                 }
             };
-            let run = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output()).await;
+            const EXEC_CAP: usize = 64 * 1024;
+            let stdout_pipe = child.stdout.take();
+            let stderr_pipe = child.stderr.take();
+            let stdout_task = tokio::spawn(async move {
+                let Some(reader) = stdout_pipe else {
+                    return (Vec::new(), false);
+                };
+                use tokio::io::AsyncReadExt;
+                let mut buf = Vec::new();
+                let _ = reader.take((EXEC_CAP + 1) as u64).read_to_end(&mut buf).await;
+                let truncated = buf.len() > EXEC_CAP;
+                if truncated {
+                    buf.truncate(EXEC_CAP);
+                }
+                (buf, truncated)
+            });
+            let stderr_task = tokio::spawn(async move {
+                let Some(reader) = stderr_pipe else {
+                    return (Vec::new(), false);
+                };
+                use tokio::io::AsyncReadExt;
+                let mut buf = Vec::new();
+                let _ = reader.take((EXEC_CAP + 1) as u64).read_to_end(&mut buf).await;
+                let truncated = buf.len() > EXEC_CAP;
+                if truncated {
+                    buf.truncate(EXEC_CAP);
+                }
+                (buf, truncated)
+            });
+            let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
+                let status = child.wait().await?;
+                let (out_bytes, out_trunc) = stdout_task.await.unwrap_or_default();
+                let (err_bytes, err_trunc) = stderr_task.await.unwrap_or_default();
+                Ok::<_, std::io::Error>((status, out_bytes, out_trunc, err_bytes, err_trunc))
+            })
+            .await;
             let elapsed_ms = started.elapsed().as_millis() as i64;
-            match run {
-                Ok(Ok(out)) => {
-                    let cap = 64 * 1024;
-                    let raw_stdout = String::from_utf8_lossy(&out.stdout);
-                    let raw_stderr = String::from_utf8_lossy(&out.stderr);
-                    let truncated =
-                        raw_stdout.chars().count() > cap || raw_stderr.chars().count() > cap;
-                    let stdout: String = raw_stdout.chars().take(cap).collect();
-                    let stderr: String = raw_stderr.chars().take(cap).collect();
+            match wait_res {
+                Ok(Ok((status, out_bytes, out_trunc, err_bytes, err_trunc))) => {
+                    let (stdout, _) = truncate_utf8_bytes(&out_bytes, EXEC_CAP);
+                    let (stderr, _) = truncate_utf8_bytes(&err_bytes, EXEC_CAP);
                     MeshResponse {
                         id: req.id,
                         ok: true,
                         payload: json!({
-                            "exitCode": out.status.code(),
+                            "exitCode": status.code(),
                             "stdout": stdout,
                             "stderr": stderr,
                             "elapsedMs": elapsed_ms,
-                            "truncated": truncated,
+                            "truncated": out_trunc || err_trunc,
                         }),
                         error: None,
                     }
@@ -2783,12 +2829,15 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     payload: json!({}),
                     error: Some(format!("terminal-spawn-failed:{e}")),
                 },
-                Err(_) => MeshResponse {
-                    id: req.id,
-                    ok: false,
-                    payload: json!({}),
-                    error: Some("terminal-timeout".into()),
-                },
+                Err(_) => {
+                    kill_child_group(&mut child).await;
+                    MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some("terminal-timeout".into()),
+                    }
+                }
             }
         }
         other => MeshResponse {
