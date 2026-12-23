@@ -145,3 +145,37 @@ export function suggestMcpToolsForDraft(
     })
     .slice(0, 3);
 }
+
+/** 零权限 Bot 模板包（I-045）：导入/导出时强制剥离凭据、MCP、技能授权与工作区绑定。 */
+export interface ZeroTrustBotTemplate {
+  name: string;
+  description: string;
+  prompt: string;
+  appId: string;
+  reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | null;
+}
+
+const ALLOWED_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
+export function sanitizeBotTemplate(raw: unknown): ZeroTrustBotTemplate | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj.name === "string" ? obj.name.trim().slice(0, 120) : "";
+  const prompt =
+    typeof obj.prompt === "string" ? obj.prompt.trim().slice(0, 16_000) : "";
+  if (!name || !prompt) return null;
+  const description =
+    typeof obj.description === "string"
+      ? obj.description.trim().slice(0, 400)
+      : "";
+  const appId =
+    typeof obj.appId === "string" && obj.appId.trim()
+      ? obj.appId.trim().slice(0, 32)
+      : "claude";
+  const effort =
+    typeof obj.reasoningEffort === "string" &&
+    ALLOWED_EFFORTS.has(obj.reasoningEffort)
+      ? (obj.reasoningEffort as ZeroTrustBotTemplate["reasoningEffort"])
+      : null;
+  return { name, description, prompt, appId, reasoningEffort: effort };
+}

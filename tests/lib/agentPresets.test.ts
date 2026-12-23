@@ -5,6 +5,7 @@ import {
   getLatestNotificationTarget,
   loadAgentPresets,
   recordLatestNotificationTarget,
+  sanitizeBotTemplate,
   suggestMcpToolsForDraft,
   upsertAgentPreset,
 } from "@/lib/agentPresets";
@@ -83,5 +84,29 @@ describe("pickSmartSplitDirection (I-010)", () => {
     expect(pickSmartSplitDirection(800, 400)).toBe("right");
     expect(pickSmartSplitDirection(400, 800)).toBe("down");
     expect(pickSmartSplitDirection(500, 0)).toBe("right");
+  });
+});
+
+describe("sanitizeBotTemplate (I-045)", () => {
+  it("strips credentials, MCP, skills, and workspace fields", () => {
+    const clean = sanitizeBotTemplate({
+      name: "  审查员  ",
+      prompt: "检查安全漏洞",
+      description: "代码审计助手",
+      appId: "codex",
+      reasoningEffort: "high",
+      apiKey: "secret",
+      allowedSkillIds: ["shell"],
+      defaultWorkspace: "/Users/alice/private",
+      mcpServers: ["github"],
+    });
+    expect(clean).toEqual({
+      name: "审查员",
+      description: "代码审计助手",
+      prompt: "检查安全漏洞",
+      appId: "codex",
+      reasoningEffort: "high",
+    });
+    expect(sanitizeBotTemplate({ name: "", prompt: "x" })).toBeNull();
   });
 });
