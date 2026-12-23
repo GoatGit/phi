@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ChevronRight,
@@ -17,6 +18,13 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { isLinux } from "@/lib/platform";
+import {
+  loadNotifyChimePrefs,
+  playNotifyChime,
+  saveNotifyChimePrefs,
+  type NotifyChimeProfile,
+  type NotifyEventKind,
+} from "@/lib/notifyChime";
 import { TerminalSelect } from "@/components/settings/TerminalSettings";
 import {
   SettingsBlock,
@@ -47,6 +55,13 @@ export function GeneralSection({
 }: GeneralSectionProps) {
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
+  const [chimePrefs, setChimePrefs] = useState(loadNotifyChimePrefs);
+  const updateChime = (kind: NotifyEventKind, profile: NotifyChimeProfile) => {
+    const next = { ...chimePrefs, [kind]: profile };
+    setChimePrefs(next);
+    saveNotifyChimePrefs(next);
+    if (profile !== "off") playNotifyChime(kind);
+  };
 
   return (
     <>
@@ -263,6 +278,41 @@ export function GeneralSection({
               />
             }
           />
+        </SettingsCard>
+      </SettingsBlock>
+
+      <SettingsBlock title="事件提示音">
+        <SettingsCard>
+          {(
+            [
+              { kind: "needsYou" as const, label: "等待人工处理（Needs You）" },
+              { kind: "done" as const, label: "回复 / 任务完成" },
+              { kind: "error" as const, label: "执行失败" },
+            ] as const
+          ).map(({ kind, label }) => (
+            <SettingsRow
+              key={kind}
+              label={label}
+              control={
+                <Select
+                  value={chimePrefs[kind]}
+                  onValueChange={(value) =>
+                    updateChime(kind, value as NotifyChimeProfile)
+                  }
+                >
+                  <SelectTrigger className="h-8 w-[140px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="off">静音</SelectItem>
+                    <SelectItem value="soft">轻柔单音</SelectItem>
+                    <SelectItem value="ping">清脆双音</SelectItem>
+                    <SelectItem value="alert">低沉提醒</SelectItem>
+                  </SelectContent>
+                </Select>
+              }
+            />
+          ))}
         </SettingsCard>
       </SettingsBlock>
     </>

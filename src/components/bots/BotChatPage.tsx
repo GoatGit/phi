@@ -70,6 +70,7 @@ import {
   suggestMcpToolsForDraft,
 } from "@/lib/agentPresets";
 import { uniqueAttachmentFilename } from "@/lib/filePathLinks";
+import { playNotifyChime } from "@/lib/notifyChime";
 import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
@@ -1279,6 +1280,7 @@ export function BotChatPage({
           id: targetId,
           threadId: sentThreadId,
         });
+        playNotifyChime("done");
         // 即使组件在等待期间被卸载再切回，也通过 completedThreadListeners 通知当前视图拉取最新消息
         if (activeThreadIdRef.current === sentThreadId) {
           setMessages((prev) => {
