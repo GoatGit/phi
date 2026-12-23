@@ -29,7 +29,11 @@ import {
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
-import { loadAgentPresets, sanitizeBotTemplate } from "@/lib/agentPresets";
+import {
+  loadAgentPresets,
+  sanitizeBotTemplate,
+  TIER_ROUTING_PRESETS,
+} from "@/lib/agentPresets";
 import { connectorsApi } from "@/lib/api/connectors";
 import { mcpApi } from "@/lib/api/mcp";
 import { taskSpecsApi, type ComposerSkillItem } from "@/lib/api/taskSpecs";
@@ -552,6 +556,36 @@ export function BotEditorDialog({
                 })}
               </div>
             )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-fg-3">
+                推理档位：
+              </span>
+              {TIER_ROUTING_PRESETS.map((tier) => {
+                const active =
+                  (draft.reasoningEffort ?? null) === tier.reasoningEffort;
+                return (
+                  <button
+                    key={tier.tier}
+                    type="button"
+                    title={tier.hint}
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        reasoningEffort: tier.reasoningEffort,
+                      }))
+                    }
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                      active
+                        ? "border-action bg-action-soft text-action"
+                        : "border-border/70 bg-subtle text-fg-2 hover:text-fg-1",
+                    )}
+                  >
+                    {tier.label}
+                  </button>
+                );
+              })}
+            </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption font-medium text-fg-2">
                 {t("bots.editor.engine")}
