@@ -715,6 +715,7 @@ pub(crate) fn draft_review_delivery(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn router_review_deliver(
     state: State<'_, AppState>,
     root: String,
@@ -1711,4 +1712,38 @@ pub async fn router_resolve_task(
     )?;
     runtime::kick(&app);
     Ok(())
+}
+
+/// 扫描已登记工作区 `.worktrees/` 下的磁盘占用与状态（`I-005`）。
+#[tauri::command]
+pub async fn router_worktree_usage(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Vec<crate::super_agent::worktree::WorktreeUsage>, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || crate::super_agent::worktree::scan_usage(&validated))
+        .await
+        .map_err(|e| format!("worktree-usage-task-failed:{e}"))?
+}
+
+/// 安全清理已登记工作区下过期的 `phi/` 工作树（`I-005`）。
+#[tauri::command]
+pub async fn router_worktree_cleanup(
+    state: State<'_, AppState>,
+    root: String,
+    keep_names: Option<Vec<String>>,
+    delete_dirty: Option<bool>,
+) -> Result<crate::super_agent::worktree::WorktreeCleanupReport, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    let keep = keep_names.unwrap_or_default();
+    let force_dirty = delete_dirty.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        crate::super_agent::worktree::cleanup_stale(&validated, &keep, force_dirty)
+    })
+    .await
+    .map_err(|e| format!("worktree-cleanup-task-failed:{e}"))?
 }

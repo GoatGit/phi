@@ -112,6 +112,8 @@ interface CapturedThreadStep {
   durationMs?: number | null;
 }
 const inFlightThreads = new Map<string, InFlightThreadState>();
+/** 按 threadId 持久化未发送草稿，切换 Bot/群组/话题时不丢失输入内容。 */
+const draftsByThread = new Map<string, string>();
 const pendingOptimisticByThread = new Map<string, BotMessage>();
 const stepsByThread = new Map<string, CapturedThreadStep[]>();
 const inFlightListeners = new Set<() => void>();
@@ -504,10 +506,27 @@ export function BotChatPage({
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [editingThreadTitle, setEditingThreadTitle] = useState("");
+  const [confirmClearOtherThreads, setConfirmClearOtherThreads] =
+    useState(false);
+  const [threadQuery, setThreadQuery] = useState("");
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<
     string | null
   >(null);
   const activeThreadIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = activeThreadIdRef.current;
+    if (!id) return;
+    if (draft) {
+      draftsByThread.set(id, draft);
+    } else {
+      draftsByThread.delete(id);
+    }
+  }, [draft]);
+
+  useEffect(() => {
+    const restored = activeThreadId ? (draftsByThread.get(activeThreadId) ?? "") : "";
+    setDraft(restored);
+  }, [activeThreadId]);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
     null,
@@ -799,7 +818,6 @@ export function BotChatPage({
     setThreads([]);
     setActiveThreadId(null);
     setMessages([]);
-    setDraft("");
     setMentionQuery(null);
     appliedPreferredRef.current = null;
 
@@ -1079,6 +1097,22 @@ export function BotChatPage({
     [targetId, targetKind, defaultWorkspace],
   );
 
+  const handleClearOtherThreads = useCallback(async () => {
+    const keepId = activeThreadIdRef.current;
+    const otherIds = threadsRef.current
+      .filter((th) => th.id !== keepId)
+      .map((th) => th.id);
+    if (otherIds.length === 0) return;
+    try {
+      const deleted = await botsApi.deleteThreads(otherIds);
+      setThreads((prev) => prev.filter((th) => th.id === keepId));
+      setConfirmClearOtherThreads(false);
+      toast.success(`已清理 ${deleted} 个历史话题`);
+    } catch (err) {
+      toast.error(String(err));
+    }
+  }, []);
+
   const handleMountWorkspace = useCallback(
     async (workspaceRoot: string | null) => {
       if (!activeThread) return;
@@ -1124,13 +1158,15 @@ export function BotChatPage({
         }
       }
 
+      const sentAttachments =
+        !overrideText && !continueRelay ? [...attachments] : [];
       const attachBlock =
         !overrideText && !continueRelay
-          ? formatAttachmentsForPrompt(attachments)
+          ? formatAttachmentsForPrompt(sentAttachments)
           : "";
       const text = [rawInput, attachBlock].filter(Boolean).join("\n\n");
       if (!continueRelay && !text) return;
-      if (!overrideText && !continueRelay && attachments.length > 0) {
+      if (!overrideText && !continueRelay && sentAttachments.length > 0) {
         setAttachments([]);
       }
 
@@ -1315,7 +1351,10 @@ export function BotChatPage({
           !continueRelay &&
           activeThreadIdRef.current === sentThreadId
         ) {
-          setDraft((prev) => (prev.trim() ? prev : text));
+          setDraft((prev) => (prev.trim() ? prev : rawInput));
+          if (sentAttachments.length > 0) {
+            setAttachments((prev) => (prev.length > 0 ? prev : sentAttachments));
+          }
         }
       } finally {
         if (optimisticId) {
@@ -1800,6 +1839,7 @@ export function BotChatPage({
           if (!open) {
             setEditingThreadId(null);
             setConfirmDeleteThreadId(null);
+            setThreadQuery("");
           }
         }}
       >
@@ -1823,7 +1863,62 @@ export function BotChatPage({
             <span>{t("bots.newThread")}</span>
           </DropdownMenuItem>
           {threads.length > 0 && <DropdownMenuSeparator />}
-          {threads.map((th) => {
+          {threads.length > 2 && activeThread && (
+            <div
+              className="flex items-center justify-end px-1.5 pb-1"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirmClearOtherThreads) {
+                    void handleClearOtherThreads();
+                  } else {
+                    setConfirmClearOtherThreads(true);
+                  }
+                }}
+                onBlur={() => setConfirmClearOtherThreads(false)}
+                className={cn(
+                  "rounded px-1.5 py-0.5 text-[10.5px] transition-colors",
+                  confirmClearOtherThreads
+                    ? "bg-danger-soft text-danger-text font-medium"
+                    : "text-fg-3 hover:bg-subtle hover:text-fg-1",
+                )}
+              >
+                {confirmClearOtherThreads
+                  ? `确认清理其余 ${threads.length - 1} 个话题？`
+                  : `清理其余 ${threads.length - 1} 个话题`}
+              </button>
+            </div>
+          )}
+          {threads.length > 3 && (
+            <div
+              className="px-1.5 pb-1.5 pt-0.5"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+            >
+              <Input
+                value={threadQuery}
+                onChange={(e) => setThreadQuery(e.target.value)}
+                placeholder={t("bots.searchThreads", {
+                  defaultValue: "搜索话题…",
+                })}
+                aria-label={t("bots.searchThreads", {
+                  defaultValue: "搜索话题",
+                })}
+                className="h-7 text-caption"
+              />
+            </div>
+          )}
+          {(threadQuery.trim()
+            ? threads.filter((th) =>
+                (th.title || "")
+                  .toLowerCase()
+                  .includes(threadQuery.trim().toLowerCase()),
+              )
+            : threads
+          ).map((th) => {
             const isRenaming = editingThreadId === th.id;
             const isConfirmingDelete = confirmDeleteThreadId === th.id;
             const wsLabel = th.workspaceRoot
@@ -3160,7 +3255,9 @@ export function BotChatPage({
                 />
                 {(() => {
                   const canSend =
-                    !sending && Boolean(draft.trim()) && Boolean(activeThread);
+                    !sending &&
+                    (Boolean(draft.trim()) || attachments.length > 0) &&
+                    Boolean(activeThread);
                   return (
                     <button
                       type="button"

@@ -277,6 +277,18 @@ pub async fn bot_threads_delete(
         .map_err(|e| e.to_string())
 }
 
+/// 原子批量删除多个对话线程及其消息（`I-004`）。
+#[tauri::command]
+pub async fn bot_threads_delete_batch(
+    state: State<'_, AppState>,
+    thread_ids: Vec<String>,
+) -> Result<usize, String> {
+    state
+        .db
+        .delete_bot_threads(&thread_ids)
+        .map_err(|e| e.to_string())
+}
+
 /// 动态挂载或卸载线程的工作区上下文（`None` = 回到全局模式，非空须为已登记工作区）。
 #[tauri::command]
 pub async fn bot_threads_mount_workspace(

@@ -33,9 +33,9 @@
 | --- | --- | --- | --- | --- |
 | `I-001` | `backlog` | 后台自动化任务独立选便宜小模型 + 单轮/日预算熔断 | 后台自动巡检默认高价模型，一轮消耗约 **4.3M token**，用户被迫手动关闭，并呼吁默认关闭。 | 守住「周期循环模型默认关」（见 `LESSONS.md`），为所有定时/巡检模型任务增加独立小模型选择器与预算熔断。 |
 | `I-002` | `planned` | Worker 启动指令瘦身（按角色注入最小子集） | 每次派发让 worker 先读 **48 KB（12k–15k token）** 完整手册，上下文与费用浪费严重。 | 首期已落地（`super_agent/agents.rs`）：受限 Worker 自动裁剪 `需要先问用户` 列表，并新增 `compact_prompt_block()` 压缩记忆块空白与多余空行（回归切面 `rsi_cut_ideas_r2_slimming.rs`）。后续继续评估完整角色手册分片。 |
-| `I-003` | `shipped` | 层级 Bot 的 `Needs You` 上报权限硬策略 | 多层级协作时上下游 Bot 都会触发 `Needs You` 重复打扰，用户希望通过策略开关硬限制（如仅允许顶层节点上报）。 | 已落地后端硬策略 + DTO + 运行时接线：`RouterAgent.can_escalate_to_user`（`canEscalateToUser`，默认 `true`），受限 Worker 在 `harness()` 强制注入上报 Lead Bot 规则，且 `reconcile()` 3 处 `NeedsYou` 分支优先按 `run.agent_id` 快照标记 `[需 Lead 汇总]`（回归切面 `rsi_cut_ideas_r1_escalation.rs`、`rsi_cut_ideas_r5_tier4_agent_match.rs`）。后续补齐 Bot 配置 UI 开关及派发期其余 `NeedsYou` 分支。 |
-| `I-004` | `planned` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 后端原语已落地（`bots/store.rs`）：单 SQLite 事务的 `Database::delete_bot_threads()`（自动去重、跳过空白、返回真实删除条数，回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。后续补齐自动归档、Tauri command 与前端多选/折叠分组 UI。 |
-| `I-005` | `planned` | Worktree 磁盘统计、一键清理与依赖共享 | 高频使用后 worktree 堆积严重，每个 worktree 复制完整 `node_modules` 吃爆磁盘。 | 后端原语已落地（`super_agent/worktree.rs`）：`dir_size_bytes()`（严格跳过软链）、`scan_usage()`（仅扫描带 `.git` 文件的 linked git worktree）与 `cleanup_stale()`（保护活跃树、脏树及非 `phi/` 分支工作树，删除前复检 `dirty`，回归切面 `rsi_cut_ideas_b2_r1_worktree.rs`）。后续接工作区/设置 UI 入口与共享依赖引导。 |
+| `I-003` | `shipped` | 层级 Bot 的 `Needs You` 上报权限硬策略 | 多层级协作时上下游 Bot 都会触发 `Needs You` 重复打扰，用户希望通过策略开关硬限制（如仅允许顶层节点上报）。 | 已落地后端硬策略 + DTO + `reconcile()` 运行时接线 + Bot 编辑弹窗开关（`BotEditorDialog.tsx`），默认 `true`，关闭后受限 Worker 仅上报 Lead Bot 汇总（回归切面 `rsi_cut_ideas_r1_escalation.rs`、`rsi_cut_ideas_r5_tier4_agent_match.rs`）。 |
+| `I-004` | `planned` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 已落地单 SQLite 事务的 `Database::delete_bot_threads()`、`bot_threads_delete_batch` 命令及 `BotChatPage.tsx` 话题菜单「清理其余 N 个话题」二次确认入口（回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。后续补齐自动归档与折叠分组。 |
+| `I-005` | `planned` | Worktree 磁盘统计、一键清理与依赖共享 | 高频使用后 worktree 堆积严重，每个 worktree 复制完整 `node_modules` 吃爆磁盘。 | 已落地 `dir_size_bytes()` / `scan_usage()` / `cleanup_stale()`、`router_worktree_usage` / `router_worktree_cleanup` 命令及 `AutoRouterPanel.tsx`「工作树磁盘占用」统计与一键清理入口（回归切面 `rsi_cut_ideas_b2_r1_worktree.rs`）。后续补齐 `.venv`/`node_modules` 共享引导。 |
 
 #### P1 / 中高价值
 
@@ -140,6 +140,32 @@
 | --- | --- | --- | --- | --- |
 | `I-049` | `backlog` | 插件 API：左侧栏挂载、富 Popover 与稳定会话 ID | 希望插件能挂载左侧栏；状态栏纯文本 tooltip 会把多行压成超宽单行；UI 视图 UUID 与底层会话哈希不一致导致插件难关联。 | 扩展插件槽位（含左栏）与锚定富文本 Popover，统一暴露稳定 `providerSessionId`。 |
 | `I-050` | `backlog` | 编排拓扑与 YAML 双向同步 & Artifact 可选内网开关 | 希望拖拽画层级/流水线拓扑（含质量门禁）并与仓库 YAML 同步；部分内部工具原型希望 Artifact 显式开启内网访问开关。 | 评估在任务流视图上支持 YAML 导入导出同步；为沙箱 Artifact 提供默认关闭、显式确认的本机/内网访问开关。 |
+
+---
+
+### 批次 2026-12-23 · 公开缺陷与体验反馈（剪贴板 / 通知 / Git / Windows WSL）
+
+> 来源：外部同类多 Agent 工具公开缺陷与功能讨论摘要（聚焦个人桌面与多设备体验，已做全面去标识化处理）
+
+#### P1 / 高频交互
+
+| ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
+| --- | --- | --- | --- | --- |
+| `I-051` | `backlog` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 聊天输入框、内置终端（落盘临时 PNG 并传入路径）与移动端统一识别剪贴板图片；目标宿主未就绪时先暂存并提示。 |
+| `I-052` | `backlog` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 本地图片预览加 `mtime`/哈希防缓存；移动端支持拉取并内联渲染工作区相对路径图片。 |
+| `I-053` | `backlog` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 提供可配置的快捷键，一键打开并聚焦最新通知对应的工作区、Bot 或审阅条目。 |
+| `I-054` | `backlog` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 在通知设置中支持按「需处理 / 完成 / 失败」分别静音或选择不同提示音（支持本地音频文件）。 |
+| `I-055` | `backlog` | 提交框 `↑`/`↓` 历史回溯 & AI Commit 强绑定暂存 Diff | 提交输入框缺少方向键回溯历史消息的肌肉记忆；模板缺失时 AI 生成提交说明会静默退回占位文本而忽略实际 staged diff。 | 提交框补齐 `↑`/`↓` 历史导航；AI 生成 Commit 前强制校验实际暂存 diff 非空且已注入上下文。 |
+| `I-056` | `backlog` | Diff 批注快捷键全视图统一 | 新增批注与发送批注快捷键在标准 Git Diff、AI Diff 与普通文件夹工作区中行为不一致，打断键盘流。 | 统一抽象批注快捷键与提交键位（明确 `Enter` / `Alt+Enter` / `Cmd+Enter` 语义并展示按键提示）。 |
+| `I-057` | `backlog` | Windows 按项目切换 Shell（WSL / PowerShell / CMD） | 不同项目需混用 WSL 与 PowerShell，且部分仓库必须留在 `C:\` 盘；WSL 会话冷恢复易丢失 distro、路径风格与 CWD。 | 工作区支持 `shellOverride`；持久化并准确还原 WSL distro、路径映射与工作目录。 |
+
+#### P2 / 生命周期与细节
+
+| ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
+| --- | --- | --- | --- | --- |
+| `I-058` | `backlog` | 工作区休眠/唤醒钩子 & 防止手动休眠被误唤醒 | 用户希望休眠/唤醒工作区时自动启停关联开发服务；部分实现中已手动休眠的工作区会被后台自动拉起执行 `--resume`。 | 可选支持 `sleep`/`wake` 生命周期钩子；手动休眠态必须硬拦截后台自动恢复。 |
+| `I-059` | `backlog` | 临时截图/附件命名唯一化（防历史图片被覆盖） | 连续多步截图若复用同一个临时文件名，会导致对话历史里的旧图片被新图覆盖或显示错乱。 | 所有粘贴/生成的临时附件文件名统一包含时间戳或内容哈希。 |
+| `I-060` | `backlog` | Windows + WSL2 下结构化聊天视图对齐原生体验 | WSL2 环境中结构化聊天视图与 CLI 终端切换能力明显滞后于 macOS/Linux。 | 补齐 WSL2 路径下的结构化聊天会话与终端无缝切换。 |
 
 ---
 

@@ -197,6 +197,9 @@ export const botsApi = {
   deleteThread(threadId: string): Promise<void> {
     return invoke("bot_threads_delete", { threadId });
   },
+  deleteThreads(threadIds: string[]): Promise<number> {
+    return invoke("bot_threads_delete_batch", { threadIds });
+  },
   mountWorkspace(
     threadId: string,
     workspaceRoot: string | null,

@@ -733,4 +733,37 @@ export const superAgentApi = {
       taskId,
       limit: limit ?? null,
     }),
+  /** 扫描工作区 `.worktrees/` 磁盘占用与状态（I-005）。 */
+  worktreeUsage: (root: string) =>
+    invoke<WorktreeUsage[]>("router_worktree_usage", { root }),
+  /** 安全清理过期且干净的 `phi/` 工作树（I-005）。 */
+  worktreeCleanup: (
+    root: string,
+    keepNames?: string[],
+    deleteDirty = false,
+  ) =>
+    invoke<WorktreeCleanupReport>("router_worktree_cleanup", {
+      root,
+      keepNames: keepNames ?? null,
+      deleteDirty,
+    }),
 };
+
+/** 单棵工作树的磁盘占用快照（I-005）。 */
+export interface WorktreeUsage {
+  name: string;
+  path: string;
+  branch: string | null;
+  sizeBytes: number;
+  dirty: boolean;
+}
+
+/** 清理过期工作树后的汇总报告（I-005）。 */
+export interface WorktreeCleanupReport {
+  removed: string[];
+  skippedActive: string[];
+  skippedDirty: string[];
+  skippedForeign: string[];
+  reclaimedBytes: number;
+  errors: string[];
+}

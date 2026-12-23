@@ -279,10 +279,46 @@ fn runtime_log_level_allows(level: log::Level, max_level: log::LevelFilter) -> b
     max_level.to_level().is_some_and(|maximum| level <= maximum)
 }
 
+/// 待前端消费的深链接队列（解决冷启动与轻量模式唤醒时事件早于监听器挂载导致丢失的问题）。
+fn pending_deeplinks() -> &'static std::sync::Mutex<Vec<crate::deeplink::DeepLinkImportRequest>> {
+    static QUEUE: std::sync::OnceLock<
+        std::sync::Mutex<Vec<crate::deeplink::DeepLinkImportRequest>>,
+    > = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// 最近一次处理的深链接 URL 与时间戳（防止 macOS `RunEvent::Opened` 与 `on_open_url` 双重触发）。
+fn is_duplicate_deeplink(url_str: &str) -> bool {
+    static LAST: std::sync::OnceLock<
+        std::sync::Mutex<Option<(String, std::time::Instant)>>,
+    > = std::sync::OnceLock::new();
+    let lock = LAST.get_or_init(|| std::sync::Mutex::new(None));
+    let Ok(mut guard) = lock.lock() else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    if let Some((prev, at)) = guard.as_ref() {
+        if prev == url_str && now.duration_since(*at) < std::time::Duration::from_secs(3) {
+            return true;
+        }
+    }
+    *guard = Some((url_str.to_string(), now));
+    false
+}
+
+/// 前端挂载时拉取冷启动或轻量模式唤醒前已入队的深链接请求。
+#[tauri::command]
+fn take_pending_deeplinks() -> Vec<crate::deeplink::DeepLinkImportRequest> {
+    pending_deeplinks()
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
 /// 统一处理 phi:// 深链接 URL
 ///
-/// - 解析 URL
-/// - 向前端发射 `deeplink-import` / `deeplink-error` 事件
+/// - 解析 URL（带短期去重，防止 macOS 双回调重复弹出）
+/// - 入队待消费队列并向前端发射 `deeplink-import` / 脱敏后的 `deeplink-error` 事件
 /// - 可选：在成功时聚焦主窗口
 fn handle_deeplink_url(
     app: &tauri::AppHandle,
@@ -292,6 +328,11 @@ fn handle_deeplink_url(
 ) -> bool {
     if !url_str.starts_with("phi://") {
         return false;
+    }
+
+    if is_duplicate_deeplink(url_str) {
+        log::debug!("跳过重复深链接回调 ({source}): {}", url_for_log(url_str));
+        return true;
     }
 
     log::info!(
@@ -307,6 +348,13 @@ fn handle_deeplink_url(
                 request.app,
                 request.name
             );
+
+            if let Ok(mut queue) = pending_deeplinks().lock() {
+                if queue.len() >= 16 {
+                    queue.remove(0);
+                }
+                queue.push(request.clone());
+            }
 
             if let Err(e) = app.emit("deeplink-import", &request) {
                 log::error!("✗ Failed to emit deeplink-import event: {e}");
@@ -338,7 +386,7 @@ fn handle_deeplink_url(
             if let Err(emit_err) = app.emit(
                 "deeplink-error",
                 serde_json::json!({
-                    "url": url_str,
+                    "url": url_for_log(url_str).to_string(),
                     "error": e.to_string()
                 }),
             ) {
@@ -672,6 +720,10 @@ pub fn run() {
                         let _ = window.show();
                         let _ = window.set_focus();
                         window_bounds::schedule_recovery(window.app_handle());
+                        #[cfg(target_os = "linux")]
+                        {
+                            linux_fix::nudge_main_window(window.clone(), "db_version_too_new");
+                        }
                     }
                     return Ok(());
                 }
@@ -1144,6 +1196,15 @@ pub fn run() {
                 }
             }
 
+            // 读取冷启动深链接（Windows/Linux 通过协议拉起新进程时携带）
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in urls {
+                    if handle_deeplink_url(app.handle(), url.as_str(), true, "get_current") {
+                        break;
+                    }
+                }
+            }
+
             // 注册 URL 处理回调（所有平台通用）
             app.deep_link().on_open_url({
                 let app_handle = app.handle().clone();
@@ -1356,10 +1417,10 @@ pub fn run() {
                     log::warn!("Periodic backup failed on startup: {e}");
                 }
 
-                // Periodic maintenance timer: run once per day while the app is running
+                // Periodic maintenance timer: check hourly while running so 6h/12h schedules trigger accurately
                 let db_for_timer = state.db.clone();
                 tauri::async_runtime::spawn(async move {
-                    const PERIODIC_MAINTENANCE_INTERVAL_SECS: u64 = 24 * 60 * 60;
+                    const PERIODIC_MAINTENANCE_INTERVAL_SECS: u64 = 60 * 60;
                     let mut interval = tokio::time::interval(std::time::Duration::from_secs(
                         PERIODIC_MAINTENANCE_INTERVAL_SECS,
                     ));
@@ -1584,6 +1645,8 @@ pub fn run() {
             super_agent::commands::task_open_worker,
             super_agent::control::control_task_audit,
             super_agent::commands::router_worker_state,
+            super_agent::commands::router_worktree_usage,
+            super_agent::commands::router_worktree_cleanup,
             bots::commands::bots_list,
             bots::commands::bots_save,
             bots::commands::bots_delete,
@@ -1594,6 +1657,7 @@ pub fn run() {
             bots::commands::bot_threads_create,
             bots::commands::bot_threads_rename,
             bots::commands::bot_threads_delete,
+            bots::commands::bot_threads_delete_batch,
             bots::commands::bot_threads_mount_workspace,
             bots::commands::bot_messages_list,
             bots::commands::bot_send_message,
@@ -1776,6 +1840,7 @@ pub fn run() {
             commands::restart_app,
             commands::check_app_update,
             commands::download_app_update,
+            commands::cancel_app_update,
             commands::get_app_update_state,
             commands::install_update_and_restart,
             commands::check_app_update_available,
@@ -1937,6 +2002,7 @@ pub fn run() {
             commands::set_proxy_route,
             commands::take_startup_attach_failures,
             tray::take_tray_navigation,
+            take_pending_deeplinks,
             tray::panel::get_tray_panel,
             tray::panel::refresh_tray_panel,
             tray::panel::tray_panel_action,
@@ -2217,70 +2283,20 @@ pub fn run() {
                         }
                     }
                 }
-                // 处理通过自定义 URL 协议触发的打开事件（例如 phi://...）
+                // 处理通过自定义 URL 协议触发的打开事件（例如 phi://...），统一复用 handle_deeplink_url 去重并脱敏
                 RunEvent::Opened { urls } => {
-                    if let Some(url) = urls.first() {
+                    for url in urls {
                         let url_str = url.to_string();
-                        log::info!(
-                            "RunEvent::Opened with URL: {}",
-                            url_for_log(&url_str)
-                        );
-
-                        if url_str.starts_with("phi://") {
-                            if crate::lightweight::is_lightweight_mode() {
-                                if let Err(e) = crate::lightweight::exit_lightweight_mode(app_handle)
-                                {
-                                    log::error!("退出轻量模式重建窗口失败: {e}");
-                                }
+                        if !url_str.starts_with("phi://") {
+                            continue;
+                        }
+                        if crate::lightweight::is_lightweight_mode() {
+                            if let Err(e) = crate::lightweight::exit_lightweight_mode(app_handle) {
+                                log::error!("退出轻量模式重建窗口失败: {e}");
                             }
-
-                            // 解析并广播深链接事件，复用与 single_instance 相同的逻辑
-                            match crate::deeplink::parse_deeplink_url(&url_str) {
-                                Ok(request) => {
-                                    log::info!(
-                                        "Successfully parsed deep link from RunEvent::Opened: resource={}, app={:?}",
-                                        request.resource,
-                                        request.app
-                                    );
-
-                                    if let Err(e) =
-                                        app_handle.emit("deeplink-import", &request)
-                                    {
-                                        log::error!(
-                                            "Failed to emit deep link event from RunEvent::Opened: {e}"
-                                        );
-                                    }
-                                }
-                                Err(e) => {
-                                    log::error!(
-                                        "Failed to parse deep link URL from RunEvent::Opened: {e}"
-                                    );
-
-                                    if let Err(emit_err) = app_handle.emit(
-                                        "deeplink-error",
-                                        serde_json::json!({
-                                            "url": url_str,
-                                            "error": e.to_string()
-                                        }),
-                                    ) {
-                                        log::error!(
-                                            "Failed to emit deep link error event from RunEvent::Opened: {emit_err}"
-                                        );
-                                    }
-                                }
-                            }
-
-                            // 确保主窗口可见
-                            if let Some(window) = app_handle.get_webview_window("main") {
-                                #[cfg(target_os = "windows")]
-                                {
-                                    let _ = window.set_skip_taskbar(false);
-                                }
-                                let _ = window.unminimize();
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                                window_bounds::schedule_recovery(window.app_handle());
-                            }
+                        }
+                        if handle_deeplink_url(app_handle, &url_str, true, "RunEvent::Opened") {
+                            break;
                         }
                     }
                 }
@@ -2304,6 +2320,7 @@ pub fn run() {
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
 /// 客户端不能一直指着代理：开机自启默认关闭，PHI 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    antigravity_acp::shutdown();
     if let Some(state) = app_handle.try_state::<store::AppState>() {
         crate::mode::controller::detach_all(state.inner()).await;
         log::info!("退出清理完成：客户端已指回直连，代理已停止");
@@ -2441,12 +2458,15 @@ fn initialize_common_config_snippets(state: &store::AppState) {
 // 迁移错误对话框辅助函数
 // ============================================================
 
-/// 检测是否为中文环境
+/// 检测是否为中文环境（优先使用系统 locale，兼容 macOS GUI 与 Windows 无 LANG 场景）
 fn is_chinese_locale() -> bool {
+    if let Some(locale) = sys_locale::get_locale() {
+        return locale.to_ascii_lowercase().starts_with("zh");
+    }
     std::env::var("LANG")
         .or_else(|_| std::env::var("LC_ALL"))
         .or_else(|_| std::env::var("LC_MESSAGES"))
-        .map(|lang| lang.starts_with("zh"))
+        .map(|lang| lang.to_ascii_lowercase().starts_with("zh"))
         .unwrap_or(false)
 }
 

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AGENT_AVATAR_KEYS,
@@ -872,6 +873,36 @@ export function BotEditorDialog({
                 </div>
               )}
             </div>
+          )}
+
+          {/* 层级协作上报权限硬策略（I-003）：Lead Bot 始终允许直接上报 */}
+          {!isLeadBot(draft.id) && (
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-border bg-subtle px-3 py-2.5">
+              <span className="min-w-0">
+                <span className="block text-[12.5px] font-medium text-fg-1">
+                  {i18n.language.toLowerCase().startsWith("zh")
+                    ? "允许直接上报用户（Needs You）"
+                    : "Allow direct escalation (Needs You)"}
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-3">
+                  {i18n.language.toLowerCase().startsWith("zh")
+                    ? "关闭后，该 Bot 遇阻仅上报 Lead Bot 汇总，不直接打扰用户"
+                    : "When off, blockers route to Lead Bot instead of prompting you directly"}
+                </span>
+              </span>
+              <Switch
+                checked={draft.canEscalateToUser ?? true}
+                size="sm"
+                aria-label={
+                  i18n.language.toLowerCase().startsWith("zh")
+                    ? "允许直接上报用户"
+                    : "Allow direct escalation"
+                }
+                onCheckedChange={(checked) =>
+                  setDraft((prev) => ({ ...prev, canEscalateToUser: checked }))
+                }
+              />
+            </label>
           )}
 
           </DialogBody>

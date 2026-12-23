@@ -129,6 +129,100 @@ function skippedText(t: (key: string) => string, code: string): string {
   }
 }
 
+function formatWorktreeBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function WorktreeCleanupRow({
+  roots,
+  activeRuns,
+}: {
+  roots: string[];
+  activeRuns: Array<{ taskId: string; state: string }>;
+}) {
+  const [scanning, setScanning] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [summary, setSummary] = useState<{ count: number; bytes: number; dirty: number } | null>(null);
+
+  const scan = async () => {
+    setScanning(true);
+    try {
+      const lists = await Promise.all(roots.map((r) => superAgentApi.worktreeUsage(r)));
+      const flat = lists.flat();
+      setSummary({
+        count: flat.length,
+        bytes: flat.reduce((acc, item) => acc + item.sizeBytes, 0),
+        dirty: flat.filter((item) => item.dirty).length,
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const cleanup = async () => {
+    setCleaning(true);
+    try {
+      const activeIds = activeRuns
+        .filter((r) => r.state === "dispatched" || r.state === "working")
+        .map((r) => r.taskId.toLowerCase());
+      const reports = await Promise.all(
+        roots.map((r) => superAgentApi.worktreeCleanup(r, activeIds, false)),
+      );
+      const removed = reports.reduce((acc, r) => acc + r.removed.length, 0);
+      const reclaimed = reports.reduce((acc, r) => acc + r.reclaimedBytes, 0);
+      const skippedDirty = reports.reduce((acc, r) => acc + r.skippedDirty.length, 0);
+      toast.success(
+        `已清理 ${removed} 棵工作树（释放 ${formatWorktreeBytes(reclaimed)}）${skippedDirty > 0 ? `，保留 ${skippedDirty} 棵未提交改动` : ""}`,
+      );
+      void scan();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-2.5 py-2">
+      <div className="min-w-0">
+        <div className="text-caption font-medium text-fg-2">工作树磁盘占用</div>
+        <div className="text-[10.5px] text-fg-3">
+          {summary
+            ? `${summary.count} 棵 · ${formatWorktreeBytes(summary.bytes)}${summary.dirty > 0 ? `（${summary.dirty} 棵含改动）` : ""}`
+            : "点击统计，自动跳过活跃与脏树"}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-6 px-2 text-[11px]"
+          disabled={scanning || cleaning}
+          onClick={() => void scan()}
+        >
+          {scanning ? "统计中…" : "统计"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-6 px-2 text-[11px]"
+          disabled={cleaning || scanning}
+          onClick={() => void cleanup()}
+        >
+          {cleaning ? "清理中…" : "一键清理"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 自动调度的开关面板。
  *
@@ -440,6 +534,10 @@ export function AutoRouterPanel({
                       }
                     />
                   </label>
+                ) : null}
+
+                {worktreeEnabled && roots.length > 0 ? (
+                  <WorktreeCleanupRow roots={roots} activeRuns={status?.runs ?? []} />
                 ) : null}
 
                 <RuntimeSettingsSection
