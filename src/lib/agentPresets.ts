@@ -179,3 +179,31 @@ export function sanitizeBotTemplate(raw: unknown): ZeroTrustBotTemplate | null {
       : null;
   return { name, description, prompt, appId, reasoningEffort: effort };
 }
+
+/** 按任务复杂度 4 档路由预设与异构交叉审阅选择（I-040）。 */
+export type TaskComplexityTier = "light" | "daily" | "advanced" | "frontier";
+
+export interface TierRoutingPreset {
+  tier: TaskComplexityTier;
+  label: string;
+  reasoningEffort: "low" | "medium" | "high" | "xhigh";
+  hint: string;
+}
+
+export const TIER_ROUTING_PRESETS: TierRoutingPreset[] = [
+  { tier: "light", label: "轻量", reasoningEffort: "low", hint: "格式化、简单检索与小改动" },
+  { tier: "daily", label: "日常", reasoningEffort: "medium", hint: "常规功能开发与单测编写" },
+  { tier: "advanced", label: "进阶", reasoningEffort: "high", hint: "跨模块重构与复杂缺陷排查" },
+  { tier: "frontier", label: "前沿", reasoningEffort: "xhigh", hint: "架构设计、安全审计与疑难根因" },
+];
+
+export function pickCrossReviewEngine(
+  authorEngine: string,
+  availableEngines: string[],
+): string | null {
+  const author = authorEngine.trim().toLowerCase();
+  const candidate = availableEngines
+    .map((e) => e.trim())
+    .find((e) => e.length > 0 && e.toLowerCase() !== author);
+  return candidate ?? null;
+}

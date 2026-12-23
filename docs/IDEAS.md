@@ -125,7 +125,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-040` | `planned` | 按任务复杂度与额度窗口自动路由 + 交叉模型审阅 | 将任务分 4 档（轻量/日常/进阶/前沿）并结合订阅 5h/周重置窗口派发，配合异构模型审阅，实测高价模型占比 **68%→32%、成本降 30%、日合入 PR 从 2–15 升至 20–28**。 | 强化 PHI 路由策略：支持任务分级预设、额度重置窗口感知及「编码模型 ≠ 审阅模型」交叉复核模板。 |
+| `I-040` | `planned` | 按任务复杂度与额度窗口自动路由 + 交叉模型审阅 | 将任务分 4 档（轻量/日常/进阶/前沿）并结合订阅 5h/周重置窗口派发，配合异构模型审阅，实测高价模型占比 **68%→32%、成本降 30%、日合入 PR 从 2–15 升至 20–28**。 | 已在 `src/lib/agentPresets.ts` 新增 4 档复杂度预设 `TIER_ROUTING_PRESETS` 与异构交叉审阅选择原语 `pickCrossReviewEngine()`（含单测）；额度重置窗口感知与调度器接线待补。 |
 | `I-041` | `shipped` | 按 Bot 独立挂载 Skills（避免污染非开发 Bot） | Bot 只能通过「关联整个项目」继承 Skills，给研究/财务/助理类 Bot 塞进了 **50+ 编程技能**。 | 已落地后端字段 `allowed_skill_ids` / `allows_skill()`（`rsi_cut_ideas_b9_skills.rs`）与 `BotEditorDialog.tsx` 技能白名单选择UI（全部继承 / 禁用全部 / 逐项勾选）。 |
 | `I-042` | `planned` | PTY 池健康度监控与 CLI 资源自管理 | 残留 shell 与旧中继泄漏 PTY 直至耗尽系统上限报 `posix_spawnp failed`，报错晦涩难排查。 | 在资源视图与 CLI 暴露每台主机的 PTY 余量、活跃/脱离计数及安全清理命令。 |
 | `I-043` | `shipped` | 可命名复用的 Agent 预设（引擎 + 供应商 + 模型） | 每次新建 Bot 或派发任务都要反复点三层下拉组合，复用成本高。 | 已落地 `src/lib/agentPresets.ts`（`DEFAULT_AGENT_PRESETS` / `loadAgentPresets` / `upsertAgentPreset`，单测 `tests/lib/agentPresets.test.ts`）并接入 `BotEditorDialog.tsx` 快捷预设选择条（一键套用引擎、模型与推理级别）。 |

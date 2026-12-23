@@ -4,9 +4,11 @@ import {
   DEFAULT_AGENT_PRESETS,
   getLatestNotificationTarget,
   loadAgentPresets,
+  pickCrossReviewEngine,
   recordLatestNotificationTarget,
   sanitizeBotTemplate,
   suggestMcpToolsForDraft,
+  TIER_ROUTING_PRESETS,
   upsertAgentPreset,
 } from "@/lib/agentPresets";
 import { pickSmartSplitDirection } from "@/components/terminal/splitTree";
@@ -108,5 +110,20 @@ describe("sanitizeBotTemplate (I-045)", () => {
       reasoningEffort: "high",
     });
     expect(sanitizeBotTemplate({ name: "", prompt: "x" })).toBeNull();
+  });
+});
+
+describe("tier routing & cross-review (I-040)", () => {
+  it("defines 4 complexity tiers and picks a different engine for review", () => {
+    expect(TIER_ROUTING_PRESETS.map((t) => t.tier)).toEqual([
+      "light",
+      "daily",
+      "advanced",
+      "frontier",
+    ]);
+    expect(pickCrossReviewEngine("claude", ["claude", "codex", "gemini"])).toBe(
+      "codex",
+    );
+    expect(pickCrossReviewEngine("codex", ["codex"])).toBeNull();
   });
 });
