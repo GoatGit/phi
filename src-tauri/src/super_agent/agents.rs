@@ -245,6 +245,16 @@ impl RouterAgent {
         }
     }
 
+    /// 判断该 Bot 是否允许挂载指定 Skill（`I-041`）：
+    /// `None` 表示继承全部；`Some([])` 表示禁用全部；`Some([...])` 表示仅放行白名单。
+    pub fn allows_skill(&self, skill_id: &str) -> bool {
+        let Some(allow) = self.allowed_skill_ids.as_deref() else {
+            return true;
+        };
+        let target = skill_id.trim();
+        !target.is_empty() && allow.iter().any(|id| id.trim() == target)
+    }
+
     /// 这一次派发要交给 CLI 的一句话：角色定义 + 这个仓库里的记忆 + 这张卡。
     ///
     /// 三条入口（自动派发、手动开工、测试断言）都走这里：各写一份迟早会分叉，

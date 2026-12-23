@@ -61,6 +61,8 @@ export interface RouterAgent {
   reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | null;
   /** 层级协作上报权限硬策略：是否允许直接向用户发起 Needs You（默认 true）。 */
   canEscalateToUser?: boolean;
+  /** Bot 级技能权限（I-041）：null/未设置 = 继承全部；[] = 禁用全部；非空 = 仅允许清单内技能。 */
+  allowedSkillIds?: string[] | null;
 }
 
 /** 「指派」/「指派并开工」的结果。 */
