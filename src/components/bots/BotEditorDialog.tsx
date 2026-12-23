@@ -29,7 +29,7 @@ import {
   agentAvatarSource,
 } from "@/components/tasks/AgentAvatar";
 import { botsApi, createEmptyBot, isLeadBot } from "@/lib/api/bots";
-import { loadAgentPresets } from "@/lib/agentPresets";
+import { loadAgentPresets, sanitizeBotTemplate } from "@/lib/agentPresets";
 import { connectorsApi } from "@/lib/api/connectors";
 import { mcpApi } from "@/lib/api/mcp";
 import { taskSpecsApi, type ComposerSkillItem } from "@/lib/api/taskSpecs";
@@ -1068,6 +1068,64 @@ export function BotEditorDialog({
           </DialogBody>
 
           <DialogFooter className="gap-2 border-t border-border">
+            <div className="me-auto flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                title="复制脱敏零权限模板 JSON（不含凭据、MCP、技能与工作区）"
+                onClick={() => {
+                  const clean = sanitizeBotTemplate({
+                    name: draft.name,
+                    description: draft.description,
+                    prompt: draft.prompt,
+                    appId: draft.appId,
+                    reasoningEffort: draft.reasoningEffort ?? null,
+                  });
+                  if (!clean) {
+                    toast.error("请先填写 Bot 名称和提示词");
+                    return;
+                  }
+                  void navigator.clipboard
+                    ?.writeText(JSON.stringify(clean, null, 2))
+                    .then(() => toast.success("已复制零权限 Bot 模板"))
+                    .catch(() => toast.error("复制失败"));
+                }}
+                className="rounded-full px-2.5 text-[11px] text-fg-3 hover:text-fg-1"
+              >
+                复制模板
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                title="从剪贴板导入零权限 Bot 模板 JSON"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.readText()
+                    .then((raw) => {
+                      const parsed = sanitizeBotTemplate(JSON.parse(raw));
+                      if (!parsed) {
+                        toast.error("剪贴板内容不是有效的 Bot 模板 JSON");
+                        return;
+                      }
+                      setDraft((prev) => ({
+                        ...prev,
+                        name: parsed.name,
+                        description: parsed.description,
+                        prompt: parsed.prompt,
+                        appId: parsed.appId,
+                        reasoningEffort: parsed.reasoningEffort ?? null,
+                      }));
+                      toast.success(`已导入模板：${parsed.name}`);
+                    })
+                    .catch(() => toast.error("读取或解析模板 JSON 失败"));
+                }}
+                className="rounded-full px-2.5 text-[11px] text-fg-3 hover:text-fg-1"
+              >
+                导入模板
+              </Button>
+            </div>
             <Button
               type="button"
               variant="ghost"
