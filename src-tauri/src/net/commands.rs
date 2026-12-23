@@ -1099,10 +1099,13 @@ pub async fn workspace_fs_list(
     root: String,
     path: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.unwrap_or_default();
     let (entries, _truncated) = tokio::task::spawn_blocking(move || {
-        super::transport::list_workspace_dir_safe(&ws.root, &rel)
+        super::transport::list_workspace_dir_safe(&ws_root, &rel)
     })
     .await
     .map_err(|e| format!("目录读取任务失败：{e}"))??;
@@ -1115,11 +1118,14 @@ pub async fn workspace_fs_read(
     root: String,
     path: String,
 ) -> Result<serde_json::Value, String> {
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.trim().to_string();
     let rel_for_task = rel.clone();
     let (content, size, truncated, is_binary) = tokio::task::spawn_blocking(move || {
-        super::transport::read_workspace_file_safe(&ws.root, &rel_for_task)
+        super::transport::read_workspace_file_safe(&ws_root, &rel_for_task)
     })
     .await
     .map_err(|e| format!("文件读取任务失败：{e}"))??;
@@ -1226,11 +1232,14 @@ pub async fn workspace_fs_read_binary(
     path: String,
 ) -> Result<serde_json::Value, String> {
     const MAX_BINARY_BYTES: u64 = 16 * 1024 * 1024;
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.trim().to_string();
     tokio::task::spawn_blocking(move || {
         use base64::Engine as _;
-        let target = super::transport::resolve_workspace_subpath(&ws.root, &rel)?;
+        let target = super::transport::resolve_workspace_subpath(&ws_root, &rel)?;
         let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
         if !meta.is_file() {
             return Err("target-is-not-file".into());
@@ -1263,12 +1272,15 @@ pub async fn workspace_fs_write(
     if content.len() > MAX_WRITE_BYTES {
         return Err("文件内容超过 2MB 写入上限".into());
     }
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.trim().to_string();
     tokio::task::spawn_blocking(move || {
         use std::io::Write;
-        let target = super::transport::resolve_workspace_subpath(&ws.root, &rel)?;
-        let raw_joined = ws.root.join(rel.trim_start_matches(['/', '\\']));
+        let target = super::transport::resolve_workspace_subpath(&ws_root, &rel)?;
+        let raw_joined = ws_root.join(rel.trim_start_matches(['/', '\\']));
         if let Ok(sym_meta) = std::fs::symlink_metadata(&raw_joined) {
             if sym_meta.file_type().is_symlink() {
                 return Err("拒绝覆写符号链接文件".into());

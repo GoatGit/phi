@@ -24,6 +24,76 @@ const DEFAULT_MOBILE_NAME: &str = "PHI";
 const CALL_TIMEOUT_FAST: Duration = Duration::from_secs(15);
 const CALL_TIMEOUT_CHAT: Duration = Duration::from_secs(180);
 
+/// 自动检测移动端设备名称（用户未手动设置自定义名称时作为默认值）。
+fn detect_mobile_display_name() -> String {
+    #[cfg(target_os = "android")]
+    {
+        for prop in ["ro.product.marketname", "ro.product.model"] {
+            if let Ok(output) = std::process::Command::new("getprop").arg(prop).output() {
+                if output.status.success() {
+                    let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    if !val.is_empty() {
+                        return val;
+                    }
+                }
+            }
+        }
+        return "Android".to_string();
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        extern "C" {
+            fn sysctlbyname(
+                name: *const std::ffi::c_char,
+                oldp: *mut std::ffi::c_void,
+                oldlenp: *mut usize,
+                newp: *mut std::ffi::c_void,
+                newlen: usize,
+            ) -> std::ffi::c_int;
+        }
+        let key = b"hw.machine\0";
+        let mut len: usize = 0;
+        let rc = unsafe {
+            sysctlbyname(
+                key.as_ptr().cast(),
+                std::ptr::null_mut(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc == 0 && len > 1 && len <= 128 {
+            let mut buf = vec![0u8; len];
+            let rc2 = unsafe {
+                sysctlbyname(
+                    key.as_ptr().cast(),
+                    buf.as_mut_ptr().cast(),
+                    &mut len,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            if rc2 == 0 {
+                if let Some(nul) = buf.iter().position(|&b| b == 0) {
+                    buf.truncate(nul);
+                }
+                let model = String::from_utf8_lossy(&buf).trim().to_string();
+                if !model.is_empty() {
+                    if model == "arm64" || model == "x86_64" {
+                        return "iOS Simulator".to_string();
+                    }
+                    return model;
+                }
+            }
+        }
+        return "iPhone".to_string();
+    }
+
+    #[allow(unreachable_code)]
+    DEFAULT_MOBILE_NAME.to_string()
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MobilePrefs {
@@ -76,7 +146,7 @@ impl MobileState {
         self.load_prefs()
             .display_name
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_MOBILE_NAME.to_string())
+            .unwrap_or_else(detect_mobile_display_name)
     }
 
     fn broker_origin(&self, override_origin: Option<String>) -> String {

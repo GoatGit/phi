@@ -1,8 +1,7 @@
-import { FolderGit2, MonitorSmartphone, RefreshCw, Users } from "lucide-react";
+import { FolderGit2, MonitorSmartphone, Users } from "lucide-react";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { DevicesSection } from "@/components/settings/DevicesSection";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
-import { Button } from "@/components/ui/button";
 import {
   shortMachineName,
   type RemoteNodesSnapshot,
@@ -26,8 +25,7 @@ export function DevicesHubPage({
   onSelectRemoteGroup,
   onSelectRemoteWorkspace,
 }: DevicesHubPageProps) {
-  const { bots, groups, workspaces, onlineNodeIds, loading, refresh } =
-    remoteNodes;
+  const { bots, groups, workspaces, onlineNodeIds, refresh } = remoteNodes;
   const hasRemoteResources =
     bots.length > 0 || groups.length > 0 || workspaces.length > 0;
 
@@ -45,19 +43,6 @@ export function DevicesHubPage({
               </span>
             )}
           </span>
-        }
-        actions={
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={loading}
-            onClick={refresh}
-            className="h-7 px-2.5 text-[11.5px]"
-          >
-            <RefreshCw className="me-1 h-3 w-3" />
-            刷新
-          </Button>
         }
       />
 
