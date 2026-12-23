@@ -718,6 +718,45 @@ pub fn detect_overlaps(root: &str) -> Result<Vec<WorktreeOverlap>, String> {
     Ok(overlaps)
 }
 
+/// 检查当前分支相对其 upstream（如 `origin/main`）落后的提交数（`I-025`）。
+/// 无 upstream 或非 git 仓库时返回 `Ok(None)`，避免阻塞本地无网工作流。
+pub fn base_behind_remote(root: &str) -> Result<Option<usize>, String> {
+    let repo = Path::new(root);
+    if !repo.is_dir() {
+        return Err("workspace-not-dir".into());
+    }
+    let output = match git(repo, &["rev-list", "--count", "HEAD..@{upstream}"]) {
+        Ok(out) if out.status.success() => out,
+        _ => return Ok(None),
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<usize>() {
+        Ok(n) => Ok(Some(n)),
+        Err(_) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod base_behind_remote_tests {
+    use super::base_behind_remote;
+
+    #[test]
+    fn returns_none_for_repo_without_upstream() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _ = super::git(dir.path(), &["init"]);
+        assert_eq!(base_behind_remote(&dir.path().to_string_lossy()).unwrap(), None);
+    }
+
+    #[test]
+    fn errors_for_non_directory_root() {
+        assert!(base_behind_remote("/nonexistent/phi-worktree-test-path").is_err());
+    }
+}
+
 fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
