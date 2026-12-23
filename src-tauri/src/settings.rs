@@ -214,6 +214,9 @@ pub struct AppSettings {
     /// many users do not want to chase every release).
     #[serde(default)]
     pub check_tool_updates_on_startup: bool,
+    /// Automatically download desktop app updates in the background when found.
+    #[serde(default = "default_true")]
+    pub auto_download_updates: bool,
     /// 显示设置里的高级分区（应用管理、目录定位、全局代理）。默认关闭，
     /// 让设置目录只保留普通用户需要的分区。
     #[serde(default)]
@@ -387,6 +390,7 @@ impl Default for AppSettings {
             show_profile_switcher: false,
             show_provider_search: true,
             check_tool_updates_on_startup: false,
+            auto_download_updates: true,
             expert_mode: false,
             preserve_codex_official_auth_on_switch: false,
             unify_codex_session_history: false,

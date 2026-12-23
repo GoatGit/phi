@@ -145,7 +145,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgtk-3-dev \
             librsvg2-dev \
-            libayatana-appindicator3-dev
+            libayatana-appindicator3-dev \
+            libasound2-dev
           # WebKit2GTK (version differs across Ubuntu images; try 4.1 then 4.0)
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev \
             || sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.0-dev
@@ -1117,6 +1118,7 @@ jobs:
           # 含 '-' 的 tag（如 v1.0.0-beta.1）标为 pre-release；正式 tag 发布为 Latest release，
           # 否则官网 releases/latest 链接和更新器 endpoint 都会 404
           prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           body: |
             ## PHI ${{ github.ref_name }}
 
