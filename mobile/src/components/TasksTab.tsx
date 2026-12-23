@@ -133,10 +133,17 @@ export function TasksTab({
     });
   };
 
-  const visibleTasks =
+  const visibleTasks = (
     statusFilter === "all"
       ? tasks
-      : tasks.filter((t) => t.status === statusFilter);
+      : tasks.filter((t) => t.status === statusFilter)
+  )
+    .slice()
+    .sort((a, b) => {
+      const aNeeds = a.status === "In Review" ? 0 : 1;
+      const bNeeds = b.status === "In Review" ? 0 : 1;
+      return aNeeds - bNeeds;
+    });
 
   const activeWs = workspaces.find((w) => w.root === activeRoot);
 
