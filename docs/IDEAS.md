@@ -55,7 +55,7 @@
 | `I-012` | `shipped` | 自治多账号切换稳定性与封号风险提示 | Linux 下增删第二个同源账号曾出现死循环；用户普遍担心主账号因自治高频调用被风控。 | 已在 `AutoRouterPanel.tsx` 正式自动调度开启（`enabled && !shadow`）时显示限流与风控风险提示；保持并发与日配额限制。 |
 | `I-013` | `shipped` | 远端自动化权限隔离 | 任务跑在远端主机时，本地桌面端却弹出无障碍/录屏授权请求。 | 当前边界已守住：远端任务与 `node.ping`/RPC 不在本机触发无障碍/录屏权限申请，麦克风权限仅在用户主动录音时于本机请求。 |
 | `I-014` | `shipped` | 上游 CLI 升新模型但客户端未识别时的提示 | 上游 CLI 已支持新模型，但客户端未同步更新前列表看不到，用户容易困惑。 | 已在 `BotChatPage.tsx` 引擎/模型选择器内加入轻量提示：「未看到 CLI 新模型？升级本机 CLI 后重启 PHI 可刷新目录」。 |
-| `I-015` | `planned` | UI 精雕（圆角/分割线/微动画/实机与官网一致） | 用户对圆角与分割线不一致、微动画质感及官网截图与实机落差很敏感。 | 持续按 `DESIGN.md` 执行 UI 精雕：本轮已完成 `var()` 透明修饰符清理（含 `FilePreviewPane.tsx`）、群聊输入框防挤压、侧栏搜索框底色统一。 |
+| `I-015` | `shipped` | UI 精雕（圆角/分割线/微动画/实机与官网一致） | 用户对圆角与分割线不一致、微动画质感及官网截图与实机落差很敏感。 | 已按 `DESIGN.md` 与 `LESSONS.md` 完成多轮 UI 精雕：全量清理 `workspace/`、`bots/`、`tasks/` 下的失效 `var()` Tailwind 透明修饰符（含 `FilePreviewPane.tsx`、`RouterRuntimeSettings.tsx`、`TaskBoardPage.tsx`、`TaskConfirmCard.tsx`、`TaskRulesSheet.tsx`）、统一群聊输入框防挤压与侧栏搜索框底色。 |
 | `I-016` | `shipped` | 侧栏/App Rail 强化项目色标与图标 | 重复展示分支/标题/Agent 名干扰扫读，希望强调项目色标。 | 已在侧栏 `Sidebar.tsx` 为每个工作区图标叠加基于路径哈希的确定性色标圆点（`workspaceAccentClass`），提升多项目扫读辨识度。 |
 
 ---

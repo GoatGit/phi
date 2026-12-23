@@ -91,7 +91,7 @@ export function TaskConfirmCard({
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[12.5px] font-medium text-fg-1">
           <span>确认创建任务</span>
-          <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10.5px] text-accent">
+          <span className="rounded bg-action-soft px-1.5 py-0.5 text-[10.5px] text-action">
             {triggerLabel(triggerKind)} · {patternLabel(pattern)}
           </span>
         </div>
@@ -118,7 +118,7 @@ export function TaskConfirmCard({
                   className={cn(
                     "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
                     triggerKind === tk
-                      ? "border-accent bg-accent/15 font-medium text-accent"
+                      ? "border-action bg-action-soft font-medium text-action"
                       : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
                   )}
                 >
@@ -142,7 +142,7 @@ export function TaskConfirmCard({
                     className={cn(
                       "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
                       pattern === pt
-                        ? "border-accent bg-accent/15 font-medium text-accent"
+                        ? "border-action bg-action-soft font-medium text-action"
                         : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
                       blocked && "cursor-not-allowed opacity-40",
                     )}
@@ -227,7 +227,7 @@ export function TaskConfirmCard({
                     className={cn(
                       "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
                       selected
-                        ? "border-accent bg-accent/15 text-accent"
+                        ? "border-action bg-action-soft text-action"
                         : "border-border bg-surface-alt/40 text-fg-2",
                     )}
                   >
@@ -249,7 +249,7 @@ export function TaskConfirmCard({
               className={cn(
                 "rounded border px-1.5 py-0.5",
                 threadPolicy === "reuse"
-                  ? "border-accent bg-accent/15 text-accent"
+                  ? "border-action bg-action-soft text-action"
                   : "border-border text-fg-2",
               )}
             >
@@ -261,7 +261,7 @@ export function TaskConfirmCard({
               className={cn(
                 "rounded border px-1.5 py-0.5",
                 threadPolicy === "new"
-                  ? "border-accent bg-accent/15 text-accent"
+                  ? "border-action bg-action-soft text-action"
                   : "border-border text-fg-2",
               )}
             >

@@ -41,7 +41,7 @@ export function RuntimeSettingsSection({
   const backend = settings.workerBackend || "auto";
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle/40 p-2.5">
+    <div className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle p-2.5">
       <span className="text-caption font-medium text-fg-1">
         {t("tasks.router.runtime.title")}
       </span>
@@ -345,7 +345,7 @@ export function EventTriggerSection({
     });
 
   return (
-    <div className="flex flex-col gap-2 rounded-[8px] border border-border bg-subtle/40 p-2.5">
+    <div className="flex flex-col gap-2 rounded-[8px] border border-border bg-subtle p-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-caption font-medium text-fg-1">
           {t("tasks.router.events.title")}

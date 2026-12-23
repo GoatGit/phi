@@ -30,7 +30,7 @@ import { patternLabel, triggerLabel } from "./taskCommands";
 import { cn } from "@/lib/utils";
 
 const STATUS_META: Record<string, { label: string; cls: string }> = {
-  running: { label: "运行中", cls: "bg-accent/15 text-accent" },
+  running: { label: "运行中", cls: "bg-action-soft text-action" },
   ok: { label: "已完成", cls: "bg-success-soft text-success-text" },
   awaiting_user: {
     label: "待人工确认",

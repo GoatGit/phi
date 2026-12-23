@@ -946,7 +946,7 @@ export function TaskBoardPage({
               className={cn(
                 "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
                 boardFilter === chip.id
-                  ? "border-accent bg-accent/15 font-medium text-accent"
+                  ? "border-action bg-action-soft font-medium text-action"
                   : "border-border bg-surface text-fg-2 hover:text-fg-1",
               )}
             >
@@ -977,7 +977,7 @@ export function TaskBoardPage({
                         {spec.title}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-fg-3">
-                        <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">
+                        <span className="rounded bg-action-soft px-1.5 py-0.5 text-action">
                           {triggerLabel(spec.triggerKind)} ·{" "}
                           {patternLabel(spec.pattern)}
                         </span>
@@ -1036,7 +1036,7 @@ export function TaskBoardPage({
                         type="button"
                         disabled={busySpec}
                         onClick={() => void handleSpecResume(spec)}
-                        className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10.5px] text-accent hover:bg-accent/20 disabled:opacity-50"
+                        className="rounded border border-action bg-action-soft px-2 py-0.5 text-[10.5px] text-action hover:bg-action-soft disabled:opacity-50"
                       >
                         续做
                       </button>
@@ -2015,7 +2015,7 @@ function TaskCardView({
             })()}
           <span className="font-mono">{task.id}</span>
           {linkedSpec && !compact ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-1.5 py-[1px] text-[10px] text-accent">
+            <span className="inline-flex items-center gap-1 rounded-full bg-action-soft px-1.5 py-[1px] text-[10px] text-action">
               {triggerLabel(linkedSpec.triggerKind)} ·{" "}
               {patternLabel(linkedSpec.pattern)}
             </span>
