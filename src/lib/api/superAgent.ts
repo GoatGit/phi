@@ -739,38 +739,96 @@ export const superAgentApi = {
       taskId,
       limit: limit ?? null,
     }),
-  /** 扫描工作区 `.worktrees/` 磁盘占用与状态（I-005）。 */
+  /** 扫描工作区 `.worktrees/` 磁盘占用与状态（I-005 / I-033 TTL 缓存防风暴）。 */
   worktreeUsage: (root: string) =>
-    invoke<WorktreeUsage[]>("router_worktree_usage", { root }),
+    cachedWorktreeCall(`usage:${root}`, () =>
+      invoke<WorktreeUsage[]>("router_worktree_usage", { root }),
+    ),
   /** 安全清理过期且干净的 `phi/` 工作树（I-005）。 */
-  worktreeCleanup: (
+  worktreeCleanup: async (
     root: string,
     keepNames?: string[],
     deleteDirty = false,
-  ) =>
-    invoke<WorktreeCleanupReport>("router_worktree_cleanup", {
+  ) => {
+    invalidateWorktreeCache(root);
+    return invoke<WorktreeCleanupReport>("router_worktree_cleanup", {
       root,
       keepNames: keepNames ?? null,
       deleteDirty,
-    }),
-  /** 检测并行工作树的同文件碰撞（I-024）。 */
+    });
+  },
+  /** 检测并行工作树的同文件碰撞（I-024 / I-033）。 */
   worktreeOverlaps: (root: string) =>
-    invoke<WorktreeOverlap[]>("router_worktree_overlaps", { root }),
+    cachedWorktreeCall(`overlaps:${root}`, () =>
+      invoke<WorktreeOverlap[]>("router_worktree_overlaps", { root }),
+    ),
   worktreeBehind: (root: string) =>
-    invoke<number | null>("router_worktree_behind", { root }),
+    cachedWorktreeCall(`behind:${root}`, () =>
+      invoke<number | null>("router_worktree_behind", { root }),
+    ),
   worktreeBranches: (root: string) =>
-    invoke<string[]>("router_worktree_branches", { root }),
-  worktreeCreateFromBranch: (root: string, branch: string, name: string) =>
-    invoke<string>("router_worktree_create_from_branch", {
+    cachedWorktreeCall(`branches:${root}`, () =>
+      invoke<string[]>("router_worktree_branches", { root }),
+    ),
+  worktreeCreateFromBranch: async (
+    root: string,
+    branch: string,
+    name: string,
+  ) => {
+    invalidateWorktreeCache(root);
+    return invoke<string>("router_worktree_create_from_branch", {
       root,
       branch,
       name,
-    }),
-  worktreeCheckpointCreate: (root: string, label: string) =>
-    invoke<string>("router_worktree_checkpoint_create", { root, label }),
+    });
+  },
+  worktreeCheckpointCreate: async (root: string, label: string) => {
+    invalidateWorktreeCache(root);
+    return invoke<string>("router_worktree_checkpoint_create", { root, label });
+  },
   worktreeCheckpoints: (root: string) =>
     invoke<Array<[string, string]>>("router_worktree_checkpoints", { root }),
 };
+
+const WORKTREE_CACHE_TTL_MS = 4000;
+const worktreeValueCache = new Map<
+  string,
+  { expiresAt: number; value: unknown }
+>();
+const worktreeInFlight = new Map<string, Promise<unknown>>();
+
+function cachedWorktreeCall<T>(
+  key: string,
+  loader: () => Promise<T>,
+): Promise<T> {
+  const now = Date.now();
+  const hit = worktreeValueCache.get(key);
+  if (hit && hit.expiresAt > now) {
+    return Promise.resolve(hit.value as T);
+  }
+  const pending = worktreeInFlight.get(key);
+  if (pending) return pending as Promise<T>;
+  const promise = loader()
+    .then((value) => {
+      worktreeValueCache.set(key, {
+        expiresAt: Date.now() + WORKTREE_CACHE_TTL_MS,
+        value,
+      });
+      return value;
+    })
+    .finally(() => {
+      worktreeInFlight.delete(key);
+    });
+  worktreeInFlight.set(key, promise);
+  return promise;
+}
+
+function invalidateWorktreeCache(root: string): void {
+  const suffix = `:${root}`;
+  for (const key of Array.from(worktreeValueCache.keys())) {
+    if (key.endsWith(suffix)) worktreeValueCache.delete(key);
+  }
+}
 
 /** 并行工作树同文件碰撞条目（I-024）。 */
 export interface WorktreeOverlap {

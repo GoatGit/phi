@@ -103,7 +103,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-033` | `planned` | 抑制高频 `git` 子进程风暴与主线程同步 I/O | 状态刷新缺乏防抖与缓存会导致上万次 `git` 进程派生，加上主线程同步文件读写，造成数十秒界面冻结与升级卡顿。 | 已核实 `router_worktree_usage` / `router_worktree_cleanup` / `router_worktree_overlaps` 全部经 `tokio::task::spawn_blocking` 异步卸载，不阻塞 UI 主线程；统一 `git status/diff` TTL 缓存与防抖待补。 |
+| `I-033` | `shipped` | 抑制高频 `git` 子进程风暴与主线程同步 I/O | 状态刷新缺乏防抖与缓存会导致上万次 `git` 进程派生，加上主线程同步文件读写，造成数十秒界面冻结与升级卡顿。 | 已核实 `router_worktree_*` 全部经 `tokio::task::spawn_blocking` 异步卸载；并在 `src/lib/api/superAgent.ts` 为 `worktreeUsage` / `worktreeOverlaps` / `worktreeBehind` / `worktreeBranches` 增加 4s TTL + in-flight 去重缓存（变更操作自动失效）。 |
 
 ---
 
@@ -119,7 +119,7 @@
 | `I-035` | `shipped` | 定时自动化默认复用会话/工作树（防日增 24 棵树） | 每小时定时任务若默认新建 worktree 或新建终端，一天会堆积 **24 棵工作树 / 24 个标签页**，迅速拖垮磁盘与侧栏。 | 已核实 `src-tauri/src/bots/task_specs.rs` 中 `thread_policy` 字段与迁移默认均为 `'reuse'`，且 `resolve_thread_for_spec()` 在复用策略下自动命中既有话题（`[timer] <title>`），防止每小时堆积大量子对话。 |
 | `I-036` | `shipped` | 「进程存活 + 输出活动」双判据与重连对账 | 死掉的后台命令在守护进程重启后仍显示运行 13h+（9/9 已完成任务残留运行态导致 Linux 任务上限耗尽）；仅看 PID 存活会漏检卡在权限/配额提示里的会话。 | 核实 `super_agent/tick.rs` `reconcile()` 已同时具备三判据：退出记录（`last_exit`）、进程存活探测（`workers.probe`）与活动超时看门狗（`stall_seconds` 对比 `run.updated_at`），卡死时自动回收并同步 worktree 卡片。 |
 | `I-037` | `shipped` | 插件最小权限沙箱（严防宿主凭据暴露） | 插件若默认拥有宽泛宿主文件权限，可读取甚至篡改 SSH 私钥等敏感凭据。 | 已核实 `src-tauri/src/plugin/manifest.rs` 默认零宿主能力：清单禁止声明宿主权限（`#[serde(deny_unknown_fields)]`），脚本钩子仅做数据决策/改写，进程、文件系统与网络均不在沙箱内；并限制 `MAX_MANIFEST_BYTES` (64 KiB) / `MAX_SCRIPT_BYTES` (256 KiB) / `MAX_PLUGINS` (128) / `MAX_RULES` (32)。 |
-| `I-038` | `planned` | 升级前脏状态保护 & 精确保留模型后缀/权限参数 | 自动更新直接退出导致未保存编辑丢失；会话恢复时权限模式从全放行退回逐项确认；模型名 `[1m]` 等后缀被解析层剥离导致上下文从 1M 静默缩至 400K。 | 已在 `BotChatPage.tsx` 补齐未发送草稿的 `beforeunload` 离开保护，并核实 `modelsDev.ts` 仅在元数据匹配时规范化 `[1m]` 后缀而不改写持久化模型 ID；更新重启前跨页脏状态检测待补。 |
+| `I-038` | `shipped` | 升级前脏状态保护 & 精确保留模型后缀/权限参数 | 自动更新直接退出导致未保存编辑丢失；会话恢复时权限模式从全放行退回逐项确认；模型名 `[1m]` 等后缀被解析层剥离导致上下文从 1M 静默缩至 400K。 | 已落地全局脏状态登记表 `src/lib/dirtyRegistry.ts`（含单测），接入 `BotChatPage.tsx`（草稿登记 + `beforeunload` 离开保护）与 `AboutSection.tsx`（`installUpdate()` 前跨页确认提示），并核实 `modelsDev.ts` 不改写持久化 `[1m]` 模型 ID。 |
 
 #### P1 / 架构与效率
 
@@ -219,9 +219,9 @@
 ## 四、当前进度快照（2026-12-23）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（46 项，65.7%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（48 项，68.6%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（23 项，诚实保留，未虚假标完成）**：
-  - 阶段性落地/审计（7）：`I-007`、`I-017`、`I-033`、`I-038`、`I-040`、`I-051`、`I-052`
+- **`planned`（21 项，诚实保留，未虚假标完成）**：
+  - 阶段性落地/审计（5）：`I-007`、`I-017`、`I-040`、`I-051`、`I-052`
   - 需独立子系统或 DB 迁移设计（9）：`I-020`、`I-022`、`I-030`、`I-049`、`I-058`、`I-062`、`I-069`、`I-070`、`I-071`
   - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`

@@ -71,6 +71,7 @@ import {
 } from "@/lib/agentPresets";
 import { uniqueAttachmentFilename } from "@/lib/filePathLinks";
 import { playNotifyChime } from "@/lib/notifyChime";
+import { setDirtySource } from "@/lib/dirtyRegistry";
 import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
@@ -333,6 +334,15 @@ export function BotChatPage({
   const [draft, setDraft] = useState("");
   const draftDirtyRef = useRef(false);
   draftDirtyRef.current = draft.trim().length > 0;
+  useEffect(() => {
+    setDirtySource(
+      `bot-chat:${targetKind}:${targetId}`,
+      draft.trim().length > 0 ? "未发送的 Bot/群聊草稿" : null,
+    );
+    return () => {
+      setDirtySource(`bot-chat:${targetKind}:${targetId}`, null);
+    };
+  }, [draft, targetKind, targetId]);
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!draftDirtyRef.current) return;

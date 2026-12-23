@@ -19,6 +19,7 @@ import { useUpdate } from "@/contexts/UpdateContext";
 import { Badge } from "@/components/ui/badge";
 import appIcon from "@/assets/icons/phi/256x256.png";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { getDirtySources, hasAnyDirtySource } from "@/lib/dirtyRegistry";
 import {
   SIGNED_UPDATES_ENABLED,
   computeDownloadPercent,
@@ -185,6 +186,13 @@ export function AboutSection({
       }
 
       try {
+        if (hasAnyDirtySource()) {
+          const sources = getDirtySources().join("、");
+          const ok = window.confirm(
+            `当前仍有未保存或未发送的内容（${sources}），确定立即更新并重启吗？`,
+          );
+          if (!ok) return;
+        }
         const installed = await installUpdate();
         if (!installed) {
           toast.success(t("settings.upToDate"), { closeButton: true });
