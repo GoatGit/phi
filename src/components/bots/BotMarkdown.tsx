@@ -351,9 +351,12 @@ function renderInline(text: string): ReactNode[] {
 function CodeCard({ lang, code }: { lang: string; code: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isDiff =
-    lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch";
+  const lowerLang = lang.toLowerCase();
+  const isDiff = lowerLang === "diff" || lowerLang === "patch";
+  const canSandboxPreview =
+    lowerLang === "html" || lowerLang === "htm" || lowerLang === "svg";
 
   useEffect(
     () => () => {
@@ -376,23 +379,46 @@ function CodeCard({ lang, code }: { lang: string; code: string }) {
     <div className="my-2 overflow-hidden rounded-control border border-border bg-subtle">
       <div className="flex items-center justify-between border-b border-border/70 px-3 py-1 text-[11px] text-fg-3">
         <span className="font-mono">{lang}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          aria-label={t("bots.actions.copyCode")}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-        >
-          {copied ? (
-            <Check className="h-3 w-3 text-success-text" />
-          ) : (
-            <Copy className="h-3 w-3" />
+        <div className="flex items-center gap-1.5">
+          {canSandboxPreview && (
+            <button
+              type="button"
+              onClick={() => setPreviewing((v) => !v)}
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                previewing
+                  ? "bg-action-soft font-medium text-action"
+                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+              )}
+            >
+              {previewing ? "源码" : "预览"}
+            </button>
           )}
-          <span>
-            {copied ? t("bots.actions.copied") : t("bots.actions.copyCode")}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label={t("bots.actions.copyCode")}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+          >
+            {copied ? (
+              <Check className="h-3 w-3 text-success-text" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            <span>
+              {copied ? t("bots.actions.copied") : t("bots.actions.copyCode")}
+            </span>
+          </button>
+        </div>
       </div>
-      {isDiff ? (
+      {previewing && canSandboxPreview ? (
+        <iframe
+          title={`${lang}-sandbox-preview`}
+          sandbox=""
+          srcDoc={code}
+          className="h-72 w-full border-0 bg-white"
+        />
+      ) : isDiff ? (
         <pre className="overflow-x-auto py-2 font-mono text-[12px] leading-relaxed">
           <code>
             {code.split("\n").map((line, idx) => {
