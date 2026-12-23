@@ -67,6 +67,7 @@
         <li><strong>Device pairing identifiers</strong>: When you enable multi-device or mobile pairing, each device generates a local cryptographic keypair and node ID. Your trusted peer list is stored locally (for example, <code>trusted_nodes.json</code> inside the iOS app sandbox).</li>
         <li><strong>Pairing signaling (pairing moment only)</strong>: When establishing trust with a 6-digit pairing code, the short-lived code and node ID are exchanged over HTTPS and discarded once expired or consumed. No chat messages or source code are sent through signaling.</li>
         <li><strong>Optional wake notification token</strong>: Only when you explicitly enable wake notifications and provide a device token is that zero-payload token registered. Wake signals never contain message bodies or code.</li>
+        <li><strong>Optional voice transcription audio (microphone tap only)</strong>: Only when you actively tap the voice input button is recorded audio sent transiently over HTTPS to a regional speech-to-text relay (<code>phi-voirelay-cn</code> / <code>phi-voirelay-hk</code>, chosen by device time zone/language) along with a local device ID header (<code>X-PHI-Device-Id</code>) and app version for rate limiting and quota protection. Audio is used solely to return transcribed text to the composer and is not persistently stored on PHI servers or used for model training.</li>
       </ul>
 
       <h2>2. End-to-End Transport and Relays</h2>
@@ -79,6 +80,7 @@
       <ul>
         <li><strong>Local Network (iOS)</strong>: Used solely to discover and connect directly to your paired PHI desktop on the same LAN.</li>
         <li><strong>Network Access</strong>: Used for P2P connections, initial pairing signaling, and requests you explicitly trigger.</li>
+        <li><strong>Microphone (optional)</strong>: Used only when you actively tap the voice input button to record audio and transcribe it into text.</li>
         <li><strong>Notifications (optional)</strong>: Used only when enabled to alert you when a task completes or awaits your approval.</li>
       </ul>
 
@@ -86,7 +88,7 @@
       <ul>
         <li>We do not require a centralized PHI account.</li>
         <li>We do not collect advertising identifiers (IDFA / AAID) or bundle third-party analytics or ad SDKs.</li>
-        <li>We do not store your chat history, tasks, code diffs, or local files on PHI servers.</li>
+        <li>We do not persistently store your chat history, tasks, code diffs, local files, or voice recordings on PHI servers.</li>
       </ul>
 
       <h2>6. Control and Deletion</h2>
