@@ -550,6 +550,32 @@ impl Database {
         Ok(())
     }
 
+    /// 原子批量删除多个 Bot 话题及其消息（`I-004`）：
+    /// 自动去重与忽略空白 ID，在单 SQLite 事务内执行，返回实际删除的话题数。
+    pub fn delete_bot_threads(&self, thread_ids: &[String]) -> Result<usize, AppError> {
+        let mut seen = std::collections::HashSet::new();
+        let ids: Vec<&str> = thread_ids
+            .iter()
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty() && seen.insert(*id))
+            .collect();
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn.transaction().map_err(db_err)?;
+        let mut deleted = 0usize;
+        for id in ids {
+            tx.execute("DELETE FROM bot_messages WHERE thread_id = ?1", params![id])
+                .map_err(db_err)?;
+            deleted += tx
+                .execute("DELETE FROM bot_threads WHERE id = ?1", params![id])
+                .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(deleted)
+    }
+
     // --------------------------------------------------------- bot_messages
 
     pub fn list_bot_messages(&self, thread_id: &str) -> Result<Vec<BotMessage>, AppError> {

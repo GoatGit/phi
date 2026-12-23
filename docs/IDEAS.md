@@ -34,8 +34,8 @@
 | `I-001` | `backlog` | 后台自动化任务独立选便宜小模型 + 单轮/日预算熔断 | 后台自动巡检默认高价模型，一轮消耗约 **4.3M token**，用户被迫手动关闭，并呼吁默认关闭。 | 守住「周期循环模型默认关」（见 `LESSONS.md`），为所有定时/巡检模型任务增加独立小模型选择器与预算熔断。 |
 | `I-002` | `planned` | Worker 启动指令瘦身（按角色注入最小子集） | 每次派发让 worker 先读 **48 KB（12k–15k token）** 完整手册，上下文与费用浪费严重。 | 首期已落地（`super_agent/agents.rs`）：受限 Worker 自动裁剪 `需要先问用户` 列表，并新增 `compact_prompt_block()` 压缩记忆块空白与多余空行（回归切面 `rsi_cut_ideas_r2_slimming.rs`）。后续继续评估完整角色手册分片。 |
 | `I-003` | `shipped` | 层级 Bot 的 `Needs You` 上报权限硬策略 | 多层级协作时上下游 Bot 都会触发 `Needs You` 重复打扰，用户希望通过策略开关硬限制（如仅允许顶层节点上报）。 | 已落地后端硬策略 + DTO + 运行时接线：`RouterAgent.can_escalate_to_user`（`canEscalateToUser`，默认 `true`），受限 Worker 在 `harness()` 强制注入上报 Lead Bot 规则，且 `reconcile()` 3 处 `NeedsYou` 分支优先按 `run.agent_id` 快照标记 `[需 Lead 汇总]`（回归切面 `rsi_cut_ideas_r1_escalation.rs`、`rsi_cut_ideas_r5_tier4_agent_match.rs`）。后续补齐 Bot 配置 UI 开关及派发期其余 `NeedsYou` 分支。 |
-| `I-004` | `backlog` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 支持完成的自动化/定时话题自动归档、多选批量清理，并评估 Bot 内分组/文件夹。 |
-| `I-005` | `backlog` | Worktree 磁盘统计、一键清理与依赖共享 | 高频使用后 worktree 堆积严重，每个 worktree 复制完整 `node_modules` 吃爆磁盘。 | 在工作区/设置显示各 worktree 占用并一键清理已合并/过期树；初始化钩子支持可选软链共享 `.venv` / `node_modules`（或引导 pnpm store 复用）。 |
+| `I-004` | `planned` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 后端原语已落地（`bots/store.rs`）：单 SQLite 事务的 `Database::delete_bot_threads()`（自动去重、跳过空白、返回真实删除条数，回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。后续补齐自动归档、Tauri command 与前端多选/折叠分组 UI。 |
+| `I-005` | `planned` | Worktree 磁盘统计、一键清理与依赖共享 | 高频使用后 worktree 堆积严重，每个 worktree 复制完整 `node_modules` 吃爆磁盘。 | 后端原语已落地（`super_agent/worktree.rs`）：`dir_size_bytes()`（严格跳过软链）、`scan_usage()`（仅扫描带 `.git` 文件的 linked git worktree）与 `cleanup_stale()`（保护活跃树、脏树及非 `phi/` 分支工作树，删除前复检 `dirty`，回归切面 `rsi_cut_ideas_b2_r1_worktree.rs`）。后续接工作区/设置 UI 入口与共享依赖引导。 |
 
 #### P1 / 中高价值
 

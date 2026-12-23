@@ -19,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::tasks::document::Workspace;
 
@@ -488,6 +488,159 @@ pub(crate) fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// 单棵工作树的磁盘占用与状态快照（`I-005`）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeUsage {
+    pub name: String,
+    pub path: String,
+    pub branch: Option<String>,
+    /// 不跟随符号链接计算的本地占用字节数（避免重复统计共享 `node_modules`/`.venv`）。
+    pub size_bytes: u64,
+    pub dirty: bool,
+}
+
+/// 清理过期工作树后的汇总报告（`I-005`）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeCleanupReport {
+    pub removed: Vec<String>,
+    pub skipped_active: Vec<String>,
+    pub skipped_dirty: Vec<String>,
+    pub skipped_foreign: Vec<String>,
+    pub reclaimed_bytes: u64,
+    pub errors: Vec<String>,
+}
+
+/// 递归统计目录自身占用的字节数（严格跳过符号链接，防重复计算与软链环）。
+pub fn dir_size_bytes(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    let mut total = 0u64;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        total = total.saturating_add(dir_size_bytes(&entry.path()));
+    }
+    total
+}
+
+fn worktree_is_dirty(dir: &Path) -> bool {
+    match git(dir, &["status", "--porcelain"]) {
+        Ok(output) if output.status.success() => !output.stdout.is_empty(),
+        // 读取状态失败时按脏树处理，宁可保守跳过也不误删未确认改动。
+        _ => true,
+    }
+}
+
+fn worktree_current_branch(dir: &Path) -> Option<String> {
+    let output = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if branch.is_empty() || branch == "HEAD" {
+        None
+    } else {
+        Some(branch)
+    }
+}
+
+/// 扫描 `<仓库>/.worktrees/` 下的全部工作树及磁盘占用（非 git 目录返回空列表）。
+pub fn scan_usage(root: &str) -> Result<Vec<WorktreeUsage>, String> {
+    let Some(repo) = repository_root(root)? else {
+        return Ok(Vec::new());
+    };
+    let base = repo.join(WORKTREES_DIR);
+    if !base.is_dir() {
+        return Ok(Vec::new());
+    }
+    let entries = std::fs::read_dir(&base).map_err(|error| error.to_string())?;
+    let mut usages = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            continue;
+        }
+        // 只扫描真正的 linked git worktree（其 `.git` 是指向主仓库 gitdir 的文件），
+        // 绝不把 `.worktrees/` 下的普通目录误判为工作树并回溯到主仓库状态。
+        if !path.join(".git").is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        usages.push(WorktreeUsage {
+            name: name.to_string(),
+            path: path.to_string_lossy().into_owned(),
+            branch: worktree_current_branch(&path),
+            size_bytes: dir_size_bytes(&path),
+            dirty: worktree_is_dirty(&path),
+        });
+    }
+    usages.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes).then_with(|| a.name.cmp(&b.name)));
+    Ok(usages)
+}
+
+/// 安全清理过期工作树：始终跳过 `keep_names` 活跃树；默认跳过脏树，仅清理干净的过期工作树。
+pub fn cleanup_stale(
+    root: &str,
+    keep_names: &[String],
+    delete_dirty: bool,
+) -> Result<WorktreeCleanupReport, String> {
+    let usages = scan_usage(root)?;
+    let mut report = WorktreeCleanupReport::default();
+    let keep: std::collections::HashSet<&str> = keep_names.iter().map(String::as_str).collect();
+    for usage in usages {
+        if keep.contains(usage.name.as_str()) {
+            report.skipped_active.push(usage.name);
+            continue;
+        }
+        if usage.dirty && !delete_dirty {
+            report.skipped_dirty.push(usage.name);
+            continue;
+        }
+        // 仅自动清理 `phi/` 前缀分支的工作树，避免误拆用户手动挂载的工作树。
+        if !usage
+            .branch
+            .as_deref()
+            .is_some_and(|b| b.starts_with(BRANCH_PREFIX))
+        {
+            report.skipped_foreign.push(usage.name);
+            continue;
+        }
+        // 删除前再复检一次 dirty 状态，收窄扫描到删除间的 TOCTOU 窗口。
+        if !delete_dirty && worktree_is_dirty(Path::new(&usage.path)) {
+            report.skipped_dirty.push(usage.name);
+            continue;
+        }
+        match remove(root, &usage.path, usage.branch.as_deref()) {
+            Ok(()) => {
+                report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(usage.size_bytes);
+                report.removed.push(usage.name);
+            }
+            Err(error) => {
+                report.errors.push(format!("{}:{error}", usage.name));
+            }
+        }
+    }
+    Ok(report)
 }
 
 fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
