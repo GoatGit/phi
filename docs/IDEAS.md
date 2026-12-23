@@ -84,7 +84,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-024` | `planned` | 并行 Worktree 同文件碰撞预警 & 冲突/落后徽标 | 多个并行 Agent 虽隔离在不同 worktree，但改到同一文件时执行期毫无提示，合并时才爆发大冲突；用户也无法从卡片一眼看出哪棵树已落后主干或需 rebase。 | 已落地碰撞检测后端原语与 API：`WorktreeOverlap`、`detect_overlaps()`、`router_worktree_overlaps` 及 `superAgentApi.worktreeOverlaps()`（同时覆盖已修改与未跟踪新建文件，回归切面 `rsi_cut_ideas_b6_overlaps.rs`）。后续在工作区/任务卡片接入预警徽标。 |
+| `I-024` | `shipped` | 并行 Worktree 同文件碰撞预警 & 冲突/落后徽标 | 多个并行 Agent 虽隔离在不同 worktree，但改到同一文件时执行期毫无提示，合并时才爆发大冲突；用户也无法从卡片一眼看出哪棵树已落后主干或需 rebase。 | 已落地全链路并行冲突预警：`WorktreeOverlap`、`detect_overlaps()`、`router_worktree_overlaps`、`superAgentApi.worktreeOverlaps()` 及 `AutoRouterPanel.tsx` `WorktreeCleanupRow` 冲突文件警告（回归切面 `rsi_cut_ideas_b6_overlaps.rs`）。 |
 | `I-025` | `backlog` | Worktree 安全删除门禁 & 建树前拉取最新基准 | 本地基准分支过期导致新建 worktree 立刻分叉；删除 worktree/分支时解析边界失误会误删仍有未合并提交或开放 PR 的分支。 | 建树前提示或自动刷新远程默认分支；删树/删分支前严格校验未提交改动、未合并提交与开放 PR，拒绝静默强删。 |
 | `I-026` | `backlog` | 长运行内存封顶与 Windows/Linux 多会话稳定性 | 长时间运行数天后终端守护进程内存只增不减（单进程 300–400MB 乃至整机 OOM），Windows 并行超过 3 个会话偶发「未响应」或崩溃，Linux 切会话卡顿。 | 对终端输出缓冲、轮询缓存与事件历史设置严格上限；退出与关闭会话时确保子进程与内存确定性回收；补齐跨平台长跑压测。 |
 | `I-027` | `backlog` | 外部内容提示词注入防护 & 自治权限默认收敛 | Agent 自治读取外部 Issue/PR/网页内容并自带推送/发消息权限时，提示词注入与误操作风险极高，用户必须靠读安全文档自行兜底。 | 保持不可信外部文本与系统指令边界隔离；高危动作（推送、删分支、外部发信、批量改动）默认需人工审批确认。 |

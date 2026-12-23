@@ -145,17 +145,33 @@ function WorktreeCleanupRow({
 }) {
   const [scanning, setScanning] = useState(false);
   const [cleaning, setCleaning] = useState(false);
-  const [summary, setSummary] = useState<{ count: number; bytes: number; dirty: number } | null>(null);
+  const [summary, setSummary] = useState<{
+    count: number;
+    bytes: number;
+    dirty: number;
+    overlaps: string[];
+  } | null>(null);
 
   const scan = async () => {
     setScanning(true);
     try {
-      const lists = await Promise.all(roots.map((r) => superAgentApi.worktreeUsage(r)));
+      const [lists, overlapLists] = await Promise.all([
+        Promise.all(roots.map((r) => superAgentApi.worktreeUsage(r))),
+        Promise.all(
+          roots.map((r) =>
+            superAgentApi.worktreeOverlaps(r).catch(() => []),
+          ),
+        ),
+      ]);
       const flat = lists.flat();
+      const overlapFiles = Array.from(
+        new Set(overlapLists.flat().map((o) => o.file)),
+      );
       setSummary({
         count: flat.length,
         bytes: flat.reduce((acc, item) => acc + item.sizeBytes, 0),
         dirty: flat.filter((item) => item.dirty).length,
+        overlaps: overlapFiles,
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -196,6 +212,13 @@ function WorktreeCleanupRow({
             ? `${summary.count} 棵 · ${formatWorktreeBytes(summary.bytes)}${summary.dirty > 0 ? `（${summary.dirty} 棵含改动）` : ""}`
             : "点击统计，自动跳过活跃与脏树"}
         </div>
+        {summary && summary.overlaps.length > 0 && (
+          <div className="mt-0.5 truncate text-[10.5px] font-medium text-warning">
+            {summary.overlaps.length} 个文件存在并行冲突：
+            {summary.overlaps.slice(0, 3).join("、")}
+            {summary.overlaps.length > 3 ? "…" : ""}
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <Button
