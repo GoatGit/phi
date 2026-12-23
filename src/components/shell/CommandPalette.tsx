@@ -12,6 +12,7 @@ import {
   Folder,
   FolderGit2,
   FolderPlus,
+  MessageSquare,
   Plus,
   Route,
   Search,
@@ -21,7 +22,11 @@ import {
 } from "@/components/icons/phiIconSet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
-import type { BotGroup } from "@/lib/api/bots";
+import {
+  botsApi,
+  type BotGroup,
+  type BotMessageSearchHit,
+} from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { GlobalPage } from "@/lib/navigation";
@@ -36,6 +41,7 @@ interface CommandPaletteProps {
   workspaces: TaskWorkspace[];
   onSelectBot: (botId: string) => void;
   onSelectGroup: (groupId: string) => void;
+  onSelectMessageHit?: (hit: BotMessageSearchHit) => void;
   onSelectWorkspace: (root: string) => void;
   onCreateBot: () => void;
   onCreateGroup: () => void;
@@ -45,11 +51,11 @@ interface CommandPaletteProps {
 
 interface PaletteEntry {
   id: string;
-  section: "workspaces" | "groups" | "bots" | "actions";
+  section: "workspaces" | "groups" | "bots" | "messages" | "actions";
   title: string;
   subtitle?: string;
   searchText: string;
-  kind: "workspace" | "group" | "bot" | "action";
+  kind: "workspace" | "group" | "bot" | "message" | "action";
   avatarId?: string;
   avatarKey?: string;
   isGitRepo?: boolean;
@@ -72,6 +78,7 @@ export function CommandPalette({
   workspaces,
   onSelectBot,
   onSelectGroup,
+  onSelectMessageHit,
   onSelectWorkspace,
   onCreateBot,
   onCreateGroup,
@@ -81,15 +88,41 @@ export function CommandPalette({
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [messageHits, setMessageHits] = useState<BotMessageSearchHit[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setActiveIndex(0);
+      setMessageHits([]);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
+
+  // 跨 Bot / 群组聊天全局搜索（I-006）：输入 >= 2 字符时防抖查询，防旧请求覆盖新结果
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || !onSelectMessageHit || q.length < 2) {
+      setMessageHits([]);
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(() => {
+      void botsApi
+        .searchMessages(q, 8)
+        .then((hits) => {
+          if (alive) setMessageHits(hits);
+        })
+        .catch(() => {
+          if (alive) setMessageHits([]);
+        });
+    }, 180);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [open, query, onSelectMessageHit]);
 
   const allEntries = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
@@ -214,12 +247,26 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return allEntries;
-    const tokens = q.split(/\s+/).filter(Boolean);
-    return allEntries.filter((entry) =>
-      tokens.every((tok) => entry.searchText.includes(tok)),
-    );
-  }, [allEntries, query]);
+    const base = !q
+      ? allEntries
+      : allEntries.filter((entry) =>
+          q
+            .split(/\s+/)
+            .filter(Boolean)
+            .every((tok) => entry.searchText.includes(tok)),
+        );
+    if (!onSelectMessageHit || messageHits.length === 0) return base;
+    const msgEntries: PaletteEntry[] = messageHits.map((hit) => ({
+      id: `msg:${hit.messageId}`,
+      section: "messages",
+      kind: "message",
+      title: hit.threadTitle || hit.senderName || "对话消息",
+      subtitle: hit.snippet,
+      searchText: `${hit.threadTitle} ${hit.senderName} ${hit.snippet}`.toLowerCase(),
+      onExecute: () => onSelectMessageHit(hit),
+    }));
+    return [...base, ...msgEntries];
+  }, [allEntries, query, messageHits, onSelectMessageHit]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -290,6 +337,9 @@ export function CommandPalette({
     if (entry.kind === "group") {
       return <Users className="h-4 w-4 shrink-0 text-fg-2" />;
     }
+    if (entry.kind === "message") {
+      return <MessageSquare className="h-4 w-4 shrink-0 text-fg-2" />;
+    }
     if (entry.kind === "workspace") {
       return entry.isGitRepo ? (
         <FolderGit2 className="h-4 w-4 shrink-0 text-fg-2" />
@@ -323,6 +373,10 @@ export function CommandPalette({
         return t("workspace.chat.groupsSection");
       case "bots":
         return t("workspace.chat.botsSection");
+      case "messages":
+        return t("commandPalette.messagesSection", {
+          defaultValue: "聊天记录",
+        });
       case "actions":
         return t("commandPalette.actionsSection");
     }

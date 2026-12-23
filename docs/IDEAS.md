@@ -41,7 +41,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-006` | `planned` | 跨 Bot 聊天全局全文搜索 & 文件内容全文搜索 | 用户高频反馈缺少跨全部 Bot 聊天的全文检索与仓库文件内容全文搜索。 | 已落地跨 Bot / 群组聊天全局搜索后端原语与 API：`Database::search_bot_messages()`（`LIKE ESCAPE '\'` 转义 `%`/`_`/`\`、最新优先、单行摘要截断）、`bot_messages_search` 命令及 `botsApi.searchMessages()`（回归切面 `rsi_cut_ideas_b3_search.rs`）。后续接进 `⌘K` 命令面板并补工作区文件内容搜索。 |
+| `I-006` | `planned` | 跨 Bot 聊天全局全文搜索 & 文件内容全文搜索 | 用户高频反馈缺少跨全部 Bot 聊天的全文检索与仓库文件内容全文搜索。 | 已落地跨 Bot / 群组聊天全局搜索全链路：`Database::search_bot_messages()`、`bot_messages_search`、`botsApi.searchMessages()` 及 `⌘K` `CommandPalette.tsx` 防抖搜索与直达话题跳转（回归切面 `rsi_cut_ideas_b3_search.rs`）。后续补齐本地工作区文件内容全文搜索。 |
 | `I-007` | `backlog` | 移动端避坑：引用回复、直接下载文件、供应商切换对齐 | 外部移动端改版移除长按引用回复引发不满；PC 生成文件只能 share 无法直接下载；Android 仅能换模型不能换供应商。 | PHI 移动端演进硬清单：保留引用回复、支持文件/媒体直接保存下载、供应商与模型切换对齐桌面端、Bot 文件夹同步。 |
 | `I-008` | `backlog` | Artifact / HTML 原型沙箱实时预览面板 | 对话内生成 HTML 原型/报告时缺乏共享实时预览面板。 | 在 Bot 代码块回复与工作区预览中提供沙箱 HTML/SVG/Mermaid 实时渲染。 |
 | `I-009` | `backlog` | 明确「Bot vs 工作区」新手引导 + 多仓库工作区 | 新手反复困惑何时用 Bot / Workspace；全栈前后端分离用户抱怨默认 1 项目 = 1 Git 仓库。 | 首启/空状态用一句话讲清两者分工；后续评估工作区挂载多 Git 仓库。 |

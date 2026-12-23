@@ -17,7 +17,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -38,6 +38,7 @@ import {
   SquareTerminal,
 } from "@/components/icons/phiIconSet";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Provider, Settings, VisibleApps } from "@/types";
 import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
@@ -167,6 +168,7 @@ import UsageScriptModal from "@/components/UsageScriptModal";
 import { PROMPT_APP_IDS } from "@/lib/query/prompts";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { PageTabs } from "@/components/ui/page-tabs";
@@ -867,6 +869,47 @@ function App() {
     // 拍板 A1：点击左侧工作区默认统一落「智能体 / 看板」
     setCurrentView(workspaceView(DEFAULT_WORKSPACE_TAB));
   };
+
+  // 原生文件/目录拖入窗口：直接注册为工作区并切换过去
+  const addWorkspaceByPathRef = useRef(workspaceStore.addWorkspaceByPath);
+  addWorkspaceByPathRef.current = workspaceStore.addWorkspaceByPath;
+  const selectWorkspaceRef = useRef(selectWorkspace);
+  selectWorkspaceRef.current = selectWorkspace;
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (disposed || event.payload.type !== "drop") return;
+        const firstPath = event.payload.paths?.[0];
+        if (!firstPath) return;
+        void addWorkspaceByPathRef
+          .current(firstPath)
+          .then((added) => {
+            if (added && !disposed) {
+              selectWorkspaceRef.current(added.root);
+              toast.success(added.name || added.root);
+            }
+          })
+          .catch((error) => {
+            if (!disposed) {
+              toast.error(extractErrorMessage(error));
+            }
+          });
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        // 非桌面测试环境忽略
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const selectWorkspaceActivity = (
     root: string,
@@ -2783,6 +2826,14 @@ function App() {
           setPreferredBotThreadId(null);
           openPageFromNav(groupView(id));
         }}
+        onSelectMessageHit={(hit) => {
+          setPreferredBotThreadId(hit.threadId);
+          openPageFromNav(
+            hit.targetKind === "group"
+              ? groupView(hit.targetId)
+              : botView(hit.targetId),
+          );
+        }}
         onSelectWorkspace={selectWorkspace}
         onCreateBot={() => {
           setEditingBot(null);
@@ -2798,6 +2849,7 @@ function App() {
 
       <DeepLinkImportDialog />
       <FirstRunNoticeDialog />
+      <WhatsNewNotice />
     </WindowControlsContext.Provider>
   );
 }
