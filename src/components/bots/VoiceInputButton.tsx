@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { isMac } from "@/lib/platform";
 import {
   detectVoiceRegionHint,
   type RecordedAudio,
@@ -125,7 +126,10 @@ export function VoiceInputButton({
     void invoke("voice_cancel_recording").catch(() => undefined);
   }, [clearTimer]);
 
-  const handleToggle = async () => {
+  const shortcutLabel = isMac() ? "⌥M" : "Alt+M";
+
+  const handleToggle = useCallback(async () => {
+    if (disabled || transcribing) return;
     if (recording) {
       await handleStopAndTranscribe();
       return;
@@ -146,7 +150,29 @@ export function VoiceInputButton({
       const msg = err instanceof Error ? err.message : String(err);
       toast.error(msg || "无法启动麦克风录音");
     }
-  };
+  }, [disabled, transcribing, recording, handleStopAndTranscribe]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && recording) {
+        e.preventDefault();
+        handleCancel();
+        return;
+      }
+      if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        e.code === "KeyM"
+      ) {
+        e.preventDefault();
+        void handleToggle();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [recording, handleCancel, handleToggle]);
 
   const handleSaveCustom = async () => {
     setSavingSettings(true);
@@ -190,7 +216,11 @@ export function VoiceInputButton({
         type="button"
         disabled={disabled || transcribing}
         aria-label={recording ? "停止录音并转写" : "语音输入"}
-        title={recording ? "点击停止并转写" : "语音输入"}
+        title={
+          recording
+            ? `点击停止并转写（${shortcutLabel} · Esc 取消）`
+            : `语音输入（${shortcutLabel}）`
+        }
         onClick={() => void handleToggle()}
         className={cn(
           "me-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors disabled:opacity-50",

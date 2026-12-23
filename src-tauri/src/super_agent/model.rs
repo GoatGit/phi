@@ -134,6 +134,9 @@ pub struct RouterAgent {
     /// 与已弃用的 `model` 字段分离，不影响任务派发不变量。
     #[serde(default)]
     pub chat_model: Option<String>,
+    /// 对话推理级别覆盖（`None` = 跟随模型默认；支持 `low` / `medium` / `high` / `xhigh` / `max`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
 }
 
 impl Default for RouterAgent {
@@ -157,6 +160,7 @@ impl Default for RouterAgent {
             default_workspace: None,
             allowed_connector_ids: None,
             chat_model: None,
+            reasoning_effort: None,
         }
     }
 }

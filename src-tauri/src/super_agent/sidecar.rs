@@ -235,6 +235,8 @@ pub(crate) struct SidecarEpisode {
     deadline: Duration,
     /// 交给模型的名字。没有它就用确定性策略——网关没起来时也走这条。
     model: Option<String>,
+    /// 推理级别覆盖（`low` / `medium` / `high` / `xhigh` / `max`）。
+    reasoning_effort: Option<String>,
     /// Bot 对话时允许挂载的 HTTP MCP 连接器列表。为空则保持纯文本讨论（无工具）。
     mcp_servers: Vec<Value>,
     /// 测试用：不真的起进程。
@@ -248,6 +250,7 @@ impl SidecarEpisode {
             args,
             deadline,
             model: None,
+            reasoning_effort: None,
             mcp_servers: Vec::new(),
             factory: None,
         }
@@ -268,6 +271,14 @@ impl SidecarEpisode {
         self
     }
 
+    /// 指定三方模型推理级别（透传给 sidecar / OpenAI 兼容端点）。
+    pub(crate) fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
+        self.reasoning_effort = effort
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| matches!(e.as_str(), "low" | "medium" | "high" | "xhigh" | "max"));
+        self
+    }
+
     /// 换一个墙钟上限。讨论等在人的面前，比一轮 tick 宽松。
     pub(crate) fn with_deadline(mut self, deadline: Duration) -> Self {
         self.deadline = deadline;
@@ -280,12 +291,16 @@ impl SidecarEpisode {
     fn model_channel(&self) -> Option<Value> {
         let model = self.model.as_deref()?;
         let port = crate::proxy::http_client::active_proxy_port()?;
-        Some(json!({
+        let mut channel = json!({
             // pi 的 OpenAI 兼容客户端会把 `/chat/completions` 接在后面。
             "baseUrl": format!("http://127.0.0.1:{port}/pi/v1"),
             "apiKey": crate::proxy::ingress::token("pi"),
             "model": model,
-        }))
+        });
+        if let Some(effort) = self.reasoning_effort.as_deref() {
+            channel["reasoningEffort"] = json!(effort);
+        }
+        Some(channel)
     }
 
     /// 找随包分发的侧车：`phi-node` 与主程序放在一起，episode 脚本放在 resources 里。
@@ -335,6 +350,7 @@ impl SidecarEpisode {
             args: Vec::new(),
             deadline,
             model: None,
+            reasoning_effort: None,
             mcp_servers: Vec::new(),
             factory: Some(factory),
         }

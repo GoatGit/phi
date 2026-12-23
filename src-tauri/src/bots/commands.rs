@@ -42,6 +42,7 @@ pub fn default_lead_bot() -> RouterAgent {
         default_workspace: None,
         allowed_connector_ids: None,
         chat_model: None,
+        reasoning_effort: None,
     }
 }
 
@@ -303,6 +304,7 @@ pub async fn bot_messages_list(
 
 /// 发送消息或继续接力调度（支持按单次发送动态指定群组协作模式、接力跳数上限与同题竞跑参战 Bot）。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn bot_send_message(
     app: AppHandle,
     state: State<'_, AppState>,

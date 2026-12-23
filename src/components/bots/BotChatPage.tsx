@@ -606,6 +606,29 @@ export function BotChatPage({
       : activeEngineBot.chatModel?.trim() || null
     : null;
   const displayEngineModel = activeChatModel ?? resolvedEngineModel;
+  const activeReasoningEffort = activeEngineBot?.reasoningEffort ?? null;
+
+  const handleSelectReasoningEffort = useCallback(
+    async (next: "low" | "medium" | "high" | "xhigh" | null) => {
+      if (!activeEngineBot || savingEngine) return;
+      if ((activeEngineBot.reasoningEffort ?? null) === next) return;
+      setSavingEngine(true);
+      try {
+        await botsApi.saveBot({
+          ...activeEngineBot,
+          reasoningEffort: next,
+        });
+        toast.success(
+          next ? `已将推理级别设为 ${next.toUpperCase()}` : "已恢复默认推理级别",
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "设置推理级别失败");
+      } finally {
+        setSavingEngine(false);
+      }
+    },
+    [activeEngineBot, savingEngine],
+  );
 
   useEffect(() => {
     let active = true;
@@ -2908,6 +2931,11 @@ export function BotChatPage({
                             · {displayEngineModel}
                           </span>
                         )}
+                        {activeReasoningEffort && (
+                          <span className="hidden rounded bg-action/15 px-1 text-[9.5px] font-semibold uppercase text-action sm:inline">
+                            {activeReasoningEffort}
+                          </span>
+                        )}
                         <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" />
                       </button>
                     </DropdownMenuTrigger>
@@ -2934,6 +2962,45 @@ export function BotChatPage({
                               : t("bots.editor.modelFollowsEngineDefault")}
                         </span>
                       </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      <div className="px-2 py-1.5">
+                        <div className="mb-1 text-[10.5px] font-medium text-fg-3">
+                          推理级别
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          {(
+                            [
+                              { value: null, label: "默认" },
+                              { value: "low", label: "Low" },
+                              { value: "medium", label: "Med" },
+                              { value: "high", label: "High" },
+                              { value: "xhigh", label: "XHigh" },
+                            ] as const
+                          ).map((opt) => {
+                            const isActive = activeReasoningEffort === opt.value;
+                            return (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                disabled={savingEngine}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  void handleSelectReasoningEffort(opt.value);
+                                }}
+                                className={cn(
+                                  "rounded-control px-1.5 py-1 text-[10.5px] font-medium transition-colors",
+                                  isActive
+                                    ? "bg-action text-white"
+                                    : "bg-subtle text-fg-2 hover:text-fg-1",
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                       <DropdownMenuSeparator />
                       {BOT_ENGINE_OPTIONS.map((opt) => {
                         const selected = activeEngineId === opt.id;

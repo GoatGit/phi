@@ -1106,11 +1106,20 @@ async fn invoke_antigravity_cli(
     };
     let timeout_arg = format!("{}s", BOT_REPLY_DEADLINE.as_secs().max(60));
     let started = Instant::now();
-    let mut child = tokio::process::Command::new(&agy_bin)
-        .arg("--output-format")
+    let effort_arg = stream_ctx
+        .as_ref()
+        .and_then(|(_, _, bot)| bot.reasoning_effort.as_deref())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "low" | "medium" | "high" | "xhigh" | "max"));
+    let mut cmd = tokio::process::Command::new(&agy_bin);
+    cmd.arg("--output-format")
         .arg("stream-json")
         .arg("--model")
-        .arg(&normalized_model)
+        .arg(&normalized_model);
+    if let Some(effort) = effort_arg.as_deref() {
+        cmd.arg("--effort").arg(effort);
+    }
+    let mut child = cmd
         .arg("--print-timeout")
         .arg(&timeout_arg)
         .arg(format!("--print={full_prompt}"))
@@ -1257,6 +1266,7 @@ pub(crate) async fn invoke_bot_chat_with_stream(
             "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string()
         })?
         .with_model(model.clone())
+        .with_reasoning_effort(bot.reasoning_effort.clone())
         .with_mcp_servers(mcp_servers)
         .with_deadline(BOT_REPLY_DEADLINE);
     let started = Instant::now();

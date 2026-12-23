@@ -146,13 +146,17 @@ function textResult(text) {
  * 身份签的令牌，所以这里不需要任何供应商 key。
  */
 function channelModel(channel) {
+  const hasEffort = Boolean(
+    channel.reasoningEffort &&
+      ["low", "medium", "high", "xhigh", "max"].includes(channel.reasoningEffort),
+  );
   return {
     id: channel.model,
     name: channel.model,
     api: "openai-completions",
     provider: "phi",
     baseUrl: channel.baseUrl,
-    reasoning: false,
+    reasoning: hasEffort,
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: channel.contextWindow ?? 200000,
@@ -369,11 +373,19 @@ async function replyDiscussion(request) {
           .join(", ")}${mcpTools.length > 8 ? " 等" : ""}）。涉及邮件、文档、消息或仓库查询时，请直接调用对应工具获取真实结果后再回复，不要再声称没有权限。`
       : "";
 
+  const thinkingLevel =
+    channel.reasoningEffort === "xhigh" || channel.reasoningEffort === "max"
+      ? "xhigh"
+      : ["low", "medium", "high"].includes(channel.reasoningEffort)
+        ? channel.reasoningEffort
+        : undefined;
+
   const agent = new Agent({
     initialState: {
       systemPrompt: `${request.system ?? ""}${extraHint}`,
       model: channelModel(channel),
       tools: mcpTools,
+      ...(thinkingLevel ? { thinkingLevel } : {}),
     },
     streamFn: streamSimple,
     getApiKey: () => channel.apiKey,
