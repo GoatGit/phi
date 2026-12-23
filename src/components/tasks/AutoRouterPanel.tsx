@@ -212,6 +212,9 @@ function WorktreeCleanupRow({
             ? `${summary.count} 棵 · ${formatWorktreeBytes(summary.bytes)}${summary.dirty > 0 ? `（${summary.dirty} 棵含改动）` : ""}`
             : "点击统计，自动跳过活跃与脏树"}
         </div>
+        <div className="mt-0.5 text-[10px] text-fg-3">
+          提示：node_modules / .venv 建议使用 pnpm store 硬链接或共享软链，减少多棵工作树重复占用。
+        </div>
         {summary && summary.overlaps.length > 0 && (
           <div className="mt-0.5 truncate text-[10.5px] font-medium text-warning">
             {summary.overlaps.length} 个文件存在并行冲突：

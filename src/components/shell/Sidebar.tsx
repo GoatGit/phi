@@ -1315,6 +1315,25 @@ function SidebarAddWorkspace({
   );
 }
 
+const WORKSPACE_ACCENT_DOTS = [
+  "bg-blue-500",
+  "bg-emerald-500",
+  "bg-amber-500",
+  "bg-violet-500",
+  "bg-rose-500",
+  "bg-cyan-500",
+  "bg-orange-500",
+  "bg-teal-500",
+] as const;
+
+function workspaceAccentClass(key: string): string {
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return WORKSPACE_ACCENT_DOTS[hash % WORKSPACE_ACCENT_DOTS.length];
+}
+
 function WorkspaceNavItem({
   workspace,
   collapsed,
@@ -1415,11 +1434,20 @@ function WorkspaceNavItem({
           <span className="flex w-[38px] shrink-0 items-center">
             <span
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle",
+                "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle",
                 isMissing ? "text-danger-text" : "text-fg-2",
               )}
             >
               <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.6} />
+              {!isMissing && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute -bottom-0.5 -end-0.5 h-2 w-2 rounded-full ring-2 ring-sidebar",
+                    workspaceAccentClass(workspace.root),
+                  )}
+                />
+              )}
             </span>
           </span>
           <span

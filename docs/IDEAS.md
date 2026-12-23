@@ -35,7 +35,7 @@
 | `I-002` | `planned` | Worker 启动指令瘦身（按角色注入最小子集） | 每次派发让 worker 先读 **48 KB（12k–15k token）** 完整手册，上下文与费用浪费严重。 | 首期已落地（`super_agent/agents.rs`）：受限 Worker 自动裁剪 `需要先问用户` 列表，并新增 `compact_prompt_block()` 压缩记忆块空白与多余空行（回归切面 `rsi_cut_ideas_r2_slimming.rs`）。后续继续评估完整角色手册分片。 |
 | `I-003` | `shipped` | 层级 Bot 的 `Needs You` 上报权限硬策略 | 多层级协作时上下游 Bot 都会触发 `Needs You` 重复打扰，用户希望通过策略开关硬限制（如仅允许顶层节点上报）。 | 已落地后端硬策略 + DTO + `reconcile()` 运行时接线 + Bot 编辑弹窗开关（`BotEditorDialog.tsx`），默认 `true`，关闭后受限 Worker 仅上报 Lead Bot 汇总（回归切面 `rsi_cut_ideas_r1_escalation.rs`、`rsi_cut_ideas_r5_tier4_agent_match.rs`）。 |
 | `I-004` | `shipped` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 已落地单 SQLite 事务的 `Database::delete_bot_threads()`、`bot_threads_delete_batch` 命令及 `BotChatPage.tsx` 话题菜单搜索、「清理其余 N 个话题」二次确认与超过 10 条时自动折叠历史话题展开按钮（回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。 |
-| `I-005` | `planned` | Worktree 磁盘统计、一键清理与依赖共享 | 高频使用后 worktree 堆积严重，每个 worktree 复制完整 `node_modules` 吃爆磁盘。 | 已落地 `dir_size_bytes()` / `scan_usage()` / `cleanup_stale()`、`router_worktree_usage` / `router_worktree_cleanup` 命令及 `AutoRouterPanel.tsx`「工作树磁盘占用」统计与一键清理入口（回归切面 `rsi_cut_ideas_b2_r1_worktree.rs`）。后续补齐 `.venv`/`node_modules` 共享引导。 |
+| `I-005` | `shipped` | Worktree 磁盘统计、一键清理与依赖共享 | 高频使用后 worktree 堆积严重，每个 worktree 复制完整 `node_modules` 吃爆磁盘。 | 已落地 `dir_size_bytes()` / `scan_usage()` / `cleanup_stale()`、`router_worktree_usage` / `router_worktree_cleanup` 命令及 `AutoRouterPanel.tsx`「工作树磁盘占用」统计、一键清理入口与 `node_modules`/`.venv` 共享引导（回归切面 `rsi_cut_ideas_b2_r1_worktree.rs`）。 |
 
 #### P1 / 中高价值
 
@@ -56,7 +56,7 @@
 | `I-013` | `shipped` | 远端自动化权限隔离 | 任务跑在远端主机时，本地桌面端却弹出无障碍/录屏授权请求。 | 当前边界已守住：远端任务与 `node.ping`/RPC 不在本机触发无障碍/录屏权限申请，麦克风权限仅在用户主动录音时于本机请求。 |
 | `I-014` | `shipped` | 上游 CLI 升新模型但客户端未识别时的提示 | 上游 CLI 已支持新模型，但客户端未同步更新前列表看不到，用户容易困惑。 | 已在 `BotChatPage.tsx` 引擎/模型选择器内加入轻量提示：「未看到 CLI 新模型？升级本机 CLI 后重启 PHI 可刷新目录」。 |
 | `I-015` | `planned` | UI 精雕（圆角/分割线/微动画/实机与官网一致） | 用户对圆角与分割线不一致、微动画质感及官网截图与实机落差很敏感。 | 持续按 `DESIGN.md` 执行 UI 精雕：本轮已完成 `var()` 透明修饰符清理（含 `FilePreviewPane.tsx`）、群聊输入框防挤压、侧栏搜索框底色统一。 |
-| `I-016` | `planned` | 侧栏/App Rail 强化项目色标与图标 | 重复展示分支/标题/Agent 名干扰扫读，希望强调项目色标。 | 工作区与任务列表降低重复文本噪音，强化项目图标/色标识别。 |
+| `I-016` | `shipped` | 侧栏/App Rail 强化项目色标与图标 | 重复展示分支/标题/Agent 名干扰扫读，希望强调项目色标。 | 已在侧栏 `Sidebar.tsx` 为每个工作区图标叠加基于路径哈希的确定性色标圆点（`workspaceAccentClass`），提升多项目扫读辨识度。 |
 
 ---
 
