@@ -101,6 +101,10 @@ export function ChatTab({
   const [threadId, setThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<RemoteMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [engineOverride, setEngineOverride] = useState<string>("");
+  const [remoteEngines, setRemoteEngines] = useState<
+    Array<{ id: string; label?: string; activeModel?: string | null; configured?: boolean }>
+  >([]);
   const draftDirtyRef = useRef<{ key: string; value: string } | null>(null);
   const draftCacheKey = selected
     ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}`
@@ -544,7 +548,7 @@ export function ChatTab({
       if (selected.kind === "bot") {
         const res = await mobileApi.sendBot({
           nodeId: node.nodeId,
-          appId: selected.appId || "claude",
+          appId: engineOverride || selected.appId || "claude",
           botId: selected.id,
           prompt: text,
           threadId,
@@ -924,6 +928,51 @@ export function ChatTab({
               )}
             </div>
           )}
+          {selected?.kind === "bot" && (
+              <div className="pm-group" style={{ marginTop: 10 }}>
+                <div className="pm-group-row pm-row-between" style={{ gap: 8 }}>
+                  <span className="pm-muted" style={{ fontSize: 12 }}>引擎 / 供应商</span>
+                  <select
+                    aria-label="切换引擎或供应商"
+                    value={engineOverride || selected.appId || "claude"}
+                    onFocus={() => {
+                      if (remoteEngines.length === 0) {
+                        void mobileApi
+                          .remoteEngines(node.nodeId)
+                          .then((res) => setRemoteEngines(res.engines ?? []))
+                          .catch(() => {});
+                      }
+                    }}
+                    onChange={(e) => setEngineOverride(e.target.value)}
+                    style={{
+                      background: "var(--surface)",
+                      color: "var(--fg-1)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 6,
+                      fontSize: 12,
+                      padding: "3px 6px",
+                    }}
+                  >
+                    {remoteEngines.length > 0 ? (
+                      remoteEngines.map((eng) => (
+                        <option key={eng.id} value={eng.id}>
+                          {eng.label || eng.id}
+                          {eng.activeModel ? ` · ${eng.activeModel}` : ""}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="claude">Claude Code</option>
+                        <option value="codex">Codex</option>
+                        <option value="gemini">Gemini CLI</option>
+                        <option value="antigravity">Antigravity</option>
+                        <option value="opencode">OpenCode</option>
+                      </>
+                    )}
+                  </select>
+                </div>
+              </div>
+            )}
         </BottomSheet>
 
         <OptionSheet

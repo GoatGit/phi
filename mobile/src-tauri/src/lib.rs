@@ -625,6 +625,16 @@ async fn mobile_remote_fs_read(
         .await
 }
 
+#[tauri::command]
+async fn mobile_remote_engines(
+    state: State<'_, MobileState>,
+    node_id: String,
+) -> Result<Value, String> {
+    state
+        .call_pc(&node_id, ops::ENGINE_LIST, json!({}), CALL_TIMEOUT_FAST)
+        .await
+}
+
 // ---------------------------------------------------------------------------
 // 远程终端（受 PC 端显式授予的 terminal 权限控制）
 // ---------------------------------------------------------------------------
@@ -753,6 +763,7 @@ pub fn run() {
             mobile_remote_git_diff,
             mobile_remote_fs_list,
             mobile_remote_fs_read,
+            mobile_remote_engines,
             mobile_remote_terminal_exec,
             mobile_get_prefs,
             mobile_register_push_token,

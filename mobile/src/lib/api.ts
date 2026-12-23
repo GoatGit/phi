@@ -266,6 +266,15 @@ export const mobileApi = {
       root,
       path,
     }),
+  remoteEngines: (nodeId: string) =>
+    invoke<{
+      engines?: Array<{
+        id: string;
+        label?: string;
+        activeModel?: string | null;
+        configured?: boolean;
+      }>;
+    }>("mobile_remote_engines", { nodeId }),
 
   remoteTerminalExec: (nodeId: string, command: string, cwd?: string) =>
     invoke<RemoteTerminalResult>("mobile_remote_terminal_exec", {
