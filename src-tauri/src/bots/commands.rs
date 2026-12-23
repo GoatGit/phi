@@ -43,6 +43,7 @@ pub fn default_lead_bot() -> RouterAgent {
         allowed_connector_ids: None,
         chat_model: None,
         reasoning_effort: None,
+        can_escalate_to_user: true,
     }
 }
 

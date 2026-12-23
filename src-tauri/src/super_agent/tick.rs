@@ -976,11 +976,12 @@ pub(crate) async fn reconcile(
     let Ok(runs) = db.router_runs() else { return };
     for run in runs {
         if run.state == RunState::Failed && run.attempts >= settings.max_attempts {
+            let detail = settings.format_needs_you_for_run(&run, "已达到自动尝试上限，请确认下一步");
             if let Err(error) = db.set_router_state(
                 &run.root,
                 &run.task_id,
                 RunState::NeedsYou,
-                Some("已达到自动尝试上限，请确认下一步"),
+                Some(&detail),
                 now,
             ) {
                 log::error!(
@@ -1034,8 +1035,11 @@ pub(crate) async fn reconcile(
             let (state, detail) = if attempts >= settings.max_attempts {
                 (
                     RunState::NeedsYou,
-                    format!(
-                        "worker 超过 {minutes} 分钟没有结束，已尝试 {attempts} 次，请确认下一步"
+                    settings.format_needs_you_for_run(
+                        &run,
+                        &format!(
+                            "worker 超过 {minutes} 分钟没有结束，已尝试 {attempts} 次，请确认下一步"
+                        ),
                     ),
                 )
             } else {
@@ -1194,6 +1198,11 @@ pub(crate) async fn reconcile(
             )
         } else {
             (state, detail)
+        };
+        let detail = if state == RunState::NeedsYou {
+            settings.format_needs_you_for_run(&run, &detail)
+        } else {
+            detail
         };
         log::info!(
             "router reconciled task={} state={} attempts={}",

@@ -92,6 +92,10 @@ fn default_bot_pinned() -> bool {
     true
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RouterAgent {
@@ -137,6 +141,10 @@ pub struct RouterAgent {
     /// 对话推理级别覆盖（`None` = 跟随模型默认；支持 `low` / `medium` / `high` / `xhigh` / `max`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// 层级协作上报权限硬策略：是否允许直接向用户发起 Needs You（默认 `true` 向后兼容）。
+    /// 为 `false` 时，底层 Worker 遇阻只能上报 Lead Bot，由群主汇总后再找用户拍板。
+    #[serde(default = "default_true")]
+    pub can_escalate_to_user: bool,
 }
 
 impl Default for RouterAgent {
@@ -161,6 +169,7 @@ impl Default for RouterAgent {
             allowed_connector_ids: None,
             chat_model: None,
             reasoning_effort: None,
+            can_escalate_to_user: true,
         }
     }
 }

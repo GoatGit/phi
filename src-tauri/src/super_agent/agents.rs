@@ -126,6 +126,56 @@ fn push_list(text: &mut String, label: &str, items: &[String], tail: Option<&str
     }
 }
 
+/// 压缩注入提示词的记忆文本：去除每行行尾空白，并将 3 个及以上连续换行折叠为 2 个（不保留首尾空行）。
+fn compact_prompt_block(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut pending_blank = false;
+    for line in raw.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            if !out.is_empty() {
+                pending_blank = true;
+            }
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+            if pending_blank {
+                out.push('\n');
+            }
+        }
+        pending_blank = false;
+        out.push_str(trimmed);
+    }
+    out
+}
+
+impl RouterSettings {
+    /// 按执行智能体的上报权限策略格式化 `NeedsYou` 说明文案。
+    pub fn format_needs_you_detail(&self, worker_app: Option<&str>, detail: &str) -> String {
+        match worker_app.and_then(|id| self.agent(id)) {
+            Some(agent) => agent.format_escalation_detail(detail),
+            None => detail.to_string(),
+        }
+    }
+
+    /// 按运行记录（优先 `run.agent_id` 快照，兜底 `agent_for_run`）格式化 `NeedsYou` 说明文案。
+    ///
+    /// 必须用 `run.agent_id` / `agent_for_run` 而非 `run.worker_app`：后者存的是 CLI 应用名
+    /// （如 `claude`），在自定义受限 Worker 下会失配并悄悄退回默认 `can_escalate_to_user = true`。
+    pub fn format_needs_you_for_run(
+        &self,
+        run: &super::model::TaskRun,
+        detail: &str,
+    ) -> String {
+        let resolved_id = run
+            .agent_id
+            .clone()
+            .or_else(|| self.agent_for_run(run));
+        self.format_needs_you_detail(resolved_id.as_deref(), detail)
+    }
+}
+
 impl RouterAgent {
     /// 五段式里是否写了任何一句。空 = 老智能体，harness 退回角色提示词。
     pub fn has_definition(&self) -> bool {
@@ -154,17 +204,27 @@ impl RouterAgent {
             }
             push_text(&mut text, "你负责的结果", &self.outcome);
             push_text(&mut text, "负责边界", &self.boundary);
-            push_list(
-                &mut text,
-                "需要先问用户",
-                &self.ask_user_when,
-                Some("遇到上面这些情况，先问用户再动手；其余可逆选择自行决定。"),
-            );
+            if self.can_escalate_to_user {
+                push_list(
+                    &mut text,
+                    "需要先问用户",
+                    &self.ask_user_when,
+                    Some("遇到上面这些情况，先问用户再动手；其余可逆选择自行决定。"),
+                );
+            } else {
+                text.push_str(
+                    "\n上报权限：禁止直接向用户发起 Needs You；遇阻或需拍板时，请上报 Lead Bot 汇总后由群主转交用户。",
+                );
+            }
             push_list(&mut text, "执行步骤", &self.steps, None);
             push_list(&mut text, "必须遵守", &self.constraints, None);
             push_text(&mut text, "完成时", &self.completion.result);
             push_list(&mut text, "完工自查", &self.completion.evidence, None);
             text.push_str("\n若不能完成，说明原因以及下一步由谁处理。");
+        } else if !self.can_escalate_to_user {
+            text.push_str(
+                "上报权限：禁止直接向用户发起 Needs You；遇阻或需拍板时，请上报 Lead Bot 汇总后由群主转交用户。",
+            );
         }
         let prompt = self.prompt.trim();
         if !prompt.is_empty() {
@@ -176,17 +236,29 @@ impl RouterAgent {
         text
     }
 
+    /// 当 `can_escalate_to_user == false` 时，为上报详情加上 Lead 汇总标记。
+    pub fn format_escalation_detail(&self, detail: &str) -> String {
+        if self.can_escalate_to_user || detail.starts_with("[需 Lead 汇总]") {
+            detail.to_string()
+        } else {
+            format!("[需 Lead 汇总] {detail}")
+        }
+    }
+
     /// 这一次派发要交给 CLI 的一句话：角色定义 + 这个仓库里的记忆 + 这张卡。
     ///
     /// 三条入口（自动派发、手动开工、测试断言）都走这里：各写一份迟早会分叉，
     /// 出现「机器派活知道带记忆、人点的会话不知道」。
     pub fn prompt_with(&self, file: &str, memory: Option<&str>) -> String {
         let mut text = self.harness();
-        if let Some(memory) = memory.map(str::trim).filter(|text| !text.is_empty()) {
+        if let Some(memory) = memory
+            .map(compact_prompt_block)
+            .filter(|text| !text.is_empty())
+        {
             if !text.is_empty() {
                 text.push('\n');
             }
-            text.push_str(memory);
+            text.push_str(&memory);
         }
         if text.is_empty() {
             task_prompt(file)

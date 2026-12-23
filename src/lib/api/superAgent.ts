@@ -59,6 +59,8 @@ export interface RouterAgent {
   /** 对话输入框显式指定的模型覆盖（null/未设置 = 跟随底层引擎默认）。 */
   chatModel?: string | null;
   reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | null;
+  /** 层级协作上报权限硬策略：是否允许直接向用户发起 Needs You（默认 true）。 */
+  canEscalateToUser?: boolean;
 }
 
 /** 「指派」/「指派并开工」的结果。 */
