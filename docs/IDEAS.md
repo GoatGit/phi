@@ -31,7 +31,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-001` | `planned` | 后台自动化任务独立选便宜小模型 + 单轮/日预算熔断 | 后台自动巡检默认高价模型，一轮消耗约 **4.3M token**，用户被迫手动关闭，并呼吁默认关闭。 | 已保持 `episode_model` 默认关闭（符合 `LESSONS.md`），并落地 `episodeMaxSteps`（钳位 `1..=24`）单轮步数上限、`dailyCostBudgetUsd` 日费用熔断、`router_today_cost_usd()` 统计及 `tick.rs` 自动降级至零成本规则（回归切面 `rsi_cut_ideas_b4_budget.rs`）。后续在 `AutoRouterPanel.tsx` 补齐设置输入控件。 |
+| `I-001` | `shipped` | 后台自动化任务独立选便宜小模型 + 单轮/日预算熔断 | 后台自动巡检默认高价模型，一轮消耗约 **4.3M token**，用户被迫手动关闭，并呼吁默认关闭。 | 已保持 `episode_model` 默认关闭（符合 `LESSONS.md`），并落地 `episodeMaxSteps`（钳位 `1..=24`）单轮步数上限、`dailyCostBudgetUsd` 日费用熔断、`router_today_cost_usd()` 统计、`tick.rs` 自动降级及 `AutoRouterPanel.tsx` 配置输入控件（回归切面 `rsi_cut_ideas_b4_budget.rs`）。 |
 | `I-002` | `planned` | Worker 启动指令瘦身（按角色注入最小子集） | 每次派发让 worker 先读 **48 KB（12k–15k token）** 完整手册，上下文与费用浪费严重。 | 首期已落地（`super_agent/agents.rs`）：受限 Worker 自动裁剪 `需要先问用户` 列表，并新增 `compact_prompt_block()` 压缩记忆块空白与多余空行（回归切面 `rsi_cut_ideas_r2_slimming.rs`）。后续继续评估完整角色手册分片。 |
 | `I-003` | `shipped` | 层级 Bot 的 `Needs You` 上报权限硬策略 | 多层级协作时上下游 Bot 都会触发 `Needs You` 重复打扰，用户希望通过策略开关硬限制（如仅允许顶层节点上报）。 | 已落地后端硬策略 + DTO + `reconcile()` 运行时接线 + Bot 编辑弹窗开关（`BotEditorDialog.tsx`），默认 `true`，关闭后受限 Worker 仅上报 Lead Bot 汇总（回归切面 `rsi_cut_ideas_r1_escalation.rs`、`rsi_cut_ideas_r5_tier4_agent_match.rs`）。 |
 | `I-004` | `planned` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 已落地单 SQLite 事务的 `Database::delete_bot_threads()`、`bot_threads_delete_batch` 命令及 `BotChatPage.tsx` 话题菜单「清理其余 N 个话题」二次确认入口（回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。后续补齐自动归档与折叠分组。 |
@@ -44,7 +44,7 @@
 | `I-006` | `shipped` | 跨 Bot 聊天全局全文搜索 & 文件内容全文搜索 | 用户高频反馈缺少跨全部 Bot 聊天的全文检索与仓库文件内容全文搜索。 | 已落地双端全文搜索：跨 Bot / 群组聊天（`Database::search_bot_messages()`、`bot_messages_search`、`⌘K` `CommandPalette.tsx` 直达话题）与本地工作区文件内容（纯 Rust `search_workspace_text()`、`workspace_fs_search`、`RepoFilesBrowser.tsx` 实时内容匹配与预览，回归切面 `rsi_cut_ideas_b3_search.rs`、`rsi_cut_ideas_b4_ws_search.rs`）。 |
 | `I-007` | `backlog` | 移动端避坑：引用回复、直接下载文件、供应商切换对齐 | 外部移动端改版移除长按引用回复引发不满；PC 生成文件只能 share 无法直接下载；Android 仅能换模型不能换供应商。 | PHI 移动端演进硬清单：保留引用回复、支持文件/媒体直接保存下载、供应商与模型切换对齐桌面端、Bot 文件夹同步。 |
 | `I-008` | `backlog` | Artifact / HTML 原型沙箱实时预览面板 | 对话内生成 HTML 原型/报告时缺乏共享实时预览面板。 | 在 Bot 代码块回复与工作区预览中提供沙箱 HTML/SVG/Mermaid 实时渲染。 |
-| `I-009` | `backlog` | 明确「Bot vs 工作区」新手引导 + 多仓库工作区 | 新手反复困惑何时用 Bot / Workspace；全栈前后端分离用户抱怨默认 1 项目 = 1 Git 仓库。 | 首启/空状态用一句话讲清两者分工；后续评估工作区挂载多 Git 仓库。 |
+| `I-009` | `shipped` | 明确「Bot vs 工作区」新手引导 + 多仓库工作区 | 新手反复困惑何时用 Bot / Workspace；全栈前后端分离用户抱怨默认 1 项目 = 1 Git 仓库。 | 已在侧栏 `Sidebar.tsx` 工作区标题补充清晰的一句话职责区分提示（工作区绑定仓库/看板/审阅/终端；Bot/群组负责跨工作区长期对话与记忆）。多仓库工作区作为后续中长期演进项保留。 |
 | `I-010` | `backlog` | 终端 Smart Split（智能分屏） | 用户期待按当前窗格宽高比自动选择左右/上下分屏（如 `Cmd+Enter`）。 | 为内置终端与工作区分屏增加「智能分屏」动作。 |
 | `I-011` | `backlog` | 可选全离线本地语音闭环（STT + TTS） | 多位用户青睐零 API 账单的全离线听写 + 语音回复体验，不满足于纯听写。 | 语音演进路线图中加入本地离线 STT + 本地 TTS 可选后端。 |
 
@@ -54,7 +54,7 @@
 | --- | --- | --- | --- | --- |
 | `I-012` | `backlog` | 自治多账号切换稳定性与封号风险提示 | Linux 下增删第二个同源账号曾出现死循环；用户普遍担心主账号因自治高频调用被风控。 | 保持多账号增删路径无死循环；在高频自治/调度入口给出清晰限频与风险说明。 |
 | `I-013` | `backlog` | 远端自动化权限隔离 | 任务跑在远端主机时，本地桌面端却弹出无障碍/录屏授权请求。 | 守住边界：权限申请仅发生在真实执行端，绝不污染本机授权。 |
-| `I-014` | `backlog` | 上游 CLI 升新模型但客户端未识别时的提示 | 上游 CLI 已支持新模型，但客户端未同步更新前列表看不到，用户容易困惑。 | 当模型目录缺新模型时提示检查客户端更新或刷新目录。 |
+| `I-014` | `shipped` | 上游 CLI 升新模型但客户端未识别时的提示 | 上游 CLI 已支持新模型，但客户端未同步更新前列表看不到，用户容易困惑。 | 已在 `BotChatPage.tsx` 引擎/模型选择器内加入轻量提示：「未看到 CLI 新模型？升级本机 CLI 后重启 PHI 可刷新目录」。 |
 | `I-015` | `backlog` | UI 精雕（圆角/分割线/微动画/实机与官网一致） | 用户对圆角与分割线不一致、微动画质感及官网截图与实机落差很敏感。 | 坚持 `DESIGN.md` 规范与真实截图验收，官网素材与实机保持一致。 |
 | `I-016` | `backlog` | 侧栏/App Rail 强化项目色标与图标 | 重复展示分支/标题/Agent 名干扰扫读，希望强调项目色标。 | 工作区与任务列表降低重复文本噪音，强化项目图标/色标识别。 |
 
@@ -72,7 +72,7 @@
 | `I-020` | `backlog` | 资源面板显示进程 → 会话归属 & 空闲未回收原因 | 重度用户看不清哪个对话占用了哪个 Agent 进程，也不知空闲进程为何未释放。 | 托盘/资源视图补充 Agent 进程归属和空闲超时未回收原因。 |
 | `I-021` | `backlog` | 终端文件路径链接支持 CJK 全角括号边界 | 终端输出遇到 `【】`/`（）` 等全角括号时文件链接被截断。 | 在终端与消息渲染的路径正则中覆盖全角符号并补回归测试。 |
 | `I-022` | `backlog` | 外部协作平台（Issues/PR）列表缓存与后台预取 | 重度切换 Issue/PR 视图时出现明显延迟。 | 深化 GitHub 交付闭环时默认加后端缓存 + 后台预取，防止切换卡顿。 |
-| `I-023` | `backlog` | 关于/更新页轻量「路线图 / 社区反馈」入口 | 用户希望在应用内直观看到后续计划与反馈入口。 | 可在关于页或 `WhatsNewDialog` 中加轻量外链/摘要入口，不做重型内嵌客户端。 |
+| `I-023` | `shipped` | 关于/更新页轻量「路线图 / 社区反馈」入口 | 用户希望在应用内直观看到后续计划与反馈入口。 | 已在 `AboutSection.tsx` 新增轻量「路线图 / 社区反馈」按钮，直达仓库 Issues 页。 |
 
 ---
 

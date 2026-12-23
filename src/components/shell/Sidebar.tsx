@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { MonitorSmartphone } from "lucide-react";
+import { MonitorSmartphone, Search } from "lucide-react";
 import {
   ChevronDown,
   ChevronRight,
@@ -385,12 +385,13 @@ function MainDirectory({
   onRemoveWorkspace,
   onRevealWorkspace,
   onSelectPage,
+  onOpenCommandPalette,
   onlineDeviceCount = 0,
   appsUpdateAvailable = false,
   pinnedPlugins = [],
 }: DirectoryProps) {
   const { t } = useTranslation();
-  const { hasUpdate } = useUpdate();
+  const { hasUpdate, isReadyToInstall } = useUpdate();
   const pluginEntries = usePluginCenterEntries();
   const pinnedPluginEntries = useMemo(
     () =>
@@ -452,6 +453,24 @@ function MainDirectory({
           collapsed && "no-scrollbar",
         )}
       >
+        {/* ── 快捷命令面板入口（⌘K / Ctrl+K） ──────────────────────── */}
+        {onOpenCommandPalette && !collapsed && (
+          <div className="mb-2 shrink-0 px-2">
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              className="flex h-7 w-full items-center gap-2 rounded-control border border-border bg-surface px-2.5 text-[11.5px] text-fg-3 transition-colors hover:border-border-strong hover:text-fg-1"
+            >
+              <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {t("nav.commandPalette", { defaultValue: "搜索或执行命令…" })}
+              </span>
+              <kbd className="ms-auto rounded border border-border bg-subtle px-1 py-0 text-[10px] font-mono text-fg-3">
+                {isMac() ? "⌘K" : "Ctrl+K"}
+              </kbd>
+            </button>
+          </div>
+        )}
         {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
         {!collapsed && (
           <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
@@ -710,7 +729,10 @@ function MainDirectory({
         <div className="mx-[12px] my-2.5 shrink-0 border-t border-border" />
         {!collapsed && (
           <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
-            <span className="text-[11px] font-medium text-fg-3">
+            <span
+              className="text-[11px] font-medium text-fg-3"
+              title="工作区用于绑定代码仓库、任务看板、审阅与终端；Bot/群组用于跨工作区长期对话与记忆"
+            >
               {t("nav.workspacesGroup")}
             </span>
             <HoverTip content={t("nav.addWorkspace")} side="right">
@@ -895,7 +917,13 @@ function MainDirectory({
               selected={view === "settings"}
               icon={Settings}
               label={t("nav.settings")}
-              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              title={
+                isReadyToInstall
+                  ? t("nav.settingsUpdateReady")
+                  : hasUpdate
+                    ? t("nav.settingsHasUpdate")
+                    : t("nav.settings")
+              }
               dot={hasUpdate || appsUpdateAvailable}
               dotTone={hasUpdate ? "success" : "neutral"}
               onClick={() => onSelectPage("settings")}
@@ -940,7 +968,13 @@ function MainDirectory({
               selected={view === "settings"}
               icon={Settings}
               label={t("nav.settings")}
-              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              title={
+                isReadyToInstall
+                  ? t("nav.settingsUpdateReady")
+                  : hasUpdate
+                    ? t("nav.settingsHasUpdate")
+                    : t("nav.settings")
+              }
               dot={hasUpdate || appsUpdateAvailable}
               dotTone={hasUpdate ? "success" : "neutral"}
               onClick={() => onSelectPage("settings")}

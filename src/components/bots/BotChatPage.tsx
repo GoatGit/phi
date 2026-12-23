@@ -3095,6 +3095,9 @@ export function BotChatPage({
                             );
                           })}
                         </div>
+                        <div className="mt-1.5 text-[10px] leading-snug text-fg-3">
+                          未看到 CLI 新模型？升级本机 CLI 后重启 PHI 可刷新目录
+                        </div>
                       </div>
                       <DropdownMenuSeparator />
                       {BOT_ENGINE_OPTIONS.map((opt) => {

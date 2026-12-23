@@ -815,6 +815,54 @@ export function AutoRouterPanel({
                       ? t("tasks.router.episodeModelNoGroup")
                       : t("tasks.router.episodeModelHint")}
                   </p>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <label className="space-y-1">
+                      <span className="block text-[11px] text-fg-2">
+                        单轮步数上限
+                      </span>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={24}
+                        placeholder="默认"
+                        disabled={busy}
+                        value={settings.episodeMaxSteps ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const next = raw
+                            ? Math.min(24, Math.max(1, Number(raw) || 1))
+                            : null;
+                          void patch({ episodeMaxSteps: next });
+                        }}
+                        className="h-7 text-caption tabular-nums"
+                        aria-label="单轮步数上限"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="block text-[11px] text-fg-2">
+                        日费用熔断 (USD)
+                      </span>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.1}
+                        placeholder="不限"
+                        disabled={busy}
+                        value={settings.dailyCostBudgetUsd ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const parsed = Number(raw);
+                          const next =
+                            raw && Number.isFinite(parsed) && parsed > 0
+                              ? parsed
+                              : null;
+                          void patch({ dailyCostBudgetUsd: next });
+                        }}
+                        className="h-7 text-caption tabular-nums"
+                        aria-label="日费用熔断"
+                      />
+                    </label>
+                  </div>
                 </div>
               </>
             ) : null}
