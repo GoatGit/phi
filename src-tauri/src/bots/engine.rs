@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::future::Future;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use tauri::Manager;
 use tokio::task::JoinSet;
@@ -21,9 +21,6 @@ use crate::super_agent::model::RouterAgent;
 use crate::super_agent::sidecar::SidecarEpisode;
 use crate::super_agent::store::now_ms;
 use crate::Database;
-
-/// 单次 Bot 回复等待上限。
-const BOT_REPLY_DEADLINE: Duration = Duration::from_secs(600);
 
 /// 线程 id → 正在进行的回复（序号 + 取消信号）。
 type ActiveBotRuns = tokio::sync::Mutex<
@@ -1104,7 +1101,6 @@ async fn invoke_antigravity_cli(
     } else {
         format!("[系统设定]\n{}\n\n[当前请求]\n{}", system.trim(), prompt)
     };
-    let timeout_arg = format!("{}s", BOT_REPLY_DEADLINE.as_secs().max(60));
     let started = Instant::now();
     let effort_arg = stream_ctx
         .as_ref()
@@ -1123,7 +1119,7 @@ async fn invoke_antigravity_cli(
     }
     let mut child = cmd
         .arg("--print-timeout")
-        .arg(&timeout_arg)
+        .arg("0s")
         .arg(format!("--print={full_prompt}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -1153,71 +1149,61 @@ async fn invoke_antigravity_cli(
     let mut accumulated = String::new();
     let mut fallback_response = String::new();
     let stdout_pipe = child.stdout.take();
-    let wait_res = tokio::time::timeout(std::time::Duration::from_secs(195), async {
-        if let Some(stdout) = stdout_pipe {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                match parse_agy_stream_event(&line) {
-                    Some(AgyStreamEvent::Delta(delta)) => {
-                        accumulated.push_str(&delta);
-                        if let Some((app, thread_id, bot)) = stream_ctx {
-                            let _ = app.emit(
-                                "bot:stream-delta",
-                                serde_json::json!({
-                                    "threadId": thread_id,
-                                    "botId": bot.id,
-                                    "botName": bot.name,
-                                    "delta": delta,
-                                    "fullText": accumulated,
-                                }),
-                            );
-                        }
+    if let Some(stdout) = stdout_pipe {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            match parse_agy_stream_event(&line) {
+                Some(AgyStreamEvent::Delta(delta)) => {
+                    accumulated.push_str(&delta);
+                    if let Some((app, thread_id, bot)) = stream_ctx {
+                        let _ = app.emit(
+                            "bot:stream-delta",
+                            serde_json::json!({
+                                "threadId": thread_id,
+                                "botId": bot.id,
+                                "botName": bot.name,
+                                "delta": delta,
+                                "fullText": accumulated,
+                            }),
+                        );
                     }
-                    Some(AgyStreamEvent::Tool {
-                        step_index,
-                        state,
-                        tool_name,
-                        summary,
-                        output,
-                        duration_ms,
-                    }) => {
-                        if let Some((app, thread_id, bot)) = stream_ctx {
-                            let _ = app.emit(
-                                "bot:stream-step",
-                                serde_json::json!({
-                                    "threadId": thread_id,
-                                    "botId": bot.id,
-                                    "botName": bot.name,
-                                    "stepIndex": step_index,
-                                    "state": state,
-                                    "toolName": tool_name,
-                                    "summary": summary,
-                                    "output": output,
-                                    "durationMs": duration_ms,
-                                }),
-                            );
-                        }
-                    }
-                    Some(AgyStreamEvent::Result(resp)) => {
-                        fallback_response = resp;
-                    }
-                    None => {}
                 }
+                Some(AgyStreamEvent::Tool {
+                    step_index,
+                    state,
+                    tool_name,
+                    summary,
+                    output,
+                    duration_ms,
+                }) => {
+                    if let Some((app, thread_id, bot)) = stream_ctx {
+                        let _ = app.emit(
+                            "bot:stream-step",
+                            serde_json::json!({
+                                "threadId": thread_id,
+                                "botId": bot.id,
+                                "botName": bot.name,
+                                "stepIndex": step_index,
+                                "state": state,
+                                "toolName": tool_name,
+                                "summary": summary,
+                                "output": output,
+                                "durationMs": duration_ms,
+                            }),
+                        );
+                    }
+                }
+                Some(AgyStreamEvent::Result(resp)) => {
+                    fallback_response = resp;
+                }
+                None => {}
             }
         }
-        child
-            .wait()
-            .await
-            .map_err(|e| format!("agy-wait-failed: {e}"))
-    })
-    .await;
-    let status = match wait_res {
-        Ok(res) => res?,
-        Err(_) => {
-            let _ = child.kill().await;
-            return Err("agy-timeout: Antigravity 执行超时，已中止".into());
-        }
-    };
+    }
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("agy-wait-failed: {e}"))?;
     let stderr = match stderr_handle.take() {
         Some(h) => h.await.unwrap_or_default().trim().to_string(),
         None => String::new(),
@@ -1289,7 +1275,7 @@ pub(crate) async fn invoke_bot_chat_with_stream(
         .with_model(model.clone())
         .with_reasoning_effort(bot.reasoning_effort.clone())
         .with_mcp_servers(mcp_servers)
-        .with_deadline(BOT_REPLY_DEADLINE);
+        .without_deadline();
     let started = Instant::now();
     let text = if let Some(tid) = thread_id {
         use tauri::Emitter;
@@ -1479,6 +1465,26 @@ pub async fn send_message(
                         },
                     };
                 let saved = db.insert_bot_message(reply_msg)?;
+                if saved.status == MessageStatus::Done {
+                    let bot_turns = history_before
+                        .iter()
+                        .filter(|m| m.sender_kind == MessageSenderKind::Bot)
+                        .count()
+                        + 1;
+                    if should_auto_consolidate_memory(&user_text, bot_turns) {
+                        let app_bg = app.clone();
+                        let bot_bg = bot.clone();
+                        let ws_bg = workspace_key.clone();
+                        let user_bg = user_text.clone();
+                        let reply_bg = saved.content.clone();
+                        tauri::async_runtime::spawn(async move {
+                            consolidate_memory_in_background(
+                                app_bg, bot_bg, ws_bg, user_bg, reply_bg,
+                            )
+                            .await;
+                        });
+                    }
+                }
                 (vec![saved], false)
             }
             ThreadTargetKind::Group => {
@@ -1862,6 +1868,172 @@ pub async fn send_message(
     })
 }
 
+/// 判定本轮是否需要触发后台记忆合并压缩（避免每轮无意义多调一次模型）。
+pub(crate) fn should_auto_consolidate_memory(user_text: &str, bot_turn_count: usize) -> bool {
+    let lower = user_text.to_lowercase();
+    let explicit_cue = [
+        "记住",
+        "以后",
+        "不要再",
+        "别再",
+        "默认",
+        "习惯",
+        "remember",
+        "from now on",
+        "always ",
+        "never ",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw));
+    explicit_cue || (bot_turn_count > 0 && bot_turn_count % 6 == 0)
+}
+
+/// 解析后台记忆合并压缩返回的 JSON：`{ "globalMemory": string|null, "workspaceMemory": string|null }`。
+pub(crate) fn parse_memory_consolidation_json(
+    raw: &str,
+    has_workspace: bool,
+) -> Option<(Option<String>, Option<String>)> {
+    let trimmed = raw.trim();
+    let without_fence = if let Some(rest) = trimmed.strip_prefix("```") {
+        let rest = rest
+            .strip_prefix("json")
+            .or_else(|| rest.strip_prefix("JSON"))
+            .unwrap_or(rest);
+        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
+    } else {
+        trimmed
+    };
+    let start = without_fence.find('{')?;
+    let end = without_fence.rfind('}')?;
+    if end < start {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(&without_fence[start..=end]).ok()?;
+    let normalize = |key: &str| -> Option<String> {
+        val.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(crate::bots::model::BOT_MEMORY_INJECT_LIMIT).collect())
+    };
+    let global = normalize("globalMemory");
+    let workspace = if has_workspace {
+        normalize("workspaceMemory")
+    } else {
+        None
+    };
+    if global.is_none() && workspace.is_none() {
+        return None;
+    }
+    Some((global, workspace))
+}
+
+const MEMORY_CONSOLIDATE_PROMPT: &str = r#"你是 PHI 的长期记忆维护助手。请结合现有记忆与本轮对话，提炼可长期复用的事实并做去重与压缩合并。
+仅输出一个 JSON 对象，不要附加解释：
+{
+  "globalMemory": "合并压缩后的全局记忆 Markdown 列表；若无新增或无需修改则为 null",
+  "workspaceMemory": "合并压缩后的当前工作区记忆 Markdown 列表；若无新增或未挂载工作区则为 null"
+}
+规则：
+- 全局记忆只留跨项目通用偏好（沟通风格、语言、代码/测试习惯）。
+- 工作区记忆只留当前仓库专属事实（目录约定、构建/测试命令、环境变量、历史坑点）。
+- 合并同类项、淘汰过时或冲突条目，严禁写入临时对话过程、客套话或一次性分析。
+- 若本轮没有值得长期记住的新内容，两项均返回 null。"#;
+
+static MEMORY_CONSOLIDATE_LOCKS: std::sync::OnceLock<
+    tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+> = std::sync::OnceLock::new();
+
+async fn bot_memory_lock(bot_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    let map = MEMORY_CONSOLIDATE_LOCKS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().await;
+    guard
+        .entry(bot_id.to_string())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+async fn consolidate_memory_in_background(
+    app: tauri::AppHandle,
+    bot: RouterAgent,
+    workspace_root: Option<String>,
+    user_text: String,
+    assistant_text: String,
+) {
+    let bot_lock = bot_memory_lock(&bot.id).await;
+    let Ok(_guard) = bot_lock.try_lock() else {
+        // 同一 Bot 已有后台合并进行中，跳过本次重复触发避免互相覆盖
+        return;
+    };
+    let existing =
+        crate::bots::store::read_dual_memory(&bot.id, workspace_root.as_deref());
+    let has_ws = workspace_root.is_some();
+    let user_clip: String = user_text.chars().take(2000).collect();
+    let reply_clip: String = assistant_text.chars().take(4000).collect();
+    let prompt = format!(
+        "[现有全局记忆]\n{}\n\n[现有工作区记忆]\n{}\n\n[本轮用户]\n{}\n\n[本轮助手]\n{}\n\n请按 JSON 输出合并压缩结果（无需更新则返回 null）。",
+        if existing.global_memory.trim().is_empty() {
+            "(空)"
+        } else {
+            existing.global_memory.trim()
+        },
+        if existing.workspace_memory.trim().is_empty() {
+            "(空)"
+        } else {
+            existing.workspace_memory.trim()
+        },
+        user_clip,
+        reply_clip,
+    );
+
+    let Ok(Ok((raw, _, _))) = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        invoke_bot_chat(&app, &bot, MEMORY_CONSOLIDATE_PROMPT, &prompt),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some((global_next, workspace_next)) = parse_memory_consolidation_json(&raw, has_ws) else {
+        return;
+    };
+    // 写入前重读最新文件：保留最新 persona，若期间用户手改过 memory 则放弃覆盖
+    let latest = crate::bots::store::read_dual_memory(&bot.id, workspace_root.as_deref());
+    if let Some(mem) = global_next {
+        if latest.global_memory == existing.global_memory {
+            if let Err(err) = crate::bots::store::save_dual_memory(
+                &bot.id,
+                "global",
+                workspace_root.as_deref(),
+                &latest.global_persona,
+                &mem,
+            ) {
+                log::warn!("auto-consolidate global memory failed bot={}: {err}", bot.id);
+            }
+        } else {
+            log::debug!("skip stale auto-consolidate global memory bot={}", bot.id);
+        }
+    }
+    if let Some(mem) = workspace_next {
+        if latest.workspace_memory == existing.workspace_memory {
+            if let Err(err) = crate::bots::store::save_dual_memory(
+                &bot.id,
+                "workspace",
+                workspace_root.as_deref(),
+                &latest.workspace_persona,
+                &mem,
+            ) {
+                log::warn!(
+                    "auto-consolidate workspace memory failed bot={}: {err}",
+                    bot.id
+                );
+            }
+        } else {
+            log::debug!("skip stale auto-consolidate workspace memory bot={}", bot.id);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2130,5 +2302,29 @@ mod tests {
             }
             _ => panic!("expected tool event"),
         }
+    }
+
+    #[test]
+    fn auto_memory_trigger_and_json_parser_respect_scope_and_budget() {
+        assert!(should_auto_consolidate_memory("记住以后都用中文回答", 1));
+        assert!(should_auto_consolidate_memory("随便问一句", 6));
+        assert!(!should_auto_consolidate_memory("随便问一句", 2));
+
+        let raw = r#"```json
+{"globalMemory": "- 始终使用中文回复", "workspaceMemory": "- cargo 需要 llhttp"}
+```"#;
+        let (g, w) = parse_memory_consolidation_json(raw, true).expect("parsed with ws");
+        assert_eq!(g.as_deref(), Some("- 始终使用中文回复"));
+        assert_eq!(w.as_deref(), Some("- cargo 需要 llhttp"));
+
+        let (g2, w2) = parse_memory_consolidation_json(raw, false).expect("parsed without ws");
+        assert!(g2.is_some());
+        assert!(w2.is_none(), "workspaceMemory must be ignored when unmounted");
+
+        assert!(parse_memory_consolidation_json(
+            r#"{"globalMemory": null, "workspaceMemory": null}"#,
+            true
+        )
+        .is_none());
     }
 }

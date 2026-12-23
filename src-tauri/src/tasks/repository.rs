@@ -350,6 +350,15 @@ pub fn create(workspace: &Workspace, input: &NewTask) -> Result<TaskDetail, Stri
         // 它不占执行槽位、不派 worker、不产出交付物。
         text.push_str(&format!("phi_kind: {}\n", KIND_DISCUSSION));
     }
+    if let Some(question) = input
+        .discussion_question
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
+        let single_line = question.replace(['\r', '\n'], "；");
+        text.push_str(&format!("phi_discussion_question: {}\n", scalar(&single_line)));
+    }
     text.push_str(&format!("id: {id}\n"));
     text.push_str(&format!("title: {}\n", scalar(title)));
     text.push_str(&format!("status: {}\n", scalar(&status)));

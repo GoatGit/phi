@@ -273,6 +273,9 @@ export function TaskBoardPage({
     };
   }, [refreshTaskSpecs]);
 
+  const onWorkspacesChangedRef = useRef(onWorkspacesChanged);
+  onWorkspacesChangedRef.current = onWorkspacesChanged;
+
   useEffect(() => {
     let disposed = false;
     void (async () => {
@@ -285,8 +288,24 @@ export function TaskBoardPage({
         if (controlledRoot !== undefined) {
           setActiveRoot(controlledRoot);
           const target = list.find((entry) => entry.root === controlledRoot);
-          if (target?.valid) {
-            await loadBoard(target.root);
+          const canAutoOpen =
+            target &&
+            (target.valid || !target.error || target.error === "no-backlog");
+          if (target && canAutoOpen) {
+            try {
+              await loadBoard(target.root);
+              if (!target.valid && !disposed) {
+                await loadWorkspaces();
+                onWorkspacesChangedRef.current?.();
+              }
+            } catch (error) {
+              if (!disposed) {
+                setBoard(null);
+                if (String(error) !== "no-backlog") {
+                  toast.error(taskErrorMessage(error, t));
+                }
+              }
+            }
           }
           return;
         }
@@ -320,6 +339,10 @@ export function TaskBoardPage({
     }
     try {
       await loadBoard(root);
+      if (workspaces.some((entry) => entry.root === root && !entry.valid)) {
+        await loadWorkspaces();
+        onWorkspacesChangedRef.current?.();
+      }
     } catch (error) {
       setBoard(null);
       toast.error(taskErrorMessage(error, t));
@@ -353,7 +376,7 @@ export function TaskBoardPage({
       await selectWorkspace(info.root);
     } catch (error) {
       if (String(error) === "no-backlog") {
-        setInitTarget(directory);
+        await handleInit(directory);
         return;
       }
       toast.error(taskErrorMessage(error, t));
@@ -1191,8 +1214,20 @@ export function TaskBoardPage({
       );
       setDetail(fresh);
       setFocusDiscussion(false);
+      // 发送任务后自动派发执行，不用再手动点一次「开始」。
+      try {
+        await superAgentApi.start(root, fresh.task.id);
+        toast.success(t("tasks.router.started"));
+      } catch (startErr) {
+        const msg =
+          startErr instanceof Error ? startErr.message : String(startErr);
+        toast.warning(`任务已转入待执行，但自动启动失败：${msg}`);
+      }
       await loadBoard(root);
-      toast.success(t("tasks.discussion.sent"));
+      await tasksApi
+        .detail(root, fresh.task.id)
+        .then((nextDetail) => setDetail(nextDetail))
+        .catch(() => {});
       return true;
     } catch (error) {
       toast.error(taskErrorMessage(error, t));

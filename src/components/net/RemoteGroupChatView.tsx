@@ -274,43 +274,52 @@ export function RemoteGroupChatView({
         content: r.content,
         durationMs: r.durationMs,
       }));
-      patchGroupState(storeKey, (prev) => ({
-        sending: false,
-        activeRequestId: null,
-        threadId: res.threadId || prev.threadId,
-        awaitingUser: Boolean(res.awaitingUser),
-        messages: [...prev.messages, ...replyTurns],
-      }));
+      patchGroupState(storeKey, (prev) => {
+        if (prev.activeRequestId !== reqId) return prev;
+        return {
+          sending: false,
+          activeRequestId: null,
+          threadId: res.threadId || prev.threadId,
+          awaitingUser: Boolean(res.awaitingUser),
+          messages: [...prev.messages, ...replyTurns],
+        };
+      });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       if (errMsg === "cancelled") {
-        patchGroupState(storeKey, (prev) => ({
-          ...prev,
-          sending: false,
-          activeRequestId: null,
-          awaitingUser: isContinue ? true : prev.awaitingUser,
-        }));
+        patchGroupState(storeKey, (prev) => {
+          if (prev.activeRequestId !== reqId) return prev;
+          return {
+            ...prev,
+            sending: false,
+            activeRequestId: null,
+            awaitingUser: isContinue ? true : prev.awaitingUser,
+          };
+        });
         toast("已停止协作");
         return;
       }
       toast.error(errMsg);
-      patchGroupState(storeKey, (prev) => ({
-        ...prev,
-        sending: false,
-        activeRequestId: null,
-        awaitingUser: isContinue ? true : prev.awaitingUser,
-        messages: [
-          ...prev.messages,
-          {
-            id: `e-${Date.now()}`,
-            role: "error",
-            senderName: group.name,
-            content: errMsg,
-            promptForRetry: isContinue ? undefined : clean,
-            modeForRetry: effectiveMode,
-          },
-        ],
-      }));
+      patchGroupState(storeKey, (prev) => {
+        if (prev.activeRequestId !== reqId) return prev;
+        return {
+          ...prev,
+          sending: false,
+          activeRequestId: null,
+          awaitingUser: isContinue ? true : prev.awaitingUser,
+          messages: [
+            ...prev.messages,
+            {
+              id: `e-${Date.now()}`,
+              role: "error",
+              senderName: group.name,
+              content: errMsg,
+              promptForRetry: isContinue ? undefined : clean,
+              modeForRetry: effectiveMode,
+            },
+          ],
+        };
+      });
     }
   };
 

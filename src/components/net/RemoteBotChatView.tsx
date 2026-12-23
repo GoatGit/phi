@@ -1,20 +1,49 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowUp,
+  BookOpen,
   Check,
+  ChevronDown,
   Copy,
+  Folder,
+  ListPlus,
   Loader2,
+  MessageSquarePlus,
+  Quote,
   RotateCcw,
   Square,
-  SquarePen,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import { BotMarkdown } from "@/components/bots/BotMarkdown";
+import { BotMemoryDialog } from "@/components/bots/BotMemoryDialog";
 import { VoiceInputButton } from "@/components/bots/VoiceInputButton";
+import {
+  DistillTaskCard,
+  type DistillTaskConfirmPayload,
+} from "@/components/bots/DistillTaskCard";
 import { Button } from "@/components/ui/button";
-import { netApi, type RemoteBotItem } from "@/lib/api/net";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  netApi,
+  type RemoteBotItem,
+  type RemoteEngineEntry,
+  type RemoteWorkspaceItem,
+} from "@/lib/api/net";
+import type { TaskDistillDraft } from "@/lib/api/bots";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { botEngineLabel } from "@/components/bots/BotEditorDialog";
 import {
@@ -39,6 +68,14 @@ import {
   type ParsedTaskDraft,
 } from "@/components/bots/taskCommands";
 import { taskSpecsApi } from "@/lib/api/taskSpecs";
+import { cn } from "@/lib/utils";
+
+interface RemoteThreadSummary {
+  id: string;
+  title: string;
+  workspaceRoot?: string | null;
+  updatedAt: number;
+}
 
 export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
   const storeKey = `${bot.nodeId}:${bot.id}`;
@@ -51,12 +88,194 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     useState<ParsedTaskDraft | null>(null);
   const [taskSubmitting, setTaskSubmitting] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // P0: 远程话题持久化与工作区挂载
+  const [threads, setThreads] = useState<RemoteThreadSummary[]>([]);
+  const [workspaces, setWorkspaces] = useState<RemoteWorkspaceItem[]>([]);
+  const [mountedRoot, setMountedRoot] = useState<string | null>(null);
+  const [wsBranch, setWsBranch] = useState<string | null>(null);
+
+  // P0: 右键 3 项菜单 & 提炼为任务
+  const [selectionMenu, setSelectionMenu] = useState<{
+    x: number;
+    y: number;
+    text: string;
+  } | null>(null);
+  const [distillState, setDistillState] = useState<{
+    sourceText: string;
+    draft: TaskDistillDraft;
+    distilling: boolean;
+  } | null>(null);
+  const [distillSubmitting, setDistillSubmitting] = useState(false);
+  const [distillReceipt, setDistillReceipt] = useState<{
+    id: string;
+    title: string;
+    held: boolean;
+    autoStarted: boolean;
+  } | null>(null);
+  const distillSeqRef = useRef(0);
+
+  // P1: 远程记忆弹窗 & 引擎/模型切换
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [engines, setEngines] = useState<RemoteEngineEntry[]>([]);
+  const [selectedEngine, setSelectedEngine] = useState(
+    bot.appId || "antigravity",
+  );
+  const [selectedModel, setSelectedModel] = useState<string>("");
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const botKeyRef = useRef(storeKey);
+  botKeyRef.current = storeKey;
+  const threadLoadSeqRef = useRef(0);
+  const msgLoadSeqRef = useRef(0);
+  const machineLabel = shortMachineName(bot.nodeName);
+
+  const loadThreads = useCallback(async () => {
+    const seq = ++threadLoadSeqRef.current;
+    const keyAtStart = storeKey;
+    try {
+      const list = (await netApi.remoteThreadList(
+        bot.nodeId,
+        "bot",
+        bot.id,
+      )) as RemoteThreadSummary[];
+      if (seq !== threadLoadSeqRef.current || botKeyRef.current !== keyAtStart) {
+        return [];
+      }
+      setThreads(list ?? []);
+      return list ?? [];
+    } catch {
+      return [];
+    }
+  }, [bot.id, bot.nodeId, storeKey]);
+
+  const loadThreadMessages = useCallback(
+    async (tid: string) => {
+      const seq = ++msgLoadSeqRef.current;
+      const keyAtStart = storeKey;
+      try {
+        const list = await netApi.remoteThreadMessages(bot.nodeId, tid);
+        if (seq !== msgLoadSeqRef.current || botKeyRef.current !== keyAtStart) {
+          return;
+        }
+        patchBotState(keyAtStart, () => ({
+          threadId: tid,
+          sending: false,
+          activeRequestId: null,
+          messages: list.map((m) => ({
+            id: m.id,
+            role:
+              m.senderKind === "user"
+                ? "user"
+                : m.status === "error"
+                  ? "error"
+                  : "assistant",
+            content: m.content,
+            elapsedMs: m.durationMs ?? undefined,
+          })),
+        }));
+      } catch (err) {
+        if (seq !== msgLoadSeqRef.current || botKeyRef.current !== keyAtStart) {
+          return;
+        }
+        toast.error(err instanceof Error ? err.message : "加载远端话题失败");
+      }
+    },
+    [bot.nodeId, storeKey],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    threadLoadSeqRef.current++;
+    msgLoadSeqRef.current++;
+    distillSeqRef.current++;
+    setSelectedEngine(bot.appId || "antigravity");
+    setSelectedModel("");
+    setThreads([]);
+    setWorkspaces([]);
+    setEngines([]);
+    setMountedRoot(null);
+    setWsBranch(null);
+    setDraft("");
+    setAttachments([]);
+    setPendingTaskDraft(null);
+    setDistillState(null);
+    setDistillReceipt(null);
+    setSelectionMenu(null);
+
+    const existingThreadId = getBotState(storeKey).threadId;
+    void loadThreads().then((list) => {
+      if (cancelled) return;
+      if (!existingThreadId && list.length > 0) {
+        setMountedRoot(list[0].workspaceRoot ?? null);
+        void loadThreadMessages(list[0].id);
+      } else if (existingThreadId) {
+        const matched = list.find((t) => t.id === existingThreadId);
+        if (matched) setMountedRoot(matched.workspaceRoot ?? null);
+      }
+    });
+    void netApi
+      .remoteWorkspaces(bot.nodeId)
+      .then((res) => {
+        if (!cancelled && res.ok) setWorkspaces(res.workspaces);
+      })
+      .catch(() => {});
+    void netApi
+      .remoteEngines(bot.nodeId)
+      .then((res) => {
+        if (!cancelled && res.ok) setEngines(res.engines);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot.id, bot.nodeId, storeKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!mountedRoot) {
+      setWsBranch(null);
+      return;
+    }
+    void netApi
+      .peerCall<{ status?: { branch?: string | null } }>(
+        bot.nodeId,
+        "bot.workspace_status",
+        { root: mountedRoot },
+      )
+      .then((res) => {
+        if (!cancelled) setWsBranch(res.status?.branch ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setWsBranch(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bot.nodeId, mountedRoot]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, sending]);
+
+  useEffect(() => {
+    if (!selectionMenu) return;
+    const close = () => setSelectionMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+    };
+  }, [selectionMenu]);
 
   useEffect(
     () => () => {
@@ -64,8 +283,6 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     },
     [],
   );
-
-  const machineLabel = shortMachineName(bot.nodeName);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -78,14 +295,69 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     }
   };
 
-  const handleReset = () => {
+  const handleNewThread = async () => {
     if (sending) return;
-    patchBotState(storeKey, () => ({
-      messages: [],
-      threadId: null,
-      sending: false,
-      activeRequestId: null,
-    }));
+    try {
+      const res = await netApi.peerCall<{ thread: RemoteThreadSummary }>(
+        bot.nodeId,
+        "thread.create",
+        {
+          targetKind: "bot",
+          targetId: bot.id,
+          workspaceRoot: mountedRoot,
+        },
+      );
+      patchBotState(storeKey, () => ({
+        messages: [],
+        threadId: res.thread.id,
+        sending: false,
+        activeRequestId: null,
+      }));
+      void loadThreads();
+    } catch {
+      patchBotState(storeKey, () => ({
+        messages: [],
+        threadId: null,
+        sending: false,
+        activeRequestId: null,
+      }));
+    }
+  };
+
+  const handleDeleteThread = async (tid: string) => {
+    try {
+      await netApi.peerCall(bot.nodeId, "thread.delete", { threadId: tid });
+      const list = await loadThreads();
+      if (threadId === tid) {
+        if (list.length > 0) void loadThreadMessages(list[0].id);
+        else {
+          patchBotState(storeKey, () => ({
+            messages: [],
+            threadId: null,
+            sending: false,
+            activeRequestId: null,
+          }));
+        }
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除话题失败");
+    }
+  };
+
+  const handleMountWorkspace = async (root: string | null) => {
+    const prev = mountedRoot;
+    setMountedRoot(root);
+    if (!threadId) return;
+    try {
+      await netApi.peerCall(bot.nodeId, "thread.mount_workspace", {
+        threadId,
+        workspaceRoot: root,
+      });
+      void loadThreads();
+    } catch (err) {
+      setMountedRoot(prev);
+      toast.error(err instanceof Error ? err.message : "挂载工作区失败");
+    }
   };
 
   const handleStop = () => {
@@ -118,11 +390,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
             ? base
             : [
                 ...base,
-                {
-                  id: `u-${Date.now()}`,
-                  role: "user" as const,
-                  content: clean,
-                },
+                { id: `u-${Date.now()}`, role: "user", content: clean },
               ],
       };
     });
@@ -130,293 +398,554 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     try {
       const res = await netApi.remoteBotInvoke({
         nodeId: bot.nodeId,
-        appId: bot.appId || "antigravity",
+        appId: selectedEngine || bot.appId || "antigravity",
         botId: bot.id,
+        model: selectedModel || null,
         prompt: clean,
         requestId: reqId,
-        threadId,
+        threadId: getBotState(storeKey).threadId,
       });
-      patchBotState(storeKey, (prev) => ({
-        ...prev,
-        threadId: res.threadId ?? prev.threadId,
-        sending: false,
-        activeRequestId: null,
-        messages: [
-          ...prev.messages,
-          {
-            id: `a-${Date.now()}`,
-            role: "assistant",
-            content: res.text,
-            model: res.model,
-            elapsedMs: res.elapsedMs,
-          },
-        ],
-      }));
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      if (errMsg === "cancelled") {
-        patchBotState(storeKey, (prev) => ({
+      patchBotState(storeKey, (prev) => {
+        if (prev.activeRequestId !== reqId) return prev;
+        return {
           ...prev,
           sending: false,
           activeRequestId: null,
-        }));
-        toast("已停止生成");
-        return;
-      }
-      toast.error(errMsg);
-      patchBotState(storeKey, (prev) => ({
-        ...prev,
-        sending: false,
-        activeRequestId: null,
-        messages: [
-          ...prev.messages,
-          {
-            id: `e-${Date.now()}`,
-            role: "error",
-            content: errMsg,
-            promptForRetry: clean,
-          },
-        ],
-      }));
+          threadId: res.threadId ?? prev.threadId,
+          messages: [
+            ...prev.messages,
+            {
+              id: `a-${Date.now()}`,
+              role: "assistant",
+              content: res.text,
+              model: res.model,
+              elapsedMs: res.elapsedMs,
+            },
+          ],
+        };
+      });
+      void loadThreads();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      patchBotState(storeKey, (prev) => {
+        if (prev.activeRequestId !== reqId) return prev;
+        return {
+          ...prev,
+          sending: false,
+          activeRequestId: null,
+          messages: [
+            ...prev.messages,
+            {
+              id: `e-${Date.now()}`,
+              role: "error",
+              content: msg,
+              promptForRetry: clean,
+            },
+          ],
+        };
+      });
     }
   };
 
-  const slashMenuQuery =
-    !pendingTaskDraft && /^\/[a-zA-Z]*$/.test(draft.trimStart())
-      ? draft.trimStart()
-      : null;
+  const handleSend = (overrideText?: string) => {
+    const raw = overrideText ?? draft;
+    const trimmed = raw.trim();
+    if ((!trimmed && attachments.length === 0) || sending) return;
+    if (!overrideText && attachments.length === 0) {
+      const parsed = parseSlashTaskInput(trimmed);
+      if (parsed) {
+        setPendingTaskDraft(parsed);
+        setDraft("");
+        return;
+      }
+    }
+    const attBlock =
+      !overrideText && attachments.length > 0
+        ? formatAttachmentsForPrompt(attachments)
+        : "";
+    const text = attBlock
+      ? trimmed
+        ? `${attBlock}\n\n${trimmed}`
+        : attBlock
+      : trimmed;
+    if (!overrideText) {
+      setDraft("");
+      setAttachments([]);
+    }
+    void sendPrompt(text);
+  };
 
-  const handleConfirmTask = async (res: TaskConfirmResult) => {
+  const handleDistill = useCallback(
+    async (sourceText: string) => {
+      const wsRoot = mountedRoot ?? workspaces[0]?.root ?? null;
+      if (!wsRoot) {
+        toast.error("请先在远端挂载工作区");
+        return;
+      }
+      const trimmed = sourceText.trim();
+      if (!trimmed) return;
+      const firstLine =
+        trimmed
+          .split("\n")
+          .map((l) => l.trim().replace(/^#+\s*/, ""))
+          .find((l) => l.length > 0) ?? bot.name;
+      const seq = ++distillSeqRef.current;
+      setPendingTaskDraft(null);
+      setDistillReceipt(null);
+      setDistillState({
+        sourceText: trimmed,
+        draft: {
+          title: firstLine.slice(0, 48),
+          goal: trimmed.slice(0, 320),
+          scope: "",
+          nonGoals: "",
+          acceptance: [],
+          openQuestions: [],
+          usedLlm: false,
+        },
+        distilling: trimmed.length >= 30,
+      });
+      if (trimmed.length < 30) return;
+      try {
+        const res = await netApi.peerCall<{ draft: TaskDistillDraft }>(
+          bot.nodeId,
+          "bot.distill_task",
+          { content: trimmed, botId: bot.id },
+          60_000,
+        );
+        if (distillSeqRef.current !== seq) return;
+        setDistillState((prev) =>
+          prev ? { ...prev, draft: res.draft, distilling: false } : null,
+        );
+      } catch {
+        if (distillSeqRef.current !== seq) return;
+        toast.info("远端提炼暂不可用，已使用本地草稿预填");
+        setDistillState((prev) =>
+          prev ? { ...prev, distilling: false } : null,
+        );
+      }
+    },
+    [bot.id, bot.name, bot.nodeId, mountedRoot, workspaces],
+  );
+
+  const handleConfirmDistill = async (payload: DistillTaskConfirmPayload) => {
+    const wsRoot = mountedRoot ?? workspaces[0]?.root ?? null;
+    if (!wsRoot || !distillState) return;
+    setDistillSubmitting(true);
+    try {
+      const res = await netApi.peerCall<{
+        detail: { task: { id: string; title: string } };
+        heldForQuestions: boolean;
+        autoStarted: boolean;
+      }>(
+        bot.nodeId,
+        "bot.promote_task",
+        {
+          workspaceRoot: wsRoot,
+          title: payload.title,
+          content: distillState.sourceText,
+          goal: payload.goal || null,
+          scope: payload.scope || null,
+          nonGoals: payload.nonGoals || null,
+          acceptance: payload.acceptance,
+          openQuestions: payload.openQuestions,
+          decisions: payload.decisions,
+          assigneeBotId: payload.assigneeBotId ?? bot.id,
+          autoStart: payload.autoStart,
+        },
+        30_000,
+      );
+      setDistillState(null);
+      setDistillReceipt({
+        id: res.detail.task.id,
+        title: res.detail.task.title,
+        held: res.heldForQuestions,
+        autoStarted: res.autoStarted,
+      });
+      toast.success(
+        res.heldForQuestions
+          ? `已在 ${machineLabel} 暂缓建卡 ${res.detail.task.id}`
+          : res.autoStarted
+            ? `已在 ${machineLabel} 创建并执行 ${res.detail.task.id}`
+            : `已在 ${machineLabel} 创建 ${res.detail.task.id}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "建卡失败");
+    } finally {
+      setDistillSubmitting(false);
+    }
+  };
+
+  const handleConfirmTask = async (result: TaskConfirmResult) => {
     setTaskSubmitting(true);
     try {
-      const spec = await taskSpecsApi.create(
+      await taskSpecsApi.create(
         {
-          title: res.title,
-          prompt: res.prompt,
-          triggerKind: res.triggerKind,
-          pattern: res.pattern,
+          title: result.title,
+          prompt: result.prompt,
+          triggerKind: result.triggerKind,
+          pattern: "solo",
           targetKind: "bot",
           targetId: bot.id,
-          participantBotIds: res.participantBotIds,
-          threadPolicy: res.threadPolicy,
-          maxHops: res.maxHops,
-          scheduleExpr: res.scheduleExpr,
-          signalSource: res.signalSource,
-          signalFilter: res.signalFilter,
+          participantBotIds: [bot.id],
+          workspaceRoot: mountedRoot,
+          scheduleExpr:
+            result.triggerKind === "timer" ? result.scheduleExpr : null,
+          signalSource:
+            result.triggerKind === "signal" ? result.signalSource : null,
+          signalFilter:
+            result.triggerKind === "signal" ? result.signalFilter : null,
+          threadPolicy: result.threadPolicy,
+          maxHops: null,
         },
         bot.nodeId,
       );
+      toast.success(`已在 ${machineLabel} 创建任务「${result.title}」`);
       setPendingTaskDraft(null);
-      if (res.triggerKind === "once") {
-        toast.success(`已在 ${machineLabel} 创建任务并开始执行`);
-        void taskSpecsApi.runNow(spec.id, bot.nodeId).catch((e) => {
-          toast.error(e instanceof Error ? e.message : String(e));
-        });
-      } else {
-        toast.success(`已在 ${machineLabel} 启用任务规则`);
-      }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "创建任务失败");
     } finally {
       setTaskSubmitting(false);
     }
   };
 
-  const handleSend = () => {
-    const raw = draft.trim();
-    if ((!raw && attachments.length === 0) || sending) return;
-    const parsed = parseSlashTaskInput(raw);
-    if (parsed) {
-      setPendingTaskDraft({
-        ...parsed,
-        prompt: [parsed.prompt, formatAttachmentsForPrompt(attachments)]
-          .filter(Boolean)
-          .join("\n\n"),
-      });
-      setDraft("");
-      setAttachments([]);
-      return;
-    }
-    const text = [raw, formatAttachmentsForPrompt(attachments)]
+  const quoteToDraft = (text: string) => {
+    const excerpt = text
+      .split(/\r\n?|\n/)
+      .map((l) => l.trim())
       .filter(Boolean)
-      .join("\n\n");
-    if (!text) return;
-    setDraft("");
-    setAttachments([]);
-    void sendPrompt(text, { appendUserTurn: true });
+      .join("\n> ")
+      .slice(0, 600);
+    if (!excerpt) return;
+    setDraft((prev) => (prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`));
+    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  const quickPrompts = [
-    "简要汇报当前状态与待办",
-    "列出你当前可用的能力",
-    "帮我分析一个问题",
-  ];
+  const lastMsg = messages[messages.length - 1];
+  const showQuickReplies =
+    !sending &&
+    !draft.trim() &&
+    attachments.length === 0 &&
+    lastMsg?.role === "assistant";
+
+  const slashMenuQuery =
+    !pendingTaskDraft && /^\/[a-zA-Z]*$/.test(draft.trimStart())
+      ? draft.trimStart()
+      : null;
+  const activeWsName =
+    workspaces.find((w) => w.root === mountedRoot)?.name ??
+    (mountedRoot ? mountedRoot.split("/").pop() : null);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex h-full min-h-0 flex-col bg-canvas">
       <AppPageHeader
-        truncateTitle
         title={
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex items-center gap-2">
             <AgentAvatar
               agentId={bot.id}
               avatar={bot.avatar}
-              size={30}
+              size={24}
               className="rounded-[24%]"
             />
-            <span className="truncate">{bot.name}</span>
-            <span className="inline-flex h-[20px] shrink-0 items-center rounded-full border border-border bg-subtle px-2 text-[11px] font-normal text-fg-2">
+            <span>{bot.name}</span>
+            <span className="rounded bg-subtle px-1.5 py-0.5 text-[10.5px] font-normal text-fg-3">
               {machineLabel}
             </span>
           </span>
         }
         actions={
-          messages.length > 0 ? (
+          <div className="flex items-center gap-1.5">
+            {/* 挂载工作区 */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11.5px]">
+                  <Folder className="me-1 h-3.5 w-3.5 text-fg-3" />
+                  <span className="max-w-[120px] truncate">
+                    {activeWsName ?? "挂载工作区"}
+                  </span>
+                  {wsBranch && (
+                    <span className="ms-1 text-[10.5px] text-fg-3">
+                      {wsBranch}
+                    </span>
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel className="text-[11px] text-fg-3">
+                  远端工作区（{machineLabel}）
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {mountedRoot && (
+                  <DropdownMenuItem onSelect={() => void handleMountWorkspace(null)}>
+                    解除挂载
+                  </DropdownMenuItem>
+                )}
+                {workspaces.map((ws) => (
+                  <DropdownMenuItem
+                    key={ws.root}
+                    onSelect={() => void handleMountWorkspace(ws.root)}
+                  >
+                    <Folder className="me-2 h-3.5 w-3.5 text-fg-3" />
+                    <span className="truncate">{ws.name}</span>
+                    {mountedRoot === ws.root && (
+                      <Check className="ms-auto h-3.5 w-3.5 text-action" />
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* 记忆查看/微调（复用本机 BotMemoryDialog） */}
             <Button
-              type="button"
-              size="sm"
               variant="ghost"
-              disabled={sending}
-              onClick={handleReset}
-              className="h-7 px-2 text-[11.5px] text-fg-2"
+              size="sm"
+              className="h-7 px-2 text-[11.5px]"
+              onClick={() => setMemoryOpen(true)}
             >
-              <SquarePen className="me-1 h-3.5 w-3.5" />
-              新对话
+              <BookOpen className="me-1 h-3.5 w-3.5" />
+              记忆
             </Button>
-          ) : undefined
+
+            {/* 远端历史话题 */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11.5px]">
+                  <MessageSquarePlus className="me-1 h-3.5 w-3.5" />
+                  话题
+                  {threads.length > 0 && (
+                    <span className="ms-1 text-[10.5px] text-fg-3">
+                      {threads.length}
+                    </span>
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuItem onSelect={() => void handleNewThread()}>
+                  <MessageSquarePlus className="me-2 h-3.5 w-3.5" />
+                  新建话题
+                </DropdownMenuItem>
+                {threads.length > 0 && <DropdownMenuSeparator />}
+                {threads.slice(0, 12).map((th) => (
+                  <DropdownMenuItem
+                    key={th.id}
+                    className="group flex items-center justify-between gap-2"
+                    onSelect={() => {
+                      distillSeqRef.current++;
+                      setDistillState(null);
+                      setDistillReceipt(null);
+                      setSelectionMenu(null);
+                      setMountedRoot(th.workspaceRoot ?? null);
+                      void loadThreadMessages(th.id);
+                    }}
+                  >
+                    <span
+                      className={cn(
+                        "truncate text-[12px]",
+                        th.id === threadId && "font-medium text-fg-1",
+                      )}
+                    >
+                      {th.title || "未命名话题"}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="删除话题"
+                      className="rounded p-0.5 text-fg-3 opacity-0 hover:bg-subtle hover:text-danger-text group-hover:opacity-100"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteThread(th.id);
+                      }}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div
+        className="flex-1 overflow-y-auto px-6 py-5"
+        onScroll={() => selectionMenu && setSelectionMenu(null)}
+        onContextMenu={(e) => {
+          const sel = window.getSelection();
+          const selected = sel?.toString().trim() ?? "";
+          if (!selected) return;
+          const anchorEl =
+            sel?.anchorNode instanceof Element
+              ? sel.anchorNode
+              : sel?.anchorNode?.parentElement;
+          if (!anchorEl?.closest("[data-message-body]")) return;
+          e.preventDefault();
+          const x = Math.min(e.clientX, window.innerWidth - 156);
+          const y = Math.min(e.clientY, window.innerHeight - 116);
+          setSelectionMenu({ x: Math.max(8, x), y: Math.max(8, y), text: selected });
+        }}
+      >
         <div className="mx-auto flex max-w-3xl flex-col gap-4">
           {messages.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 py-20 text-center">
+            <div className="flex flex-col items-center gap-3 py-16 text-center">
               <AgentAvatar
                 agentId={bot.id}
                 avatar={bot.avatar}
-                size={52}
-                className="rounded-[28%]"
+                size={48}
+                className="rounded-[24%]"
               />
-              <div className="space-y-1">
-                <div className="text-[15px] font-semibold text-fg-1">
-                  {bot.name}
-                </div>
-                <div className="text-caption text-fg-3">
-                  {bot.description ||
-                    `${machineLabel} · ${botEngineLabel(bot.appId || "antigravity")}`}
-                </div>
-              </div>
-              <div className="mt-2 flex flex-wrap justify-center gap-2">
-                {quickPrompts.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    disabled={sending}
-                    onClick={() =>
-                      void sendPrompt(prompt, { appendUserTurn: true })
-                    }
-                    className="rounded-full border border-border bg-subtle px-3.5 py-1.5 text-[12px] text-fg-2 transition-colors hover:bg-surface hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
+              <p className="text-[14px] font-medium text-fg-1">
+                {bot.name}（{machineLabel}）
+              </p>
+              {bot.description && (
+                <p className="max-w-md text-[12.5px] text-fg-3">
+                  {bot.description}
+                </p>
+              )}
             </div>
           ) : (
-            messages.map((m) =>
-              m.role === "user" ? (
-                <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs">
-                    {m.content}
-                  </div>
-                </div>
-              ) : (
-                <div key={m.id} className="group flex items-start gap-2.5">
+            messages.map((m) => (
+              <div
+                key={m.id}
+                className={
+                  m.role === "user"
+                    ? "flex justify-end"
+                    : "flex items-start gap-2.5"
+                }
+              >
+                {m.role !== "user" && (
                   <AgentAvatar
                     agentId={bot.id}
                     avatar={bot.avatar}
-                    size={28}
+                    size={26}
                     className="mt-0.5 shrink-0 rounded-[24%]"
                   />
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 text-[11px] text-fg-3">
-                      <span className="font-medium text-fg-2">{bot.name}</span>
-                      <span>
-                        {machineLabel}
-                        {m.model ? ` · ${m.model}` : ""}
-                      </span>
-                      {m.elapsedMs != null && (
-                        <span className="tabular-nums">
-                          {(m.elapsedMs / 1000).toFixed(1)}s
-                        </span>
-                      )}
-                      {m.role === "assistant" && (
+                )}
+                <div
+                  className={
+                    m.role === "user"
+                      ? "max-w-[78%] whitespace-pre-wrap rounded-2xl bg-selected px-4 py-2.5 text-[13.5px] text-fg-1"
+                      : m.role === "error"
+                        ? "max-w-[85%] rounded-panel border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-[12.5px] text-danger-text"
+                        : "min-w-0 max-w-[88%] flex-1 text-[13.5px] text-fg-1"
+                  }
+                >
+                  {m.role === "assistant" ? (
+                    <>
+                      <div data-message-body>
+                        <BotMarkdown content={m.content} />
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-2 text-[11px] text-fg-3">
                         <button
                           type="button"
                           onClick={() => void handleCopy(m.id, m.content)}
-                          className="ms-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 group-hover:opacity-100"
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-subtle hover:text-fg-1"
                         >
                           {copiedId === m.id ? (
-                            <>
-                              <Check className="h-3 w-3" />
-                              已复制
-                            </>
+                            <Check className="h-3 w-3" />
                           ) : (
-                            <>
-                              <Copy className="h-3 w-3" />
-                              复制
-                            </>
+                            <Copy className="h-3 w-3" />
                           )}
+                          <span>{copiedId === m.id ? "已复制" : "复制"}</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => quoteToDraft(m.content)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-subtle hover:text-fg-1"
+                        >
+                          <Quote className="h-3 w-3" />
+                          <span>引用追问</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDistill(m.content)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-fg-2 hover:bg-subtle hover:text-fg-1"
+                        >
+                          <ListPlus className="h-3 w-3 text-action" />
+                          <span>提炼为任务</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : m.role === "error" ? (
+                    <div className="space-y-2">
+                      <p className="whitespace-pre-wrap">{m.content}</p>
+                      {m.promptForRetry && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={sending}
+                          onClick={() =>
+                            void sendPrompt(m.promptForRetry!, {
+                              appendUserTurn: false,
+                              removeErrorId: m.id,
+                            })
+                          }
+                          className="h-6 px-2 text-[11px]"
+                        >
+                          <RotateCcw className="me-1 h-3 w-3" />
+                          重试
+                        </Button>
                       )}
                     </div>
-                    {m.role === "error" ? (
-                      <div className="flex items-center justify-between gap-3 rounded-card border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-body text-danger-text">
-                        <span className="min-w-0 flex-1 break-words">
-                          {m.content}
-                        </span>
-                        {m.promptForRetry && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={sending}
-                            onClick={() =>
-                              void sendPrompt(m.promptForRetry!, {
-                                appendUserTurn: false,
-                                removeErrorId: m.id,
-                              })
-                            }
-                            className="h-7 shrink-0 px-2 text-[11.5px]"
-                          >
-                            <RotateCcw className="me-1 h-3 w-3" />
-                            重试
-                          </Button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1">
-                        <BotMarkdown content={m.content} />
-                      </div>
-                    )}
-                  </div>
+                  ) : (
+                    m.content
+                  )}
                 </div>
-              ),
-            )
+              </div>
+            ))
           )}
-
           {sending && (
-            <div className="phi-glass-card flex items-center gap-3 rounded-card px-3.5 py-2.5 text-caption text-fg-2">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
-              <span>思考中…</span>
+            <div className="flex items-center gap-2 text-[12.5px] text-fg-3">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>{bot.name} 正在思考…</span>
             </div>
           )}
           <div ref={bottomRef} />
         </div>
       </div>
 
-      <div className="shrink-0 px-6 pb-5 pt-2">
-        <div className="mx-auto max-w-3xl rounded-2xl border border-border bg-surface p-3 shadow-v7-xs">
+      <div className="border-t border-border bg-surface/60 px-6 py-3">
+        <div className="phi-composer mx-auto max-w-3xl rounded-panel border border-border bg-surface px-3.5 py-2.5">
+          {distillReceipt && !distillState && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-1.5 text-[12px]">
+              <div className="flex min-w-0 items-center gap-2">
+                <Check className="h-3.5 w-3.5 shrink-0 text-action-text" />
+                <span className="font-mono text-[11px] font-medium text-fg-1">
+                  {distillReceipt.id}
+                </span>
+                <span className="truncate text-fg-2">
+                  {distillReceipt.title}
+                </span>
+                <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-3">
+                  {distillReceipt.held
+                    ? "待补充问题"
+                    : distillReceipt.autoStarted
+                      ? "后台执行中"
+                      : "已创建"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDistillReceipt(null)}
+                className="text-fg-3 hover:text-fg-1"
+              >
+                ×
+              </button>
+            </div>
+          )}
+          {distillState && (
+            <DistillTaskCard
+              draft={distillState.draft}
+              distilling={distillState.distilling}
+              submitting={distillSubmitting}
+              availableBots={[{ id: bot.id, name: bot.name }]}
+              defaultAssigneeBotId={bot.id}
+              onConfirm={(p) => void handleConfirmDistill(p)}
+              onCancel={() => {
+                distillSeqRef.current++;
+                setDistillState(null);
+              }}
+            />
+          )}
           {slashMenuQuery !== null && (
             <SlashCommandMenu
               query={slashMenuQuery}
@@ -444,6 +973,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
             }
           />
           <textarea
+            ref={textareaRef}
             rows={2}
             value={draft}
             disabled={sending}
@@ -498,11 +1028,71 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
                 disabled={sending}
                 onAdd={(items) => setAttachments((prev) => [...prev, ...items])}
               />
-              <span className="rounded-full border border-border bg-subtle px-2.5 py-0.5 text-[11px] text-fg-2">
-                {botEngineLabel(bot.appId || "antigravity")} · {machineLabel}
-              </span>
+              {/* P1: 远端引擎 / 模型二级菜单 */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-[11px] text-fg-2 hover:text-fg-1"
+                  >
+                    <span>
+                      {botEngineLabel(selectedEngine)}
+                      {selectedModel ? ` · ${selectedModel}` : ""}
+                    </span>
+                    <ChevronDown className="h-3 w-3 opacity-60" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-52">
+                  <DropdownMenuLabel className="text-[11px] text-fg-3">
+                    {machineLabel} 引擎与模型
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {engines.map((eng) => (
+                    <DropdownMenuSub key={eng.id}>
+                      <DropdownMenuSubTrigger className="text-[12px]">
+                        <span>{eng.label || botEngineLabel(eng.id)}</span>
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="max-h-60 overflow-y-auto">
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            setSelectedEngine(eng.id);
+                            setSelectedModel("");
+                          }}
+                        >
+                          默认模型
+                        </DropdownMenuItem>
+                        {eng.availableModels.map((mod) => (
+                          <DropdownMenuItem
+                            key={mod}
+                            onSelect={() => {
+                              setSelectedEngine(eng.id);
+                              setSelectedModel(mod);
+                            }}
+                          >
+                            {mod}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {showQuickReplies && (
+                <div className="mr-1 flex items-center gap-1">
+                  {(["继续", "同意"] as const).map((phrase) => (
+                    <button
+                      key={phrase}
+                      type="button"
+                      onClick={() => handleSend(phrase)}
+                      className="inline-flex h-7 items-center rounded-full px-2.5 text-[11.5px] font-medium text-fg-3 hover:bg-subtle hover:text-fg-1"
+                    >
+                      {phrase}
+                    </button>
+                  ))}
+                </div>
+              )}
               <VoiceInputButton
                 disabled={sending}
                 onTranscribed={(text) =>
@@ -525,7 +1115,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
                   type="button"
                   size="sm"
                   disabled={!draft.trim() && attachments.length === 0}
-                  onClick={handleSend}
+                  onClick={() => handleSend()}
                   className="h-7 rounded-full px-3 text-[12px]"
                 >
                   <ArrowUp className="me-1 h-3 w-3" />
@@ -536,6 +1126,72 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
           </div>
         </div>
       </div>
+
+      {selectionMenu &&
+        createPortal(
+          <div
+            className="fixed z-[9999] min-w-[148px] rounded-control border border-border bg-surface p-1 shadow-lg"
+            style={{ left: selectionMenu.x, top: selectionMenu.y }}
+            role="menu"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+              onClick={() => {
+                const quoted = selectionMenu.text
+                  .split(/\r\n?|\n/)
+                  .map((l) => `> ${l}`)
+                  .join("\n");
+                setSelectionMenu(null);
+                void navigator.clipboard?.writeText(quoted).then(
+                  () => toast.success("已复制引用"),
+                  () => toast.error("复制失败"),
+                );
+              }}
+            >
+              <Copy className="h-3.5 w-3.5 text-fg-2" />
+              <span>复制引用</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+              onClick={() => {
+                const text = selectionMenu.text;
+                setSelectionMenu(null);
+                quoteToDraft(text);
+              }}
+            >
+              <Quote className="h-3.5 w-3.5 text-fg-2" />
+              <span>引用追问</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[12px] font-medium text-fg-1 hover:bg-subtle"
+              onClick={() => {
+                const text = selectionMenu.text;
+                setSelectionMenu(null);
+                void handleDistill(text);
+              }}
+            >
+              <ListPlus className="h-3.5 w-3.5 text-action" />
+              <span>引用提炼任务</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+
+      <BotMemoryDialog
+        open={memoryOpen}
+        botId={bot.id}
+        botName={`${bot.name} (${machineLabel})`}
+        workspaceRoot={mountedRoot}
+        nodeId={bot.nodeId}
+        onOpenChange={setMemoryOpen}
+      />
     </div>
   );
 }

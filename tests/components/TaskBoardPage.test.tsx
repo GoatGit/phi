@@ -1341,7 +1341,7 @@ describe("TaskBoardPage — 需求讨论", () => {
     // 详情页确实打开了（验收为空时的说明能在），但这一页没有「需求讨论」这一块：
     // 既没有说明，也没有输入框或任何入口。
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByText(zh.tasks.noAcceptance)).toBeInTheDocument();
+    expect(within(sheet).queryByText(zh.tasks.noAcceptance)).toBeNull();
     expect(within(sheet).queryByText(zh.tasks.discussion.title)).toBeNull();
     expect(
       within(sheet).queryByPlaceholderText(zh.tasks.discussion.sayPlaceholder),

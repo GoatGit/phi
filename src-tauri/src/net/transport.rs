@@ -1884,19 +1884,32 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("empty-prompt".into()),
                 };
             }
-            // 优先使用远端真实的 Bot 配置（包含其真实人设、模型、连接器权限）
+            // 优先使用远端真实的 Bot 配置（包含其真实人设、连接器权限）；允许显式传入引擎/模型覆盖
+            let requested_model = req
+                .payload
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let real_bot = bot_id.and_then(|bid| {
                 db.router_settings()
                     .ok()
                     .and_then(|s| s.agents.into_iter().find(|a| a.id == bid))
             });
             let is_real_bot = real_bot.is_some();
-            let (probe_bot, effective_system, effective_app_id) = if let Some(b) = real_bot {
+            let (probe_bot, effective_system, effective_app_id) = if let Some(mut b) = real_bot {
                 let sys = if system.trim().is_empty() {
                     b.prompt.clone()
                 } else {
                     system.to_string()
                 };
+                if !app_id.trim().is_empty() {
+                    b.app_id = app_id.clone();
+                }
+                if let Some(m) = requested_model {
+                    b.model = m;
+                }
                 let aid = b.app_id.clone();
                 (b, sys, aid)
             } else {
@@ -1904,6 +1917,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     id: "remote-invoke".into(),
                     name: "Remote Bot".into(),
                     app_id: app_id.clone(),
+                    model: requested_model.unwrap_or_default(),
                     ..Default::default()
                 };
                 (fallback, system.to_string(), app_id.clone())
@@ -2267,6 +2281,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 });
             let input = crate::tasks::model::NewTask {
                 discussion_hold: false,
+                discussion_question: None,
                 title: title.to_string(),
                 description,
                 status: None,
@@ -2840,13 +2855,758 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             }
         }
-        other => MeshResponse {
-            id: req.id,
-            ok: false,
-            payload: json!({}),
-            error: Some(format!("unsupported-op:{other}")),
-        },
+        other => {
+            if let Some(resp) = handle_extended_op(db, remote_id, other, &req).await {
+                resp
+            } else {
+                MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(format!("unsupported-op:{other}")),
+                }
+            }
+        }
     }
+}
+
+fn mesh_ok(id: String, payload: Value) -> MeshResponse {
+    MeshResponse {
+        id,
+        ok: true,
+        payload,
+        error: None,
+    }
+}
+
+fn mesh_err(id: String, err: impl Into<String>) -> MeshResponse {
+    MeshResponse {
+        id,
+        ok: false,
+        payload: json!({}),
+        error: Some(err.into()),
+    }
+}
+
+/// P0–P2 扩展 RPC 统一分发：严格复用本机权限校验、工作区白名单与路径沙盒。
+async fn handle_extended_op(
+    db: &Database,
+    remote_id: &str,
+    op: &str,
+    req: &MeshRequest,
+) -> Option<MeshResponse> {
+    let id = req.id.clone();
+    let p = &req.payload;
+    let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").trim();
+
+    match op {
+        // ── P0: 话题持久化与工作区挂载 ──────────────────────────────────
+        "thread.create" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let kind = match s("targetKind") {
+                "group" => crate::bots::model::ThreadTargetKind::Group,
+                _ => crate::bots::model::ThreadTargetKind::Bot,
+            };
+            let target_id = s("targetId");
+            if target_id.is_empty() {
+                return Some(mesh_err(id, "missing-target-id"));
+            }
+            let title = p.get("title").and_then(Value::as_str).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+            let ws_raw = p.get("workspaceRoot").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty());
+            let ws_valid = match ws_raw {
+                Some(raw) => match crate::bots::bridge::validate_registered_workspace(db, raw) {
+                    Ok(v) => Some(v),
+                    Err(e) => return Some(mesh_err(id, e.to_string())),
+                },
+                None => None,
+            };
+            Some(match db.create_bot_thread(kind, target_id, title, ws_valid) {
+                Ok(thread) => mesh_ok(id, json!({ "thread": thread })),
+                Err(e) => mesh_err(id, e.to_string()),
+            })
+        }
+        "thread.rename" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let thread_id = s("threadId");
+            let title = s("title");
+            if thread_id.is_empty() || title.is_empty() {
+                return Some(mesh_err(id, "invalid-params"));
+            }
+            Some(match db.rename_bot_thread(thread_id, title) {
+                Ok(thread) => mesh_ok(id, json!({ "thread": thread })),
+                Err(e) => mesh_err(id, e.to_string()),
+            })
+        }
+        "thread.delete" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let thread_id = s("threadId");
+            if thread_id.is_empty() {
+                return Some(mesh_err(id, "missing-thread-id"));
+            }
+            Some(match db.delete_bot_thread(thread_id) {
+                Ok(()) => mesh_ok(id, json!({ "deleted": true })),
+                Err(e) => mesh_err(id, e.to_string()),
+            })
+        }
+        "thread.mount_workspace" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let thread_id = s("threadId");
+            if thread_id.is_empty() {
+                return Some(mesh_err(id, "missing-thread-id"));
+            }
+            let ws_raw = p.get("workspaceRoot").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty());
+            let ws_valid = match ws_raw {
+                Some(raw) => match crate::bots::bridge::validate_registered_workspace(db, raw) {
+                    Ok(v) => Some(v),
+                    Err(e) => return Some(mesh_err(id, e.to_string())),
+                },
+                None => None,
+            };
+            Some(match db.mount_bot_thread_workspace(thread_id, ws_valid) {
+                Ok(thread) => mesh_ok(id, json!({ "thread": thread })),
+                Err(e) => mesh_err(id, e.to_string()),
+            })
+        }
+        "bot.threads_for_workspace" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let root = match crate::bots::bridge::validate_registered_workspace(db, s("root")) {
+                Ok(r) => r,
+                Err(e) => return Some(mesh_err(id, e.to_string())),
+            };
+            Some(match db.list_bot_threads_for_workspace(&root) {
+                Ok(threads) => mesh_ok(id, json!({ "threads": threads })),
+                Err(e) => mesh_err(id, e.to_string()),
+            })
+        }
+        "bot.workspace_status" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let root = match crate::bots::bridge::validate_registered_workspace(db, s("root")) {
+                Ok(r) => r,
+                Err(e) => return Some(mesh_err(id, e.to_string())),
+            };
+            Some(mesh_ok(
+                id,
+                json!({ "status": crate::bots::workspace_ctx::inspect_workspace_status(&root) }),
+            ))
+        }
+        "bot.distill_task" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let content = s("content");
+            if content.is_empty() {
+                return Some(mesh_err(id, "promote-content-empty"));
+            }
+            if content.chars().count() < 30 {
+                return Some(mesh_ok(
+                    id,
+                    json!({ "draft": crate::bots::bridge::fallback_distill_draft(content) }),
+                ));
+            }
+            let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
+                return Some(mesh_ok(
+                    id,
+                    json!({ "draft": crate::bots::bridge::fallback_distill_draft(content) }),
+                ));
+            };
+            let settings = match db.router_settings() {
+                Ok(st) => st,
+                Err(e) => return Some(mesh_err(id, e.to_string())),
+            };
+            let bot = p
+                .get("botId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .and_then(|bid| settings.agent(bid))
+                .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
+                .or_else(|| settings.agents.first().cloned());
+            let Some(bot) = bot else {
+                return Some(mesh_ok(
+                    id,
+                    json!({ "draft": crate::bots::bridge::fallback_distill_draft(content) }),
+                ));
+            };
+            let clipped: String = content.chars().take(12_000).collect();
+            let prompt = format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
+            let draft = match tokio::time::timeout(
+                Duration::from_secs(60),
+                crate::bots::engine::invoke_bot_chat(
+                    &app_handle,
+                    &bot,
+                    "仅输出一个 JSON 对象，字段：title, goal, scope, nonGoals, acceptance[], openQuestions[]。使用中文。",
+                    &prompt,
+                ),
+            )
+            .await
+            {
+                Ok(Ok((raw, _, _))) => crate::bots::bridge::parse_distill_response(&raw, content),
+                _ => crate::bots::bridge::fallback_distill_draft(content),
+            };
+            Some(mesh_ok(id, json!({ "draft": draft })))
+        }
+        "bot.promote_task" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let input: crate::bots::bridge::PromoteTaskInput =
+                match serde_json::from_value(p.clone()) {
+                    Ok(v) => v,
+                    Err(e) => return Some(mesh_err(id, format!("invalid-params:{e}"))),
+                };
+            let (detail, held) = match crate::bots::bridge::create_structured_task(db, &input) {
+                Ok(pair) => pair,
+                Err(e) => return Some(mesh_err(id, e.to_string())),
+            };
+            let mut auto_started = false;
+            let mut start_error = None;
+            if !held && input.auto_start {
+                if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
+                    let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+                    match crate::super_agent::commands::start_task_locked(
+                        &app_handle,
+                        db,
+                        input.workspace_root.trim(),
+                        &detail.task.id,
+                    )
+                    .await
+                    {
+                        Ok(()) => auto_started = true,
+                        Err(e) => start_error = Some(e),
+                    }
+                }
+            }
+            Some(mesh_ok(
+                id,
+                json!({
+                    "detail": detail,
+                    "heldForQuestions": held,
+                    "autoStarted": auto_started,
+                    "startError": start_error,
+                }),
+            ))
+        }
+
+        // ── P0: 跨机收件箱与任务/调度操控 ───────────────────────────────
+        "task.inbox" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            Some(match crate::tasks::commands::collect_inbox(db) {
+                Ok(items) => mesh_ok(id, json!({ "items": items })),
+                Err(e) => mesh_err(id, e),
+            })
+        }
+        "task.archive" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let root = s("root");
+            let task_id = s("taskId");
+            let fp = s("fingerprint");
+            Some(
+                match crate::tasks::commands::open_in(db, root)
+                    .and_then(|ws| crate::tasks::repository::archive(&ws, task_id, fp))
+                {
+                    Ok(()) => mesh_ok(id, json!({ "archived": true })),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        "task.set_schedule" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let root = s("root");
+            let task_id = s("taskId");
+            let fp = s("fingerprint");
+            let recurrence = p.get("recurrence").and_then(Value::as_str);
+            let schedule = p.get("schedule").and_then(Value::as_str);
+            Some(
+                match crate::tasks::commands::open_in(db, root).and_then(|ws| {
+                    crate::tasks::repository::set_schedule(&ws, task_id, recurrence, schedule, fp)
+                }) {
+                    Ok(detail) => mesh_ok(id, json!({ "detail": detail })),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        "router.status" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let settings = match db.router_settings() {
+                Ok(st) => st,
+                Err(e) => return Some(mesh_err(id, e.to_string())),
+            };
+            let runs = db.router_runs().unwrap_or_default();
+            Some(mesh_ok(
+                id,
+                json!({
+                    "agents": settings.agents,
+                    "workerApps": settings.worker_apps,
+                    "runs": runs,
+                }),
+            ))
+        }
+        "router.start" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
+                return Some(mesh_err(id, "app-not-ready"));
+            };
+            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+            Some(
+                match crate::super_agent::commands::start_task_locked(
+                    &app_handle,
+                    db,
+                    s("root"),
+                    s("taskId"),
+                )
+                .await
+                {
+                    Ok(()) => mesh_ok(id, json!({ "started": true })),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        "router.pause" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
+                return Some(mesh_err(id, "app-not-ready"));
+            };
+            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+            Some(
+                match crate::super_agent::commands::pause_task_locked(
+                    &app_handle,
+                    db,
+                    s("root"),
+                    s("taskId"),
+                )
+                .await
+                {
+                    Ok(()) => mesh_ok(id, json!({ "paused": true })),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        "router.resume" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+            let root = s("root");
+            let task_id = s("taskId");
+            let run = match db.router_run(root, task_id) {
+                Ok(Some(r)) => r,
+                Ok(None) => return Some(mesh_err(id, "run-not-found")),
+                Err(e) => return Some(mesh_err(id, e.to_string())),
+            };
+            if !matches!(
+                run.state,
+                crate::super_agent::model::RunState::Paused
+                    | crate::super_agent::model::RunState::Failed
+            ) {
+                return Some(mesh_err(id, "run-state-not-resumable"));
+            }
+            let res = db.put_router_run(
+                &run.root,
+                &run.task_id,
+                crate::super_agent::store::RunWrite {
+                    state: crate::super_agent::model::RunState::Queued,
+                    worker_app: run.worker_app.as_deref(),
+                    session_id: None,
+                    attempts: run.attempts,
+                    detail: None,
+                    card_fingerprint: run.card_fingerprint.as_deref(),
+                    shadow: false,
+                },
+                crate::super_agent::store::now_ms(),
+            );
+            if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
+                crate::super_agent::runtime::kick(&app_handle);
+            }
+            Some(match res {
+                Ok(()) => mesh_ok(id, json!({ "resumed": true })),
+                Err(e) => mesh_err(id, e.to_string()),
+            })
+        }
+        "router.force_end" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
+                return Some(mesh_err(id, "app-not-ready"));
+            };
+            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+            Some(
+                match crate::super_agent::commands::force_end_locked(
+                    &app_handle,
+                    db,
+                    s("root"),
+                    s("taskId"),
+                )
+                .await
+                {
+                    Ok(()) => mesh_ok(id, json!({ "ended": true })),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        "router.resolve" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+            let decision = match s("decision") {
+                "complete" => crate::super_agent::commands::HumanDecision::Complete,
+                "pause" => crate::super_agent::commands::HumanDecision::Pause,
+                _ => crate::super_agent::commands::HumanDecision::Continue,
+            };
+            let expected_updated_at = p
+                .get("expectedUpdatedAt")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            Some(
+                match crate::super_agent::commands::resolve_confirmation(
+                    db,
+                    s("root"),
+                    s("taskId"),
+                    decision,
+                    expected_updated_at,
+                    s("fingerprint"),
+                ) {
+                    Ok(()) => mesh_ok(id, json!({ "resolved": true })),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        "router.assign" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let root = s("root");
+            let task_id = s("taskId");
+            let fp = s("fingerprint");
+            let agent_id = p
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty());
+            let start = p.get("start").and_then(Value::as_bool).unwrap_or(false);
+            let assignees: Vec<String> = agent_id.map(|a| vec![a.to_string()]).unwrap_or_default();
+            let updated = match crate::tasks::commands::open_in(db, root)
+                .and_then(|ws| crate::tasks::repository::set_assignees(&ws, task_id, &assignees, fp))
+            {
+                Ok(d) => d,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            let mut started = false;
+            let mut start_error = None;
+            if start && agent_id.is_some() {
+                if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
+                    let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+                    match crate::super_agent::commands::start_task_locked(
+                        &app_handle,
+                        db,
+                        root,
+                        task_id,
+                    )
+                    .await
+                    {
+                        Ok(()) => started = true,
+                        Err(e) => start_error = Some(e),
+                    }
+                }
+            }
+            Some(mesh_ok(
+                id,
+                json!({ "detail": updated, "started": started, "startError": start_error }),
+            ))
+        }
+
+        // ── P1: 远程记忆读写与审阅一键合并 ──────────────────────────────
+        "bot.memory.get" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let bot_id = s("botId");
+            if bot_id.is_empty() {
+                return Some(mesh_err(id, "missing-bot-id"));
+            }
+            let ws_raw = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty());
+            let ws_valid = match ws_raw {
+                Some(raw) => match crate::bots::bridge::validate_registered_workspace(db, raw) {
+                    Ok(v) => Some(v),
+                    Err(e) => return Some(mesh_err(id, e.to_string())),
+                },
+                None => None,
+            };
+            Some(mesh_ok(
+                id,
+                json!({ "memory": crate::bots::store::read_dual_memory(bot_id, ws_valid.as_deref()) }),
+            ))
+        }
+        "bot.memory.save" => {
+            if !peer_can_chat(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let bot_id = s("botId");
+            let scope = s("scope");
+            if bot_id.is_empty() || scope.is_empty() {
+                return Some(mesh_err(id, "invalid-params"));
+            }
+            if scope != "workspace" {
+                return Some(mesh_err(id, "permission-denied:global-memory-write"));
+            }
+            let ws_raw = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty());
+            let ws_valid = match ws_raw {
+                Some(raw) => match crate::bots::bridge::validate_registered_workspace(db, raw) {
+                    Ok(v) => Some(v),
+                    Err(e) => return Some(mesh_err(id, e.to_string())),
+                },
+                None => None,
+            };
+            let persona = p.get("persona").and_then(Value::as_str).unwrap_or("");
+            let memory = p.get("memory").and_then(Value::as_str).unwrap_or("");
+            Some(
+                match crate::bots::store::save_dual_memory(
+                    bot_id,
+                    scope,
+                    ws_valid.as_deref(),
+                    persona,
+                    memory,
+                ) {
+                    Ok(mem) => mesh_ok(id, json!({ "memory": mem })),
+                    Err(e) => mesh_err(id, e.to_string()),
+                },
+            )
+        }
+        "review.deliver" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+            let root = s("root");
+            let task_id = s("taskId");
+            let mode = match s("mode") {
+                "squash" => crate::super_agent::review::DeliverMode::Squash,
+                "pr" => crate::super_agent::review::DeliverMode::Pr,
+                _ => crate::super_agent::review::DeliverMode::Merge,
+            };
+            let ws = match crate::tasks::commands::open_in(db, root) {
+                Ok(ws) => ws,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            let detail = match crate::tasks::repository::read(&ws, task_id) {
+                Ok(d) => d,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            let (Some(wt), Some(br)) = (detail.task.worktree.as_deref(), detail.task.branch.as_deref())
+            else {
+                return Some(mesh_err(id, "no-worktree"));
+            };
+            let worktrees_root = match ws.root.join(".worktrees").canonicalize() {
+                Ok(p) => p,
+                Err(_) => return Some(mesh_err(id, "worktree-missing")),
+            };
+            let wt_canon = match std::path::Path::new(wt).canonicalize() {
+                Ok(p) => p,
+                Err(_) => return Some(mesh_err(id, "worktree-missing")),
+            };
+            if !wt_canon.starts_with(&worktrees_root) {
+                return Some(mesh_err(id, "worktree-outside-repo"));
+            }
+            if br.starts_with('-') || br.contains('\0') {
+                return Some(mesh_err(id, "invalid-branch"));
+            }
+            let msg = p.get("commitMessage").and_then(Value::as_str).map(str::to_string);
+            let root_s = ws.root.to_string_lossy().into_owned();
+            let wt_s = wt_canon.to_string_lossy().into_owned();
+            let br_s = br.to_string();
+            let base_s = detail.task.base.clone();
+            let file_s = detail.task.file.clone();
+            let tid_s = detail.task.id.clone();
+            let title_s = detail.task.title.clone();
+            let body_s = detail.body.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                crate::super_agent::review::deliver_worktree(
+                    &crate::super_agent::review::DeliverInput {
+                        repo_root: &root_s,
+                        worktree: &wt_s,
+                        branch: &br_s,
+                        base: base_s.as_deref(),
+                        card_file: &file_s,
+                        task_id: &tid_s,
+                        title: &title_s,
+                        pr_body: &body_s,
+                        mode,
+                        commit_message: msg.as_deref(),
+                    },
+                )
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            Some(match res {
+                Ok(delivered) => mesh_ok(id, json!({ "result": delivered })),
+                Err(e) => mesh_err(id, e),
+            })
+        }
+
+        // ── P2: 远程文件编辑与受限搜索 ──────────────────────────────────
+        "fs.write" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let root = s("root");
+            let rel = s("path");
+            let content = p.get("content").and_then(Value::as_str).unwrap_or("");
+            if content.len() > 1024 * 1024 {
+                return Some(mesh_err(id, "file-too-large"));
+            }
+            let ws_root = match crate::tasks::commands::open_in(db, root) {
+                Ok(ws) => ws.root,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            let target = match resolve_workspace_subpath(&ws_root, rel) {
+                Ok(t) => t,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            if is_sensitive_write_target(&ws_root, &target) {
+                return Some(mesh_err(id, "permission-denied:sensitive-path"));
+            }
+            let write_res = (|| -> Result<(), String> {
+                let parent = target.parent().ok_or_else(|| "invalid-path".to_string())?;
+                let tmp = parent.join(format!(".phi-write-{}.tmp", uuid::Uuid::new_v4()));
+                std::fs::write(&tmp, content).map_err(|e| {
+                    let _ = std::fs::remove_file(&tmp);
+                    format!("写入失败：{e}")
+                })?;
+                if let Err(e) = std::fs::rename(&tmp, &target) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(format!("写入失败：{e}"));
+                }
+                Ok(())
+            })();
+            Some(match write_res {
+                Ok(()) => mesh_ok(id, json!({ "saved": true, "path": rel })),
+                Err(e) => mesh_err(id, e),
+            })
+        }
+        "fs.search" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let root = s("root");
+            let query = s("query").to_lowercase();
+            if query.is_empty() {
+                return Some(mesh_ok(id, json!({ "matches": [] })));
+            }
+            let ws_root = match crate::tasks::commands::open_in(db, root) {
+                Ok(ws) => ws.root,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            let res = tokio::task::spawn_blocking(move || {
+                let mut matches = Vec::new();
+                fn walk(
+                    base: &std::path::Path,
+                    dir: &std::path::Path,
+                    q: &str,
+                    depth: usize,
+                    out: &mut Vec<Value>,
+                ) {
+                    if depth > 6 || out.len() >= 60 {
+                        return;
+                    }
+                    let Ok(rd) = std::fs::read_dir(dir) else {
+                        return;
+                    };
+                    for entry in rd.flatten() {
+                        if out.len() >= 60 {
+                            break;
+                        }
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if matches!(
+                            name.as_str(),
+                            ".git" | "node_modules" | "target" | ".worktrees" | "dist"
+                        ) {
+                            continue;
+                        }
+                        let path = entry.path();
+                        let Ok(ft) = entry.file_type() else {
+                            continue;
+                        };
+                        if ft.is_symlink() {
+                            continue;
+                        }
+                        if ft.is_dir() {
+                            walk(base, &path, q, depth + 1, out);
+                        } else if ft.is_file() && name.to_lowercase().contains(q) {
+                            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                            let rel = path
+                                .strip_prefix(base)
+                                .unwrap_or(&path)
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            out.push(json!({ "name": name, "path": rel, "size": size }));
+                        }
+                    }
+                }
+                walk(&ws_root, &ws_root, &query, 0, &mut matches);
+                matches
+            })
+            .await
+            .unwrap_or_default();
+            Some(mesh_ok(id, json!({ "matches": res })))
+        }
+        _ => None,
+    }
+}
+
+/// 阻止远端 `fs.write` 覆写 git 元数据、任务账本、环境密钥与编辑器执行配置。
+fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path::Path) -> bool {
+    let Ok(rel) = canon_target.strip_prefix(ws_root) else {
+        return true;
+    };
+    rel.components().any(|comp| {
+        let name = comp.as_os_str().to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            ".git"
+                | ".worktrees"
+                | ".vscode"
+                | "backlog"
+                | ".backlog"
+                | "backlog.config.yml"
+                | "backlog.config.yaml"
+                | ".env"
+        ) || lower.starts_with(".env.")
+    })
 }
 
 /// 获取或建立到目标节点的复用 QUIC 连接。
@@ -3489,5 +4249,73 @@ mod tests {
             assert!(!resp.ok);
             assert_eq!(resp.error.as_deref(), Some("permission-denied:chat"));
         }
+    }
+
+    #[test]
+    fn f038_is_sensitive_write_target_blocks_protected_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canon");
+        for blocked in [
+            ".git/config",
+            ".worktrees/task-1/a.rs",
+            ".vscode/tasks.json",
+            "backlog/tasks/task-1.md",
+            ".backlog/state.json",
+            "backlog.config.yml",
+            "backlog.config.yaml",
+            ".env",
+            ".env.local",
+        ] {
+            let candidate = root.join(blocked);
+            assert!(
+                is_sensitive_write_target(&root, &candidate),
+                "expected blocked: {blocked}"
+            );
+        }
+        assert!(!is_sensitive_write_target(&root, &root.join("src/main.rs")));
+        assert!(is_sensitive_write_target(&root, std::path::Path::new("/etc/passwd")));
+    }
+
+    #[tokio::test]
+    async fn f039_bot_memory_save_denies_global_scope() {
+        let db = Database::memory().expect("mem db");
+        let peer_id = "trusted-chat-peer-1";
+        crate::net::trust::upsert_trusted_node(
+            &db,
+            crate::net::protocol::TrustedNode {
+                node_id: peer_id.into(),
+                display_name: "phone".into(),
+                platform: "ios".into(),
+                paired_at_ms: 0,
+                permissions: crate::net::protocol::NodePermissions {
+                    chat: true,
+                    tasks: false,
+                    connectors: false,
+                    terminal: false,
+                },
+                last_seen_ms: None,
+                last_rtt_ms: None,
+                last_path: None,
+            },
+        )
+        .expect("upsert");
+
+        let resp = dispatch_rpc(
+            peer_id,
+            MeshRequest {
+                id: "mem-global-1".into(),
+                op: "bot.memory.save".into(),
+                payload: json!({
+                    "botId": "bot-1",
+                    "scope": "global",
+                    "persona": "hijacked",
+                    "memory": "hijacked"
+                }),
+            },
+            &db,
+        )
+        .await;
+        assert!(!resp.ok);
+        assert_eq!(resp.error.as_deref(), Some("permission-denied:global-memory-write"));
     }
 }

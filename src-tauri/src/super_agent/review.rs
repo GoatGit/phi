@@ -249,7 +249,7 @@ pub fn draft_delivery(input: &DeliveryDraftInput<'_>) -> DeliveryDraft {
     }
     let goal_excerpt = extract_goal_excerpt(input.body);
     if !goal_excerpt.is_empty() {
-        summary.push_str("\n");
+        summary.push('\n');
         summary.push_str(&goal_excerpt);
         summary.push('\n');
     }

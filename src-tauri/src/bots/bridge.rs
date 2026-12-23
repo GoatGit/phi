@@ -5,12 +5,72 @@
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::AppError;
 use crate::tasks::model::{NewTask, TaskDetail};
 use crate::Database;
 
 const MAX_PROMOTED_TITLE_CHARS: usize = 100;
 const MAX_PROMOTED_BODY_CHARS: usize = 16_000;
+const MAX_LIST_ITEMS: usize = 12;
+
+/// 对话内容提炼后的结构化任务草稿（用于会话内确认卡预填）。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDistillDraft {
+    pub title: String,
+    pub goal: String,
+    pub scope: String,
+    pub non_goals: String,
+    pub acceptance: Vec<String>,
+    pub open_questions: Vec<String>,
+    pub used_llm: bool,
+}
+
+/// 用户在确认卡上针对某个待决问题给出的决定。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDecision {
+    pub question: String,
+    pub answer: String,
+}
+
+/// 结构化建卡输入（来自会话内「提炼为任务」确认卡）。
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromoteTaskInput {
+    pub workspace_root: String,
+    pub title: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub non_goals: Option<String>,
+    #[serde(default)]
+    pub acceptance: Option<Vec<String>>,
+    #[serde(default)]
+    pub open_questions: Option<Vec<String>>,
+    #[serde(default)]
+    pub decisions: Option<Vec<TaskDecision>>,
+    #[serde(default)]
+    pub assignee_bot_id: Option<String>,
+    #[serde(default)]
+    pub auto_start: bool,
+}
+
+/// 结构化建卡返回结果。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromoteTaskResult {
+    pub detail: TaskDetail,
+    pub held_for_questions: bool,
+    pub auto_started: bool,
+    pub start_error: Option<String>,
+}
 
 /// 校验路径是否为本机已登记的工作区目录（支持未初始化 `backlog/` 的普通目录），
 /// 返回规范化后的绝对路径，防止前端传入未授权目录越权读写或删文件。
@@ -52,6 +112,9 @@ fn derive_title(explicit_title: &str, content: &str) -> String {
 }
 
 /// 将指定消息内容升格为已登记工作区中的 Backlog 任务卡。
+///
+/// 若已登记工作区尚未初始化任何 backlog 目录或配置文件，则按需初始化最小 `backlog/`
+/// 布局；若目录已存在但配置损坏或符号链接越界，则保持报错，避免覆盖或越权写入。
 pub fn promote_message_to_task(
     db: &Database,
     workspace_root: &str,
@@ -64,8 +127,8 @@ pub fn promote_message_to_task(
         return Err(AppError::InvalidInput("promote-content-empty".into()));
     }
 
-    let workspace =
-        crate::tasks::commands::open_in(db, workspace_root).map_err(AppError::InvalidInput)?;
+    let workspace = crate::tasks::commands::open_or_init_in(db, workspace_root)
+        .map_err(AppError::InvalidInput)?;
 
     let clean_title = derive_title(title, body);
     let clipped_body: String = body.chars().take(MAX_PROMOTED_BODY_CHARS).collect();
@@ -84,4 +147,261 @@ pub fn promote_message_to_task(
     };
 
     crate::tasks::repository::create(&workspace, &input).map_err(AppError::Config)
+}
+
+fn clean_list(items: Option<&[String]>) -> Vec<String> {
+    items
+        .unwrap_or(&[])
+        .iter()
+        .map(|s| s.trim().trim_start_matches(['-', '*', '•']).trim())
+        .filter(|s| !s.is_empty())
+        .take(MAX_LIST_ITEMS)
+        .map(|s| s.chars().take(240).collect())
+        .collect()
+}
+
+fn extract_json_object(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let without_fence = if let Some(rest) = trimmed.strip_prefix("```") {
+        let rest = rest
+            .strip_prefix("json")
+            .or_else(|| rest.strip_prefix("JSON"))
+            .unwrap_or(rest);
+        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
+    } else {
+        trimmed
+    };
+    let start = without_fence.find('{')?;
+    let end = without_fence.rfind('}')?;
+    (end >= start).then_some(&without_fence[start..=end])
+}
+
+/// 零等待的确定性提炼兜底（文本很短、离线或模型返回异常 JSON 时使用）。
+pub fn fallback_distill_draft(content: &str) -> TaskDistillDraft {
+    let trimmed = content.trim();
+    let lines: Vec<&str> = trimmed
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let title = derive_title("", trimmed);
+    let mut open_questions = Vec::new();
+    let mut acceptance = Vec::new();
+
+    for line in &lines {
+        let cleaned = line
+            .trim_start_matches(|c: char| {
+                c.is_ascii_digit() || c == '.' || c == '、' || c == '-' || c == '*' || c == '•'
+            })
+            .trim();
+        if cleaned.is_empty() || cleaned == title {
+            continue;
+        }
+        if (cleaned.ends_with('?') || cleaned.ends_with('？'))
+            && open_questions.len() < MAX_LIST_ITEMS
+        {
+            open_questions.push(cleaned.chars().take(240).collect());
+        } else if (line.starts_with("- [ ]")
+            || line.starts_with("* [ ]")
+            || line.starts_with("- ")
+            || line.starts_with("* "))
+            && acceptance.len() < 5
+        {
+            let item = cleaned.trim_start_matches("[ ]").trim();
+            if !item.is_empty() && !item.ends_with('?') && !item.ends_with('？') {
+                acceptance.push(item.chars().take(200).collect());
+            }
+        }
+    }
+
+    let goal = if lines.len() == 1 {
+        lines[0].chars().take(240).collect()
+    } else {
+        trimmed.chars().take(400).collect()
+    };
+
+    TaskDistillDraft {
+        title,
+        goal,
+        scope: String::new(),
+        non_goals: String::new(),
+        acceptance,
+        open_questions,
+        used_llm: false,
+    }
+}
+
+/// 解析模型返回的 JSON 提炼草稿；解析失败或关键字段为空时自动用兜底值补全。
+pub fn parse_distill_response(raw: &str, source_content: &str) -> TaskDistillDraft {
+    let fallback = fallback_distill_draft(source_content);
+    let Some(json_slice) = extract_json_object(raw) else {
+        return fallback;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_slice) else {
+        return fallback;
+    };
+    let str_field = |key: &str| -> String {
+        val.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .chars()
+            .take(1600)
+            .collect()
+    };
+    let list_field = |key: &str| -> Vec<String> {
+        val.get(key)
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| item.as_str())
+                    .map(|s| s.trim().trim_start_matches(['-', '*', '•']).trim())
+                    .filter(|s| !s.is_empty())
+                    .take(MAX_LIST_ITEMS)
+                    .map(|s| s.chars().take(240).collect())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let title = {
+        let t = str_field("title");
+        if t.is_empty() {
+            fallback.title
+        } else {
+            t.chars().take(MAX_PROMOTED_TITLE_CHARS).collect()
+        }
+    };
+    let goal = {
+        let g = str_field("goal");
+        if g.is_empty() {
+            fallback.goal
+        } else {
+            g
+        }
+    };
+    let scope = str_field("scope");
+    let non_goals = str_field("nonGoals");
+    let acceptance = list_field("acceptance");
+    let open_questions = list_field("openQuestions");
+
+    TaskDistillDraft {
+        title,
+        goal,
+        scope,
+        non_goals,
+        acceptance,
+        open_questions,
+        used_llm: true,
+    }
+}
+
+/// 生成精简、可执行的 Markdown 任务正文。
+pub fn format_structured_description(input: &PromoteTaskInput) -> String {
+    let goal = input.goal.as_deref().map(str::trim).unwrap_or("");
+    let scope = input.scope.as_deref().map(str::trim).unwrap_or("");
+    let non_goals = input.non_goals.as_deref().map(str::trim).unwrap_or("");
+    let open_questions = clean_list(input.open_questions.as_deref());
+    let decisions: Vec<(&str, &str)> = input
+        .decisions
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|d| (d.question.trim(), d.answer.trim()))
+        .filter(|(q, a)| !q.is_empty() && !a.is_empty())
+        .collect();
+
+    if goal.is_empty()
+        && scope.is_empty()
+        && non_goals.is_empty()
+        && open_questions.is_empty()
+        && decisions.is_empty()
+    {
+        return input
+            .content
+            .trim()
+            .chars()
+            .take(MAX_PROMOTED_BODY_CHARS)
+            .collect();
+    }
+
+    let mut sections = Vec::new();
+    if !goal.is_empty() {
+        sections.push(format!("### 目标\n\n{goal}"));
+    }
+    if !scope.is_empty() {
+        sections.push(format!("### 范围\n\n{scope}"));
+    }
+    if !non_goals.is_empty() {
+        sections.push(format!("### 非目标\n\n{non_goals}"));
+    }
+    if !decisions.is_empty() {
+        let bullets = decisions
+            .iter()
+            .map(|(q, a)| format!("- **{q}** → {a}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sections.push(format!("### 已确认的决定\n\n{bullets}"));
+    }
+    if !open_questions.is_empty() {
+        let bullets = open_questions
+            .iter()
+            .map(|q| format!("- {q}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sections.push(format!("### 待决问题\n\n{bullets}"));
+    }
+    sections
+        .join("\n\n")
+        .chars()
+        .take(MAX_PROMOTED_BODY_CHARS)
+        .collect()
+}
+
+/// 按结构化字段创建任务卡；若含「待决问题」，自动置为 `discussion_hold` 并暂停派发。
+pub fn create_structured_task(
+    db: &Database,
+    input: &PromoteTaskInput,
+) -> Result<(TaskDetail, bool), AppError> {
+    let description = format_structured_description(input);
+    let clean_title = derive_title(&input.title, &description);
+    if clean_title.is_empty() {
+        return Err(AppError::InvalidInput("promote-content-empty".into()));
+    }
+    let workspace = crate::tasks::commands::open_or_init_in(db, &input.workspace_root)
+        .map_err(AppError::InvalidInput)?;
+
+    let acceptance = clean_list(input.acceptance.as_deref());
+    let open_questions = clean_list(input.open_questions.as_deref());
+    let held = !open_questions.is_empty();
+
+    let mut labels = vec!["from-bot".to_string()];
+    if held {
+        labels.push("needs-clarification".to_string());
+    }
+    let assignees = input
+        .assignee_bot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| vec![id.to_string()]);
+    let discussion_question = if held {
+        Some(open_questions.join("；"))
+    } else {
+        None
+    };
+
+    let new_task = NewTask {
+        discussion_hold: held,
+        discussion_question,
+        title: clean_title,
+        description: (!description.is_empty()).then_some(description),
+        assignees,
+        labels: Some(labels),
+        acceptance: (!acceptance.is_empty()).then_some(acceptance),
+        ..Default::default()
+    };
+
+    let detail = crate::tasks::repository::create(&workspace, &new_task).map_err(AppError::Config)?;
+    Ok((detail, held))
 }

@@ -5,7 +5,7 @@
 
 use crate::store::AppState;
 use crate::super_agent::model::RouterSettings;
-use crate::tasks::model::{Board, NewTask, Task, TaskDetail, TaskLink, WorkspaceInfo};
+use crate::tasks::model::{Board, InboxTaskItem, NewTask, Task, TaskDetail, TaskLink, WorkspaceInfo};
 use crate::tasks::{board, document, repository};
 use crate::Database;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,11 @@ pub(crate) fn open(state: &AppState, root: &str) -> Result<document::Workspace, 
 /// 只要 `Database` 的版本：门判定在阻塞线程池里跑，那里拿不到 `AppState`。
 pub(crate) fn open_in(db: &Database, root: &str) -> Result<document::Workspace, String> {
     document::open(&registered_in(db, root)?)
+}
+
+/// 打开已登记工作区；若完全未初始化 backlog，则自动创建最小 `backlog/` 布局。
+pub(crate) fn open_or_init_in(db: &Database, root: &str) -> Result<document::Workspace, String> {
+    document::open_or_init(&registered_in(db, root)?)
 }
 
 pub(super) fn detail_with_links(
@@ -169,13 +174,15 @@ pub fn task_workspaces(state: State<'_, AppState>) -> Result<Vec<WorkspaceInfo>,
     Ok(infos)
 }
 
-/// 登记任意本地目录为工作区（不强制要求已有 `backlog/`）：
-/// 侧栏工作区列表用它添加普通项目目录；目录没有 `backlog/` 时 `valid=false`，
-/// 终端与会话可直接用，点「看板」时按需初始化。
+/// 登记任意本地目录为工作区：可写且完全未初始化时自动创建最小 `backlog/` 布局，
+/// 若目录只读或存在异常配置则不阻塞登记，仍允许终端与会话使用。
 pub(crate) fn register_workspace_in(db: &Database, root: &str) -> Result<WorkspaceInfo, String> {
     let path = canonical(root)?;
     let key = path.to_string_lossy().into_owned();
     db.add_task_workspace(&key).map_err(|e| e.to_string())?;
+    if let Err(err) = document::open_or_init(&path) {
+        log::debug!("auto-init backlog skipped for {key}: {err}");
+    }
     Ok(board::info(&path))
 }
 
@@ -246,10 +253,85 @@ pub fn task_workspace_remove(state: State<'_, AppState>, root: String) -> Result
 
 #[tauri::command]
 pub fn task_board(state: State<'_, AppState>, root: String) -> Result<Board, String> {
-    let workspace = open(&state, &root)?;
+    let workspace = open_or_init_in(&state.db, &root)?;
     let mut tasks = repository::list(&workspace)?;
     fill_schedules(&state.db, &workspace.root.to_string_lossy(), &mut tasks);
     Ok(board::project(&workspace, tasks))
+}
+
+/// 跨所有已登记工作区只读聚合任务与运行态（供「全局收件箱」视图使用，不触发写入/初始化）。
+pub fn collect_inbox(db: &Database) -> Result<Vec<InboxTaskItem>, String> {
+    let roots = db.task_workspaces().map_err(|e| e.to_string())?;
+    let runs = db.router_runs().unwrap_or_default();
+    let mut items = Vec::new();
+    for root in roots {
+        let Ok(workspace) = document::open(Path::new(&root)) else {
+            continue;
+        };
+        let key = workspace.root.to_string_lossy().into_owned();
+        let Ok(mut tasks) = repository::list(&workspace) else {
+            continue;
+        };
+        fill_schedules(db, &key, &mut tasks);
+        let ws_name = workspace.config.project_name.clone();
+        let statuses = workspace.config.statuses.clone();
+        let default_status = workspace.config.default_status.clone();
+        for task in tasks {
+            let run = runs
+                .iter()
+                .find(|r| r.root == key && r.task_id == task.id)
+                .cloned();
+            items.push(InboxTaskItem {
+                root: key.clone(),
+                workspace_name: ws_name.clone(),
+                statuses: statuses.clone(),
+                default_status: default_status.clone(),
+                task,
+                run,
+            });
+        }
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn task_inbox(state: State<'_, AppState>) -> Result<Vec<InboxTaskItem>, String> {
+    collect_inbox(&state.db)
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+
+    #[test]
+    fn collect_inbox_aggregates_and_skips_uninitialized_without_side_effects() {
+        let db = Database::memory().expect("mem db");
+        let ws1 = tempfile::tempdir().expect("ws1");
+        let ws2 = tempfile::tempdir().expect("ws2");
+        let ws1_str = ws1.path().canonicalize().unwrap().to_string_lossy().into_owned();
+        let ws2_str = ws2.path().canonicalize().unwrap().to_string_lossy().into_owned();
+
+        db.add_task_workspace(&ws1_str).expect("reg ws1");
+        db.add_task_workspace(&ws2_str).expect("reg ws2");
+
+        let workspace = document::initialize(ws1.path(), "ws1").expect("init ws1");
+        repository::create(
+            &workspace,
+            &NewTask {
+                discussion_hold: true,
+                discussion_question: Some("需确认接口".into()),
+                title: "跨仓任务".into(),
+                ..Default::default()
+            },
+        )
+        .expect("create card");
+
+        let items = collect_inbox(&db).expect("collect inbox");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].task.title, "跨仓任务");
+        assert!(items[0].task.discussion_hold);
+        assert!(!ws2.path().join("backlog").exists());
+    }
 }
 
 #[tauri::command]
@@ -523,6 +605,7 @@ mod tests {
     fn new_task() -> NewTask {
         NewTask {
             discussion_hold: false,
+            discussion_question: None,
             title: "整理今天的AI新闻".into(),
             description: None,
             status: None,

@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Sparkles } from "@/components/icons/phiIconSet";
+import { Check, ChevronDown, ChevronRight, Sparkles } from "@/components/icons/phiIconSet";
 
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { ArenaComparison } from "@/lib/api/superAgent";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +22,11 @@ export function ArenaComparePanel({
 }) {
   const { t } = useTranslation();
   const winnerId = comparison.session.winnerId;
+  const [expandedDiffId, setExpandedDiffId] = useState<string | null>(null);
+  const [confirmWinnerId, setConfirmWinnerId] = useState<string | null>(null);
+  const confirmCandidate = confirmWinnerId
+    ? comparison.candidates.find((c) => c.candidate.candidateId === confirmWinnerId)
+    : undefined;
 
   return (
     <section
@@ -80,6 +87,61 @@ export function ArenaComparePanel({
                     {candidate.summary}
                   </p>
                 ) : null}
+                {(diff.files.length > 0 || diff.patch) && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedDiffId((prev) =>
+                          prev === candidate.candidateId
+                            ? null
+                            : candidate.candidateId,
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-caption text-fg-2 hover:text-fg-1"
+                    >
+                      {expandedDiffId === candidate.candidateId ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                      {expandedDiffId === candidate.candidateId
+                        ? t("tasks.diff.hide", { defaultValue: "收起 Diff" })
+                        : t("tasks.diff.show", { defaultValue: "查看 Diff" })}
+                    </button>
+                    {expandedDiffId === candidate.candidateId && (
+                      <div className="mt-1.5 space-y-1.5 rounded border border-border bg-subtle p-2">
+                        {diff.files.length > 0 && (
+                          <ul className="m-0 list-none space-y-0.5 p-0 font-mono text-[11px]">
+                            {diff.files.map((file) => (
+                              <li
+                                key={file.path}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate text-fg-1">
+                                  {file.path}
+                                </span>
+                                <span className="shrink-0 tabular-nums">
+                                  <span className="text-success-text">
+                                    +{file.added}
+                                  </span>{" "}
+                                  <span className="text-danger-text">
+                                    −{file.deleted}
+                                  </span>
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {diff.patch && (
+                          <pre className="m-0 max-h-56 overflow-auto rounded bg-surface p-2 font-mono text-[11px] leading-relaxed text-fg-2 whitespace-pre">
+                            {diff.patch}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end pt-1">
@@ -93,7 +155,7 @@ export function ArenaComparePanel({
                     size="compact"
                     variant="outline"
                     disabled={busy || isDiscarded || winnerId !== null}
-                    onClick={() => void onPickWinner(candidate.candidateId)}
+                    onClick={() => setConfirmWinnerId(candidate.candidateId)}
                   >
                     {t("tasks.review.arenaPick")}
                   </Button>
@@ -103,6 +165,26 @@ export function ArenaComparePanel({
           );
         })}
       </div>
+      <ConfirmDialog
+        isOpen={confirmWinnerId !== null}
+        variant="info"
+        title={t("tasks.review.arenaConfirmTitle", {
+          defaultValue: "确认采纳该方案？",
+        })}
+        message={
+          confirmCandidate
+            ? `将采纳「${confirmCandidate.candidate.model || confirmCandidate.candidate.agentId}」（+${confirmCandidate.diff.added} / −${confirmCandidate.diff.deleted}），其余候选工作树将被清理。`
+            : ""
+        }
+        confirmText={t("tasks.review.arenaPick")}
+        pending={busy}
+        onConfirm={() => {
+          const id = confirmWinnerId;
+          setConfirmWinnerId(null);
+          if (id) void onPickWinner(id);
+        }}
+        onCancel={() => setConfirmWinnerId(null)}
+      />
     </section>
   );
 }

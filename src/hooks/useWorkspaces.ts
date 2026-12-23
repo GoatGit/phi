@@ -182,14 +182,23 @@ export function useWorkspaces(terminalSessions: readonly TerminalSession[]) {
     return { badgesByRoot: map, activitiesByRoot: act };
   }, [workspaces, statusQuery.data, reviewQuery.data, terminalSessions]);
 
+  const addWorkspaceByPath = useCallback(
+    async (directory: string) => {
+      const trimmed = directory.trim();
+      if (!trimmed) return null;
+      const info = await tasksApi.registerWorkspace(trimmed);
+      await refresh();
+      setActiveRoot(info.root);
+      return info;
+    },
+    [refresh, setActiveRoot],
+  );
+
   const addWorkspaceByPicker = useCallback(async () => {
     const directory = await settingsApi.pickDirectory().catch(() => null);
     if (!directory) return null;
-    const info = await tasksApi.registerWorkspace(directory);
-    await refresh();
-    setActiveRoot(info.root);
-    return info;
-  }, [refresh, setActiveRoot]);
+    return await addWorkspaceByPath(directory);
+  }, [addWorkspaceByPath]);
 
   const removeWorkspace = useCallback(
     async (root: string) => {
@@ -225,6 +234,7 @@ export function useWorkspaces(terminalSessions: readonly TerminalSession[]) {
     activitiesByRoot,
     setActiveRoot,
     refresh,
+    addWorkspaceByPath,
     addWorkspaceByPicker,
     removeWorkspace,
     initWorkspaceBacklog,

@@ -7,7 +7,10 @@
 
 use std::process::Command;
 
-use phi_lib::bots::bridge::promote_message_to_task;
+use phi_lib::bots::bridge::{
+    create_structured_task, fallback_distill_draft, parse_distill_response,
+    promote_message_to_task, PromoteTaskInput,
+};
 use phi_lib::bots::engine::resolve_relay_resume;
 use phi_lib::bots::model::{
     BotAttachment, BotMessage, MessageSenderKind, MessageStatus, ThreadTargetKind,
@@ -148,6 +151,144 @@ fn promote_message_to_task_enforces_registered_workspace_and_writes_card() {
     assert!(detail.task.assignees.contains(&"engineer".to_string()));
     assert!(detail.task.labels.contains(&"from-bot".to_string()));
     assert!(detail.body.contains("将全局记忆与工作区记忆解耦"));
+}
+
+#[test]
+fn promote_message_to_task_auto_initializes_plain_workspace_and_guards_corrupt_or_escape() {
+    let db = Database::memory().expect("mem db");
+
+    // 1. 已登记的普通目录（无 backlog/）应按需初始化并成功创建任务卡
+    let plain = tempfile::tempdir().expect("plain ws");
+    let plain_root = plain.path().canonicalize().expect("canon plain");
+    let plain_str = plain_root.to_string_lossy().into_owned();
+    db.add_task_workspace(&plain_str).expect("register plain");
+
+    let detail = promote_message_to_task(
+        &db,
+        &plain_str,
+        "拆分上帝组件",
+        "按路线 A 渐进拆分 BotChatPage。",
+        Some("architect"),
+    )
+    .expect("plain registered workspace should auto-init backlog");
+    assert!(plain_root.join("backlog/config.yml").is_file());
+    assert_eq!(detail.task.title, "拆分上帝组件");
+    assert!(detail.task.labels.contains(&"from-bot".to_string()));
+
+    // 2. 存在损坏的 backlog.config.yml 时不得覆盖，应继续返回 no-backlog
+    let corrupt = tempfile::tempdir().expect("corrupt ws");
+    let corrupt_root = corrupt.path().canonicalize().expect("canon corrupt");
+    let corrupt_str = corrupt_root.to_string_lossy().into_owned();
+    std::fs::write(corrupt_root.join("backlog.config.yml"), ": [broken").expect("corrupt yml");
+    db.add_task_workspace(&corrupt_str)
+        .expect("register corrupt");
+    let err = promote_message_to_task(&db, &corrupt_str, "标题", "内容", None)
+        .expect_err("corrupt config must fail");
+    assert!(err.to_string().contains("no-backlog"), "unexpected: {err}");
+    assert!(!corrupt_root.join("backlog/config.yml").exists());
+
+    // 3. backlog 是越界符号链接时不得跟随写入外部目录
+    #[cfg(unix)]
+    {
+        let escape_ws = tempfile::tempdir().expect("escape ws");
+        let outside = tempfile::tempdir().expect("outside");
+        let escape_root = escape_ws.path().canonicalize().expect("canon escape");
+        let escape_str = escape_root.to_string_lossy().into_owned();
+        std::os::unix::fs::symlink(outside.path(), escape_root.join("backlog"))
+            .expect("create symlink");
+        db.add_task_workspace(&escape_str).expect("register escape");
+        let err = promote_message_to_task(&db, &escape_str, "标题", "内容", None)
+            .expect_err("escaping symlink must fail");
+        assert!(err.to_string().contains("no-backlog"), "unexpected: {err}");
+        assert!(!outside.path().join("config.yml").exists());
+    }
+}
+
+#[test]
+fn distill_parser_and_structured_task_hold_on_open_questions() {
+    let raw = r#"```json
+{
+  "title": "拆解前端对话页",
+  "goal": "降低 BotChatPage 体积并减少流式卡顿",
+  "scope": "src/components/bots/BotChatPage.tsx",
+  "nonGoals": "不更换路由方案",
+  "acceptance": ["pnpm typecheck 通过", "保持现有 localStorage 键名"],
+  "openQuestions": ["是否同步优化 mobile/ 端？"]
+}
+```"#;
+    let parsed = parse_distill_response(raw, "原始讨论内容");
+    assert!(parsed.used_llm);
+    assert_eq!(parsed.title, "拆解前端对话页");
+    assert_eq!(parsed.acceptance.len(), 2);
+    assert_eq!(parsed.open_questions, vec!["是否同步优化 mobile/ 端？"]);
+
+    let fb = fallback_distill_draft("方案讨论\n1. 是否保留旧版本？\n- typecheck 通过");
+    assert!(!fb.used_llm);
+    assert_eq!(fb.open_questions, vec!["是否保留旧版本？"]);
+    assert_eq!(fb.acceptance, vec!["typecheck 通过"]);
+
+    let db = Database::memory().expect("mem db");
+    let ws = tempfile::tempdir().expect("ws");
+    let ws_root = ws.path().canonicalize().expect("canon");
+    let ws_str = ws_root.to_string_lossy().into_owned();
+    db.add_task_workspace(&ws_str).expect("register");
+
+    // 1. 含待决问题 → discussion_hold = true，暂停自动派发
+    let (held_detail, held) = create_structured_task(
+        &db,
+        &PromoteTaskInput {
+            workspace_root: ws_str.clone(),
+            title: parsed.title.clone(),
+            goal: Some(parsed.goal.clone()),
+            scope: Some(parsed.scope.clone()),
+            non_goals: Some(parsed.non_goals.clone()),
+            acceptance: Some(parsed.acceptance.clone()),
+            open_questions: Some(parsed.open_questions.clone()),
+            assignee_bot_id: Some("architect".into()),
+            auto_start: true,
+            ..Default::default()
+        },
+    )
+    .expect("create held task");
+    assert!(held);
+    assert!(held_detail.task.discussion_hold);
+    assert!(held_detail
+        .task
+        .labels
+        .contains(&"needs-clarification".to_string()));
+    assert!(held_detail
+        .task
+        .discussion_question
+        .as_deref()
+        .unwrap_or("")
+        .contains("mobile/"));
+    assert!(held_detail.body.contains("### 目标"));
+    assert!(held_detail.body.contains("### 待决问题"));
+
+    // 2. 无待决问题且带已确认决定 → 正常可执行任务卡，决定与 acceptance 已落盘
+    let (exec_detail, held2) = create_structured_task(
+        &db,
+        &PromoteTaskInput {
+            workspace_root: ws_str,
+            title: "补齐单测".into(),
+            goal: Some("覆盖关键边界".into()),
+            acceptance: Some(vec!["cargo test 通过".into()]),
+            open_questions: Some(vec![]),
+            decisions: Some(vec![phi_lib::bots::bridge::TaskDecision {
+                question: "是否同步优化 mobile/ 端？".into(),
+                answer: "本期仅做桌面端".into(),
+            }]),
+            assignee_bot_id: Some("engineer".into()),
+            auto_start: false,
+            ..Default::default()
+        },
+    )
+    .expect("create exec task");
+    assert!(!held2);
+    assert!(!exec_detail.task.discussion_hold);
+    assert!(exec_detail.body.contains("### 已确认的决定"));
+    assert!(exec_detail.body.contains("本期仅做桌面端"));
+    assert_eq!(exec_detail.acceptance.len(), 1);
 }
 
 #[test]

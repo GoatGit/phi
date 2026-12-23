@@ -231,6 +231,7 @@ describe("SettingsPage", () => {
       "settings.sections.general",
       "nav.apps",
       "settings.sections.routing",
+      "settings.sections.devices",
       "settings.sections.data",
       "settings.sections.about",
     ]);

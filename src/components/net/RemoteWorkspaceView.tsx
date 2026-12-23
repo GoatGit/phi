@@ -9,12 +9,18 @@ import {
   FileText,
   Folder,
   FolderGit2,
+  GitMerge,
+  MessageSquare,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
+  Search,
   Square,
   Terminal,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
@@ -61,7 +67,7 @@ const STATUS_LABEL: Record<string, string> = {
   blocked: "阻塞",
 };
 
-type WsTab = "tasks" | "files" | "diff" | "terminal";
+type WsTab = "chat" | "tasks" | "files" | "diff" | "terminal";
 
 export function RemoteWorkspaceView({
   workspace,
@@ -115,6 +121,32 @@ export function RemoteWorkspaceView({
     elapsedMs?: number;
     cancelled?: boolean;
   } | null>(null);
+  // P1: 工作区关联话题与待合并 worktree
+  const [wsThreads, setWsThreads] = useState<
+    Array<{ id: string; title: string; targetKind: string; targetId: string; updatedAt: number }>
+  >([]);
+  const [threadsLoading, setThreadsLoading] = useState(false);
+  const [deliverTasks, setDeliverTasks] = useState<
+    Array<{ id: string; title: string; branch: string; worktree: string }>
+  >([]);
+  const [deliveringId, setDeliveringId] = useState<string | null>(null);
+
+  // P2: 文件搜索与在线编辑保存
+  const [fileSearch, setFileSearch] = useState("");
+  const [searchResults, setSearchResults] = useState<
+    Array<{ name: string; path: string; size: number }> | null
+  >(null);
+  const [searchingFiles, setSearchingFiles] = useState(false);
+  const [editingFile, setEditingFile] = useState(false);
+  const [editContent, setEditContent] = useState("");
+  const [savingFile, setSavingFile] = useState(false);
+
+  // P2: 多 Tab 终端会话
+  const [ptyTabs, setPtyTabs] = useState<Array<{ id: string; label: string }>>([
+    { id: "t-1", label: "终端 1" },
+  ]);
+  const [activePtyTabId, setActivePtyTabId] = useState("t-1");
+
   const [copiedOut, setCopiedOut] = useState(false);
 
   const taskReqRef = useRef(0);
@@ -127,6 +159,13 @@ export function RemoteWorkspaceView({
   const activeStreamRef = useRef<string | null>(null);
   const termBottomRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wsKeyRef = useRef(wsKey);
+  wsKeyRef.current = wsKey;
+  const previewPathRef = useRef<string | null>(null);
+  previewPathRef.current = previewFile?.path ?? null;
+  const threadsReqRef = useRef(0);
+  const deliverReqRef = useRef(0);
+  const searchReqRef = useRef(0);
 
   useEffect(
     () => () => {
@@ -186,6 +225,9 @@ export function RemoteWorkspaceView({
     fsReqRef.current += 1;
     fsReadReqRef.current += 1;
     diffReqRef.current += 1;
+    threadsReqRef.current += 1;
+    deliverReqRef.current += 1;
+    searchReqRef.current += 1;
     filesLoadedKeyRef.current = null;
     diffLoadedKeyRef.current = null;
     activeStreamRef.current = null;
@@ -207,6 +249,18 @@ export function RemoteWorkspaceView({
     setUpdatingTaskId(null);
     setCreating(false);
     setCopiedOut(false);
+    setWsThreads([]);
+    setThreadsLoading(false);
+    setDeliverTasks([]);
+    setDeliveringId(null);
+    setFileSearch("");
+    setSearchResults(null);
+    setSearchingFiles(false);
+    setEditingFile(false);
+    setEditContent("");
+    setSavingFile(false);
+    setPtyTabs([{ id: "t-1", label: "终端 1" }]);
+    setActivePtyTabId("t-1");
   }, [wsKey]);
 
   const loadTasks = useCallback(async () => {
@@ -252,6 +306,74 @@ export function RemoteWorkspaceView({
     },
     [workspace.nodeId, workspace.root],
   );
+
+  const loadWsThreads = useCallback(async () => {
+    const seq = ++threadsReqRef.current;
+    setThreadsLoading(true);
+    try {
+      const r = await netApi.peerCall<{
+        threads?: Array<{
+          id: string;
+          title: string;
+          targetKind: string;
+          targetId: string;
+          updatedAt: number;
+        }>;
+      }>(workspace.nodeId, "bot.threads_for_workspace", {
+        root: workspace.root,
+      });
+      if (seq !== threadsReqRef.current) return;
+      setWsThreads(r.threads ?? []);
+    } catch (e) {
+      if (seq !== threadsReqRef.current) return;
+      setWsThreads([]);
+      toast.error(e instanceof Error ? e.message : "加载工作区话题失败");
+    } finally {
+      if (seq === threadsReqRef.current) setThreadsLoading(false);
+    }
+  }, [workspace.nodeId, workspace.root]);
+
+  const loadDeliverTasks = useCallback(async () => {
+    const seq = ++deliverReqRef.current;
+    try {
+      const r = await netApi.peerCall<{
+        items?: Array<{
+          root: string;
+          task: {
+            id: string;
+            title: string;
+            branch?: string | null;
+            worktree?: string | null;
+          };
+        }>;
+      }>(workspace.nodeId, "task.inbox", {});
+      if (seq !== deliverReqRef.current) return;
+      const list = (r.items ?? [])
+        .filter(
+          (it) =>
+            it.root === workspace.root && it.task.branch && it.task.worktree,
+        )
+        .map((it) => ({
+          id: it.task.id,
+          title: it.task.title,
+          branch: it.task.branch!,
+          worktree: it.task.worktree!,
+        }));
+      setDeliverTasks(list);
+    } catch (e) {
+      if (seq !== deliverReqRef.current) return;
+      setDeliverTasks([]);
+      toast.error(e instanceof Error ? e.message : "加载待合并分支失败");
+    }
+  }, [workspace.nodeId, workspace.root]);
+
+  const confirmDiscardEdit = useCallback((): boolean => {
+    if (savingFile) return false;
+    if (editingFile && previewFile && editContent !== previewFile.content) {
+      return window.confirm("当前文件有未保存修改，确定放弃并切换吗？");
+    }
+    return true;
+  }, [editContent, editingFile, previewFile, savingFile]);
 
   const loadDiff = useCallback(async () => {
     const seq = ++diffReqRef.current;
@@ -382,6 +504,8 @@ export function RemoteWorkspaceView({
   };
 
   const handleOpenFile = async (entry: RemoteFsEntry) => {
+    if (!confirmDiscardEdit()) return;
+    setEditingFile(false);
     if (entry.isDir) {
       fsReadReqRef.current += 1;
       setPreviewFile(null);
@@ -410,7 +534,8 @@ export function RemoteWorkspaceView({
   };
 
   const handleGoUp = () => {
-    if (!cwdRel) return;
+    if (!cwdRel || !confirmDiscardEdit()) return;
+    setEditingFile(false);
     fsReadReqRef.current += 1;
     const parts = cwdRel.split("/").filter(Boolean);
     parts.pop();
@@ -469,9 +594,13 @@ export function RemoteWorkspaceView({
   };
 
   const handleRefresh = () => {
-    if (tab === "tasks") void loadTasks();
+    if (tab === "chat") void loadWsThreads();
+    else if (tab === "tasks") void loadTasks();
     else if (tab === "files") void loadFiles(cwdRel);
-    else if (tab === "diff") void loadDiff();
+    else if (tab === "diff") {
+      void loadDiff();
+      void loadDeliverTasks();
+    }
   };
 
   const diffLinesMemo = useMemo(() => {
@@ -509,16 +638,25 @@ export function RemoteWorkspaceView({
           <div className="flex items-center gap-5">
             {(
               [
+                { id: "chat", label: "对话" },
                 { id: "tasks", label: `任务 (${openCount})` },
                 { id: "files", label: "文件" },
-                { id: "diff", label: "Diff" },
+                { id: "diff", label: "Diff / 审阅" },
                 { id: "terminal", label: "终端" },
               ] as const
             ).map((item) => (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  setTab(item.id);
+                  if (item.id === "chat") {
+                    void loadWsThreads();
+                  }
+                  if (item.id === "diff") {
+                    void loadDeliverTasks();
+                  }
+                }}
                 className={cn(
                   "relative pb-2.5 text-[13.5px] transition-colors",
                   tab === item.id
@@ -553,7 +691,41 @@ export function RemoteWorkspaceView({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-4xl flex-col gap-4">
-          {tab === "tasks" ? (
+          {tab === "chat" ? (
+            <section className="space-y-3">
+              {threadsLoading ? (
+                <div className="py-10 text-center text-[12px] text-fg-3">
+                  加载中…
+                </div>
+              ) : wsThreads.length === 0 ? (
+                <div className="rounded-panel border border-dashed border-border py-12 text-center text-[12.5px] text-fg-3">
+                  该远端工作区暂无关联话题，可在左侧远端 Bot 中挂载此工作区
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {wsThreads.map((th) => (
+                    <div
+                      key={th.id}
+                      className="flex items-center justify-between gap-3 rounded-panel border border-border bg-surface px-4 py-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <MessageSquare className="h-4 w-4 shrink-0 text-fg-3" />
+                        <span className="truncate text-[13px] font-medium text-fg-1">
+                          {th.title || "未命名话题"}
+                        </span>
+                        <span className="shrink-0 rounded bg-subtle px-1.5 py-0.5 text-[10.5px] text-fg-3">
+                          {th.targetKind === "group" ? "群组" : "Bot"}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[11px] text-fg-3">
+                        {new Date(th.updatedAt).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : tab === "tasks" ? (
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[12px] text-fg-3">
@@ -689,28 +861,121 @@ export function RemoteWorkspaceView({
             </section>
           ) : tab === "files" ? (
             <section className="space-y-3">
-              <div className="flex items-center gap-2 text-[12px] text-fg-3">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={!cwdRel || filesLoading}
-                  onClick={handleGoUp}
-                  className="h-7 px-2 text-[12px]"
-                >
-                  <ChevronLeft className="me-0.5 h-3.5 w-3.5" />
-                  上级
-                </Button>
-                <span className="truncate font-mono text-fg-2">
-                  /{cwdRel || "."}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-fg-3">
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={!cwdRel || filesLoading}
+                    onClick={handleGoUp}
+                    className="h-7 px-2 text-[12px]"
+                  >
+                    <ChevronLeft className="me-0.5 h-3.5 w-3.5" />
+                    上级
+                  </Button>
+                  <span className="truncate font-mono text-fg-2">
+                    /{cwdRel || "."}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute start-2 top-1/2 h-3 w-3 -translate-y-1/2 text-fg-3" />
+                    <Input
+                      value={fileSearch}
+                      onChange={(e) => setFileSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === "Enter") {
+                          const q = fileSearch.trim();
+                          if (!q) {
+                            setSearchResults(null);
+                            return;
+                          }
+                          const seq = ++searchReqRef.current;
+                          setSearchingFiles(true);
+                          void netApi
+                            .peerCall<{
+                              matches?: Array<{
+                                name: string;
+                                path: string;
+                                size: number;
+                              }>;
+                            }>(workspace.nodeId, "fs.search", {
+                              root: workspace.root,
+                              query: q,
+                            })
+                            .then((r) => {
+                              if (seq === searchReqRef.current) {
+                                setSearchResults(r.matches ?? []);
+                              }
+                            })
+                            .catch(() => {
+                              if (seq === searchReqRef.current) {
+                                setSearchResults([]);
+                              }
+                            })
+                            .finally(() => {
+                              if (seq === searchReqRef.current) {
+                                setSearchingFiles(false);
+                              }
+                            });
+                        }
+                      }}
+                      placeholder="搜索文件名…"
+                      className="h-7 w-48 ps-6 text-[11.5px]"
+                    />
+                  </div>
+                  {searchResults !== null && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-[11px]"
+                      onClick={() => {
+                        setSearchResults(null);
+                        setFileSearch("");
+                      }}
+                    >
+                      清除
+                    </Button>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="space-y-1 rounded-panel border border-border bg-surface p-2 md:col-span-1">
-                  {filesLoading ? (
+                  {filesLoading || searchingFiles ? (
                     <div className="py-6 text-center text-[12px] text-fg-3">
                       加载中…
                     </div>
+                  ) : searchResults !== null ? (
+                    searchResults.length === 0 ? (
+                      <div className="py-6 text-center text-[12px] text-fg-3">
+                        无匹配文件
+                      </div>
+                    ) : (
+                      searchResults.map((m) => (
+                        <button
+                          key={m.path}
+                          type="button"
+                          disabled={savingFile}
+                          onClick={() => {
+                            void handleOpenFile({
+                              name: m.name,
+                              path: m.path,
+                              isDir: false,
+                              size: m.size,
+                            });
+                          }}
+                          className="flex w-full flex-col rounded-md px-2 py-1.5 text-start text-[12px] hover:bg-subtle"
+                        >
+                          <span className="truncate text-fg-1">{m.name}</span>
+                          <span className="truncate font-mono text-[10.5px] text-fg-3">
+                            {m.path}
+                          </span>
+                        </button>
+                      ))
+                    )
                   ) : entries.length === 0 ? (
                     <div className="py-6 text-center text-[12px] text-fg-3">
                       空目录
@@ -720,7 +985,10 @@ export function RemoteWorkspaceView({
                       <button
                         key={entry.path}
                         type="button"
-                        onClick={() => void handleOpenFile(entry)}
+                        disabled={savingFile}
+                        onClick={() => {
+                          void handleOpenFile(entry);
+                        }}
                         className={cn(
                           "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[12.5px] transition-colors hover:bg-subtle",
                           previewFile?.path === entry.path &&
@@ -742,22 +1010,111 @@ export function RemoteWorkspaceView({
                 <div className="rounded-panel border border-border bg-surface md:col-span-2">
                   {previewFile ? (
                     <>
-                      <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
+                      <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
                         <span className="truncate font-mono text-fg-2">
                           {previewFile.path}
                         </span>
-                        {previewFile.truncated && <span>已截断（256KB）</span>}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {previewFile.truncated && <span>已截断（256KB）</span>}
+                          {!previewFile.isBinary && !previewFile.truncated && (
+                            editingFile ? (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => setEditingFile(false)}
+                                >
+                                  取消
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={savingFile}
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => {
+                                    const targetWsKey = wsKey;
+                                    const targetPath = previewFile.path;
+                                    const contentToSave = editContent;
+                                    setSavingFile(true);
+                                    void netApi
+                                      .peerCall(workspace.nodeId, "fs.write", {
+                                        root: workspace.root,
+                                        path: targetPath,
+                                        content: contentToSave,
+                                      })
+                                      .then(() => {
+                                        if (
+                                          wsKeyRef.current !== targetWsKey ||
+                                          previewPathRef.current !== targetPath
+                                        ) {
+                                          toast.success(`已保存远端文件 ${targetPath}`);
+                                          return;
+                                        }
+                                        setPreviewFile((prev) =>
+                                          prev && prev.path === targetPath
+                                            ? { ...prev, content: contentToSave }
+                                            : prev,
+                                        );
+                                        setEditingFile(false);
+                                        toast.success("已保存远端文件");
+                                      })
+                                      .catch((err) => {
+                                        if (wsKeyRef.current !== targetWsKey) return;
+                                        toast.error(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "保存失败",
+                                        );
+                                      })
+                                      .finally(() => {
+                                        if (wsKeyRef.current === targetWsKey) {
+                                          setSavingFile(false);
+                                        }
+                                      });
+                                  }}
+                                >
+                                  <Save className="me-1 h-3 w-3" />
+                                  保存
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 px-2 text-[11px]"
+                                onClick={() => {
+                                  setEditContent(previewFile.content);
+                                  setEditingFile(true);
+                                }}
+                              >
+                                <Pencil className="me-1 h-3 w-3" />
+                                编辑
+                              </Button>
+                            )
+                          )}
+                        </div>
                       </div>
-                      <pre className="max-h-[460px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
-                        {previewFile.isBinary ||
-                        previewFile.content.includes("\0")
-                          ? "（二进制文件，暂不支持文本预览）"
-                          : previewFile.content || "（空文件）"}
-                      </pre>
+                      {editingFile ? (
+                        <textarea
+                          value={editContent}
+                          onChange={(e) => setEditContent(e.target.value)}
+                          className="h-[440px] w-full resize-none bg-transparent p-3 font-mono text-[11.5px] leading-relaxed text-fg-1 outline-none"
+                        />
+                      ) : (
+                        <pre className="max-h-[460px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
+                          {previewFile.isBinary ||
+                          previewFile.content.includes("\0")
+                            ? "（二进制文件，暂不支持文本预览）"
+                            : previewFile.content || "（空文件）"}
+                        </pre>
+                      )}
                     </>
                   ) : (
                     <div className="py-20 text-center text-[12.5px] text-fg-3">
-                      选择左侧文件查看内容
+                      选择左侧文件查看或编辑
                     </div>
                   )}
                 </div>
@@ -812,6 +1169,78 @@ export function RemoteWorkspaceView({
                       </pre>
                     )}
                   </div>
+                  {deliverTasks.length > 0 && (
+                    <div className="space-y-2 rounded-panel border border-border bg-surface p-3">
+                      <div className="flex items-center gap-1.5 text-[12px] font-medium text-fg-1">
+                        <GitMerge className="h-3.5 w-3.5 text-action" />
+                        <span>待合入主仓的工作树分支</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {deliverTasks.map((dt) => (
+                          <div
+                            key={dt.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-subtle/40 px-3 py-2 text-[12px]"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="font-mono text-[11px] text-fg-3">
+                                {dt.id}
+                              </span>
+                              <span className="truncate text-fg-1">
+                                {dt.title}
+                              </span>
+                              <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-fg-3">
+                                {dt.branch}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {(["merge", "squash"] as const).map((mode) => (
+                                <Button
+                                  key={mode}
+                                  type="button"
+                                  size="sm"
+                                  variant={mode === "merge" ? "default" : "outline"}
+                                  disabled={deliveringId === dt.id}
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => {
+                                    setDeliveringId(dt.id);
+                                    void netApi
+                                      .peerCall(
+                                        workspace.nodeId,
+                                        "review.deliver",
+                                        {
+                                          root: workspace.root,
+                                          taskId: dt.id,
+                                          mode,
+                                        },
+                                        60_000,
+                                      )
+                                      .then(() => {
+                                        toast.success(
+                                          `已${mode === "squash" ? "压缩" : ""}合入 ${dt.branch}`,
+                                        );
+                                        setDeliverTasks((prev) =>
+                                          prev.filter((x) => x.id !== dt.id),
+                                        );
+                                      })
+                                      .catch((err) =>
+                                        toast.error(
+                                          err instanceof Error
+                                            ? err.message
+                                            : "合并失败",
+                                        ),
+                                      )
+                                      .finally(() => setDeliveringId(null));
+                                  }}
+                                >
+                                  {mode === "merge" ? "合并" : "Squash"}
+                                </Button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </section>
@@ -839,15 +1268,72 @@ export function RemoteWorkspaceView({
                   </button>
                 ))}
               </div>
-              {termMode === "pty" ? (
-                <RemotePtyPanel
-                  key={wsKey}
-                  nodeId={workspace.nodeId}
-                  cwd={workspace.root}
-                  workspaceName={workspace.name}
-                />
-              ) : (
-                <>
+              <div className={termMode === "pty" ? "space-y-2" : "hidden"}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {ptyTabs.map((pt) => (
+                    <div
+                      key={pt.id}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-control border px-2.5 py-1 text-[11.5px] transition-colors",
+                        activePtyTabId === pt.id
+                          ? "border-border-strong bg-surface font-medium text-fg-1"
+                          : "border-border bg-subtle text-fg-3 hover:text-fg-1",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActivePtyTabId(pt.id)}
+                      >
+                        {pt.label}
+                      </button>
+                      {ptyTabs.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`关闭 ${pt.label}`}
+                          onClick={() => {
+                            const next = ptyTabs.filter((x) => x.id !== pt.id);
+                            setPtyTabs(next);
+                            if (activePtyTabId === pt.id && next[0]) {
+                              setActivePtyTabId(next[0].id);
+                            }
+                          }}
+                          className="rounded p-0.5 text-fg-3 hover:bg-subtle hover:text-fg-1"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextId = `t-${Date.now()}`;
+                      setPtyTabs((prev) => [
+                        ...prev,
+                        { id: nextId, label: `终端 ${prev.length + 1}` },
+                      ]);
+                      setActivePtyTabId(nextId);
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded-control border border-dashed border-border px-2 text-[11px] text-fg-3 hover:text-fg-1"
+                  >
+                    <Plus className="h-3 w-3" />
+                    新建
+                  </button>
+                </div>
+                {ptyTabs.map((pt) => (
+                  <div
+                    key={`${wsKey}:${pt.id}`}
+                    className={activePtyTabId === pt.id ? "block" : "hidden"}
+                  >
+                    <RemotePtyPanel
+                      nodeId={workspace.nodeId}
+                      cwd={workspace.root}
+                      workspaceName={`${workspace.name} · ${pt.label}`}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className={termMode === "stream" ? "space-y-3" : "hidden"}>
                   <div className="flex items-center gap-2">
                     <div className="relative flex-1">
                       <Terminal className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
@@ -935,8 +1421,7 @@ export function RemoteWorkspaceView({
                       </pre>
                     </div>
                   )}
-                </>
-              )}
+              </div>
             </section>
           )}
         </div>

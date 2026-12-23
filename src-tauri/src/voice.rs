@@ -81,9 +81,62 @@ fn encode_wav_16k_mono(input: &[f32], input_rate: u32) -> (Vec<u8>, u32) {
     (buf, duration_seconds)
 }
 
+const MASKED_API_KEY: &str = "••••••";
+const MIC_INIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn is_valid_custom_stt_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        let _ = reqwest::Url::parse(trimmed).map_err(|_| "自定义语音接口地址无效".to_string())?;
+        return Ok(trimmed.to_string());
+    }
+    if lower.starts_with("http://") {
+        let _ = reqwest::Url::parse(trimmed).map_err(|_| "自定义语音接口地址无效".to_string())?;
+        if crate::proxy::http_client::is_loopback_url(trimmed) {
+            return Ok(trimmed.to_string());
+        }
+        return Err("非本机语音接口必须使用 HTTPS，避免明文传输音频与 API Key".to_string());
+    }
+    Err("自定义语音接口仅支持 HTTPS 或本机 HTTP".to_string())
+}
+
+fn merge_voice_settings_for_save(
+    mut incoming: VoiceSettings,
+    existing: &VoiceSettings,
+) -> VoiceSettings {
+    // 保留已有密钥：前端回传脱敏占位符时不覆盖真实 API Key
+    if incoming.api_key.as_deref().map(str::trim) == Some(MASKED_API_KEY) {
+        incoming.api_key = existing.api_key.clone();
+    } else if incoming
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| s.is_empty())
+    {
+        incoming.api_key = None;
+    }
+    incoming.base_url = incoming
+        .base_url
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty());
+    incoming.model = incoming
+        .model
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    incoming
+}
+
 /// 原生 Rust 麦克风录音（绕过 macOS WKWebView `getUserMedia` 限制，稳定触发系统权限弹窗）。
+/// 放到 `spawn_blocking` 中执行，避免权限弹窗或驱动初始化阻塞 Tauri 主线程。
 #[tauri::command]
-pub fn voice_start_recording() -> Result<(), String> {
+pub async fn voice_start_recording() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(voice_start_recording_blocking)
+        .await
+        .map_err(|e| format!("录音任务执行失败：{e}"))?
+}
+
+fn voice_start_recording_blocking() -> Result<(), String> {
     let mut slot = recorder_slot()
         .lock()
         .map_err(|_| "recorder_lock_poisoned".to_string())?;
@@ -201,7 +254,7 @@ pub fn voice_start_recording() -> Result<(), String> {
         drop(stream);
     });
 
-    match ready_rx.recv_timeout(Duration::from_secs(30)) {
+    match ready_rx.recv_timeout(MIC_INIT_TIMEOUT) {
         Ok(Ok(sample_rate)) => {
             *slot = Some(ActiveRecording {
                 stop_tx,
@@ -224,42 +277,49 @@ pub fn voice_start_recording() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn voice_stop_recording() -> Result<VoiceRecordedAudio, String> {
-    let mut rec = recorder_slot()
-        .lock()
-        .map_err(|_| "recorder_lock_poisoned".to_string())?
-        .take()
-        .ok_or_else(|| "not_recording".to_string())?;
-    let _ = rec.stop_tx.send(());
-    if let Some(join) = rec.join.take() {
-        let _ = join.join();
-    }
-    let samples = rec
-        .samples
-        .lock()
-        .map_err(|_| "samples_lock_poisoned".to_string())?
-        .clone();
-    if samples.is_empty() {
-        return Err("empty_audio".to_string());
-    }
-    let (wav, duration_seconds) = encode_wav_16k_mono(&samples, rec.sample_rate);
-    Ok(VoiceRecordedAudio {
-        audio_base64: base64::engine::general_purpose::STANDARD.encode(wav),
-        mime_type: "audio/wav".to_string(),
-        duration_seconds,
+pub async fn voice_stop_recording() -> Result<VoiceRecordedAudio, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut rec = recorder_slot()
+            .lock()
+            .map_err(|_| "recorder_lock_poisoned".to_string())?
+            .take()
+            .ok_or_else(|| "not_recording".to_string())?;
+        let _ = rec.stop_tx.send(());
+        if let Some(join) = rec.join.take() {
+            let _ = join.join();
+        }
+        let samples = rec
+            .samples
+            .lock()
+            .map_err(|_| "samples_lock_poisoned".to_string())?
+            .clone();
+        if samples.is_empty() {
+            return Err("empty_audio".to_string());
+        }
+        let (wav, duration_seconds) = encode_wav_16k_mono(&samples, rec.sample_rate);
+        Ok(VoiceRecordedAudio {
+            audio_base64: base64::engine::general_purpose::STANDARD.encode(wav),
+            mime_type: "audio/wav".to_string(),
+            duration_seconds,
+        })
     })
+    .await
+    .map_err(|e| format!("停止录音任务失败：{e}"))?
 }
 
 #[tauri::command]
-pub fn voice_cancel_recording() {
-    if let Ok(mut guard) = recorder_slot().lock() {
-        if let Some(mut rec) = guard.take() {
-            let _ = rec.stop_tx.send(());
-            if let Some(join) = rec.join.take() {
-                let _ = join.join();
+pub async fn voice_cancel_recording() {
+    let _ = tauri::async_runtime::spawn_blocking(|| {
+        if let Ok(mut guard) = recorder_slot().lock() {
+            if let Some(mut rec) = guard.take() {
+                let _ = rec.stop_tx.send(());
+                if let Some(join) = rec.join.take() {
+                    let _ = join.join();
+                }
             }
         }
-    }
+    })
+    .await;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -342,19 +402,48 @@ fn load_voice_settings() -> VoiceSettings {
 
 #[tauri::command]
 pub fn voice_save_settings(settings: VoiceSettings) -> Result<(), String> {
+    let existing = load_voice_settings();
+    let merged = merge_voice_settings_for_save(settings, &existing);
+    if let Some(base_url) = merged.base_url.as_deref() {
+        is_valid_custom_stt_url(base_url)?;
+    }
+
     let path = crate::config::get_app_config_dir().join("voice_settings.json");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    let json = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+    let tmp = path.with_file_name(format!(".voice_settings.{}.tmp", uuid::Uuid::new_v4()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    use std::io::Write;
+    let mut file = opts.open(&tmp).map_err(|e| e.to_string())?;
+    if let Err(e) = file.write_all(json.as_bytes()).and_then(|()| file.sync_all()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn voice_get_settings() -> Result<VoiceSettings, String> {
     let mut s = load_voice_settings();
     if s.api_key.as_deref().is_some_and(|k| !k.trim().is_empty()) {
-        s.api_key = Some("••••••".to_string());
+        s.api_key = Some(MASKED_API_KEY.to_string());
     }
     Ok(s)
 }
@@ -373,11 +462,6 @@ pub async fn voice_transcribe(
         return Err("audio_too_large".to_string());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| e.to_string())?;
-
     // 1. 优先走用户自有 STT 端点（OpenAI / Groq / 硅基流动 / 本地 whisper.cpp）
     let custom = load_voice_settings();
     if let Some(base_url) = custom
@@ -386,6 +470,8 @@ pub async fn voice_transcribe(
         .map(|s| s.trim().trim_end_matches('/'))
         .filter(|s| !s.is_empty())
     {
+        let base_url = is_valid_custom_stt_url(base_url)?;
+        let client = crate::proxy::http_client::for_url(&base_url);
         let model = custom
             .model
             .as_deref()
@@ -428,6 +514,7 @@ pub async fn voice_transcribe(
         body_bytes.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
         let mut builder = client
             .post(format!("{base_url}/audio/transcriptions"))
+            .timeout(REQUEST_TIMEOUT)
             .header(
                 reqwest::header::CONTENT_TYPE,
                 format!("multipart/form-data; boundary={boundary}"),
@@ -437,7 +524,7 @@ pub async fn voice_transcribe(
             .api_key
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "••••••")
+            .filter(|s| !s.is_empty() && *s != MASKED_API_KEY)
         {
             builder = builder.bearer_auth(key);
         }
@@ -472,8 +559,10 @@ pub async fn voice_transcribe(
         "mimeType": req.mime_type,
         "language": req.language.unwrap_or_default(),
     });
+    let client = crate::proxy::http_client::for_url(&relay_url);
     let resp = client
         .post(format!("{relay_url}/v1/voice/transcribe"))
+        .timeout(REQUEST_TIMEOUT)
         .header("X-PHI-Device-Id", device_id)
         .header("X-PHI-App-Version", env!("CARGO_PKG_VERSION"))
         .json(&payload)
@@ -518,7 +607,10 @@ pub async fn voice_transcribe(
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_wav_16k_mono, select_relay_url};
+    use super::{
+        encode_wav_16k_mono, is_valid_custom_stt_url, merge_voice_settings_for_save,
+        select_relay_url, VoiceSettings, MASKED_API_KEY,
+    };
 
     #[test]
     fn selects_region_labels_consistently() {
@@ -536,5 +628,41 @@ mod tests {
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(secs, 1);
         assert_eq!(wav.len(), 44 + 16_000 * 2);
+    }
+
+    #[test]
+    fn merge_voice_settings_preserves_key_on_mask_and_clears_on_empty() {
+        let existing = VoiceSettings {
+            base_url: Some("https://api.groq.com/openai/v1".to_string()),
+            api_key: Some("gsk_real_secret".to_string()),
+            model: Some("whisper-large-v3-turbo".to_string()),
+        };
+        let masked_incoming = VoiceSettings {
+            base_url: Some("https://api.openai.com/v1/".to_string()),
+            api_key: Some(MASKED_API_KEY.to_string()),
+            model: Some("whisper-1".to_string()),
+        };
+        let merged = merge_voice_settings_for_save(masked_incoming, &existing);
+        assert_eq!(merged.api_key.as_deref(), Some("gsk_real_secret"));
+        assert_eq!(merged.base_url.as_deref(), Some("https://api.openai.com/v1"));
+
+        let cleared = merge_voice_settings_for_save(
+            VoiceSettings {
+                base_url: None,
+                api_key: Some("   ".to_string()),
+                model: None,
+            },
+            &existing,
+        );
+        assert_eq!(cleared.api_key, None);
+    }
+
+    #[test]
+    fn validates_custom_stt_url_scheme_and_loopback() {
+        assert!(is_valid_custom_stt_url("https://api.groq.com/openai/v1").is_ok());
+        assert!(is_valid_custom_stt_url("http://127.0.0.1:8080/v1").is_ok());
+        assert!(is_valid_custom_stt_url("http://localhost:9000").is_ok());
+        assert!(is_valid_custom_stt_url("http://example.com/v1").is_err());
+        assert!(is_valid_custom_stt_url("file:///etc/passwd").is_err());
     }
 }

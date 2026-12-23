@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
+import { Power } from "lucide-react";
 import {
   ChevronDown,
   ChevronRight,
@@ -217,6 +218,40 @@ function AgentCard({
               {t("trayPanel.appManagedModel")}
             </p>
           )}
+          {(agent.quota.length > 0 || agent.quotaError) && (
+            <div className="space-y-1 rounded-md border border-border bg-subtle px-2.5 py-1.5 text-[11px]">
+              {agent.quota.map((q, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-2 text-fg-2"
+                >
+                  <span className="truncate">{q.text}</span>
+                  {q.remaining !== null && (
+                    <span className="shrink-0 font-mono tabular-nums text-fg-1">
+                      {Math.round(q.remaining)}%
+                    </span>
+                  )}
+                </div>
+              ))}
+              {agent.quotaError && (
+                <p className="text-warning-text">{agent.quotaError}</p>
+              )}
+            </div>
+          )}
+          <div className="flex justify-end pt-0.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-[11px] text-fg-2 hover:text-fg-1"
+              onClick={() => onAction(`nav:app:${agent.id}`)}
+            >
+              {t("trayPanel.openAgent", {
+                name: agent.name,
+                defaultValue: "打开 {{name}}",
+              })}
+              <ExternalLink className="ms-1 size-3" />
+            </Button>
+          </div>
         </div>
       )}
     </div>
@@ -241,6 +276,7 @@ export function TrayPanel() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [confirmingQuit, setConfirmingQuit] = useState(false);
   const snapshot = useQuery({
     queryKey: ["tray-panel"],
     queryFn: trayPanelApi.snapshot,
@@ -309,7 +345,10 @@ export function TrayPanel() {
       setVisible(true);
       void client.invalidateQueries();
     };
-    const blur = () => setVisible(false);
+    const blur = () => {
+      setVisible(false);
+      setConfirmingQuit(false);
+    };
     window.addEventListener("keydown", key);
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
@@ -324,6 +363,11 @@ export function TrayPanel() {
     };
   }, [client]);
   const data = snapshot.data;
+  useEffect(() => {
+    if (!data?.routingInUse && confirmingQuit) {
+      setConfirmingQuit(false);
+    }
+  }, [confirmingQuit, data?.routingInUse]);
   const busy = action.isPending || toggle.isPending;
   // 默认展开第一个已接入的应用（没有已接入时展开第一个），其余卡片收起。
   const first =
@@ -383,6 +427,19 @@ export function TrayPanel() {
             onClick={() => act("show_main")}
           >
             <ExternalLink data-icon="inline-start" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            aria-label={t("trayPanel.lightweightMode", {
+              defaultValue: "轻量模式",
+            })}
+            title={t("trayPanel.lightweightMode", {
+              defaultValue: "轻量模式",
+            })}
+            onClick={() => act("lightweight_mode")}
+          >
+            <Power data-icon="inline-start" />
           </Button>
           <Button
             variant="ghost"
@@ -479,6 +536,21 @@ export function TrayPanel() {
                   {t("trayPanel.manageAgents")}
                 </Button>
               </Notice>
+            )}
+            {data && data.profiles.length > 0 && (
+              <div className="space-y-2 rounded-lg border border-border bg-surface p-2.5">
+                {data.profiles.map((profile) => (
+                  <div key={profile.scope} className="tray-selector">
+                    <span>{profile.name}</span>
+                    <Options
+                      options={profile.items}
+                      label={profile.name}
+                      busy={busy}
+                      onSelect={act}
+                    />
+                  </div>
+                ))}
+              </div>
             )}
           </TabsContent>
           <TabsContent value="usage" className="mt-0 flex flex-col gap-3">
@@ -617,21 +689,57 @@ export function TrayPanel() {
       <Separator className="opacity-60" />
       <footer className="tray-footer">
         <span className="pl-2 text-[11px] tabular-nums text-fg-3">
-          {data ? `${connectedCount} / ${data.agents.length} 已接入` : ""}
+          {data
+            ? t("trayPanel.connectedSummary", {
+                connected: connectedCount,
+                total: data.agents.length,
+                defaultValue: `${connectedCount} / ${data.agents.length} 已接入`,
+              })
+            : ""}
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2.5 text-[12px] text-fg-2 hover:text-fg-1"
-          title={
-            data?.routingInUse
-              ? t("trayPanel.quitRouting")
-              : t("trayPanel.quit")
-          }
-          onClick={() => act("quit")}
-        >
-          {t("trayPanel.quit")}
-        </Button>
+        {confirmingQuit ? (
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[11px] text-fg-2 hover:text-fg-1"
+              onClick={() => setConfirmingQuit(false)}
+            >
+              {t("common.cancel", { defaultValue: "取消" })}
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-7 px-2.5 text-[11px]"
+              onClick={() => {
+                setConfirmingQuit(false);
+                act("quit");
+              }}
+            >
+              {t("trayPanel.confirmQuit", { defaultValue: "确认退出" })}
+            </Button>
+          </div>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2.5 text-[12px] text-fg-2 hover:text-fg-1"
+            title={
+              data?.routingInUse
+                ? t("trayPanel.quitRouting")
+                : t("trayPanel.quit")
+            }
+            onClick={() => {
+              if (data?.routingInUse) {
+                setConfirmingQuit(true);
+              } else {
+                act("quit");
+              }
+            }}
+          >
+            {t("trayPanel.quit")}
+          </Button>
+        )}
       </footer>
     </main>
   );

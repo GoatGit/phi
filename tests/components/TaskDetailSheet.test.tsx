@@ -182,16 +182,18 @@ describe("TaskDetailSheet — 结果与产物", () => {
     const result = screen.getByRole("region", {
       name: zh.tasks.result.title,
     });
-    const router = screen.getByText(zh.tasks.router.section);
+    const router = screen.getByRole("region", {
+      name: zh.tasks.router.section,
+    });
     // 结果块必须在自动调度之前：用户先看交付了什么，再看跑了第几次
     expect(
       result.compareDocumentPosition(router) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
-  it("没有结果摘要时如实说明，而不是编一段过程", () => {
+  it("没有结果摘要时隐藏空块，不制造空白噪音", () => {
     renderSheet();
-    expect(screen.getByText(zh.tasks.result.empty)).toBeTruthy();
+    expect(screen.queryByText(zh.tasks.result.empty)).toBeNull();
   });
 
   it("写明这次运行的分支与工作树，并能打开它", async () => {
@@ -215,9 +217,9 @@ describe("TaskDetailSheet — 结果与产物", () => {
     expect(onRevealPath).toHaveBeenCalledWith(tree);
   });
 
-  it("没有工作树时说清楚原因，不留一串空字段", () => {
+  it("没有工作树时隐藏该区块，不留一串空字段", () => {
     renderSheet();
-    expect(screen.getByText(zh.tasks.worktree.empty)).toBeTruthy();
+    expect(screen.queryByText(zh.tasks.worktree.empty)).toBeNull();
     expect(
       screen.queryByRole("button", { name: zh.tasks.worktree.reveal }),
     ).toBeNull();
@@ -260,9 +262,9 @@ describe("TaskDetailSheet — 任务内容与状态分区", () => {
     expect(screen.getByText("执行记录（1 段）")).toBeInTheDocument();
   });
 
-  it("没有写描述时给一句说明，而不是留一片空白", () => {
+  it("没有写描述时隐藏空块，保持界面简洁", () => {
     renderSheet();
-    expect(screen.getByText(zh.tasks.description.empty)).toBeInTheDocument();
+    expect(screen.queryByText(zh.tasks.description.empty)).toBeNull();
   });
 
   it("状态与操作集中在右栏：调度与任务类型，不列没有录入入口的元信息", () => {
@@ -271,7 +273,7 @@ describe("TaskDetailSheet — 任务内容与状态分区", () => {
       name: zh.tasks.operations.title,
     });
     expect(
-      within(aside).getByText(zh.tasks.router.section),
+      within(aside).getByRole("region", { name: zh.tasks.router.section }),
     ).toBeInTheDocument();
     expect(
       within(aside).getByText(zh.tasks.schedule.title),
@@ -281,7 +283,9 @@ describe("TaskDetailSheet — 任务内容与状态分区", () => {
     expect(within(aside).queryByText("依赖")).toBeNull();
     expect(within(aside).queryByText("更多信息")).toBeNull();
     // 中栏（内容）不再重复调度块
-    expect(screen.getAllByText(zh.tasks.router.section)).toHaveLength(1);
+    expect(
+      screen.getAllByRole("region", { name: zh.tasks.router.section }),
+    ).toHaveLength(1);
   });
 
   it("讨论卡只占一栏：没有交付物与调度，右栏不立在那里空着", () => {
@@ -447,6 +451,9 @@ describe("TaskDetailSheet — 任务类型", () => {
     renderSheet({ onSetSchedule });
 
     await user.click(
+      screen.getByRole("button", { name: zh.tasks.schedule.mode.none }),
+    );
+    await user.click(
       screen.getByRole("combobox", { name: zh.tasks.schedule.title }),
     );
     await user.click(
@@ -475,6 +482,9 @@ describe("TaskDetailSheet — 任务类型", () => {
     Element.prototype.scrollIntoView = vi.fn();
     renderSheet({ onSetSchedule });
 
+    await user.click(
+      screen.getByRole("button", { name: zh.tasks.schedule.mode.none }),
+    );
     await user.click(
       screen.getByRole("combobox", { name: zh.tasks.schedule.title }),
     );

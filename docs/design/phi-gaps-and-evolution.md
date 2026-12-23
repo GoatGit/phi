@@ -1,16 +1,16 @@
-# PHI 短板改进与对标 Orca 演进设计
+# PHI 短板改进与执行面演进设计
 
 > 状态：Phase 1（G1–G5）本轮落地实施；Phase 2（G6–G8）已完成架构与契约设计，待独立迭代推进
-> 来源：2026-12-18 对 PHI (`v1.3.0`) 全仓审查及与开源项目 `stablyai/orca` 架构对比
-> 前置阅读：[orca-borrowing-requirements-zh.md](../orca-borrowing-requirements-zh.md)（R-WT / R-RV / R-CT / R-EV / R-MEM / R-LF 已落地）、[super-agent-router.md](./super-agent-router.md)
+> 来源：2026-12-18 对 PHI (`v1.3.0`) 全仓审查与同类多 Agent 工作台架构对比
+> 前置阅读：[execution-plane-requirements-zh.md](../execution-plane-requirements-zh.md)（R-WT / R-RV / R-CT / R-EV / R-MEM / R-LF 已落地）、[super-agent-router.md](./super-agent-router.md)
 
 ---
 
 ## 0. 背景与定位边界
 
-PHI 在 2026-11 已经完成了对 `stablyai/orca` 执行面六项核心能力的借鉴落地（工作树隔离、审阅队列与批注回传、控制面 HTTP/MCP/CLI、事件触发、智能体长期记忆、Zellij 持久化后端），且在**本地多协议 LLM 网关、统一多 CLI 配置治理、费用账本与人机审批边界**上显著领先于 Orca。
+PHI 在 2026-11 已经完成了执行面六项核心能力落地（工作树隔离、审阅队列与批注回传、控制面 HTTP/MCP/CLI、事件触发、智能体长期记忆、Zellij 持久化后端），且在**本地多协议 LLM 网关、统一多 CLI 配置治理、费用账本与人机审批边界**上具备明显优势。
 
-但对照实际工程使用与 Orca 的成熟能力，PHI 仍存在两类明显短板：
+但对照实际工程使用与成熟多 Agent 工作台能力，PHI 仍存在两类明显短板：
 
 1. **执行与交付链路断点（Phase 1，立刻补齐）**：
    - **G1 事件校验漏洞与事件源单一**：`event.rs::precondition` 对缺失 `branch` 的事件跳过分支过滤；仅内置 GitHub 载荷适配，缺少 GitLab / Linear / Sentry 原生 Webhook 解析。

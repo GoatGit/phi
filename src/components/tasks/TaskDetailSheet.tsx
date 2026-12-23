@@ -53,7 +53,6 @@ import { cn } from "@/lib/utils";
 import { AutoRouterSection } from "./AutoRouterSection";
 import { ResumeSessionField } from "./ResumeSessionField";
 import { RunDiffSection } from "./RunDiffSection";
-import { AgentMemorySection } from "./AgentMemorySection";
 import { TaskAuditSection } from "./TaskAuditSection";
 import {
   INTERVAL_UNITS,
@@ -250,12 +249,13 @@ export function TaskDetailSheet({
                   {/* 先回答「任务是什么」，再回答「做出了什么」。 */}
                   <DescriptionSection
                     description={description}
-                    showEmpty={task.kind !== "discussion"}
+                    showEmpty={false}
                   />
 
                   {/* 讨论卡不产出交付物，也没有排期与派发：结果、验收、自动调度
                       这几块对它都是空的，不摆一串「—」占位置。 */}
-                  {task.kind === "discussion" ? null : (
+                  {task.kind === "discussion" ||
+                  (!detail.outcome && detail.artifacts.length === 0) ? null : (
                     <ResultSection
                       outcome={detail.outcome}
                       artifacts={detail.artifacts}
@@ -264,7 +264,7 @@ export function TaskDetailSheet({
                   )}
 
                   {/* 结果之后才看它：卡做完时人先要拿走结果，再关心它是在哪跑的。 */}
-                  {task.kind === "discussion" ? null : (
+                  {task.kind === "discussion" || !task.worktree ? null : (
                     <WorktreeSection
                       branch={task.branch}
                       path={task.worktree}
@@ -312,49 +312,44 @@ export function TaskDetailSheet({
                     />
                   ) : null}
 
-                  {task.kind === "discussion" ? null : (
+                  {task.kind === "discussion" ||
+                  detail.acceptance.length === 0 ? null : (
                     <section className="space-y-2">
                       <h3 className="m-0 text-body font-medium text-fg-1">
                         {t("tasks.acceptance")}
                       </h3>
-                      {detail.acceptance.length === 0 ? (
-                        <p className="m-0 text-caption text-fg-3">
-                          {t("tasks.noAcceptance")}
-                        </p>
-                      ) : (
-                        <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-                          {detail.acceptance.map((item, index) => (
-                            <li
-                              key={`${item.text}-${index}`}
-                              className="flex items-start gap-2 text-caption"
+                      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+                        {detail.acceptance.map((item, index) => (
+                          <li
+                            key={`${item.text}-${index}`}
+                            className="flex items-start gap-2 text-caption"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "mt-[3px] flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border text-[9px] leading-none",
+                                item.done
+                                  ? "border-action bg-action text-action-fg"
+                                  : "border-border-strong text-transparent",
+                              )}
                             >
-                              <span
-                                aria-hidden="true"
+                              ✓
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <TaskMarkdown
+                                content={item.text}
+                                variant="note"
                                 className={cn(
-                                  "mt-[3px] flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border text-[9px] leading-none",
+                                  "[&_p]:my-0",
                                   item.done
-                                    ? "border-action bg-action text-action-fg"
-                                    : "border-border-strong text-transparent",
+                                    ? "text-fg-3 line-through"
+                                    : "text-fg-1",
                                 )}
-                              >
-                                ✓
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <TaskMarkdown
-                                  content={item.text}
-                                  variant="note"
-                                  className={cn(
-                                    "[&_p]:my-0",
-                                    item.done
-                                      ? "text-fg-3 line-through"
-                                      : "text-fg-1",
-                                  )}
-                                />
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                              />
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
                     </section>
                   )}
 
@@ -504,21 +499,10 @@ export function TaskDetailSheet({
                       }
                     />
 
-                    {onSetSession ? (
-                      <ResumeSessionField
-                        task={task}
-                        agents={agents}
-                        repoRoot={repoRoot}
-                        busy={busy}
-                        onSave={onSetSession}
-                      />
-                    ) : null}
-
-                    {/* 记忆属于「这个智能体在这个仓库里」，所以跟着卡片的归属智能体走。 */}
-                    <AgentMemorySection
-                      root={repoRoot ?? null}
-                      agentId={run?.agentId ?? null}
-                      agentName={run?.agentName ?? null}
+                    <ScheduleSection
+                      schedule={task.schedule}
+                      busy={busy}
+                      onSave={onSetSchedule}
                     />
 
                     <TaskAuditSection
@@ -527,25 +511,56 @@ export function TaskDetailSheet({
                       fingerprint={task.fingerprint}
                     />
 
-                    <ScheduleSection
-                      schedule={task.schedule}
-                      busy={busy}
-                      onSave={onSetSchedule}
-                    />
+                    {/* 低频动作默认折叠，且运行中不摆需求讨论 */}
+                    {onSendDiscussion &&
+                    onSayDiscussion &&
+                    (task.status.toLowerCase() === "done" ||
+                      defaultStatus === null ||
+                      task.status === defaultStatus) ? (
+                      <details className="group border-t border-border pt-3">
+                        <summary className="flex cursor-pointer list-none items-center justify-between text-caption text-fg-3 hover:text-fg-1">
+                          <span>{t("tasks.discussion.title")}</span>
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
+                            strokeWidth={1.5}
+                          />
+                        </summary>
+                        <div className="mt-2.5">
+                          <DiscussionActions
+                            task={task}
+                            busy={busy}
+                            pending={
+                              defaultStatus === null ||
+                              task.status === defaultStatus
+                            }
+                            onDeriveDiscussion={onDeriveDiscussion}
+                            onConvertDiscussion={onConvertDiscussion}
+                          />
+                        </div>
+                      </details>
+                    ) : null}
 
-                    {/* 动作跟事实分家：「重新讨论 / 转为讨论卡」是下一步能做的事，
-                        放在右栏；已确认的需求与派生记录留在左栏当事实读。 */}
-                    {onSendDiscussion && onSayDiscussion ? (
-                      <DiscussionActions
-                        task={task}
-                        busy={busy}
-                        pending={
-                          defaultStatus === null ||
-                          task.status === defaultStatus
-                        }
-                        onDeriveDiscussion={onDeriveDiscussion}
-                        onConvertDiscussion={onConvertDiscussion}
-                      />
+                    {onSetSession ? (
+                      <details className="group border-t border-border pt-3">
+                        <summary className="flex cursor-pointer list-none items-center justify-between text-caption text-fg-3 hover:text-fg-1">
+                          <span>续接运行会话</span>
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
+                            strokeWidth={1.5}
+                          />
+                        </summary>
+                        <div className="mt-2.5">
+                          <ResumeSessionField
+                            task={task}
+                            agents={agents}
+                            repoRoot={repoRoot}
+                            busy={busy}
+                            onSave={onSetSession}
+                          />
+                        </div>
+                      </details>
                     ) : null}
                   </aside>
                 )}
@@ -860,11 +875,32 @@ function ScheduleSection({
         ? t("tasks.schedule.dateLabel")
         : t("tasks.schedule.timeLabel");
 
+  const [expanded, setExpanded] = useState(current !== "none");
+
   return (
-    <section className="space-y-2">
-      <h3 className="m-0 text-body font-medium text-fg-1">
-        {t("tasks.schedule.title")}
-      </h3>
+    <section className="space-y-2 border-t border-border pt-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-caption text-fg-3">
+          {t("tasks.schedule.title")}
+        </span>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-caption text-fg-2 hover:text-fg-1"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <span>{label ?? t(`tasks.schedule.mode.${current}`)}</span>
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              "size-3.5 shrink-0 transition-transform",
+              expanded ? "rotate-90" : "rotate-0",
+            )}
+            strokeWidth={1.5}
+          />
+        </button>
+      </div>
+      {expanded ? (
+        <>
       <div className="flex flex-wrap items-center gap-2">
         <Select
           value={mode}
@@ -998,9 +1034,8 @@ function ScheduleSection({
           </span>
         ) : null}
       </p>
-      <p className="m-0 text-caption leading-relaxed text-fg-3">
-        {t("tasks.schedule.hint")}
-      </p>
+        </>
+      ) : null}
     </section>
   );
 }

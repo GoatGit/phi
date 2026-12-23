@@ -4,7 +4,11 @@
 
 use tauri::{AppHandle, State};
 
-use crate::bots::bridge::{promote_message_to_task, validate_registered_workspace};
+use crate::bots::bridge::{
+    create_structured_task, fallback_distill_draft, parse_distill_response,
+    promote_message_to_task, validate_registered_workspace, PromoteTaskInput, PromoteTaskResult,
+    TaskDistillDraft,
+};
 use crate::bots::domain::{
     list_engine_catalog, local_node_identity, normalize_bot_for_save,
     normalize_router_settings_for_bots, EngineCatalogEntry, LocalNodeIdentity,
@@ -436,6 +440,111 @@ pub async fn bot_promote_to_task(
         assignee_bot_id.as_deref(),
     )
     .map_err(|e| e.to_string())
+}
+
+const DISTILL_SYSTEM_PROMPT: &str = r#"你是 PHI 的任务提炼助手。请将用户的对话内容或选中文本浓缩为一张可直接执行的任务卡。
+仅输出一个 JSON 对象，不要附加任何解释或 Markdown 围栏外的文字，字段严格如下：
+{
+  "title": "不超过24字的动宾标题",
+  "goal": "1-2句话说清要达成的核心结果",
+  "scope": "明确涉及的模块、文件或范围（没有可留空字符串）",
+  "nonGoals": "明确不做的内容（没有可留空字符串）",
+  "acceptance": ["2到5条可勾选项的验收标准"],
+  "openQuestions": ["原文中明确需要用户先拍板或补充的待决问题；没有则为空数组 []"]
+}
+规则：
+- 只提炼真实可执行信息，不要抄写客套话或整段分析过程。
+- 若原文明确列出待用户确认的问题，务必全部提取到 openQuestions。
+- 全部使用中文输出。"#;
+
+/// 复用当前会话 Bot 的模型，将长回复或选区一键提炼为结构化任务草稿。
+/// 文本过短、离线或模型异常时自动回退到确定性解析兜底，不阻塞建卡流程。
+#[tauri::command]
+pub async fn bot_distill_task(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content: String,
+    bot_id: Option<String>,
+) -> Result<TaskDistillDraft, String> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Err("promote-content-empty".into());
+    }
+    if trimmed.chars().count() < 30 {
+        return Ok(fallback_distill_draft(trimmed));
+    }
+
+    let settings = state.db.router_settings().map_err(|e| e.to_string())?;
+    let bot = bot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| settings.agent(id))
+        .or_else(|| settings.agent(LEAD_BOT_ID))
+        .or_else(|| settings.agents.first().cloned());
+
+    let Some(bot) = bot else {
+        return Ok(fallback_distill_draft(trimmed));
+    };
+
+    let clipped: String = trimmed.chars().take(12_000).collect();
+    let prompt = format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        engine::invoke_bot_chat(&app, &bot, DISTILL_SYSTEM_PROMPT, &prompt),
+    )
+    .await
+    {
+        Ok(Ok((raw, _, _))) => Ok(parse_distill_response(&raw, trimmed)),
+        Ok(Err(err)) => {
+            log::warn!("bot_distill_task fallback to heuristic: {err}");
+            Ok(fallback_distill_draft(trimmed))
+        }
+        Err(_) => {
+            log::warn!("bot_distill_task timed out after 60s, fallback to heuristic");
+            Ok(fallback_distill_draft(trimmed))
+        }
+    }
+}
+
+/// 按结构化字段创建任务卡；无待决问题且开启 `autoStart` 时自动派发执行。
+#[tauri::command]
+pub async fn bot_promote_task_structured(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: PromoteTaskInput,
+) -> Result<PromoteTaskResult, String> {
+    let (detail, held_for_questions) =
+        create_structured_task(state.db.as_ref(), &input).map_err(|e| e.to_string())?;
+
+    let mut auto_started = false;
+    let mut start_error = None;
+    if !held_for_questions && input.auto_start {
+        let ws_root = input.workspace_root.trim().to_string();
+        let task_id = detail.task.id.clone();
+        let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+        match crate::super_agent::commands::start_task_locked(
+            &app,
+            state.db.as_ref(),
+            &ws_root,
+            &task_id,
+        )
+        .await
+        {
+            Ok(()) => auto_started = true,
+            Err(err) => {
+                log::warn!("auto-start promoted task {task_id} skipped: {err}");
+                start_error = Some(err);
+            }
+        }
+    }
+
+    Ok(PromoteTaskResult {
+        detail,
+        held_for_questions,
+        auto_started,
+        start_error,
+    })
 }
 
 /// 一键将单条消息结论沉淀追加到全局记忆或工作区叠加记忆（工作区层强制校验已登记目录）。

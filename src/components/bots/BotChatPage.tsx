@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -76,6 +77,10 @@ import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import {
+  DistillTaskCard,
+  type DistillTaskConfirmPayload,
+} from "./DistillTaskCard";
+import {
   formatAttachmentsForPrompt,
   groupModeForSlashCommand,
   parseSlashTaskInput,
@@ -95,11 +100,12 @@ import {
   type BotThread,
   type EngineCatalogEntry,
   type GroupMode,
+  type TaskDistillDraft,
   type ThreadTargetKind,
   type WorkspaceLiveStatus,
 } from "@/lib/api/bots";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
-import type { TaskWorkspace } from "@/lib/api/tasks";
+import { taskErrorMessage, type TaskWorkspace } from "@/lib/api/tasks";
 import {
   normalizeWorkspacePath,
   workspaceBasename,
@@ -473,6 +479,42 @@ export function BotChatPage({
   const [pendingTaskDraft, setPendingTaskDraft] =
     useState<ParsedTaskDraft | null>(null);
   const [taskSubmitting, setTaskSubmitting] = useState(false);
+  const [distillState, setDistillState] = useState<{
+    sourceText: string;
+    draft: TaskDistillDraft;
+    distilling: boolean;
+    defaultAssigneeBotId: string | null;
+  } | null>(null);
+  const [distillSubmitting, setDistillSubmitting] = useState(false);
+  const distillSeqRef = useRef(0);
+  const [distillReceipt, setDistillReceipt] = useState<{
+    id: string;
+    title: string;
+    held: boolean;
+    autoStarted: boolean;
+    startError?: string | null;
+  } | null>(null);
+  const [selectionMenu, setSelectionMenu] = useState<{
+    x: number;
+    y: number;
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!selectionMenu) return;
+    const close = () => setSelectionMenu(null);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+    };
+  }, [selectionMenu]);
   // 群聊每次发送任务的协作模式、接力跳数、点击弹出的选人浮层与同题竞跑参战 Bot
   const [composerMode, setComposerMode] = useState<GroupMode>(
     () => group?.mode ?? "mention",
@@ -1007,6 +1049,10 @@ export function BotChatPage({
 
   // 加载当前线程的消息
   useEffect(() => {
+    distillSeqRef.current += 1;
+    setDistillState(null);
+    setDistillReceipt(null);
+    setSelectionMenu(null);
     if (!activeThread?.id) return;
     let cancelled = false;
     void botsApi
@@ -1471,52 +1517,137 @@ export function BotChatPage({
     }
   }, [activeThread, t]);
 
+  const resolveDistillAssignee = useCallback(
+    (sourceText: string, senderBotId: string | null): string | null => {
+      if (targetKind === "bot") return bot?.id ?? senderBotId ?? null;
+      const lower = sourceText.toLowerCase();
+      const mentioned = allBots.find(
+        (b) =>
+          (b.name && lower.includes(`@${b.name.toLowerCase()}`)) ||
+          lower.includes(`@${b.id.toLowerCase()}`),
+      );
+      if (mentioned) return mentioned.id;
+      if (senderBotId) return senderBotId;
+      return group?.memberBotIds[0] ?? allBots[0]?.id ?? null;
+    },
+    [allBots, bot?.id, group?.memberBotIds, targetKind],
+  );
+
   const handlePromoteToTask = useCallback(
     async (content: string, assigneeBotId: string | null) => {
-      const wsRoot = activeThread?.workspaceRoot;
-      if (!wsRoot) return;
+      const wsRoot = activeThread?.workspaceRoot ?? defaultWorkspace;
+      if (!wsRoot) {
+        toast.error("请先挂载工作区后再提炼为任务");
+        return;
+      }
+      const trimmed = content.trim();
+      if (!trimmed) return;
       const firstLine =
-        content
+        trimmed
           .split("\n")
           .map((l) => l.trim().replace(/^#+\s*/, ""))
           .find((l) => l.length > 0) ?? pageTitle;
+      const resolvedAssignee = resolveDistillAssignee(trimmed, assigneeBotId);
+      const modelBotId =
+        targetKind === "bot"
+          ? (bot?.id ?? assigneeBotId)
+          : (assigneeBotId ?? bot?.id ?? resolvedAssignee);
+      const seq = ++distillSeqRef.current;
+
+      setPendingTaskDraft(null);
+      setDistillReceipt(null);
+      setDistillState({
+        sourceText: trimmed,
+        draft: {
+          title: firstLine.slice(0, 48),
+          goal: trimmed.slice(0, 320),
+          scope: "",
+          nonGoals: "",
+          acceptance: [],
+          openQuestions: [],
+          usedLlm: false,
+        },
+        distilling: trimmed.length >= 30,
+        defaultAssigneeBotId: resolvedAssignee,
+      });
+
+      if (trimmed.length < 30) return;
       try {
-        const created = await botsApi.promoteToTask(
-          wsRoot,
-          firstLine.slice(0, 80),
-          content,
-          assigneeBotId,
+        const draft = await botsApi.distillTask(trimmed, modelBotId);
+        if (distillSeqRef.current !== seq) return;
+        setDistillState((prev) =>
+          prev ? { ...prev, draft, distilling: false } : null,
         );
-        toast.success(
-          t("bots.actions.promotedToTask", { id: created.task.id }),
+      } catch {
+        if (distillSeqRef.current !== seq) return;
+        toast.info("智能提炼暂不可用，已使用本地草稿预填");
+        setDistillState((prev) =>
+          prev ? { ...prev, distilling: false } : null,
         );
-        refreshLiveStatus(wsRoot, false);
-      } catch (err) {
-        toast.error(String(err));
       }
     },
-    [activeThread?.workspaceRoot, pageTitle, refreshLiveStatus, t],
+    [
+      activeThread?.workspaceRoot,
+      bot?.id,
+      defaultWorkspace,
+      pageTitle,
+      resolveDistillAssignee,
+      targetKind,
+    ],
   );
 
-  const handleAppendMemory = useCallback(
-    async (botId: string, scope: "global" | "workspace", content: string) => {
+  const handleConfirmDistillTask = useCallback(
+    async (payload: DistillTaskConfirmPayload) => {
+      const wsRoot = activeThread?.workspaceRoot ?? defaultWorkspace;
+      if (!wsRoot || !distillState) return;
+      setDistillSubmitting(true);
       try {
-        await botsApi.appendMemory(
-          botId,
-          scope,
-          activeThread?.workspaceRoot ?? null,
-          content,
-        );
-        toast.success(
-          scope === "workspace"
-            ? t("bots.actions.savedWorkspaceMemory")
-            : t("bots.actions.savedGlobalMemory"),
-        );
+        const res = await botsApi.promoteTaskStructured({
+          workspaceRoot: wsRoot,
+          title: payload.title,
+          content: distillState.sourceText,
+          goal: payload.goal || null,
+          scope: payload.scope || null,
+          nonGoals: payload.nonGoals || null,
+          acceptance: payload.acceptance,
+          openQuestions: payload.openQuestions,
+          decisions: payload.decisions,
+          assigneeBotId: payload.assigneeBotId,
+          autoStart: payload.autoStart,
+        });
+        setDistillState(null);
+        setDistillReceipt({
+          id: res.detail.task.id,
+          title: res.detail.task.title,
+          held: res.heldForQuestions,
+          autoStarted: res.autoStarted,
+          startError: res.startError,
+        });
+        if (res.heldForQuestions) {
+          toast.success(`已建卡 ${res.detail.task.id}，含待决问题已暂缓`);
+        } else if (res.autoStarted) {
+          toast.success(`已创建 ${res.detail.task.id}，正在后台执行`);
+        } else {
+          toast.success(
+            t("bots.actions.promotedToTask", { id: res.detail.task.id }),
+          );
+        }
+        refreshLiveStatus(wsRoot, false);
       } catch (err) {
-        toast.error(String(err));
+        const raw = err instanceof Error ? err.message : String(err);
+        const stripped = raw.replace(/^(无效输入|配置错误):\s*/, "");
+        toast.error(taskErrorMessage(stripped, t));
+      } finally {
+        setDistillSubmitting(false);
       }
     },
-    [activeThread?.workspaceRoot, t],
+    [
+      activeThread?.workspaceRoot,
+      defaultWorkspace,
+      distillState,
+      refreshLiveStatus,
+      t,
+    ],
   );
 
   // @mention 候选列表
@@ -2258,7 +2389,26 @@ export function BotChatPage({
       <div className="relative flex-1 min-h-0">
         <div
           ref={messageListRef}
-          onScroll={handleMessageListScroll}
+          onScroll={() => {
+            if (selectionMenu) setSelectionMenu(null);
+            handleMessageListScroll();
+          }}
+          onContextMenu={(e) => {
+            const selection = window.getSelection();
+            const selected = selection?.toString().trim() ?? "";
+            if (!selected || !selection?.anchorNode) return;
+            const anchorEl =
+              selection.anchorNode instanceof Element
+                ? selection.anchorNode
+                : selection.anchorNode.parentElement;
+            if (!anchorEl?.closest("[data-message-body]")) return;
+            e.preventDefault();
+            const menuWidth = 148;
+            const menuHeight = 82;
+            const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8);
+            const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8);
+            setSelectionMenu({ x: Math.max(8, x), y: Math.max(8, y), text: selected });
+          }}
           className="h-full overflow-y-auto px-6 py-5"
         >
           <div className="mx-auto flex max-w-3xl flex-col gap-4">
@@ -2387,9 +2537,6 @@ export function BotChatPage({
                       onDismissRelay={() => void handleDismissRelay()}
                       onPromoteToTask={(content, botId) =>
                         void handlePromoteToTask(content, botId)
-                      }
-                      onAppendMemory={(botId, scope, content) =>
-                        void handleAppendMemory(botId, scope, content)
                       }
                       onQuoteReply={(content) => {
                         const excerpt =
@@ -2910,6 +3057,55 @@ export function BotChatPage({
                 />
               </div>
             )}
+            {distillReceipt && !distillState && (
+              <div className="px-3 pt-2.5">
+                <div className="flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-2 text-[12px]">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Check className="h-3.5 w-3.5 shrink-0 text-action-text" />
+                    <span className="font-mono text-[11px] font-medium text-fg-1">
+                      {distillReceipt.id}
+                    </span>
+                    <span className="truncate text-fg-2">
+                      {distillReceipt.title}
+                    </span>
+                    <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-3">
+                      {distillReceipt.held
+                        ? "待补充问题"
+                        : distillReceipt.autoStarted
+                          ? "后台执行中"
+                          : "已加入看板"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDistillReceipt(null)}
+                    className="rounded p-0.5 text-fg-3 hover:bg-surface hover:text-fg-1"
+                    aria-label="关闭提示"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            )}
+            {distillState && (
+              <div className="px-3 pt-2.5">
+                <DistillTaskCard
+                  draft={distillState.draft}
+                  distilling={distillState.distilling}
+                  submitting={distillSubmitting}
+                  availableBots={allBots.map((b) => ({
+                    id: b.id,
+                    name: b.name,
+                  }))}
+                  defaultAssigneeBotId={distillState.defaultAssigneeBotId}
+                  onConfirm={(payload) => void handleConfirmDistillTask(payload)}
+                  onCancel={() => {
+                    distillSeqRef.current++;
+                    setDistillState(null);
+                  }}
+                />
+              </div>
+            )}
             {pendingTaskDraft && (
               <div className="px-3 pt-2.5">
                 <TaskConfirmCard
@@ -2928,6 +3124,73 @@ export function BotChatPage({
                 />
               </div>
             )}
+            {selectionMenu &&
+              createPortal(
+                <div
+                  className="fixed z-[9999] min-w-[148px] rounded-control border border-border bg-surface p-1 shadow-lg"
+                  style={{ left: selectionMenu.x, top: selectionMenu.y }}
+                  role="menu"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+                    onClick={() => {
+                      const quoted = selectionMenu.text
+                        .split(/\r\n?|\n/)
+                        .map((l) => `> ${l}`)
+                        .join("\n");
+                      setSelectionMenu(null);
+                      void navigator.clipboard?.writeText(quoted).then(
+                        () => toast.success("已复制引用"),
+                        () => toast.error(t("bots.actions.copyFailed")),
+                      );
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5 text-fg-2" />
+                    <span>复制引用</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+                    onClick={() => {
+                      const excerpt = selectionMenu.text
+                        .split(/\r\n?|\n/)
+                        .map((l) => l.trim())
+                        .filter(Boolean)
+                        .join("\n> ")
+                        .slice(0, 600);
+                      setSelectionMenu(null);
+                      if (!excerpt) return;
+                      setDraft((prev) =>
+                        prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`,
+                      );
+                      requestAnimationFrame(() =>
+                        textareaRef.current?.focus(),
+                      );
+                    }}
+                  >
+                    <Quote className="h-3.5 w-3.5 text-fg-2" />
+                    <span>引用追问</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[12px] font-medium text-fg-1 hover:bg-subtle"
+                    onClick={() => {
+                      const text = selectionMenu.text;
+                      setSelectionMenu(null);
+                      void handlePromoteToTask(text, null);
+                    }}
+                  >
+                    <ListPlus className="h-3.5 w-3.5 text-action" />
+                    <span>引用提炼任务</span>
+                  </button>
+                </div>,
+                document.body,
+              )}
             {attachments.length > 0 && (
               <div className="px-4 pt-2.5">
                 <AttachmentChipsRow
@@ -3404,8 +3667,40 @@ export function BotChatPage({
                 )}
               </div>
 
-              {/* 右侧：语音输入 + 克制胶囊发送按钮（快捷键提示收敛至 tooltip） */}
+              {/* 右侧：高频快捷回复（条件展示）+ 语音输入 + 克制胶囊发送按钮（快捷键提示收敛至 tooltip） */}
               <div className="flex shrink-0 items-center">
+                {(() => {
+                  const lastMsg = messages[messages.length - 1];
+                  const showQuickReplies =
+                    !sending &&
+                    Boolean(activeThread) &&
+                    !draft.trim() &&
+                    attachments.length === 0 &&
+                    Boolean(
+                      lastMsg &&
+                        lastMsg.senderKind === "bot" &&
+                        lastMsg.status === "done",
+                    );
+                  if (!showQuickReplies) return null;
+                  return (
+                    <div
+                      className="mr-1.5 flex shrink-0 items-center gap-1"
+                      role="group"
+                      aria-label="快捷回复"
+                    >
+                      {(["继续", "同意"] as const).map((phrase) => (
+                        <button
+                          key={phrase}
+                          type="button"
+                          onClick={() => void handleSend(phrase)}
+                          className="inline-flex h-7 items-center whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1 active:scale-[0.97]"
+                        >
+                          {phrase}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
                 <VoiceInputButton
                   disabled={sending || !activeThread}
                   onTranscribed={(text) =>
@@ -3481,7 +3776,6 @@ function MessageBubble({
   onContinueRelay,
   onDismissRelay,
   onPromoteToTask,
-  onAppendMemory,
   onQuoteReply,
   onRetry,
   onOpenWorkspaceBoard,
@@ -3494,11 +3788,6 @@ function MessageBubble({
   onContinueRelay: (steering?: string) => void;
   onDismissRelay: () => void;
   onPromoteToTask: (content: string, assigneeBotId: string | null) => void;
-  onAppendMemory: (
-    botId: string,
-    scope: "global" | "workspace",
-    content: string,
-  ) => void;
   onQuoteReply: (content: string) => void;
   onRetry: () => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
@@ -3522,7 +3811,10 @@ function MessageBubble({
   if (message.senderKind === "user") {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs">
+        <div
+          data-message-body
+          className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
+        >
           {message.content}
         </div>
       </div>
@@ -3696,7 +3988,10 @@ function MessageBubble({
             </Button>
           </div>
         ) : (
-          <div className="phi-glass-card rounded-card px-3.5 py-2.5">
+          <div
+            data-message-body
+            className="phi-glass-card rounded-card px-3.5 py-2.5"
+          >
             <BotMarkdown content={message.content} />
           </div>
         )}
@@ -3726,36 +4021,6 @@ function MessageBubble({
               <Quote className="h-3 w-3" />
               <span>{t("bots.actions.quote")}</span>
             </button>
-
-            {actionableBotId && (
-              <button
-                type="button"
-                onClick={() =>
-                  onAppendMemory(actionableBotId, "global", actionableContent)
-                }
-                className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
-              >
-                <Globe className="h-3 w-3" />
-                <span>{t("bots.actions.saveGlobalMemory")}</span>
-              </button>
-            )}
-
-            {actionableBotId && mountedWorkspaceRoot && (
-              <button
-                type="button"
-                onClick={() =>
-                  onAppendMemory(
-                    actionableBotId,
-                    "workspace",
-                    actionableContent,
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
-              >
-                <Folder className="h-3 w-3" />
-                <span>{t("bots.actions.saveWorkspaceMemory")}</span>
-              </button>
-            )}
 
             {mountedWorkspaceRoot && (
               <button

@@ -99,6 +99,7 @@ export function SettingsPage({
     errorMessage,
     backupId,
     isImporting,
+    isExporting,
     selectImportFile,
     importConfig,
     exportConfig,
@@ -303,6 +304,7 @@ export function SettingsPage({
                   errorMessage={errorMessage}
                   backupId={backupId}
                   isImporting={isImporting}
+                  isExporting={isExporting}
                   onSelectFile={selectImportFile}
                   onImport={importConfig}
                   onExport={exportConfig}
@@ -355,7 +357,13 @@ export function SettingsPage({
           </SettingsBlock>
         );
       case "about":
-        return <AboutSection isPortable={isPortable} />;
+        return (
+          <AboutSection
+            isPortable={isPortable}
+            autoDownloadUpdates={settings.autoDownloadUpdates ?? true}
+            onAutoSave={handleAutoSave}
+          />
+        );
     }
   };
 

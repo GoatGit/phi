@@ -153,6 +153,42 @@ export interface BotDualMemory {
   injectLimit?: number;
 }
 
+export interface TaskDistillDraft {
+  title: string;
+  goal: string;
+  scope: string;
+  nonGoals: string;
+  acceptance: string[];
+  openQuestions: string[];
+  usedLlm: boolean;
+}
+
+export interface TaskDecision {
+  question: string;
+  answer: string;
+}
+
+export interface PromoteTaskInput {
+  workspaceRoot: string;
+  title: string;
+  content?: string;
+  goal?: string | null;
+  scope?: string | null;
+  nonGoals?: string | null;
+  acceptance?: string[] | null;
+  openQuestions?: string[] | null;
+  decisions?: TaskDecision[] | null;
+  assigneeBotId?: string | null;
+  autoStart: boolean;
+}
+
+export interface PromoteTaskResult {
+  detail: TaskDetail;
+  heldForQuestions: boolean;
+  autoStarted: boolean;
+  startError?: string | null;
+}
+
 export const botsApi = {
   listBots(): Promise<RouterAgent[]> {
     return invoke("bots_list");
@@ -282,6 +318,20 @@ export const botsApi = {
       content,
       assigneeBotId: assigneeBotId ?? null,
     });
+  },
+  distillTask(
+    content: string,
+    botId?: string | null,
+  ): Promise<TaskDistillDraft> {
+    return invoke("bot_distill_task", {
+      content,
+      botId: botId ?? null,
+    });
+  },
+  promoteTaskStructured(
+    input: PromoteTaskInput,
+  ): Promise<PromoteTaskResult> {
+    return invoke("bot_promote_task_structured", { input });
   },
   appendMemory(
     botId: string,

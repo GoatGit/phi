@@ -194,6 +194,7 @@ export const netApi = {
     nodeId: string;
     appId: string;
     botId?: string;
+    model?: string | null;
     system?: string;
     prompt: string;
     requestId?: string;
@@ -203,6 +204,7 @@ export const netApi = {
       nodeId: params.nodeId,
       appId: params.appId,
       botId: params.botId ?? null,
+      model: params.model ?? null,
       system: params.system ?? null,
       prompt: params.prompt,
       requestId: params.requestId ?? null,
@@ -416,5 +418,18 @@ export const netApi = {
   },
   async remotePtyClose(sessionId: string): Promise<boolean> {
     return await invoke("net_remote_pty_close", { sessionId });
+  },
+  async peerCall<T = Record<string, unknown>>(
+    nodeId: string,
+    op: string,
+    payload?: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<T> {
+    return await invoke("net_peer_call", {
+      nodeId,
+      op,
+      payload: payload ?? {},
+      timeoutMs: timeoutMs ?? null,
+    });
   },
 };

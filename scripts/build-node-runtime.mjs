@@ -7,6 +7,7 @@
 // 这个脚本只在构建时跑，而且会缓存：文件在就不重复下载。想强制刷新设 PHI_NODE_REFRESH=1。
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, createWriteStream, existsSync, mkdirSync, rmSync, createReadStream } from "node:fs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -54,6 +55,30 @@ console.log(`下载 node 运行时：${url}`);
 const response = await fetch(url);
 if (!response.ok) throw new Error(`下载失败 ${response.status}：${url}`);
 await pipeline(Readable.fromWeb(response.body), createWriteStream(tmp));
+
+const shasumsUrl = `https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt`;
+const shasumsResp = await fetch(shasumsUrl);
+if (!shasumsResp.ok) {
+  rmSync(tmp, { force: true });
+  throw new Error(`获取 SHASUMS256.txt 失败 ${shasumsResp.status}：${shasumsUrl}`);
+}
+const shasumsText = await shasumsResp.text();
+const expectedLine = shasumsText
+  .split(/\r?\n/)
+  .find((line) => line.trim().endsWith(`  ${archive}`));
+const expectedHash = expectedLine?.trim().split(/\s+/)[0]?.toLowerCase();
+if (!expectedHash || !/^[0-9a-f]{64}$/.test(expectedHash)) {
+  rmSync(tmp, { force: true });
+  throw new Error(`SHASUMS256.txt 中未找到合法校验和：${archive}`);
+}
+const actualHash = createHash("sha256").update(readFileSync(tmp)).digest("hex");
+if (actualHash !== expectedHash) {
+  rmSync(tmp, { force: true });
+  throw new Error(
+    `node 运行时 SHA256 校验失败（${archive}）：期望 ${expectedHash}，实际 ${actualHash}`,
+  );
+}
+console.log(`SHA256 校验通过：${archive}`);
 
 const staging = path.join(os.tmpdir(), `phi-node-${NODE_VERSION}-${platform.dist}`);
 rmSync(staging, { recursive: true, force: true });

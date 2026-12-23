@@ -21,6 +21,7 @@ export interface UseImportExportResult {
   errorMessage: string | null;
   backupId: string | null;
   isImporting: boolean;
+  isExporting: boolean;
   selectImportFile: () => Promise<void>;
   clearSelection: () => void;
   importConfig: () => Promise<void>;
@@ -39,6 +40,7 @@ export function useImportExport(
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [backupId, setBackupId] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const clearSelection = useCallback(() => {
     setSelectedFile("");
@@ -141,17 +143,15 @@ export function useImportExport(
   }, [isImporting, onImportSuccess, selectedFile, t]);
 
   const exportConfig = useCallback(async () => {
+    if (isExporting) return;
+    setIsExporting(true);
     try {
       const now = new Date();
       const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
       const defaultName = `phi-export-${stamp}.sql`;
       const destination = await settingsApi.saveFileDialog(defaultName);
       if (!destination) {
-        toast.error(
-          t("settings.selectFileFailed", {
-            defaultValue: "请选择 SQL 备份保存路径",
-          }),
-        );
+        // 用户在系统保存对话框点击取消属于正常操作，静默返回
         return;
       }
 
@@ -179,8 +179,10 @@ export function useImportExport(
           message: error instanceof Error ? error.message : String(error ?? ""),
         }),
       );
+    } finally {
+      setIsExporting(false);
     }
-  }, [t]);
+  }, [isExporting, t]);
 
   const resetStatus = useCallback(() => {
     setStatus("idle");
@@ -194,6 +196,7 @@ export function useImportExport(
     errorMessage,
     backupId,
     isImporting,
+    isExporting,
     selectImportFile,
     clearSelection,
     importConfig,

@@ -450,6 +450,7 @@ pub async fn tray_panel_action(app: tauri::AppHandle, id: String) -> Result<Vec<
     if matches!(
         id.as_str(),
         "show_main"
+            | "lightweight_mode"
             | "nav:settings:general"
             | "nav:settings:apps"
             | "nav:page:routingOverview"

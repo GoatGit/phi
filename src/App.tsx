@@ -77,9 +77,12 @@ import { deepClone } from "@/utils/deepClone";
 import { isLinux, isMac, isWindows } from "@/lib/platform";
 import {
   useWorkspaces,
+  workspaceBasename,
   type WorkspaceActivityItem,
 } from "@/hooks/useWorkspaces";
 import { WorkspacePage } from "@/components/workspace/WorkspacePage";
+import { TaskInboxPage } from "@/components/tasks/TaskInboxPage";
+import { tasksApi } from "@/lib/api/tasks";
 import { useRemoteNodes } from "@/hooks/useRemoteNodes";
 import { DevicesHubPage } from "@/components/net/DevicesHubPage";
 import { RemoteBotChatView } from "@/components/net/RemoteBotChatView";
@@ -310,6 +313,39 @@ function App() {
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [inboxAttentionCount, setInboxAttentionCount] = useState(0);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    const poll = () => {
+      if (document.hidden) return;
+      void tasksApi
+        .inbox()
+        .then((items) => {
+          if (cancelled) return;
+          const count = items.filter((it) => {
+            const st = it.run?.state ?? "idle";
+            return (
+              st === "needs-you" ||
+              it.task.discussionHold ||
+              st === "dispatched" ||
+              st === "working" ||
+              st === "queued" ||
+              st === "paused"
+            );
+          }).length;
+          setInboxAttentionCount(count);
+        })
+        .catch(() => {});
+    };
+    const init = window.setTimeout(poll, 1200);
+    const timer = window.setInterval(poll, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(init);
+      window.clearInterval(timer);
+    };
+  }, []);
   const commandPaletteOpenRef = useRef(false);
   commandPaletteOpenRef.current = commandPaletteOpen;
   const [preferredBotThreadId, setPreferredBotThreadId] = useState<
@@ -2461,6 +2497,45 @@ function App() {
     }
 
     switch (currentView) {
+      case "inbox":
+        return (
+          <TaskInboxPage
+            remoteNodes={remoteNodes.onlineNodeIds.map((nodeId) => {
+              const name =
+                remoteNodes.bots.find((b) => b.nodeId === nodeId)?.nodeName ??
+                remoteNodes.workspaces.find((w) => w.nodeId === nodeId)
+                  ?.nodeName ??
+                remoteNodes.groups.find((g) => g.nodeId === nodeId)?.nodeName ??
+                nodeId.slice(0, 8);
+              return { nodeId, displayName: name };
+            })}
+            onOpenWorkspace={(root, tab) => {
+              if (managementBusyRef.current) return;
+              setSelectedRemote(null);
+              closeProviderPanels();
+              setActiveRoutingApp(null);
+              setActiveLocalApp(null);
+              setRouteAppRequest(null);
+              workspaceStore.setActiveRoot(root);
+              setCurrentView(workspaceView(tab ?? "board"));
+            }}
+            onOpenRemoteWorkspace={(nodeId, nodeName, root) => {
+              setSelectedRemote({
+                kind: "workspace",
+                workspace: {
+                  nodeId,
+                  nodeName,
+                  root,
+                  name: workspaceBasename(root),
+                  portableKey: `${nodeId}:${root}`,
+                  openTasks: 0,
+                  doneTasks: 0,
+                },
+              });
+            }}
+            onInboxChanged={setInboxAttentionCount}
+          />
+        );
       case "routingOverview":
         return (
           <GatewayPage
@@ -2579,6 +2654,21 @@ function App() {
           workspaceActivities={workspaceStore.activitiesByRoot}
           onSelectWorkspace={selectWorkspace}
           onSelectWorkspaceActivity={selectWorkspaceActivity}
+          onSelectWorkspaceThread={(root, thread) => {
+            if (managementBusyRef.current) return;
+            setSelectedRemote(null);
+            closeProviderPanels();
+            setActiveRoutingApp(null);
+            setActiveLocalApp(null);
+            setRouteAppRequest(null);
+            workspaceStore.setActiveRoot(root);
+            setPreferredBotThreadId(thread.id);
+            setCurrentView(
+              thread.targetKind === "group"
+                ? groupView(thread.targetId)
+                : botView(thread.targetId),
+            );
+          }}
           onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
           onRemoveWorkspace={(root) =>
             void handleRemoveWorkspaceFromSidebar(root)
@@ -2586,6 +2676,7 @@ function App() {
           onRevealWorkspace={handleRevealWorkspace}
           onSelectPage={openPageFromNav}
           onlineDeviceCount={remoteNodes.onlineNodeIds.length}
+          inboxAttentionCount={inboxAttentionCount}
           pinnedPlugins={pinnedPlugins}
           appsUpdateAvailable={
             checkToolUpdatesOnStartup && toolUpdatesAvailable

@@ -182,7 +182,8 @@ mod tests {
 
         let registered =
             crate::tasks::commands::register_workspace_in(&db, &root).expect("register plain dir");
-        assert!(!registered.valid, "未初始化 backlog 时 valid 为 false");
+        assert!(registered.valid, "登记普通可写目录时应自动初始化 backlog");
+        assert!(temp.path().join("backlog/config.yml").is_file());
         assert!(!registered.missing);
         assert!(registered.is_git_repo);
         assert_eq!(db.task_workspaces().expect("list").len(), 1);

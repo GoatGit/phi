@@ -275,7 +275,43 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
   }
   if ([key isEqual:@"c"]) { if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17); return YES; }
   if ([key isEqual:@"v"]) { if (_surface) ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20); return YES; }
+  if ([key isEqual:@"a"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "select_all", 10); return YES; }
+  if ([key isEqual:@"k"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "clear_screen", 12); return YES; }
+  if (([key isEqual:@"="] || [key isEqual:@"+"]) && !alt) { if (_surface) ghostty_surface_binding_action(_surface, "increase_font_size:1", 20); return YES; }
+  if ([key isEqual:@"-"] && !alt) { if (_surface) ghostty_surface_binding_action(_surface, "decrease_font_size:1", 20); return YES; }
+  if ([key isEqual:@"0"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "reset_font_size", 15); return YES; }
   [self keyDown:event]; return YES;
+}
+- (void)ctxCopy:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17); }
+- (void)ctxPaste:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20); }
+- (void)ctxSelectAll:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "select_all", 10); }
+- (void)ctxClear:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "clear_screen", 12); }
+- (void)ctxSplitRight:(id)sender { (void)sender; report(self, "split:right"); }
+- (void)ctxSplitDown:(id)sender { (void)sender; report(self, "split:down"); }
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+  (void)event;
+  if (!_surface || self.inputBlocked || self.hidden) return nil;
+  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Terminal"];
+  NSMenuItem *copyItem = [[NSMenuItem alloc] initWithTitle:@"Copy" action:@selector(ctxCopy:) keyEquivalent:@"c"];
+  copyItem.target = self;
+  NSMenuItem *pasteItem = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(ctxPaste:) keyEquivalent:@"v"];
+  pasteItem.target = self;
+  NSMenuItem *selectAllItem = [[NSMenuItem alloc] initWithTitle:@"Select All" action:@selector(ctxSelectAll:) keyEquivalent:@"a"];
+  selectAllItem.target = self;
+  NSMenuItem *clearItem = [[NSMenuItem alloc] initWithTitle:@"Clear" action:@selector(ctxClear:) keyEquivalent:@"k"];
+  clearItem.target = self;
+  NSMenuItem *splitR = [[NSMenuItem alloc] initWithTitle:@"Split Right" action:@selector(ctxSplitRight:) keyEquivalent:@""];
+  splitR.target = self;
+  NSMenuItem *splitD = [[NSMenuItem alloc] initWithTitle:@"Split Down" action:@selector(ctxSplitDown:) keyEquivalent:@""];
+  splitD.target = self;
+  [menu addItem:copyItem];
+  [menu addItem:pasteItem];
+  [menu addItem:selectAllItem];
+  [menu addItem:clearItem];
+  [menu addItem:[NSMenuItem separatorItem]];
+  [menu addItem:splitR];
+  [menu addItem:splitD];
+  return menu;
 }
 - (void)keyDown:(NSEvent *)event {
   TRACE(@"keyDown hidden=%d blocked=%d firstResponder=%d",
@@ -318,7 +354,15 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
 }
 - (void)mouseDown:(NSEvent *)event { [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_LEFT]; }
 - (void)mouseUp:(NSEvent *)event { [self mouseButton:event pressed:NO button:GHOSTTY_MOUSE_LEFT]; }
-- (void)rightMouseDown:(NSEvent *)event { [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_RIGHT]; }
+- (void)rightMouseDown:(NSEvent *)event {
+  // 右键弹出终端上下文菜单（Copy/Paste/Select All/Clear/Split）
+  NSMenu *menu = [self menuForEvent:event];
+  if (menu) {
+    [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+    return;
+  }
+  [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_RIGHT];
+}
 - (void)rightMouseUp:(NSEvent *)event { [self mouseButton:event pressed:NO button:GHOSTTY_MOUSE_RIGHT]; }
 - (void)otherMouseDown:(NSEvent *)event { [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_MIDDLE]; }
 - (void)otherMouseUp:(NSEvent *)event { [self mouseButton:event pressed:NO button:GHOSTTY_MOUSE_MIDDLE]; }

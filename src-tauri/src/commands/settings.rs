@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -79,6 +80,16 @@ struct UpdaterCacheState {
 fn update_download_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn update_cancel_notify() -> &'static tokio::sync::Notify {
+    static NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    NOTIFY.get_or_init(tokio::sync::Notify::new)
+}
+
+fn update_cancel_flag() -> &'static AtomicBool {
+    static FLAG: AtomicBool = AtomicBool::new(false);
+    &FLAG
 }
 
 fn update_cache_state() -> &'static Mutex<UpdaterCacheState> {
@@ -272,6 +283,7 @@ async fn download_update_bytes(
     update: &tauri_plugin_updater::Update,
 ) -> Result<Vec<u8>, String> {
     log::info!("开始下载应用更新: {}", update.version);
+    update_cancel_flag().store(false, Ordering::SeqCst);
     let version = update.version.clone();
     let progress_handle = app.clone();
     let state_handle = app.clone();
@@ -289,55 +301,71 @@ async fn download_update_bytes(
         },
     );
 
-    let bytes = update
-        .download(
-            move |chunk_len, content_len| {
-                let (should_emit, downloaded) = {
-                    let Ok(mut guard) = throttle_cb.lock() else {
-                        return;
-                    };
-                    guard.2 = guard.2.saturating_add(chunk_len as u64);
-                    let now = Instant::now();
-                    let (emit, pct) =
-                        should_emit_progress(guard.0, guard.1, guard.2, content_len, now);
-                    if emit {
-                        guard.0 = Some(now);
-                        guard.1 = pct;
-                    }
-                    (emit, guard.2)
+    let download_fut = update.download(
+        move |chunk_len, content_len| {
+            let (should_emit, downloaded) = {
+                let Ok(mut guard) = throttle_cb.lock() else {
+                    return;
                 };
+                guard.2 = guard.2.saturating_add(chunk_len as u64);
+                let now = Instant::now();
+                let (emit, pct) =
+                    should_emit_progress(guard.0, guard.1, guard.2, content_len, now);
+                if emit {
+                    guard.0 = Some(now);
+                    guard.1 = pct;
+                }
+                (emit, guard.2)
+            };
 
-                if should_emit {
-                    let _ = progress_handle.emit(
-                        UPDATE_DOWNLOAD_PROGRESS_EVENT,
-                        UpdateDownloadProgress {
-                            downloaded,
-                            total: content_len,
-                        },
-                    );
-                    let snapshot = UpdateStateSnapshot {
-                        status: "downloading".to_string(),
-                        version: Some(version.clone()),
+            if should_emit {
+                let _ = progress_handle.emit(
+                    UPDATE_DOWNLOAD_PROGRESS_EVENT,
+                    UpdateDownloadProgress {
                         downloaded,
                         total: content_len,
-                        error: None,
-                    };
-                    set_and_emit_update_state(&state_handle, snapshot);
-                }
-            },
-            || {},
-        )
-        .await
-        .map_err(|e| format!("下载更新失败: {e}"))?;
+                    },
+                );
+                let snapshot = UpdateStateSnapshot {
+                    status: "downloading".to_string(),
+                    version: Some(version.clone()),
+                    downloaded,
+                    total: content_len,
+                    error: None,
+                };
+                set_and_emit_update_state(&state_handle, snapshot);
+            }
+        },
+        || {},
+    );
+
+    let bytes = tokio::select! {
+        res = download_fut => res.map_err(|e| format!("下载更新失败: {e}"))?,
+        _ = update_cancel_notify().notified() => {
+            return Err("download_cancelled".to_string());
+        }
+    };
+
+    if update_cancel_flag().load(Ordering::SeqCst) {
+        return Err("download_cancelled".to_string());
+    }
 
     Ok(bytes)
 }
 
+const DEFAULT_UPDATE_CHECK_TIMEOUT_MS: u64 = 30_000;
+
 async fn check_update_from_endpoint(
     app: &AppHandle,
+    timeout_ms: Option<u64>,
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
     let updater = app
         .updater_builder()
+        .timeout(Duration::from_millis(
+            timeout_ms
+                .filter(|ms| *ms > 0)
+                .unwrap_or(DEFAULT_UPDATE_CHECK_TIMEOUT_MS),
+        ))
         .build()
         .map_err(|e| format!("初始化更新器失败: {e}"))?;
     updater
@@ -562,6 +590,32 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
+/// 取消正在进行的应用更新后台下载。
+#[tauri::command]
+pub async fn cancel_app_update(app: AppHandle) -> Result<bool, String> {
+    update_cancel_flag().store(true, Ordering::SeqCst);
+    update_cancel_notify().notify_waiters();
+    let version = update_cache_state()
+        .lock()
+        .ok()
+        .and_then(|g| g.latest.as_ref().map(|u| u.version.clone()));
+    set_and_emit_update_state(
+        &app,
+        UpdateStateSnapshot {
+            status: if version.is_some() {
+                "available".to_string()
+            } else {
+                "idle".to_string()
+            },
+            version,
+            downloaded: 0,
+            total: None,
+            error: None,
+        },
+    );
+    Ok(true)
+}
+
 /// 获取当前更新器状态快照（供前端重挂/刷新同步）。
 #[tauri::command]
 pub async fn get_app_update_state() -> Result<UpdateStateSnapshot, String> {
@@ -575,8 +629,11 @@ pub async fn get_app_update_state() -> Result<UpdateStateSnapshot, String> {
 
 /// 检查是否有可用的应用更新，返回完整更新信息（含是否已在后台下载完成）。
 #[tauri::command]
-pub async fn check_app_update(app: AppHandle) -> Result<Option<AppUpdateInfo>, String> {
-    let maybe_update = check_update_from_endpoint(&app).await?;
+pub async fn check_app_update(
+    app: AppHandle,
+    timeout_ms: Option<u64>,
+) -> Result<Option<AppUpdateInfo>, String> {
+    let maybe_update = check_update_from_endpoint(&app, timeout_ms).await?;
     let Some(update) = maybe_update else {
         if let Ok(mut guard) = update_cache_state().lock() {
             guard.latest = None;
@@ -710,7 +767,7 @@ pub async fn download_app_update(
 
     let update = match cached_latest {
         Some(u) => u,
-        None => match check_update_from_endpoint(&app).await {
+        None => match check_update_from_endpoint(&app, None).await {
             Ok(Some(u)) => u,
             Ok(None) => {
                 if let Ok(mut guard) = update_cache_state().lock() {
@@ -740,6 +797,20 @@ pub async fn download_app_update(
     let version = update.version.clone();
     let bytes = match download_update_bytes(&app, &update).await {
         Ok(b) => b,
+        Err(err) if err == "download_cancelled" => {
+            log::info!("应用更新下载已由用户取消 (v{version})");
+            set_and_emit_update_state(
+                &app,
+                UpdateStateSnapshot {
+                    status: "available".to_string(),
+                    version: Some(version),
+                    downloaded: 0,
+                    total: None,
+                    error: None,
+                },
+            );
+            return Ok(None);
+        }
         Err(err) => {
             log::warn!("后台下载应用更新失败 (v{version}): {err}");
             set_and_emit_update_state(
@@ -789,6 +860,20 @@ pub async fn download_app_update(
     }
 
     log::info!("应用更新下载并校验完成: v{version} ({size} bytes)");
+    // 若主窗口不在前台或已隐藏，发送一次系统原生通知提醒用户
+    let should_notify = app
+        .get_webview_window("main")
+        .map(|w| !w.is_focused().unwrap_or(true) || !w.is_visible().unwrap_or(true))
+        .unwrap_or(true);
+    if should_notify {
+        use tauri_plugin_notification::NotificationExt;
+        let _ = app
+            .notification()
+            .builder()
+            .title("PHI 更新已就绪")
+            .body(format!("新版本 v{version} 已在后台下载完成，重启即可安装。"))
+            .show();
+    }
     set_and_emit_update_state(
         &app,
         UpdateStateSnapshot {
@@ -845,7 +930,7 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
                     if let Ok(mut cache) = update_cache_state().lock() {
                         cache.downloaded = None;
                     }
-                    let Some(fresh) = check_update_from_endpoint(&app).await? else {
+                    let Some(fresh) = check_update_from_endpoint(&app, None).await? else {
                         return Ok(false);
                     };
                     let bytes = download_update_bytes(&app, &fresh).await?;
@@ -854,7 +939,7 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
             }
         }
         None => {
-            let Some(fresh) = check_update_from_endpoint(&app).await? else {
+            let Some(fresh) = check_update_from_endpoint(&app, None).await? else {
                 return Ok(false);
             };
             let bytes = download_update_bytes(&app, &fresh).await?;
@@ -943,7 +1028,7 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
 /// 升级无法解决，而不是让其反复尝试。
 #[tauri::command]
 pub async fn check_app_update_available(app: AppHandle) -> Result<Option<String>, String> {
-    Ok(check_app_update(app)
+    Ok(check_app_update(app, None)
         .await?
         .map(|info| info.available_version))
 }

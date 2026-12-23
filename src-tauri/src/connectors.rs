@@ -6,7 +6,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -1298,7 +1298,7 @@ fn resolve_embedded_sidecar_script(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn read_embedded_secrets(data_dir: &PathBuf) -> Option<EmbeddedSecrets> {
+fn read_embedded_secrets(data_dir: &Path) -> Option<EmbeddedSecrets> {
     let path = data_dir.join(".phi-secrets.json");
     let raw = std::fs::read_to_string(path).ok()?;
     let val = serde_json::from_str::<Value>(&raw).ok()?;
@@ -1813,33 +1813,16 @@ pub async fn openconnector_catalog(
     let mut filtered: Vec<EmbeddedCatalogItem> = all_items
         .iter()
         .filter(|item| {
-            match f.as_str() {
-                "featured" => {
-                    if !item.featured {
-                        return false;
-                    }
-                }
-                "connected" => {
-                    if !item.connected {
-                        return false;
-                    }
-                }
-                "no_auth" => {
-                    if !item.auth_types.iter().any(|t| t == "no_auth") {
-                        return false;
-                    }
-                }
-                "api_key" => {
-                    if !item.auth_types.iter().any(|t| t == "api_key") {
-                        return false;
-                    }
-                }
-                "oauth2" | "oauth" => {
-                    if !item.auth_types.iter().any(|t| t.contains("oauth")) {
-                        return false;
-                    }
-                }
-                _ => {}
+            let passes_filter = match f.as_str() {
+                "featured" => item.featured,
+                "connected" => item.connected,
+                "no_auth" => item.auth_types.iter().any(|t| t == "no_auth"),
+                "api_key" => item.auth_types.iter().any(|t| t == "api_key"),
+                "oauth2" | "oauth" => item.auth_types.iter().any(|t| t.contains("oauth")),
+                _ => true,
+            };
+            if !passes_filter {
+                return false;
             }
             if q.is_empty() {
                 return true;
@@ -2440,10 +2423,10 @@ pub async fn connector_mcp_dcr_oauth_start(
     let checked = validate_http_url(&mcp_url)?;
     let origin = checked
         .find("://")
-        .and_then(|idx| {
+        .map(|idx| {
             let rest = &checked[idx + 3..];
             let end = rest.find('/').unwrap_or(rest.len());
-            Some(format!("{}{}", &checked[..idx + 3], &rest[..end]))
+            format!("{}{}", &checked[..idx + 3], &rest[..end])
         })
         .ok_or_else(|| "无法解析 MCP URL 域名".to_string())?;
 

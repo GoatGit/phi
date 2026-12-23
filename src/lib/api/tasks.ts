@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { RouterTaskRun } from "@/lib/api/superAgent";
 
 /** 与 `src-tauri/src/tasks/model.rs` 一一对应的任务 DTO。字段是 camelCase。 */
 
@@ -205,6 +206,15 @@ export interface NewTaskInput {
   schedule?: string;
 }
 
+export interface InboxTaskItem {
+  root: string;
+  workspaceName: string;
+  statuses: string[];
+  defaultStatus: string;
+  task: TaskCard;
+  run: RouterTaskRun | null;
+}
+
 export const tasksApi = {
   workspaces: () => invoke<TaskWorkspace[]>("task_workspaces"),
   /** 登记任意本地目录为侧栏工作区（不强求目录内已有 backlog/）。 */
@@ -218,6 +228,7 @@ export const tasksApi = {
   removeWorkspace: (root: string) =>
     invoke<void>("task_workspace_remove", { root }),
   board: (root: string) => invoke<TaskBoard>("task_board", { root }),
+  inbox: () => invoke<InboxTaskItem[]>("task_inbox"),
   detail: (root: string, taskId: string) =>
     invoke<TaskDetail>("task_detail", { root, taskId }),
   create: (root: string, input: NewTaskInput) =>

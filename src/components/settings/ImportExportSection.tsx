@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   XCircle,
 } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useTranslation } from "react-i18next";
 import type { ImportStatus } from "@/hooks/useImportExport";
 
@@ -17,6 +18,7 @@ interface ImportExportSectionProps {
   errorMessage: string | null;
   backupId: string | null;
   isImporting: boolean;
+  isExporting?: boolean;
   onSelectFile: () => Promise<void>;
   onImport: () => Promise<void>;
   onExport: () => Promise<void>;
@@ -29,12 +31,14 @@ export function ImportExportSection({
   errorMessage,
   backupId,
   isImporting,
+  isExporting = false,
   onSelectFile,
   onImport,
   onExport,
   onClear,
 }: ImportExportSectionProps) {
   const { t } = useTranslation();
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const selectedFileName = useMemo(() => {
     if (!selectedFile) return "";
@@ -59,7 +63,7 @@ export function ImportExportSection({
             <Button
               type="button"
               className={`w-full h-auto py-3 px-4 bg-action hover:bg-action-hover text-action-fg ${selectedFile && !isImporting ? "flex-col items-start" : "items-center"}`}
-              onClick={!selectedFile ? onSelectFile : onImport}
+              onClick={!selectedFile ? onSelectFile : () => setConfirmOpen(true)}
               disabled={isImporting}
             >
               <div className="flex items-center gap-2 w-full justify-center">
@@ -104,9 +108,16 @@ export function ImportExportSection({
               type="button"
               className="w-full h-full py-3 px-4 bg-action hover:bg-action-hover text-action-fg items-center"
               onClick={onExport}
+              disabled={isExporting || isImporting}
             >
-              <Save className="h-4 w-4" />
-              {t("settings.exportConfig")}
+              {isExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              {isExporting
+                ? t("common.loading", { defaultValue: "导出中…" })
+                : t("settings.exportConfig")}
             </Button>
           </div>
         </div>
@@ -117,6 +128,24 @@ export function ImportExportSection({
           backupId={backupId}
         />
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmOpen}
+        title={t("settings.confirmImportTitle", {
+          defaultValue: "确认导入配置？",
+        })}
+        message={t("settings.confirmImportMessage", {
+          file: selectedFileName,
+          defaultValue: `将使用「${selectedFileName}」覆盖当前数据库配置。导入前系统会自动创建一份安全备份。`,
+        })}
+        confirmText={t("settings.import")}
+        pending={isImporting}
+        onConfirm={() => {
+          setConfirmOpen(false);
+          void onImport();
+        }}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </section>
   );
 }

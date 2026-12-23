@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { DeepLinkImportRequest, deeplinkApi } from "@/lib/api/deeplink";
 import { parseDeepLinkConfigPreview } from "@/utils/deepLinkConfigPreview";
@@ -57,38 +58,48 @@ export function DeepLinkImportDialog() {
     );
   };
 
+  const processIncomingRequest = useCallback(
+    async (incoming: DeepLinkImportRequest) => {
+      if (incoming.config || incoming.configUrl) {
+        try {
+          const mergedRequest = await deeplinkApi.mergeDeeplinkConfig(incoming);
+          setRequest(mergedRequest);
+        } catch (error) {
+          console.error("Failed to merge config:", error);
+          toast.error(t("deeplink.configMergeError"), {
+            description: error instanceof Error ? error.message : String(error),
+          });
+          setRequest(incoming);
+        }
+      } else {
+        setRequest(incoming);
+      }
+      setIsOpen(true);
+    },
+    [t],
+  );
+
   useEffect(() => {
-    // Listen for deep link import events
+    // 主动拉取冷启动 / 轻量模式唤醒前已入队的 deeplink，避免事件早于挂载丢失
+    void invoke<DeepLinkImportRequest[]>("take_pending_deeplinks")
+      .then((pending) => {
+        if (pending.length > 0) {
+          void processIncomingRequest(pending[pending.length - 1]);
+        }
+      })
+      .catch(() => {
+        // 非桌面测试环境或旧后端忽略
+      });
+
     const unlistenImport = listen<DeepLinkImportRequest>(
       "deeplink-import",
       async (event) => {
-        // If config is present, merge it to get the complete configuration
-        if (event.payload.config || event.payload.configUrl) {
-          try {
-            const mergedRequest = await deeplinkApi.mergeDeeplinkConfig(
-              event.payload,
-            );
-            setRequest(mergedRequest);
-          } catch (error) {
-            console.error("Failed to merge config:", error);
-            toast.error(t("deeplink.configMergeError"), {
-              description:
-                error instanceof Error ? error.message : String(error),
-            });
-            // Fall back to original request
-            setRequest(event.payload);
-          }
-        } else {
-          setRequest(event.payload);
-        }
-
-        setIsOpen(true);
+        await processIncomingRequest(event.payload);
       },
     );
 
-    // Listen for deep link error events
     const unlistenError = listen<DeeplinkError>("deeplink-error", (event) => {
-      console.error("Deep link error:", event.payload);
+      console.error("Deep link error:", event.payload.error);
       toast.error(t("deeplink.parseError"), {
         description: event.payload.error,
       });
@@ -98,7 +109,7 @@ export function DeepLinkImportDialog() {
       unlistenImport.then((fn) => fn());
       unlistenError.then((fn) => fn());
     };
-  }, [t]);
+  }, [processIncomingRequest, t]);
 
   const handleImport = async () => {
     if (!request) return;

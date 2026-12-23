@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PHI",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "identifier": "ai.semibot.phi",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:3080",
     "beforeDevCommand": "node scripts/build-subscriptions.mjs && node scripts/build-sidecar.mjs && pnpm run dev:renderer",
-    "beforeBuildCommand": "node scripts/build-subscriptions.mjs && node scripts/build-sidecar.mjs && node scripts/build-node-runtime.mjs && pnpm run build:renderer"
+    "beforeBuildCommand": "node scripts/build-subscriptions.mjs && node scripts/build-sidecar.mjs && node scripts/build-connectors-sidecar.mjs && node scripts/build-node-runtime.mjs && pnpm run build:renderer"
   },
   "app": {
     "windows": [
@@ -63,7 +63,7 @@
       }
     },
     "macOS": {
-      "minimumSystemVersion": "12.0",
+      "minimumSystemVersion": "13.0",
       "entitlements": "entitlements.plist"
     }
   },

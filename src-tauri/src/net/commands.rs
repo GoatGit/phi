@@ -413,6 +413,7 @@ pub async fn net_remote_bot_invoke(
     node_id: String,
     app_id: String,
     bot_id: Option<String>,
+    model: Option<String>,
     system: Option<String>,
     prompt: String,
     request_id: Option<String>,
@@ -431,6 +432,7 @@ pub async fn net_remote_bot_invoke(
             "requestId": req_id,
             "appId": app_id,
             "botId": bot_id,
+            "model": model.filter(|m| !m.trim().is_empty()),
             "system": system.unwrap_or_default(),
             "prompt": prompt,
             "threadId": thread_id,
@@ -1640,4 +1642,59 @@ pub async fn net_remote_task_spec_run(
         .cloned()
         .ok_or_else(|| "远端返回缺少 run".to_string())?;
     serde_json::from_value(val).map_err(|e| format!("解析远端运行记录失败：{e}"))
+}
+
+const ALLOWED_PEER_CALL_OPS: &[&str] = &[
+    "thread.create",
+    "thread.rename",
+    "thread.delete",
+    "thread.mount_workspace",
+    "bot.threads_for_workspace",
+    "bot.workspace_status",
+    "bot.distill_task",
+    "bot.promote_task",
+    "bot.memory.get",
+    "bot.memory.save",
+    "task.inbox",
+    "task.read",
+    "task.archive",
+    "task.set_schedule",
+    "router.status",
+    "router.start",
+    "router.pause",
+    "router.resume",
+    "router.force_end",
+    "router.resolve",
+    "router.assign",
+    "review.deliver",
+    "fs.write",
+    "fs.search",
+];
+
+/// 受信任远端节点 RPC 透传（本地白名单 + 远端强权限与路径沙盒双重校验）。
+#[tauri::command]
+pub async fn net_peer_call(
+    state: State<'_, AppState>,
+    node_id: String,
+    op: String,
+    payload: Option<serde_json::Value>,
+    timeout_ms: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    let op_trimmed = op.trim();
+    if !ALLOWED_PEER_CALL_OPS.contains(&op_trimmed) {
+        return Err(format!("op-not-allowed:{op_trimmed}"));
+    }
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(20_000).clamp(1_000, 180_000));
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        op_trimmed,
+        payload.unwrap_or_else(|| json!({})),
+        timeout,
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp.error.unwrap_or_else(|| format!("远端调用失败：{op_trimmed}")));
+    }
+    Ok(resp.payload)
 }

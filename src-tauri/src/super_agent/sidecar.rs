@@ -232,7 +232,7 @@ impl ToolError {
 pub(crate) struct SidecarEpisode {
     program: String,
     args: Vec<String>,
-    deadline: Duration,
+    deadline: Option<Duration>,
     /// 交给模型的名字。没有它就用确定性策略——网关没起来时也走这条。
     model: Option<String>,
     /// 推理级别覆盖（`low` / `medium` / `high` / `xhigh` / `max`）。
@@ -248,7 +248,7 @@ impl SidecarEpisode {
         Self {
             program: program.into(),
             args,
-            deadline,
+            deadline: Some(deadline),
             model: None,
             reasoning_effort: None,
             mcp_servers: Vec::new(),
@@ -281,7 +281,13 @@ impl SidecarEpisode {
 
     /// 换一个墙钟上限。讨论等在人的面前，比一轮 tick 宽松。
     pub(crate) fn with_deadline(mut self, deadline: Duration) -> Self {
-        self.deadline = deadline;
+        self.deadline = Some(deadline);
+        self
+    }
+
+    /// 取消墙钟上限，允许长任务运行到完成或由用户手动中止。
+    pub(crate) fn without_deadline(mut self) -> Self {
+        self.deadline = None;
         self
     }
 
@@ -348,7 +354,7 @@ impl SidecarEpisode {
         Self {
             program: String::new(),
             args: Vec::new(),
-            deadline,
+            deadline: Some(deadline),
             model: None,
             reasoning_effort: None,
             mcp_servers: Vec::new(),
@@ -389,14 +395,14 @@ impl SidecarEpisode {
             .model_channel()
             .ok_or_else(|| "router-gateway-unavailable".to_string())?;
         let mut channel = self.open().await?;
-        let deadline = tokio::time::Instant::now() + self.deadline;
+        let deadline = self.deadline.map(|d| tokio::time::Instant::now() + d);
         let mut request = json!({
             "type": "discussion.request",
             "id": uuid::Uuid::new_v4().to_string(),
             "system": system,
             "prompt": prompt,
             "model": model,
-            "deadlineMs": self.deadline.as_millis() as u64,
+            "deadlineMs": self.deadline.map(|d| d.as_millis() as u64).unwrap_or(0),
         });
         if !self.mcp_servers.is_empty() {
             request["mcpServers"] = Value::Array(self.mcp_servers.clone());
@@ -464,7 +470,7 @@ impl Episode for SidecarEpisode {
             }
             let mut channel = self.open().await.map_err(EpisodeError::Failed)?;
             let mut session = Session::new(&input);
-            let deadline = tokio::time::Instant::now() + self.deadline;
+            let deadline = self.deadline.map(|d| tokio::time::Instant::now() + d);
 
             let mut request = json!({
                 "type": "episode.request",
@@ -495,7 +501,7 @@ impl Episode for SidecarEpisode {
                 "candidates": input.candidates.iter().map(view).collect::<Vec<_>>(),
                 "tools": TOOLS,
             });
-            request["deadlineMs"] = json!(self.deadline.as_millis() as u64);
+            request["deadlineMs"] = json!(self.deadline.map(|d| d.as_millis() as u64).unwrap_or(0));
             if let Some(channel) = self.model_channel() {
                 request["model"] = channel;
             }
@@ -587,8 +593,11 @@ const TIMEOUT: &str = "deadline-exceeded";
 async fn send_within(
     channel: &mut dyn Channel,
     value: &Value,
-    deadline: tokio::time::Instant,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<(), String> {
+    let Some(deadline) = deadline else {
+        return channel.send(value.to_string()).await;
+    };
     let remaining = remaining(deadline)?;
     match tokio::time::timeout(remaining, channel.send(value.to_string())).await {
         Ok(result) => result,
@@ -598,8 +607,11 @@ async fn send_within(
 
 async fn recv_within(
     channel: &mut dyn Channel,
-    deadline: tokio::time::Instant,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<Option<String>, String> {
+    let Some(deadline) = deadline else {
+        return channel.recv().await;
+    };
     let remaining = remaining(deadline)?;
     match tokio::time::timeout(remaining, channel.recv()).await {
         Ok(result) => result,
@@ -1402,6 +1414,64 @@ mod tests {
             .steps
             .iter()
             .any(|step| step == "sidecar: deadline-exceeded"));
+    }
+
+    #[tokio::test]
+    async fn without_deadline_waits_past_initial_limit_and_sends_zero_deadline_ms() {
+        struct DelayedDone {
+            sent: Arc<Mutex<Vec<Value>>>,
+            replied: bool,
+        }
+        impl Channel for DelayedDone {
+            fn send<'a>(&'a mut self, line: String) -> BoxFuture<'a, Result<(), String>> {
+                Box::pin(async move {
+                    if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                        self.sent.lock().unwrap().push(value);
+                    }
+                    Ok(())
+                })
+            }
+            fn recv<'a>(&'a mut self) -> BoxFuture<'a, Result<Option<String>, String>> {
+                Box::pin(async move {
+                    if self.replied {
+                        return Ok(None);
+                    }
+                    self.replied = true;
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    Ok(Some(
+                        json!({ "type": "episode.done", "note": "ok" }).to_string(),
+                    ))
+                })
+            }
+            fn kill(&mut self) {}
+        }
+
+        let settings = RouterSettings::default();
+        let candidates = vec![candidate("TASK-1", "长任务")];
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let handle = sent.clone();
+        let episode = SidecarEpisode::with_factory(
+            Duration::from_millis(10),
+            Box::new(move || {
+                let sent = handle.clone();
+                Box::pin(async move {
+                    Ok(Box::new(DelayedDone {
+                        sent,
+                        replied: false,
+                    }) as Box<dyn Channel>)
+                })
+            }),
+        )
+        .without_deadline();
+
+        let outcome = episode
+            .run(input(&candidates, &settings))
+            .await
+            .expect("without_deadline should wait for completion");
+
+        assert!(!outcome.decisions.unfinished);
+        let frames = sent.lock().unwrap();
+        assert_eq!(frames[0]["deadlineMs"], json!(0));
     }
 
     /// 找一个能跑侧车的运行时 + 脚本。优先用随包分发的那一对（自带的 node 与打好的

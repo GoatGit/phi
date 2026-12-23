@@ -355,6 +355,8 @@ export interface Settings {
   showProviderSearch?: boolean;
   // 启动时检查已安装的命令行应用有没有新版本（默认关）
   checkToolUpdatesOnStartup?: boolean;
+  // 检测到桌面端新版本时在后台自动下载更新包（默认开）
+  autoDownloadUpdates?: boolean;
   // 显示设置里的高级分区（应用管理、目录定位、全局代理），默认关
   expertMode?: boolean;
   // Preserve Codex ChatGPT login in auth.json when switching third-party providers

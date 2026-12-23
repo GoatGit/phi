@@ -1,13 +1,15 @@
-import { useId, useMemo, useRef, useState, type ComponentType } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentType } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { MonitorSmartphone, Search } from "lucide-react";
 import {
   ChevronDown,
   ChevronRight,
   FolderX,
+  ListChecks,
   MoreHorizontal,
   Pencil,
-  Play,
   Trash2,
   X,
 } from "@/components/icons/phiIconSet";
@@ -21,10 +23,8 @@ import {
   PhiFolderOpen as FolderOpen,
   PhiFolderPlus as FolderPlus,
   PhiPlus as Plus,
-  PhiPullRequest as GitPullRequest,
   PhiRoute as Route,
   PhiSettings as Settings,
-  PhiTerminal as TerminalIcon,
   PhiToolCase as ToolCase,
   PhiUsers as Users,
 } from "@/components/icons/PhiIcons";
@@ -40,7 +40,7 @@ import {
   workspaceTabFromView,
 } from "@/lib/navigation";
 import type { TaskWorkspace } from "@/lib/api/tasks";
-import { isLeadBot, type BotGroup } from "@/lib/api/bots";
+import { botsApi, isLeadBot, type BotGroup, type BotThread } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import type {
@@ -128,6 +128,8 @@ interface SidebarProps {
     root: string,
     item: WorkspaceActivityItem,
   ) => void;
+  /** 点击工作区展开后的话题：直达对应 Bot / 群组话题。 */
+  onSelectWorkspaceThread?: (root: string, thread: BotThread) => void;
   /** 点击「添加工作区」：打开系统目录选择器并登记工作区。 */
   onAddWorkspace: () => void;
   /** 从侧栏移除工作区登记（不删磁盘文件）。 */
@@ -137,6 +139,8 @@ interface SidebarProps {
   onSelectPage: (page: GlobalPage | "settings") => void;
   /** 在线已配对设备数（用于在左侧一级入口「设备」上显示绿色在线指示点）。 */
   onlineDeviceCount?: number;
+  /** 全局收件箱待处理计数（待我确认 + 执行中）。 */
+  inboxAttentionCount?: number;
   /** 打开了「启动时检查应用更新」并且查到了新版本 */
   appsUpdateAvailable?: boolean;
   /** 钉在侧栏一级导航的插件 id（顺序即显示顺序） */
@@ -381,12 +385,14 @@ function MainDirectory({
   workspaceActivities = EMPTY_ACTIVITIES,
   onSelectWorkspace,
   onSelectWorkspaceActivity,
+  onSelectWorkspaceThread,
   onAddWorkspace,
   onRemoveWorkspace,
   onRevealWorkspace,
   onSelectPage,
   onOpenCommandPalette,
   onlineDeviceCount = 0,
+  inboxAttentionCount = 0,
   appsUpdateAvailable = false,
   pinnedPlugins = [],
 }: DirectoryProps) {
@@ -455,7 +461,7 @@ function MainDirectory({
       >
         {/* ── 快捷命令面板入口（⌘K / Ctrl+K） ──────────────────────── */}
         {onOpenCommandPalette && !collapsed && (
-          <div className="mb-2 shrink-0 px-2">
+          <div className="mb-1.5 shrink-0 px-2">
             <button
               type="button"
               onClick={onOpenCommandPalette}
@@ -468,6 +474,63 @@ function MainDirectory({
               <kbd className="ms-auto rounded border border-border bg-subtle px-1 py-0 text-[10px] font-mono text-fg-3">
                 {isMac() ? "⌘K" : "Ctrl+K"}
               </kbd>
+            </button>
+          </div>
+        )}
+        {/* ── 全局任务收件箱（跨工作区聚合视图） ────────────────────── */}
+        {collapsed ? (
+          <div className="mb-1.5 flex shrink-0 justify-center">
+            <HoverTip
+              content={
+                inboxAttentionCount > 0
+                  ? `收件箱（${inboxAttentionCount}）`
+                  : "收件箱"
+              }
+              side="right"
+              disableHoverableContent
+            >
+              <button
+                type="button"
+                onClick={() => onSelectPage("inbox")}
+                aria-label="收件箱"
+                aria-current={view === "inbox" ? "page" : undefined}
+                className={cn(
+                  "relative flex h-8 w-10 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+                  view === "inbox"
+                    ? "phi-glass-pill text-fg-1"
+                    : "phi-glass-nav-item text-fg-2 hover:text-fg-1",
+                )}
+              >
+                <ListChecks aria-hidden className="h-4 w-4 shrink-0" />
+                {inboxAttentionCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute end-1.5 top-1 h-2 w-2 rounded-full bg-action"
+                  />
+                )}
+              </button>
+            </HoverTip>
+          </div>
+        ) : (
+          <div className="mb-2 shrink-0 px-2">
+            <button
+              type="button"
+              onClick={() => onSelectPage("inbox")}
+              aria-current={view === "inbox" ? "page" : undefined}
+              className={cn(
+                "flex h-7 w-full items-center gap-2 rounded-control px-2.5 text-[12px] transition-colors",
+                view === "inbox"
+                  ? "bg-selected font-medium text-fg-1"
+                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+              )}
+            >
+              <ListChecks aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">收件箱</span>
+              {inboxAttentionCount > 0 && (
+                <span className="ms-auto rounded-full bg-action-soft px-1.5 py-0 text-[10.5px] font-medium tabular-nums text-action-text">
+                  {inboxAttentionCount}
+                </span>
+              )}
             </button>
           </div>
         )}
@@ -776,6 +839,11 @@ function MainDirectory({
               onSelect={() => onSelectWorkspace(ws.root)}
               onSelectActivity={(item) =>
                 onSelectWorkspaceActivity?.(ws.root, item)
+              }
+              onSelectThread={
+                onSelectWorkspaceThread
+                  ? (thread) => onSelectWorkspaceThread(ws.root, thread)
+                  : undefined
               }
               onRemove={() => onRemoveWorkspace(ws.root)}
               onReveal={
@@ -1339,11 +1407,10 @@ function WorkspaceNavItem({
   collapsed,
   selected,
   badges,
-  activities = [],
   expanded,
   onToggleExpand,
   onSelect,
-  onSelectActivity,
+  onSelectThread,
   onRemove,
   onReveal,
 }: {
@@ -1356,18 +1423,49 @@ function WorkspaceNavItem({
   onToggleExpand: () => void;
   onSelect: () => void;
   onSelectActivity: (item: WorkspaceActivityItem) => void;
+  onSelectThread?: (thread: BotThread) => void;
   onRemove: () => void;
   onReveal?: () => void;
 }) {
   const { t } = useTranslation();
-  const [showAllActivities, setShowAllActivities] = useState(false);
+  const [showAllThreads, setShowAllThreads] = useState(false);
+  const [threads, setThreads] = useState<BotThread[] | null>(null);
   const displayName =
     workspace.projectName?.trim() || workspace.name || workspace.root;
   const running = badges?.running ?? 0;
   const review = badges?.review ?? 0;
   const terminals = badges?.terminals ?? 0;
   const isMissing = Boolean(workspace.missing);
-  const canExpand = !isMissing && activities.length > 0;
+  const canExpand = !isMissing;
+
+  useEffect(() => {
+    if (!expanded || isMissing) return;
+    let cancelled = false;
+    const refresh = () => {
+      void botsApi
+        .listThreadsForWorkspace(workspace.root)
+        .then((list) => {
+          if (!cancelled) setThreads(list);
+        })
+        .catch(() => {
+          if (!cancelled) setThreads([]);
+        });
+    };
+    refresh();
+    let unlisten: (() => void) | null = null;
+    if (isTauri()) {
+      void listen("bot:thread-updated", () => {
+        if (!cancelled) refresh();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      });
+    }
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [expanded, isMissing, workspace.root]);
 
   const statusParts: string[] = [displayName];
   if (isMissing) statusParts.push(t("nav.workspaceMissing"));
@@ -1545,60 +1643,58 @@ function WorkspaceNavItem({
       </div>
       {canExpand && expanded && (
         <div className="ms-5 me-2 mt-0.5 flex flex-col gap-0.5 border-s border-border ps-2">
-          {(showAllActivities ? activities : activities.slice(0, 4)).map(
-            (item) => {
-              const SubIcon =
-                item.kind === "terminal"
-                  ? TerminalIcon
-                  : item.kind === "review"
-                    ? GitPullRequest
-                    : Play;
-              return (
+          {threads === null ? (
+            <div className="px-1.5 py-1 text-[11px] text-fg-3">
+              {t("common.loading", "加载中…")}
+            </div>
+          ) : (
+            <>
+              {(showAllThreads ? threads : threads.slice(0, 4)).map(
+                (thread) => {
+                  const ThreadIcon =
+                    thread.targetKind === "group" ? Users : Bot;
+                  return (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      onClick={() => {
+                        if (onSelectThread) onSelectThread(thread);
+                        else onSelect();
+                      }}
+                      title={thread.title || "未命名话题"}
+                      className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                    >
+                      <ThreadIcon
+                        aria-hidden
+                        className="h-3 w-3 shrink-0 text-fg-3"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {thread.title || "未命名话题"}
+                      </span>
+                    </button>
+                  );
+                },
+              )}
+              {threads.length > 4 && (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => onSelectActivity(item)}
-                  title={
-                    item.sublabel
-                      ? `${item.label} · ${item.sublabel}`
-                      : item.label
-                  }
-                  className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                  onClick={() => setShowAllThreads((prev) => !prev)}
+                  className="flex h-6 w-full items-center rounded-control px-1.5 text-start text-[11px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
                 >
-                  <SubIcon
-                    aria-hidden
-                    className={cn(
-                      "h-3 w-3 shrink-0",
-                      item.kind === "run"
-                        ? "text-success-text"
-                        : item.kind === "review"
-                          ? "text-warning-text"
-                          : "text-fg-3",
-                    )}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.sublabel && (
-                    <span className="shrink-0 text-[10px] text-fg-3">
-                      {item.sublabel}
-                    </span>
-                  )}
+                  {showAllThreads
+                    ? t("bots.showLess", "收起")
+                    : `更多话题 (${threads.length - 4})`}
                 </button>
-              );
-            },
-          )}
-          {activities.length > 4 && (
-            <button
-              type="button"
-              onClick={() => setShowAllActivities((prev) => !prev)}
-              className="flex h-6 w-full items-center rounded-control px-1.5 text-start text-[11px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            >
-              {showAllActivities
-                ? t("bots.showLess", "收起")
-                : t("bots.showMore", {
-                    count: activities.length - 4,
-                    defaultValue: `还有 ${activities.length - 4} 项…`,
-                  })}
-            </button>
+              )}
+              <button
+                type="button"
+                onClick={onSelect}
+                className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <Plus aria-hidden className="h-3 w-3 shrink-0" />
+                <span>新建话题</span>
+              </button>
+            </>
           )}
         </div>
       )}

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
+import { toast } from "@/lib/toast";
 import {
   Database,
   Download,
@@ -31,7 +32,14 @@ interface DatabaseUpgradeProps {
 // incompatible: 已是最新版本但数据库仍过新（可能来自第三方客户端），升级无法解决
 // updating: 正在下载/安装更新
 // error: 升级过程出错
-type Phase = "checking" | "upgradable" | "incompatible" | "updating" | "error";
+type Phase =
+  | "checking"
+  | "upgradable"
+  | "portable"
+  | "offline"
+  | "incompatible"
+  | "updating"
+  | "error";
 
 interface DownloadProgress {
   downloaded: number;
@@ -57,11 +65,19 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
   const dbVersion = payload.db_version;
   const supportedVersion = payload.supported_version;
 
-  // 启动时检查可用更新，决定 upgradable / incompatible
+  // 启动时检查便携模式与可用更新，决定 portable / upgradable / offline / incompatible
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        const portable = await invoke<boolean>("is_portable_mode").catch(
+          () => false,
+        );
+        if (cancelled) return;
+        if (portable) {
+          setPhase("portable");
+          return;
+        }
         const version = await invoke<string | null>(
           "check_app_update_available",
         );
@@ -72,9 +88,11 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         } else {
           setPhase("incompatible");
         }
-      } catch {
-        // 检查失败（如离线）：仍允许尝试升级，避免完全卡死
-        if (!cancelled) setPhase("upgradable");
+      } catch (e) {
+        if (!cancelled) {
+          setErrorMsg(e instanceof Error ? e.message : String(e));
+          setPhase("offline");
+        }
       }
     })();
     return () => {
@@ -86,6 +104,23 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
     return () => {
       unlistenRef.current?.();
     };
+  }, []);
+
+  const retryOfflineCheck = useCallback(async () => {
+    setPhase("checking");
+    setErrorMsg(null);
+    try {
+      const version = await invoke<string | null>("check_app_update_available");
+      if (version) {
+        setAvailableVersion(version);
+        setPhase("upgradable");
+      } else {
+        setPhase("incompatible");
+      }
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+      setPhase("offline");
+    }
   }, []);
 
   const startUpgrade = useCallback(async () => {
@@ -192,6 +227,39 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
           </p>
         )}
 
+        {phase === "portable" && (
+          <div className="space-y-2 rounded-lg border border-transparent bg-warning-soft p-3 text-sm text-warning-text">
+            <p className="font-medium">
+              {t("dbUpgrade.portableTitle", "便携版需手动更新")}
+            </p>
+            <p className="leading-relaxed">
+              {t(
+                "dbUpgrade.portableDescription",
+                "当前为便携版，不支持应用内自动覆盖安装。请前往发布页下载新版压缩包并手动替换。",
+              )}
+            </p>
+          </div>
+        )}
+
+        {phase === "offline" && (
+          <div className="space-y-2 rounded-lg border border-transparent bg-warning-soft p-3 text-sm text-warning-text">
+            <p className="font-medium">
+              {t("dbUpgrade.offlineTitle", "无法连接更新服务器")}
+            </p>
+            <p className="leading-relaxed">
+              {t(
+                "dbUpgrade.offlineDescription",
+                "检查可用更新失败（可能处于离线状态）。请检查网络后重试，或手动下载新版安装包。",
+              )}
+            </p>
+            {errorMsg && (
+              <p className="break-words font-mono text-xs opacity-80">
+                {errorMsg}
+              </p>
+            )}
+          </div>
+        )}
+
         {phase === "incompatible" && (
           <div className="space-y-2 rounded-lg border border-transparent bg-danger-soft p-3 text-sm text-danger-text">
             <p className="font-medium">
@@ -245,28 +313,35 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          {(phase === "upgradable" || phase === "error") && (
+          {(phase === "upgradable" || phase === "error" || phase === "offline") && (
             <Button
-              onClick={startUpgrade}
+              onClick={phase === "offline" ? retryOfflineCheck : startUpgrade}
               className="gap-2 bg-warning text-white hover:bg-warning"
             >
-              {phase === "error" ? (
+              {phase === "error" || phase === "offline" ? (
                 <RefreshCw className="h-4 w-4" />
               ) : (
                 <Download className="h-4 w-4" />
               )}
-              {phase === "error"
-                ? t("dbUpgrade.retry", "重试升级")
-                : t("dbUpgrade.upgradeNow", "升级应用")}
+              {phase === "offline"
+                ? t("dbUpgrade.retryCheck", "重试检查")
+                : phase === "error"
+                  ? t("dbUpgrade.retry", "重试升级")
+                  : t("dbUpgrade.upgradeNow", "升级应用")}
             </Button>
           )}
 
-          {(phase === "incompatible" || phase === "error") && (
+          {(phase === "incompatible" ||
+            phase === "error" ||
+            phase === "portable" ||
+            phase === "offline") && (
             <Button
               variant="outline"
               className="gap-2"
               onClick={() =>
-                void invoke("open_external", { url: RELEASES_URL })
+                void invoke("open_external", { url: RELEASES_URL }).catch((e) =>
+                  toast.error(e instanceof Error ? e.message : String(e)),
+                )
               }
             >
               <ExternalLink className="h-4 w-4" />
@@ -277,7 +352,11 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
           <Button
             variant="outline"
             className="gap-2"
-            onClick={() => void invoke("open_app_config_folder")}
+            onClick={() =>
+              void invoke("open_app_config_folder").catch((e) =>
+                toast.error(e instanceof Error ? e.message : String(e)),
+              )
+            }
             disabled={phase === "updating"}
           >
             <FolderOpen className="h-4 w-4" />

@@ -2,7 +2,7 @@
 //! - P0 #1: 统一 `validate_registered_workspace` 拦截未登记工作区路径，允许已登记的普通无 backlog 目录；
 //! - P1 #5: `collect_workspace_context` 在父 Git 仓库内部的普通非 Git 子目录绝不越界泄露父仓库信息；
 //! - P1 #6: `resolve_relay_resume` 仅读取最近一条 `awaiting_user == true` 的 RelayHandoff，
-//!          遇到 `[[AWAIT_USER]] (to_bot_id: None)` 时回到 `from_bot_id`，不误抓前轮历史交接；
+//!   遇到 `[[AWAIT_USER]] (to_bot_id: None)` 时回到 `from_bot_id`，不误抓前轮历史交接；
 //! - P1 #7: `format_arena_summary` 在全员失败时汇总真实报错原因，不显示“同题竞跑已完成”。
 
 use std::process::Command;
