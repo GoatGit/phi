@@ -69,6 +69,7 @@ import {
   recordLatestNotificationTarget,
   suggestMcpToolsForDraft,
 } from "@/lib/agentPresets";
+import { uniqueAttachmentFilename } from "@/lib/filePathLinks";
 import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
@@ -2926,6 +2927,46 @@ export function BotChatPage({
               disabled={sending || !activeThread}
               onChange={(e) => handleDraftChange(e.target.value)}
               onKeyDown={handleKeyDown}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const imageItem = items.find((item) =>
+                  item.type.startsWith("image/"),
+                );
+                if (!imageItem) return;
+                const file = imageItem.getAsFile();
+                if (!file) return;
+                e.preventDefault();
+                const ext =
+                  file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+                const filename = uniqueAttachmentFilename("paste", ext);
+                const reader = new FileReader();
+                reader.onload = () => {
+                  const dataUrl =
+                    typeof reader.result === "string" ? reader.result : "";
+                  const commaIdx = dataUrl.indexOf(",");
+                  if (commaIdx === -1) return;
+                  const base64Data = dataUrl.slice(commaIdx + 1);
+                  void botsApi
+                    .saveTempAttachment(filename, base64Data)
+                    .then((savedPath) => {
+                      setAttachments((prev) => [
+                        ...prev,
+                        {
+                          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          kind: "image",
+                          name: filename,
+                          value: savedPath,
+                        },
+                      ]);
+                    })
+                    .catch((err) => {
+                      toast.error(
+                        err instanceof Error ? err.message : "图片粘贴保存失败",
+                      );
+                    });
+                };
+                reader.readAsDataURL(file);
+              }}
               placeholder={
                 targetKind === "group" && composerMode === "mention"
                   ? t("bots.composerPlaceholderMention")

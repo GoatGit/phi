@@ -601,6 +601,47 @@ pub async fn task_spec_fire_signal(
     Ok(crate::bots::task_specs::fire_signal_event(app, state.db.clone(), source, detail).await)
 }
 
+const MAX_TEMP_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+fn sanitize_temp_attachment_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+        return Err("invalid-attachment-name".into());
+    }
+    let clean: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    if clean.is_empty() || clean.starts_with('.') {
+        return Err("invalid-attachment-name".into());
+    }
+    Ok(clean)
+}
+
+/// 将剪贴板粘贴的图片写入系统临时附件目录，返回绝对路径供聊天附件引用（`I-051` / `I-059`）。
+#[tauri::command]
+pub async fn bot_save_temp_attachment(
+    filename: String,
+    base64_data: String,
+) -> Result<String, String> {
+    use base64::Engine as _;
+    let clean_name = sanitize_temp_attachment_name(&filename)?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(base64_data.trim())
+        .map_err(|_| "invalid-attachment-base64".to_string())?;
+    if decoded.is_empty() {
+        return Err("empty-attachment".into());
+    }
+    if decoded.len() > MAX_TEMP_ATTACHMENT_BYTES {
+        return Err("attachment-too-large".into());
+    }
+    let dir = std::env::temp_dir().join("phi-attachments");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("attachment-dir-failed: {e}"))?;
+    let target = dir.join(&clean_name);
+    std::fs::write(&target, decoded).map_err(|e| format!("attachment-write-failed: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,5 +692,17 @@ mod tests {
         assert_eq!(group.member_bot_ids, vec!["lead", "doc", "eng"]);
         // 幂等性：再次归一无变化
         assert!(!normalize_group_with_lead_host(&mut group));
+    }
+
+    #[test]
+    fn sanitize_temp_attachment_name_rejects_traversal() {
+        assert_eq!(
+            sanitize_temp_attachment_name("paste-123.png").unwrap(),
+            "paste-123.png"
+        );
+        assert!(sanitize_temp_attachment_name("../secret.png").is_err());
+        assert!(sanitize_temp_attachment_name("a/b.png").is_err());
+        assert!(sanitize_temp_attachment_name(".hidden").is_err());
+        assert!(sanitize_temp_attachment_name("").is_err());
     }
 }

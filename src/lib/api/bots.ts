@@ -308,6 +308,9 @@ export const botsApi = {
   engineCatalog(): Promise<EngineCatalogEntry[]> {
     return invoke("bot_engine_catalog");
   },
+  saveTempAttachment(filename: string, base64Data: string): Promise<string> {
+    return invoke("bot_save_temp_attachment", { filename, base64Data });
+  },
 };
 
 export function createEmptyBot(appId = "claude"): RouterAgent {

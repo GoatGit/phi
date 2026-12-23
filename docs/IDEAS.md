@@ -151,7 +151,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 聊天输入框、内置终端与移动端后续统一识别剪贴板图片；目标宿主未就绪时先暂存并提示。 |
+| `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 已落地桌面端聊天输入框 `onPaste` 剪贴板图片保存链路（`bot_save_temp_attachment` 限 10MB + 文件名净化 + `uniqueAttachmentFilename` 唯一命名）；内置终端与移动端图片粘贴待补。 |
 | `I-052` | `planned` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 桌面 `BotMarkdown.tsx` 与移动端 `SimpleMarkdown.tsx` 均已支持严格 `http/https` 白名单的 `![alt](url)` 安全内联图片渲染（`loading="lazy"` + 自适应宽度）；本地相对路径 `mtime` 热刷新与跨端拉取相对路径图片待补。 |
 | `I-053` | `shipped` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 已落地目标记录原语 `recordLatestNotificationTarget()` / `getLatestNotificationTarget()`（`src/lib/agentPresets.ts`），并在 `BotChatPage.tsx` 回复完成时记录目标、在 `App.tsx` 绑定 `Cmd+Option+Enter` / `Ctrl+Alt+Enter` 一键直达。 |
 | `I-054` | `planned` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 在通知设置中支持按「需处理 / 完成 / 失败」分别静音或选择不同提示音。 |

@@ -1674,6 +1674,7 @@ pub fn run() {
             bots::commands::bot_workspace_status,
             bots::commands::bot_node_identity,
             bots::commands::bot_engine_catalog,
+            bots::commands::bot_save_temp_attachment,
             bots::commands::task_spec_list,
             bots::commands::task_spec_create,
             bots::commands::task_spec_toggle,
