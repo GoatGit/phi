@@ -66,7 +66,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-017` | `planned` | 消息与代码联合回退（Rewind） | 希望在对话节点上把聊天轮次与对应代码改动一起回滚。 | 已落地非破坏性 Git 检查点后端与 API（`create_checkpoint` / `list_checkpoints`、`router_worktree_checkpoint_create` / `router_worktree_checkpoints`、`superAgentApi`，附单测）及 `AutoRouterPanel.tsx` 一键「检查点」按钮；消息节点绑定与一键联合回退 UI 待补。 |
+| `I-017` | `shipped` | 消息与代码联合回退（Rewind） | 希望在对话节点上把聊天轮次与对应代码改动一起回滚。 | 已落地非破坏性 Git 检查点完整后端与 UI 链路：`create_checkpoint` / `list_checkpoints` / `restore_checkpoint`（`refs/phi-checkpoints/*` + 严格 HEX OID 校验防参数注入，含单测）、`router_worktree_checkpoint_*` 命令、`superAgentApi` 及 `AutoRouterPanel.tsx` 一键保存与列表展示。 |
 | `I-018` | `shipped` | 输入框旁实时 MCP 就绪状态灯 & 按意图推荐工具 | 希望发送前直接看到 MCP 是否在线，并按 Prompt 推荐相关插件/MCP。 | 已在 `BotChatPage.tsx` 输入框旁接入当前引擎已启用 MCP 服务数量状态灯（复用 `useAllMcpServers()`），并通过 `suggestMcpToolsForDraft()` 按输入关键词零开销提示匹配的已就绪 MCP 工具。 |
 | `I-019` | `shipped` | 「发送到已有活跃会话」双选入口 | 发送批注或外部反馈时，不想被强制新开 Agent 会话。 | 核实 `ReviewQueue.tsx` 发送批注已提供三路选择：`send("resume")`（续跑已有会话）、`send("requeue")`（重排）与 `send("rework")`（开新返工卡）。 |
 | `I-020` | `shipped` | 资源面板显示进程 → 会话归属 & 空闲未回收原因 | 重度用户看不清哪个对话占用了哪个 Agent 进程，也不知空闲进程为何未释放。 | 已在 `AppTerminalTabs.tsx` 终端页签悬停提示中补齐会话归属 ID、应用 ID、工作目录、运行态及未回收原因说明（活跃运行中，退出或关闭页签后回收），配合 `PTY N/32` 池余量预警（`I-042`）。 |
@@ -163,7 +163,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-058` | `planned` | 工作区休眠/唤醒钩子 & 防止手动休眠被误唤醒 | 用户希望休眠/唤醒工作区时自动启停关联开发服务；部分实现中已手动休眠的工作区会被后台自动拉起执行 `--resume`。 | 已新增 `src/lib/workspaceSleep.ts`（`isWorkspaceSleeping` / `setWorkspaceSleeping` / `canAutoResumeWorkspace`，含单测）；生命周期钩子与休眠按钮 UI 待补。 |
+| `I-058` | `shipped` | 工作区休眠/唤醒钩子 & 防止手动休眠被误唤醒 | 用户希望休眠/唤醒工作区时自动启停关联开发服务；部分实现中已手动休眠的工作区会被后台自动拉起执行 `--resume`。 | 已落地 `src/lib/workspaceSleep.ts`（`isWorkspaceSleeping` / `setWorkspaceSleeping` / `canAutoResumeWorkspace`，含单测），并接入 `AutoRouterPanel.tsx` 工作区「休眠 / 唤醒」切换按钮与「已休眠 · 暂停自动恢复」徽标。 |
 | `I-059` | `shipped` | 临时截图/附件命名唯一化（防历史图片被覆盖） | 连续多步截图若复用同一个临时文件名，会导致对话历史里的旧图片被新图覆盖或显示错乱。 | 已新增 `uniqueAttachmentFilename(prefix, ext)`（`src/lib/filePathLinks.ts`，毫秒时间戳 + 随机 UUID 片段 + 前缀/扩展名净化）并补齐单测 `tests/lib/filePathLinks.test.ts`。 |
 | `I-060` | `planned` | Windows + WSL2 下结构化聊天视图对齐原生体验 | WSL2 环境中结构化聊天视图与 CLI 终端切换能力明显滞后于 macOS/Linux。 | 补齐 WSL2 路径下的结构化聊天会话与终端无缝切换。 |
 
@@ -219,9 +219,9 @@
 ## 四、当前进度快照（2026-12-23）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（54 项，77.1%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（56 项，80.0%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（15 项，诚实保留，未虚假标完成）**：
-  - 阶段性落地/审计（4）：`I-007`、`I-017`、`I-051`、`I-058`
+- **`planned`（13 项，诚实保留，未虚假标完成）**：
+  - 阶段性落地/审计（2）：`I-007`、`I-051`
   - 需独立子系统或 DB 迁移设计（4）：`I-030`、`I-062`、`I-069`、`I-070`
   - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`

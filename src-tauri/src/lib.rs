@@ -1653,6 +1653,7 @@ pub fn run() {
             super_agent::commands::router_worktree_create_from_branch,
             super_agent::commands::router_worktree_checkpoint_create,
             super_agent::commands::router_worktree_checkpoints,
+            super_agent::commands::router_worktree_checkpoint_restore,
             bots::commands::bots_list,
             bots::commands::bots_save,
             bots::commands::bots_delete,

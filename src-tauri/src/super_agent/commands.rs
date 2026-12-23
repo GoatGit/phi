@@ -1852,3 +1852,20 @@ pub async fn router_worktree_checkpoints(
         .await
         .map_err(|e| format!("worktree-checkpoints-list-failed:{e}"))?
 }
+
+/// 将指定 Git 检查点 OID 应用回当前工作区（`I-017`）。
+#[tauri::command]
+pub async fn router_worktree_checkpoint_restore(
+    state: State<'_, AppState>,
+    root: String,
+    oid: String,
+) -> Result<(), String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        crate::super_agent::worktree::restore_checkpoint(&validated, &oid)
+    })
+    .await
+    .map_err(|e| format!("worktree-checkpoint-restore-failed:{e}"))?
+}

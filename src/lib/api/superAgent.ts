@@ -788,6 +788,8 @@ export const superAgentApi = {
   },
   worktreeCheckpoints: (root: string) =>
     invoke<Array<[string, string]>>("router_worktree_checkpoints", { root }),
+  worktreeCheckpointRestore: (root: string, oid: string) =>
+    invoke<void>("router_worktree_checkpoint_restore", { root, oid }),
 };
 
 const WORKTREE_CACHE_TTL_MS = 4000;

@@ -868,12 +868,42 @@ pub fn list_checkpoints(root: &str) -> Result<Vec<(String, String)>, String> {
     Ok(items)
 }
 
+/// 将非破坏性检查点（OID）应用回当前工作区（`I-017`）。
+/// 严格校验 OID 为 7..=40 位十六进制字符串，严防参数注入。
+pub fn restore_checkpoint(root: &str, oid: &str) -> Result<(), String> {
+    let repo = Path::new(root);
+    if !repo.is_dir() {
+        return Err("workspace-not-dir".into());
+    }
+    let clean_oid = oid.trim();
+    if !(7..=40).contains(&clean_oid.len())
+        || !clean_oid.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err("invalid-checkpoint-oid".into());
+    }
+    let output = git(repo, &["stash", "apply", clean_oid])?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("checkpoint-restore-failed:{}", stderr.trim()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod base_behind_remote_tests {
     use super::{
         base_behind_remote, create_checkpoint, create_from_branch, list_checkpoints,
-        list_local_branches,
+        list_local_branches, restore_checkpoint,
     };
+
+    #[test]
+    fn restore_checkpoint_rejects_invalid_oids() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_string_lossy();
+        assert!(restore_checkpoint(&root, "--help").is_err());
+        assert!(restore_checkpoint(&root, "abc").is_err());
+        assert!(restore_checkpoint(&root, "not-hex-12345").is_err());
+    }
 
     #[test]
     fn checkpoints_validate_label_and_list_empty_repo() {

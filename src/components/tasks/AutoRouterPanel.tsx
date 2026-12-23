@@ -49,6 +49,10 @@ import type {
 } from "@/lib/api/superAgent";
 import { superAgentApi } from "@/lib/api/superAgent";
 import { toast } from "@/lib/toast";
+import {
+  isWorkspaceSleeping,
+  setWorkspaceSleeping,
+} from "@/lib/workspaceSleep";
 import { cn } from "@/lib/utils";
 import {
   AGENT_HARNESS_LIMIT,
@@ -150,6 +154,9 @@ function WorktreeCleanupRow({
   const [selectedBranch, setSelectedBranch] = useState("");
   const [creatingTree, setCreatingTree] = useState(false);
   const [checkpoints, setCheckpoints] = useState<Array<[string, string]>>([]);
+  const [sleeping, setSleeping] = useState(() =>
+    roots[0] ? isWorkspaceSleeping(roots[0]) : false,
+  );
   const [summary, setSummary] = useState<{
     count: number;
     bytes: number;
@@ -227,7 +234,14 @@ function WorktreeCleanupRow({
     <div className="space-y-2 rounded-lg border border-border bg-subtle px-2.5 py-2">
       <div className="flex items-center justify-between gap-2">
       <div className="min-w-0">
-        <div className="text-caption font-medium text-fg-2">工作树磁盘占用</div>
+        <div className="text-caption font-medium text-fg-2">
+          工作树磁盘占用
+          {sleeping && (
+            <span className="ms-2 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning-text">
+              已休眠 · 暂停自动恢复
+            </span>
+          )}
+        </div>
         <div className="text-[10.5px] text-fg-3">
           {summary
             ? `${summary.count} 棵 · ${formatWorktreeBytes(summary.bytes)}${summary.dirty > 0 ? `（${summary.dirty} 棵含改动）` : ""}`
@@ -321,6 +335,23 @@ function WorktreeCleanupRow({
             检查点
           </Button>
         )}
+        {roots.length > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-[11px]"
+            title={sleeping ? "唤醒工作区，恢复自动调度" : "手动休眠工作区，硬拦截后台自动恢复"}
+            onClick={() => {
+              const next = !sleeping;
+              setWorkspaceSleeping(roots[0], next);
+              setSleeping(next);
+              toast.success(next ? "工作区已休眠（已拦截自动恢复）" : "工作区已唤醒");
+            }}
+          >
+            {sleeping ? "唤醒" : "休眠"}
+          </Button>
+        )}
       </div>
       </div>
       {branchPickerOpen && (
@@ -377,13 +408,26 @@ function WorktreeCleanupRow({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {checkpoints.slice(-5).map(([refName, oid]) => (
-              <span
+              <button
                 key={refName}
-                title={`${refName} (${oid})`}
-                className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-fg-2"
+                type="button"
+                title={`点击恢复 ${refName} (${oid})`}
+                onClick={() => {
+                  const ok = window.confirm(
+                    `将检查点 ${refName.replace(/^phi-checkpoints\//, "")} (${oid.slice(0, 8)}) 应用回当前工作区？`,
+                  );
+                  if (!ok) return;
+                  void superAgentApi
+                    .worktreeCheckpointRestore(roots[0], oid)
+                    .then(() => toast.success(`已恢复检查点：${oid.slice(0, 8)}`))
+                    .catch((err) =>
+                      toast.error(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
+                className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-fg-2 transition-colors hover:border-action hover:text-action"
               >
                 {refName.replace(/^phi-checkpoints\//, "")} · {oid.slice(0, 7)}
-              </span>
+              </button>
             ))}
           </div>
         </div>
