@@ -290,6 +290,28 @@ function WorktreeCleanupRow({
             从分支建树
           </Button>
         )}
+        {roots.length > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-[11px]"
+            title="创建非破坏性 Git 检查点引用（refs/phi-checkpoints/）"
+            onClick={() => {
+              const label = `snap-${Date.now()}`;
+              void superAgentApi
+                .worktreeCheckpointCreate(roots[0], label)
+                .then((oid) =>
+                  toast.success(`已保存检查点：${oid.slice(0, 8)}`),
+                )
+                .catch((err) =>
+                  toast.error(err instanceof Error ? err.message : String(err)),
+                );
+            }}
+          >
+            检查点
+          </Button>
+        )}
       </div>
       </div>
       {branchPickerOpen && (
