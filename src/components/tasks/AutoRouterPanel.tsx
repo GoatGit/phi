@@ -149,6 +149,7 @@ function WorktreeCleanupRow({
   const [branches, setBranches] = useState<string[]>([]);
   const [selectedBranch, setSelectedBranch] = useState("");
   const [creatingTree, setCreatingTree] = useState(false);
+  const [checkpoints, setCheckpoints] = useState<Array<[string, string]>>([]);
   const [summary, setSummary] = useState<{
     count: number;
     bytes: number;
@@ -301,9 +302,13 @@ function WorktreeCleanupRow({
               const label = `snap-${Date.now()}`;
               void superAgentApi
                 .worktreeCheckpointCreate(roots[0], label)
-                .then((oid) =>
-                  toast.success(`已保存检查点：${oid.slice(0, 8)}`),
-                )
+                .then(async (oid) => {
+                  toast.success(`已保存检查点：${oid.slice(0, 8)}`);
+                  const list = await superAgentApi
+                    .worktreeCheckpoints(roots[0])
+                    .catch(() => []);
+                  setCheckpoints(list);
+                })
                 .catch((err) =>
                   toast.error(err instanceof Error ? err.message : String(err)),
                 );
@@ -359,6 +364,24 @@ function WorktreeCleanupRow({
           >
             {creatingTree ? "创建中…" : "创建"}
           </Button>
+        </div>
+      )}
+      {checkpoints.length > 0 && (
+        <div className="space-y-1 border-t border-border/60 pt-2">
+          <div className="text-[10.5px] font-medium text-fg-3">
+            已保存检查点（{checkpoints.length}）
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {checkpoints.slice(-5).map(([refName, oid]) => (
+              <span
+                key={refName}
+                title={`${refName} (${oid})`}
+                className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-fg-2"
+              >
+                {refName.replace(/^phi-checkpoints\//, "")} · {oid.slice(0, 7)}
+              </span>
+            ))}
+          </div>
         </div>
       )}
     </div>
