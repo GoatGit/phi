@@ -96,7 +96,7 @@
 | `I-028` | `shipped` | 尊重用户原生 CLI 权限配置（不静默覆写） | 宿主拉起 CLI Agent 时硬塞旧版沙箱参数，会覆写用户在配置文件中自定义的权限规则，导致 bind 端口或访问目录报 `EPERM`；严格沙箱内调宿主命令也会被拒。 | 已核实 `bots/engine.rs` 不硬编码 `--dangerously-*`/`--permission-mode`/`--sandbox`；`super_agent/agents.rs` 仅在用户显式配置白名单参数时透传（拒绝 `danger-full-access` / `workspace-write` 等放宽沙箱值），并已有 `super_agent/tests.rs` 单测覆盖。 |
 | `I-029` | `shipped` | 「打开目录即用」轻量入口（反膨胀、降决策疲劳） | 重度流程工具强制先建项目、配 worktree、过弹窗，做小改动显得官僚且界面渐趋臃肿，部分用户因此弃用。 | 已落地：`workspace_fs_*` 与 `validate_registered_workspace` 支持无 `backlog/` 的普通目录直接打开、浏览、预览与编辑（修复 `no-backlog`）。 |
 | `I-030` | `planned` | 工作区级本地模型覆盖（隐私项目不污染全局） | 用户希望为特定敏感仓库单独锁定本地推理端点（如本地 OpenAI 兼容服务 / 离线模型），不改动全局默认供应商。 | 支持在工作区配置中可选覆盖默认供应商/路由规则，切换工作区自动生效且不影响其他项目。 |
-| `I-031` | `planned` | 子 Worktree 一键合并回父分支 & 从已有分支重建树 | 完成后仍需切回终端手动 `git` 合并或重建工作树，流程割裂。 | 已核实 `ReviewQueue.tsx` 支持一键 `squash` / `merge` / `pr` 交付回父分支（含直接交付与草稿编辑交付，保留错误提示）；「从已有分支新建工作树」入口待补。 |
+| `I-031` | `planned` | 子 Worktree 一键合并回父分支 & 从已有分支重建树 | 完成后仍需切回终端手动 `git` 合并或重建工作树，流程割裂。 | 已核实 `ReviewQueue.tsx` 支持一键 `squash` / `merge` / `pr` 交付回父分支（含直接交付与草稿编辑交付，保留错误提示），并已新增 `list_local_branches()` / `router_worktree_branches` / `superAgentApi.worktreeBranches()` 后端与 API 原语（附单测）；「从已有分支新建工作树」UI 弹窗待补。 |
 | `I-032` | `planned` | 移动端触发「AI 解冲突」必须走结构化任务链路 | 从移动端触发 AI 解冲突时，若直接把多行提示词塞进桌面端裸终端，会被 shell 误拆成命令执行且手机端毫无反馈。 | 远端触发任何 AI 修复/解冲突操作统一走结构化任务接口，实时回传状态与结果到发起端。 |
 
 #### P2 / 性能细节

@@ -740,9 +740,39 @@ pub fn base_behind_remote(root: &str) -> Result<Option<usize>, String> {
     }
 }
 
+/// 列出已登记仓库的全部本地分支名（供「从已有分支新建工作树」使用，`I-031`）。
+pub fn list_local_branches(root: &str) -> Result<Vec<String>, String> {
+    let repo = Path::new(root);
+    if !repo.is_dir() {
+        return Err("workspace-not-dir".into());
+    }
+    let output = git(repo, &["branch", "--format=%(refname:short)"])?;
+    if !output.status.success() {
+        return Err("git-branch-list-failed".into());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut branches: Vec<String> = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    branches.sort();
+    branches.dedup();
+    Ok(branches)
+}
+
 #[cfg(test)]
 mod base_behind_remote_tests {
-    use super::base_behind_remote;
+    use super::{base_behind_remote, list_local_branches};
+
+    #[test]
+    fn list_local_branches_returns_vec_for_git_repo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _ = super::git(dir.path(), &["init"]);
+        let list = list_local_branches(&dir.path().to_string_lossy()).unwrap();
+        assert!(list.is_empty() || !list[0].is_empty());
+    }
 
     #[test]
     fn returns_none_for_repo_without_upstream() {

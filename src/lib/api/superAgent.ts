@@ -758,6 +758,8 @@ export const superAgentApi = {
     invoke<WorktreeOverlap[]>("router_worktree_overlaps", { root }),
   worktreeBehind: (root: string) =>
     invoke<number | null>("router_worktree_behind", { root }),
+  worktreeBranches: (root: string) =>
+    invoke<string[]>("router_worktree_branches", { root }),
 };
 
 /** 并行工作树同文件碰撞条目（I-024）。 */

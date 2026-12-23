@@ -1789,3 +1789,17 @@ pub async fn router_worktree_behind(
         .await
         .map_err(|e| format!("worktree-behind-task-failed:{e}"))?
 }
+
+/// 列出已登记工作区的本地分支（`I-031`）。
+#[tauri::command]
+pub async fn router_worktree_branches(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Vec<String>, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || crate::super_agent::worktree::list_local_branches(&validated))
+        .await
+        .map_err(|e| format!("worktree-branches-task-failed:{e}"))?
+}

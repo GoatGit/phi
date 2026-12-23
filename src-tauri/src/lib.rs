@@ -1649,6 +1649,7 @@ pub fn run() {
             super_agent::commands::router_worktree_cleanup,
             super_agent::commands::router_worktree_overlaps,
             super_agent::commands::router_worktree_behind,
+            super_agent::commands::router_worktree_branches,
             bots::commands::bots_list,
             bots::commands::bots_save,
             bots::commands::bots_delete,
