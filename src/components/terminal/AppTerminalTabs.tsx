@@ -137,6 +137,19 @@ export function AppTerminalTabs({
       >
         ＋
       </Button>
+      {workspace.sessions.length >= 16 && (
+        <span
+          title="当前活跃终端 PTY 会话数 / 上限（32）"
+          className={cn(
+            "shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-medium",
+            workspace.sessions.length >= 28
+              ? "bg-danger-soft text-danger-text"
+              : "bg-warning-soft text-warning-text",
+          )}
+        >
+          PTY {workspace.sessions.length}/32
+        </span>
+      )}
       {/* 没有可分屏的窗格时整个下拉不渲染：悬空的禁用按钮在页头上是个噪音 */}
       {splitTarget && (
         <DropdownMenu>
