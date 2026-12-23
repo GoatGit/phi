@@ -245,7 +245,11 @@ export function ReviewTab({
               : "没有未提交的变更"}
         </div>
       ) : (
-        <pre className="pm-diff" aria-label="代码变更 diff">
+        <pre
+          className="pm-diff"
+          aria-label="代码变更 diff"
+          style={{ maxWidth: "100%", width: "100%", boxSizing: "border-box" }}
+        >
           {diffLines.map((line, i) => (
             <span
               key={i}

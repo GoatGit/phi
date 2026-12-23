@@ -97,7 +97,7 @@ export function AppTerminalTabs({
                 role="tab"
                 aria-selected={workspace.current?.id === session.id}
                 className="flex h-full min-w-0 items-center gap-2 ps-3 pe-1 text-body"
-                title={`${session.launchCwd} · ${t(`terminal.phase.${session.phase}`)}`}
+                title={`会话 ${session.id.slice(0, 8)} · ${session.appId} · ${session.launchCwd} · ${t(`terminal.phase.${session.phase}`)}${session.phase === "running" ? "（活跃进程运行中，退出或关闭页签后回收）" : ""}`}
                 onClick={() => workspace.select(session.id)}
               >
                 <span

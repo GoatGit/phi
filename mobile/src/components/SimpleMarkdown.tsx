@@ -266,7 +266,10 @@ export const SimpleMarkdown = React.memo(function SimpleMarkdown({
 }) {
   const blocks = React.useMemo(() => parseMarkdownBlocks(text), [text]);
   return (
-    <div className="pm-md">
+    <div
+      className="pm-md"
+      style={{ maxWidth: "100%", width: "100%", boxSizing: "border-box" }}
+    >
       {blocks.map((block, i) => {
         if (block.kind === "code") {
           return (
