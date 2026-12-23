@@ -751,7 +751,16 @@ export const superAgentApi = {
       keepNames: keepNames ?? null,
       deleteDirty,
     }),
+  /** 检测并行工作树的同文件碰撞（I-024）。 */
+  worktreeOverlaps: (root: string) =>
+    invoke<WorktreeOverlap[]>("router_worktree_overlaps", { root }),
 };
+
+/** 并行工作树同文件碰撞条目（I-024）。 */
+export interface WorktreeOverlap {
+  file: string;
+  worktrees: string[];
+}
 
 /** 单棵工作树的磁盘占用快照（I-005）。 */
 export interface WorktreeUsage {

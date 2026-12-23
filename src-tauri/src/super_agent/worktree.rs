@@ -147,13 +147,18 @@ fn head_commit(repo: &Path) -> String {
 }
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    // 无人值守：git 一旦弹认证提示就会卡住整轮派发。
-    Command::new("git")
-        .arg("-C")
+    // 无人值守：git 一旦弹认证提示就会卡住整轮派发；Windows 下抑制 console 闪烁（I-047）。
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(dir)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
+        .env("GIT_TERMINAL_PROMPT", "0");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.output()
         .map_err(|error| format!("git-unavailable:{error}"))
 }
 
@@ -655,6 +660,62 @@ pub fn cleanup_stale(
         }
     }
     Ok(report)
+}
+
+/// 并行工作树同文件碰撞条目（`I-024`）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeOverlap {
+    pub file: String,
+    pub worktrees: Vec<String>,
+}
+
+fn changed_files_in_worktree(dir: &Path) -> Vec<String> {
+    let mut files = std::collections::BTreeSet::new();
+    // 1. 工作区已修改/暂存文件（相对当前 HEAD）
+    if let Ok(output) = git(dir, &["diff", "--name-only", "HEAD"]) {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let f = line.trim();
+                if !f.is_empty() {
+                    files.insert(f.replace('\\', "/"));
+                }
+            }
+        }
+    }
+    // 2. 未跟踪的新建文件
+    if let Ok(output) = git(dir, &["ls-files", "--others", "--exclude-standard"]) {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let f = line.trim();
+                if !f.is_empty() {
+                    files.insert(f.replace('\\', "/"));
+                }
+            }
+        }
+    }
+    files.into_iter().collect()
+}
+
+/// 检测 `<仓库>/.worktrees/` 下是否存在 2 棵及以上并行工作树同时改动同一文件（`I-024`）。
+pub fn detect_overlaps(root: &str) -> Result<Vec<WorktreeOverlap>, String> {
+    let usages = scan_usage(root)?;
+    let mut by_file: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for usage in usages {
+        for file in changed_files_in_worktree(Path::new(&usage.path)) {
+            by_file.entry(file).or_default().push(usage.name.clone());
+        }
+    }
+    let mut overlaps = Vec::new();
+    for (file, mut worktrees) in by_file {
+        worktrees.sort();
+        worktrees.dedup();
+        if worktrees.len() >= 2 {
+            overlaps.push(WorktreeOverlap { file, worktrees });
+        }
+    }
+    Ok(overlaps)
 }
 
 fn copy_file(source: &Path, target: &Path) -> Result<(), String> {

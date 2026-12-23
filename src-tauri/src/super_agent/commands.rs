@@ -1761,3 +1761,17 @@ pub async fn router_worktree_cleanup(
     .await
     .map_err(|e| format!("worktree-cleanup-task-failed:{e}"))?
 }
+
+/// 检测已登记工作区下并行工作树的同文件碰撞（`I-024`）。
+#[tauri::command]
+pub async fn router_worktree_overlaps(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Vec<crate::super_agent::worktree::WorktreeOverlap>, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || crate::super_agent::worktree::detect_overlaps(&validated))
+        .await
+        .map_err(|e| format!("worktree-overlaps-task-failed:{e}"))?
+}
