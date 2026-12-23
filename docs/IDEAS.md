@@ -103,7 +103,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-033` | `planned` | 抑制高频 `git` 子进程风暴与主线程同步 I/O | 状态刷新缺乏防抖与缓存会导致上万次 `git` 进程派生，加上主线程同步文件读写，造成数十秒界面冻结与升级卡顿。 | 对 `git status/diff` 与目录扫描统一做防抖、结果缓存及并发上限控制，严禁在 UI 主线程执行同步磁盘或子进程调用。 |
+| `I-033` | `planned` | 抑制高频 `git` 子进程风暴与主线程同步 I/O | 状态刷新缺乏防抖与缓存会导致上万次 `git` 进程派生，加上主线程同步文件读写，造成数十秒界面冻结与升级卡顿。 | 已核实 `router_worktree_usage` / `router_worktree_cleanup` / `router_worktree_overlaps` 全部经 `tokio::task::spawn_blocking` 异步卸载，不阻塞 UI 主线程；统一 `git status/diff` TTL 缓存与防抖待补。 |
 
 ---
 
