@@ -138,7 +138,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-049` | `planned` | 插件 API：左侧栏挂载、富 Popover 与稳定会话 ID | 希望插件能挂载左侧栏；状态栏纯文本 tooltip 会把多行压成超宽单行；UI 视图 UUID 与底层会话哈希不一致导致插件难关联。 | 扩展插件槽位（含左栏）与锚定富文本 Popover，统一暴露稳定 `providerSessionId`。 |
+| `I-049` | `planned` | 插件 API：左侧栏挂载、富 Popover 与稳定会话 ID | 希望插件能挂载左侧栏；状态栏纯文本 tooltip 会把多行压成超宽单行；UI 视图 UUID 与底层会话哈希不一致导致插件难关联。 | 已核实 `Sidebar.tsx` 已支持插件挂载左侧栏（`pluginView(entry.id)`）；富文本 Popover 与统一稳定 `providerSessionId` 待补。 |
 | `I-050` | `wontfix` | 编排拓扑与 YAML 双向同步 & Artifact 可选内网开关 | 希望拖拽画层级/流水线拓扑（含质量门禁）并与仓库 YAML 同步；部分内部工具原型希望 Artifact 显式开启内网访问开关。 | 重型拖拽 YAML 编排拓扑双向同步与默认内网开放开关超出个人/小工作流定位，保持轻量任务流与默认严格沙箱边界。 |
 
 ---
