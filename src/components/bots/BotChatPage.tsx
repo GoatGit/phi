@@ -2880,7 +2880,7 @@ export function BotChatPage({
                     <div
                       role="radiogroup"
                       aria-label={t("bots.composerModeLabel")}
-                      className="phi-glass-track inline-flex items-center gap-0.5 rounded-full p-0.5"
+                      className="phi-glass-track inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5"
                     >
                       {(
                         [
@@ -2946,7 +2946,7 @@ export function BotChatPage({
                                 }
                               }}
                               className={cn(
-                                "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-all",
+                                "inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition-all",
                                 active
                                   ? "phi-glass-pill text-fg-1"
                                   : "text-fg-2 hover:text-fg-1",
@@ -2955,7 +2955,7 @@ export function BotChatPage({
                             >
                               <ModeIcon
                                 className={cn(
-                                  "h-3 w-3",
+                                  "h-3 w-3 shrink-0",
                                   active && "text-action",
                                 )}
                               />
@@ -2977,7 +2977,7 @@ export function BotChatPage({
                     </div>
 
                     {composerMode === "relay" && (
-                      <label className="phi-glass-pill inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] text-fg-2">
+                      <label className="phi-glass-pill inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] text-fg-2">
                         <span className="text-fg-3">
                           {t("bots.composerMaxHopsLabel")}
                         </span>
@@ -3015,15 +3015,15 @@ export function BotChatPage({
                       >
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-action-hover" />
                         {targetKind === "group" && (
-                          <span className="max-w-[76px] truncate text-fg-3">
+                          <span className="hidden max-w-[76px] shrink-0 truncate text-fg-3 xl:inline">
                             {activeEngineBot.name} ·
                           </span>
                         )}
-                        <span className="max-w-[140px] truncate text-fg-1">
+                        <span className="shrink-0 whitespace-nowrap text-fg-1">
                           {botEngineLabel(activeEngineId)}
                         </span>
                         {displayEngineModel && (
-                          <span className="hidden max-w-[160px] truncate font-mono text-[10px] text-fg-3 sm:inline">
+                          <span className="hidden min-w-0 truncate font-mono text-[10px] text-fg-3 lg:inline">
                             · {displayEngineModel}
                           </span>
                         )}
