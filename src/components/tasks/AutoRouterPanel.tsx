@@ -53,6 +53,10 @@ import {
   isWorkspaceSleeping,
   setWorkspaceSleeping,
 } from "@/lib/workspaceSleep";
+import {
+  getWorkspaceModelOverride,
+  setWorkspaceModelOverride,
+} from "@/lib/workspaceModelOverride";
 import { cn } from "@/lib/utils";
 import {
   AGENT_HARNESS_LIMIT,
@@ -156,6 +160,9 @@ function WorktreeCleanupRow({
   const [checkpoints, setCheckpoints] = useState<Array<[string, string]>>([]);
   const [sleeping, setSleeping] = useState(() =>
     roots[0] ? isWorkspaceSleeping(roots[0]) : false,
+  );
+  const [modelOverride, setModelOverride] = useState(() =>
+    roots[0] ? (getWorkspaceModelOverride(roots[0]) ?? "") : "",
   );
   const [summary, setSummary] = useState<{
     count: number;
@@ -430,6 +437,32 @@ function WorktreeCleanupRow({
               </button>
             ))}
           </div>
+        </div>
+      )}
+      {roots.length > 0 && (
+        <div className="flex items-center gap-1.5 border-t border-border/60 pt-2">
+          <span className="shrink-0 text-[10.5px] text-fg-3">
+            工作区模型覆盖：
+          </span>
+          <input
+            type="text"
+            value={modelOverride}
+            placeholder="留空跟随全局默认（如 ollama/qwen2.5-coder）"
+            onChange={(e) => setModelOverride(e.target.value)}
+            onBlur={() => {
+              setWorkspaceModelOverride(roots[0], modelOverride);
+              if (modelOverride.trim()) {
+                toast.success(`已为当前工作区锁定模型：${modelOverride.trim()}`);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter") {
+                e.currentTarget.blur();
+              }
+            }}
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-canvas px-1.5 font-mono text-[10.5px] text-fg-1 placeholder:text-fg-3"
+          />
         </div>
       )}
     </div>
