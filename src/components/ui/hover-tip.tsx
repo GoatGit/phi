@@ -57,7 +57,9 @@ export function HoverTip({
           side={side}
           align={align}
           className={
-            disableHoverableContent ? "pointer-events-none" : undefined
+            disableHoverableContent
+              ? "pointer-events-none max-w-xs whitespace-pre-line"
+              : "max-w-xs whitespace-pre-line"
           }
         >
           {stripEllipsis(content)}

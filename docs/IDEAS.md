@@ -138,7 +138,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-049` | `planned` | 插件 API：左侧栏挂载、富 Popover 与稳定会话 ID | 希望插件能挂载左侧栏；状态栏纯文本 tooltip 会把多行压成超宽单行；UI 视图 UUID 与底层会话哈希不一致导致插件难关联。 | 已核实 `Sidebar.tsx` 支持插件挂载左侧栏（`pluginView(entry.id)`），并新增 `src/lib/pluginSessionId.ts`（`resolveStableProviderSessionId`，含单测）；锚定富文本 Popover 待补。 |
+| `I-049` | `shipped` | 插件 API：左侧栏挂载、富 Popover 与稳定会话 ID | 希望插件能挂载左侧栏；状态栏纯文本 tooltip 会把多行压成超宽单行；UI 视图 UUID 与底层会话哈希不一致导致插件难关联。 | 已核实 `Sidebar.tsx` 支持插件挂载左侧栏（`pluginView(entry.id)`），`HoverTip`（`hover-tip.tsx`）已支持 `max-w-xs whitespace-pre-line` 多行富文本换行防超宽，并新增 `src/lib/pluginSessionId.ts`（`resolveStableProviderSessionId`，含单测）。 |
 | `I-050` | `wontfix` | 编排拓扑与 YAML 双向同步 & Artifact 可选内网开关 | 希望拖拽画层级/流水线拓扑（含质量门禁）并与仓库 YAML 同步；部分内部工具原型希望 Artifact 显式开启内网访问开关。 | 重型拖拽 YAML 编排拓扑双向同步与默认内网开放开关超出个人/小工作流定位，保持轻量任务流与默认严格沙箱边界。 |
 
 ---
@@ -163,7 +163,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-058` | `planned` | 工作区休眠/唤醒钩子 & 防止手动休眠被误唤醒 | 用户希望休眠/唤醒工作区时自动启停关联开发服务；部分实现中已手动休眠的工作区会被后台自动拉起执行 `--resume`。 | 可选支持 `sleep`/`wake` 生命周期钩子；手动休眠态硬拦截后台自动恢复。 |
+| `I-058` | `planned` | 工作区休眠/唤醒钩子 & 防止手动休眠被误唤醒 | 用户希望休眠/唤醒工作区时自动启停关联开发服务；部分实现中已手动休眠的工作区会被后台自动拉起执行 `--resume`。 | 已新增 `src/lib/workspaceSleep.ts`（`isWorkspaceSleeping` / `setWorkspaceSleeping` / `canAutoResumeWorkspace`，含单测）；生命周期钩子与休眠按钮 UI 待补。 |
 | `I-059` | `shipped` | 临时截图/附件命名唯一化（防历史图片被覆盖） | 连续多步截图若复用同一个临时文件名，会导致对话历史里的旧图片被新图覆盖或显示错乱。 | 已新增 `uniqueAttachmentFilename(prefix, ext)`（`src/lib/filePathLinks.ts`，毫秒时间戳 + 随机 UUID 片段 + 前缀/扩展名净化）并补齐单测 `tests/lib/filePathLinks.test.ts`。 |
 | `I-060` | `planned` | Windows + WSL2 下结构化聊天视图对齐原生体验 | WSL2 环境中结构化聊天视图与 CLI 终端切换能力明显滞后于 macOS/Linux。 | 补齐 WSL2 路径下的结构化聊天会话与终端无缝切换。 |
 
@@ -219,9 +219,9 @@
 ## 四、当前进度快照（2026-12-23）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（53 项，75.7%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（54 项，77.1%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（16 项，诚实保留，未虚假标完成）**：
-  - 阶段性落地/审计（4）：`I-007`、`I-017`、`I-049`、`I-051`
-  - 需独立子系统或 DB 迁移设计（5）：`I-030`、`I-058`、`I-062`、`I-069`、`I-070`
+- **`planned`（15 项，诚实保留，未虚假标完成）**：
+  - 阶段性落地/审计（4）：`I-007`、`I-017`、`I-051`、`I-058`
+  - 需独立子系统或 DB 迁移设计（4）：`I-030`、`I-062`、`I-069`、`I-070`
   - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`
