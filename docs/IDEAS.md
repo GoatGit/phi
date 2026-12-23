@@ -42,7 +42,7 @@
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
 | `I-006` | `shipped` | 跨 Bot 聊天全局全文搜索 & 文件内容全文搜索 | 用户高频反馈缺少跨全部 Bot 聊天的全文检索与仓库文件内容全文搜索。 | 已落地双端全文搜索：跨 Bot / 群组聊天（`Database::search_bot_messages()`、`bot_messages_search`、`⌘K` `CommandPalette.tsx` 直达话题）与本地工作区文件内容（纯 Rust `search_workspace_text()`、`workspace_fs_search`、`RepoFilesBrowser.tsx` 实时内容匹配与预览，回归切面 `rsi_cut_ideas_b3_search.rs`、`rsi_cut_ideas_b4_ws_search.rs`）。 |
-| `I-007` | `planned` | 移动端避坑：引用回复、直接下载文件、供应商切换对齐 | 外部移动端改版移除长按引用回复引发不满；PC 生成文件只能 share 无法直接下载；Android 仅能换模型不能换供应商。 | 移动端演进硬清单：已落地发送按钮、唤醒队列消费、过期工作区清理与草稿重试；长按引用回复、文件直接下载、供应商切换对齐继续排期。 |
+| `I-007` | `planned` | 移动端避坑：引用回复、直接下载文件、供应商切换对齐 | 外部移动端改版移除长按引用回复引发不满；PC 生成文件只能 share 无法直接下载；Android 仅能换模型不能换供应商。 | 移动端演进硬清单：已落地发送按钮、唤醒队列消费、过期工作区清理、草稿重试与 Bot 消息「引用」回复按钮（`mobile/src/components/ChatTab.tsx`）；文件直接下载与 Android 供应商切换对齐继续排期。 |
 | `I-008` | `planned` | Artifact / HTML 原型沙箱实时预览面板 | 对话内生成 HTML 原型/报告时缺乏共享实时预览面板。 | 工作区 `FilePreviewPane.tsx` 已内置严格沙箱 `<iframe sandbox="" srcDoc={textContent} />` HTML 实时预览；Bot 对话内代码块 Artifact 沙箱预览待补。 |
 | `I-009` | `shipped` | 明确「Bot vs 工作区」新手引导 + 多仓库工作区 | 新手反复困惑何时用 Bot / Workspace；全栈前后端分离用户抱怨默认 1 项目 = 1 Git 仓库。 | 已在侧栏 `Sidebar.tsx` 工作区标题补充清晰的一句话职责区分提示（工作区绑定仓库/看板/审阅/终端；Bot/群组负责跨工作区长期对话与记忆）。多仓库工作区作为后续中长期演进项保留。 |
 | `I-010` | `planned` | 终端 Smart Split（智能分屏） | 用户期待按当前窗格宽高比自动选择左右/上下分屏（如 `Cmd+Enter`）。 | 已在 `src/components/terminal/splitTree.ts` 新增纯函数 `pickSmartSplitDirection(width, height)`（宽大于等于高时向右分屏，否则向下分屏）；快捷键 `Cmd+Enter` UI 接线待补。 |

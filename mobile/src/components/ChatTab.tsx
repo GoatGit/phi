@@ -688,7 +688,46 @@ export function ChatTab({
               }
               return (
                 <div key={m.id} className="pm-msg pm-msg-bot">
-                  <div className="pm-msg-author">{m.senderName}</div>
+                  <div
+                    className="pm-msg-author"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
+                    <span>{m.senderName}</span>
+                    {stripped.trim() && (
+                      <button
+                        type="button"
+                        aria-label="引用回复"
+                        onClick={() => {
+                          const firstLine = stripped
+                            .trim()
+                            .split("\n")
+                            .find((l) => l.trim().length > 0)
+                            ?.slice(0, 120);
+                          if (!firstLine) return;
+                          setDraft((prev) => {
+                            const quote = `> ${firstLine}\n\n`;
+                            return prev.trim() ? `${prev}\n${quote}` : quote;
+                          });
+                          textareaRef.current?.focus();
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          color: "var(--fg-3)",
+                          fontSize: 11,
+                          padding: "0 4px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        引用
+                      </button>
+                    )}
+                  </div>
                   <SimpleMarkdown text={stripped} transformText={fmtMention} />
                 </div>
               );
