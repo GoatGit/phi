@@ -1775,3 +1775,17 @@ pub async fn router_worktree_overlaps(
         .await
         .map_err(|e| format!("worktree-overlaps-task-failed:{e}"))?
 }
+
+/// 检查已登记工作区当前分支相对 upstream 落后的提交数（`I-025`）。
+#[tauri::command]
+pub async fn router_worktree_behind(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Option<usize>, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || crate::super_agent::worktree::base_behind_remote(&validated))
+        .await
+        .map_err(|e| format!("worktree-behind-task-failed:{e}"))?
+}

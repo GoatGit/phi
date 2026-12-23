@@ -756,6 +756,8 @@ export const superAgentApi = {
   /** 检测并行工作树的同文件碰撞（I-024）。 */
   worktreeOverlaps: (root: string) =>
     invoke<WorktreeOverlap[]>("router_worktree_overlaps", { root }),
+  worktreeBehind: (root: string) =>
+    invoke<number | null>("router_worktree_behind", { root }),
 };
 
 /** 并行工作树同文件碰撞条目（I-024）。 */

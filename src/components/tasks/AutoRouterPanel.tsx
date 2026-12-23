@@ -150,16 +150,22 @@ function WorktreeCleanupRow({
     bytes: number;
     dirty: number;
     overlaps: string[];
+    behind: number;
   } | null>(null);
 
   const scan = async () => {
     setScanning(true);
     try {
-      const [lists, overlapLists] = await Promise.all([
+      const [lists, overlapLists, behindLists] = await Promise.all([
         Promise.all(roots.map((r) => superAgentApi.worktreeUsage(r))),
         Promise.all(
           roots.map((r) =>
             superAgentApi.worktreeOverlaps(r).catch(() => []),
+          ),
+        ),
+        Promise.all(
+          roots.map((r) =>
+            superAgentApi.worktreeBehind(r).catch(() => null),
           ),
         ),
       ]);
@@ -167,11 +173,16 @@ function WorktreeCleanupRow({
       const overlapFiles = Array.from(
         new Set(overlapLists.flat().map((o) => o.file)),
       );
+      const maxBehind = behindLists.reduce<number>(
+        (acc, n) => (typeof n === "number" && n > acc ? n : acc),
+        0,
+      );
       setSummary({
         count: flat.length,
         bytes: flat.reduce((acc, item) => acc + item.sizeBytes, 0),
         dirty: flat.filter((item) => item.dirty).length,
         overlaps: overlapFiles,
+        behind: maxBehind,
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -215,6 +226,11 @@ function WorktreeCleanupRow({
         <div className="mt-0.5 text-[10px] text-fg-3">
           提示：node_modules / .venv 建议使用 pnpm store 硬链接或共享软链，减少多棵工作树重复占用。
         </div>
+        {summary && summary.behind > 0 && (
+          <div className="mt-0.5 text-[10.5px] font-medium text-warning">
+            基准分支落后上游 {summary.behind} 个提交，建树前建议先 git pull
+          </div>
+        )}
         {summary && summary.overlaps.length > 0 && (
           <div className="mt-0.5 truncate text-[10.5px] font-medium text-warning">
             {summary.overlaps.length} 个文件存在并行冲突：
