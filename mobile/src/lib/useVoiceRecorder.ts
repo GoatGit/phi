@@ -120,7 +120,7 @@ export async function transcribeMobileAudio(
     headers: {
       "Content-Type": "application/json",
       "X-PHI-Device-Id": deviceId || "mobile-unknown",
-      "X-PHI-App-Version": "mobile-0.1.1",
+      "X-PHI-App-Version": "mobile-0.1.2",
     },
     body: JSON.stringify({
       audioBase64: audio.audioBase64,

@@ -35,7 +35,7 @@ export function BottomSheet({
           <div className="pm-sheet-head">
             <span className="pm-sheet-title">{title}</span>
             <button type="button" className="pm-sheet-close" aria-label="关闭" onClick={onClose}>
-              <X size={16} />
+              <X size={20} strokeWidth={2} />
             </button>
           </div>
         )}
@@ -91,7 +91,7 @@ export function OptionSheet({
                   <span className="pm-option-label">{opt.label}</span>
                   {opt.meta && <span className="pm-option-meta">{opt.meta}</span>}
                 </span>
-                {active && <Check size={16} className="pm-option-check" />}
+                {active && <Check size={19} strokeWidth={2.2} className="pm-option-check" />}
               </button>
             );
           })}

@@ -172,7 +172,7 @@ export function DevicesTab({
                 .catch((e) => setError(formatMobileError(e)))
             }
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={16} strokeWidth={1.9} />
             重连
           </button>
         </div>
@@ -269,7 +269,7 @@ export function DevicesTab({
                   disabled={pairInput.length !== 6 || pairing}
                   onClick={() => void handlePair()}
                 >
-                  <Plus size={14} />
+                  <Plus size={17} strokeWidth={2} />
                   <span>{pairing ? "配对中…" : "确认配对"}</span>
                 </button>
               )}
@@ -320,7 +320,7 @@ export function DevicesTab({
                     className="pm-device-select"
                     onClick={() => onSelectNode(node.nodeId)}
                   >
-                    <Laptop size={16} className="pm-row-icon" />
+                    <Laptop size={20} strokeWidth={1.85} className="pm-row-icon" />
                     <div className="pm-task-main">
                       <div className="pm-row" style={{ gap: 6 }}>
                         <span className="pm-task-title pm-truncate">{node.displayName}</span>
@@ -343,7 +343,7 @@ export function DevicesTab({
                       disabled={pingingId === node.nodeId}
                       onClick={() => void handlePing(node.nodeId)}
                     >
-                      <RefreshCw size={14} />
+                      <RefreshCw size={17} strokeWidth={1.9} />
                     </button>
                     {confirmRevokeId === node.nodeId ? (
                       <>
@@ -361,7 +361,7 @@ export function DevicesTab({
                         aria-label={`移除 ${node.displayName}`}
                         onClick={() => setConfirmRevokeId(node.nodeId)}
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={17} strokeWidth={1.9} />
                       </button>
                     )}
                   </div>
@@ -377,7 +377,7 @@ export function DevicesTab({
           <div className="pm-section-label">快捷终端 · {selectedNode.displayName}</div>
           <div className="pm-group pm-group-pad pm-stack" style={{ gap: 8 }}>
             <div className="pm-row">
-              <Terminal size={14} className="pm-row-icon" />
+              <Terminal size={17} strokeWidth={1.9} className="pm-row-icon" />
               <input
                 className="pm-input pm-mono"
                 placeholder="git status"
@@ -429,7 +429,7 @@ export function DevicesTab({
           </div>
           <div className="pm-group-row">
             <span className="pm-row">
-              <Bell size={15} className="pm-row-icon" />
+              <Bell size={19} strokeWidth={1.9} className="pm-row-icon" />
               <span>唤醒通知</span>
             </span>
             <button
@@ -447,7 +447,7 @@ export function DevicesTab({
           >
             <span className="pm-muted">推送令牌（高级）</span>
             <ChevronRight
-              size={14}
+              size={17}
               className="pm-row-icon"
               style={{ transform: showPushToken ? "rotate(90deg)" : undefined, transition: "transform 150ms ease" }}
             />

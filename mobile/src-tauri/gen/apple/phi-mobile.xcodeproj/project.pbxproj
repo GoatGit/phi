@@ -161,18 +161,18 @@
 			path = Sources;
 			sourceTree = "<group>";
 		};
-		"TEMP_D943F676-70F4-40E1-B769-04AC83559F2A" /* x86_64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = x86_64;
-			sourceTree = "<group>";
-		};
-		"TEMP_FAFCC57B-960A-47EB-B429-60CC88BC88A6" /* arm64 */ = {
+		"TEMP_120B5BF2-ADED-4539-BCD7-C03FF1DDB806" /* arm64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = arm64;
+			sourceTree = "<group>";
+		};
+		"TEMP_B3BB3149-2DF8-4D74-89AF-57FB86A981C2" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */

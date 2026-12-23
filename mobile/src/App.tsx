@@ -28,12 +28,22 @@ import { ChatTab, type ChatTarget } from "./components/ChatTab";
 import { TasksTab } from "./components/TasksTab";
 import { ReviewTab } from "./components/ReviewTab";
 import { DevicesTab } from "./components/DevicesTab";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import phiLogoLight from "./assets/phi/phi-logo-light.png";
 import phiLogoDark from "./assets/phi/phi-logo-dark.png";
 
 type TabId = "chat" | "tasks" | "review" | "devices";
 export type ThemeMode = "system" | "light" | "dark";
 const THEME_KEY = "phi-mobile-theme";
+const ONBOARDED_KEY = "phi-mobile-onboarded";
+
+function readOnboarded(): boolean {
+  try {
+    return localStorage.getItem(ONBOARDED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function readThemeMode(): ThemeMode {
   try {
@@ -67,6 +77,10 @@ export function App() {
     () => readMobileCache<string>("selected-node"),
   );
   const [prefs, setPrefs] = useState<MobilePrefs>({ pushEnabled: false });
+  const [nodesLoaded, setNodesLoaded] = useState(
+    () => (readMobileCache<TrustedNode[]>("nodes")?.length ?? 0) > 0,
+  );
+  const [onboarded, setOnboarded] = useState<boolean>(readOnboarded);
 
   // 抽屉里的 Bots / 群组列表与选中目标（与 ChatTab 实时共享）
   const [bots, setBots] = useState<RemoteBot[]>([]);
@@ -87,6 +101,7 @@ export function App() {
     ]);
     setStatus(s);
     setNodes(list);
+    setNodesLoaded(true);
     setPrefs(p);
     writeMobileCache("nodes", list);
     setSelectedNodeId((prev) => {
@@ -195,6 +210,26 @@ export function App() {
       ? selectedTarget?.name ?? "PHI"
       : PAGE_TITLES[effectiveTab];
 
+  const handleFinishWelcome = () => {
+    setOnboarded(true);
+    try {
+      localStorage.setItem(ONBOARDED_KEY, "1");
+    } catch {
+      // 忽略隐私模式异常
+    }
+    setTab("devices");
+  };
+
+  if (nodesLoaded && nodes.length === 0 && !onboarded) {
+    return (
+      <WelcomeScreen
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onStart={handleFinishWelcome}
+      />
+    );
+  }
+
   return (
     <div className={`pm-app-frame ${drawerOpen ? "pm-drawer-is-open" : ""}`}>
       {/* 左侧滑出抽屉（ChatGPT iOS 风格） */}
@@ -218,7 +253,7 @@ export function App() {
               setDrawerQuery("");
             }}
           >
-            {drawerSearchOpen ? <X size={16} /> : <Search size={17} />}
+            {drawerSearchOpen ? <X size={21} strokeWidth={1.9} /> : <Search size={21} strokeWidth={1.9} />}
           </button>
         </div>
 
@@ -241,7 +276,7 @@ export function App() {
               className={`pm-drawer-item ${effectiveTab === "chat" ? "pm-drawer-item-active" : ""}`}
               onClick={() => handleOpenTab("chat")}
             >
-              <MessageSquare size={17} strokeWidth={1.8} />
+              <MessageSquare size={22} strokeWidth={1.9} />
               <span>对话</span>
             </button>
             <button
@@ -249,7 +284,7 @@ export function App() {
               className={`pm-drawer-item ${effectiveTab === "tasks" ? "pm-drawer-item-active" : ""}`}
               onClick={() => handleOpenTab("tasks")}
             >
-              <SquareKanban size={17} strokeWidth={1.8} />
+              <SquareKanban size={22} strokeWidth={1.9} />
               <span>任务</span>
             </button>
             <button
@@ -257,7 +292,7 @@ export function App() {
               className={`pm-drawer-item ${effectiveTab === "review" ? "pm-drawer-item-active" : ""}`}
               onClick={() => handleOpenTab("review")}
             >
-              <GitPullRequest size={17} strokeWidth={1.8} />
+              <GitPullRequest size={22} strokeWidth={1.9} />
               <span>审阅</span>
             </button>
             <button
@@ -265,7 +300,7 @@ export function App() {
               className={`pm-drawer-item ${effectiveTab === "devices" ? "pm-drawer-item-active" : ""}`}
               onClick={() => handleOpenTab("devices")}
             >
-              <Laptop size={17} strokeWidth={1.8} />
+              <Laptop size={22} strokeWidth={1.9} />
               <span>设备</span>
             </button>
           </nav>
@@ -292,7 +327,9 @@ export function App() {
                         onClick={() => handlePickTarget(item)}
                       >
                         {item.kind === "group" ? (
-                          <Users size={15} strokeWidth={1.7} />
+                          <span className="pm-drawer-leading" aria-hidden>
+                            <Users size={19} strokeWidth={1.85} />
+                          </span>
                         ) : (
                           <span className="pm-drawer-avatar" aria-hidden>
                             {item.name.slice(0, 1)}
@@ -321,7 +358,9 @@ export function App() {
                       setDrawerOpen(false);
                     }}
                   >
-                    <Laptop size={15} strokeWidth={1.7} />
+                    <span className="pm-drawer-leading" aria-hidden>
+                      <Laptop size={19} strokeWidth={1.85} />
+                    </span>
                     <span className="pm-truncate">{n.displayName}</span>
                   </button>
                 ))}
@@ -332,7 +371,7 @@ export function App() {
 
         <div className="pm-drawer-footer">
           <button type="button" className="pm-drawer-cta" onClick={handleNewChat}>
-            <SquarePen size={15} />
+            <SquarePen size={20} strokeWidth={1.9} />
             <span>新对话</span>
           </button>
           <button
@@ -348,11 +387,11 @@ export function App() {
             onClick={cycleTheme}
           >
             {theme === "light" ? (
-              <Sun size={16} />
+              <Sun size={21} strokeWidth={1.9} />
             ) : theme === "dark" ? (
-              <Moon size={16} />
+              <Moon size={21} strokeWidth={1.9} />
             ) : (
-              <Monitor size={16} />
+              <Monitor size={21} strokeWidth={1.9} />
             )}
           </button>
         </div>
@@ -377,7 +416,7 @@ export function App() {
             aria-label="打开菜单"
             onClick={() => setDrawerOpen(true)}
           >
-            <Equal size={18} strokeWidth={1.9} />
+            <Equal size={23} strokeWidth={2} />
           </button>
 
           <div className="pm-float-center">
@@ -400,7 +439,7 @@ export function App() {
               aria-label="新对话"
               onClick={handleNewChat}
             >
-              <SquarePen size={16} strokeWidth={1.8} />
+              <SquarePen size={21} strokeWidth={1.9} />
             </button>
           ) : (
             <button
@@ -410,11 +449,11 @@ export function App() {
               onClick={cycleTheme}
             >
               {theme === "light" ? (
-                <Sun size={16} />
+                <Sun size={21} strokeWidth={1.9} />
               ) : theme === "dark" ? (
-                <Moon size={16} />
+                <Moon size={21} strokeWidth={1.9} />
               ) : (
-                <Monitor size={16} />
+                <Monitor size={21} strokeWidth={1.9} />
               )}
             </button>
           )}

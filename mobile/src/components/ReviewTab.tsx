@@ -111,16 +111,16 @@ export function ReviewTab({
           }}
         >
           <span className="pm-truncate">{activeWs ? activeWs.name : wsLoading ? "加载中…" : "暂无工作区"}</span>
-          <ChevronDown size={14} className="pm-row-icon" />
+          <ChevronDown size={16} className="pm-row-icon" />
         </button>
         <button
           type="button"
-          className="pm-btn pm-btn-subtle"
+          className="pm-icon-btn"
           aria-label="刷新变更"
           disabled={loading || wsLoading}
           onClick={() => void (activeRoot ? loadDiff() : loadWorkspaces())}
         >
-          <RefreshCw size={15} />
+          <RefreshCw size={18} strokeWidth={1.9} />
         </button>
       </div>
 
@@ -145,7 +145,7 @@ export function ReviewTab({
                     className="pm-btn pm-btn-sm pm-btn-primary"
                     onClick={() => void decideTask(task.id, "Done")}
                   >
-                    <Check size={13} />
+                    <Check size={16} strokeWidth={2.1} />
                     通过
                   </button>
                   <button
@@ -153,7 +153,7 @@ export function ReviewTab({
                     className="pm-btn pm-btn-sm pm-btn-danger"
                     onClick={() => void decideTask(task.id, "In Progress")}
                   >
-                    <RotateCcw size={13} />
+                    <RotateCcw size={15} strokeWidth={2} />
                     退回
                   </button>
                 </div>

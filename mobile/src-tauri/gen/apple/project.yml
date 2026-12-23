@@ -55,8 +55,8 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.1.1
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: 0.1.2
+        CFBundleVersion: "4"
     entitlements:
       path: phi-mobile_iOS/phi-mobile_iOS.entitlements
     scheme:

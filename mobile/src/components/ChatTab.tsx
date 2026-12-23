@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Mic } from "lucide-react";
 import {
-  ArrowUp,
   AtSign,
   ChevronRight,
   FileText,
@@ -510,7 +509,7 @@ export function ChatTab({
           </div>
         ) : messages.length === 0 ? (
           <div className="pm-hero-empty">
-            <div className="pm-hero-title">询问 {selected?.name}</div>
+            <div className="pm-hero-title">{selected ? `询问 ${selected.name}` : "正在加载…"}</div>
             <div className="pm-muted">
               {activeWsName ? `当前工作区：${activeWsName}` : "点「+」可选择工作区、文件或技能"}
             </div>
@@ -528,7 +527,7 @@ export function ChatTab({
                       <div className="pm-user-atts">
                         {msgAtts.map((a, idx) => (
                           <span key={idx} className="pm-user-att-pill">
-                            {a.kind === "file" ? <FileText size={11} /> : <Sparkles size={11} />}
+                            {a.kind === "file" ? <FileText size={13} /> : <Sparkles size={13} />}
                             <span>{a.label}</span>
                           </span>
                         ))}
@@ -548,7 +547,7 @@ export function ChatTab({
             {awaitingMsg && (
               <div className="pm-card pm-stack" style={{ borderColor: "var(--warning)", background: "var(--warning-soft)" }}>
                 <div className="pm-row">
-                  <Sparkles size={14} color="var(--warning-text)" />
+                  <Sparkles size={17} color="var(--warning-text)" />
                   <span className="pm-title" style={{ fontSize: 13 }}>等待你拍板</span>
                 </div>
                 <div className="pm-row">
@@ -626,14 +625,14 @@ export function ChatTab({
               onClick={() => setPanel("ws")}
             >
               <span className="pm-row">
-                <Folder size={16} className="pm-row-icon" />
+                <Folder size={19} className="pm-row-icon" />
                 <span>工作区</span>
               </span>
               <span className="pm-row" style={{ gap: 4 }}>
                 <span className="pm-muted pm-truncate" style={{ maxWidth: 140 }}>
                   {activeWsName || "默认"}
                 </span>
-                <ChevronRight size={15} className="pm-row-icon" />
+                <ChevronRight size={18} className="pm-row-icon" />
               </span>
             </button>
             <button
@@ -642,10 +641,10 @@ export function ChatTab({
               onClick={() => void openFiles("")}
             >
               <span className="pm-row">
-                <FileText size={16} className="pm-row-icon" />
+                <FileText size={19} className="pm-row-icon" />
                 <span>引用文件</span>
               </span>
-              <ChevronRight size={15} className="pm-row-icon" />
+              <ChevronRight size={18} className="pm-row-icon" />
             </button>
             <button
               type="button"
@@ -653,10 +652,10 @@ export function ChatTab({
               onClick={() => void openSkills()}
             >
               <span className="pm-row">
-                <Sparkles size={16} className="pm-row-icon" />
+                <Sparkles size={19} className="pm-row-icon" />
                 <span>引用技能</span>
               </span>
-              <ChevronRight size={15} className="pm-row-icon" />
+              <ChevronRight size={18} className="pm-row-icon" />
             </button>
           </div>
 
@@ -728,7 +727,7 @@ export function ChatTab({
                 onClick={() => void openFiles(fsDir.split("/").slice(0, -1).join("/"))}
               >
                 <span className="pm-row">
-                  <Folder size={15} className="pm-row-icon" />
+                  <Folder size={19} className="pm-row-icon" />
                   <span className="pm-option-label">.. 上一级</span>
                 </span>
               </button>
@@ -760,13 +759,13 @@ export function ChatTab({
                   >
                     <span className="pm-row" style={{ minWidth: 0, flex: 1 }}>
                       {entry.isDir ? (
-                        <Folder size={15} className="pm-row-icon" />
+                        <Folder size={19} className="pm-row-icon" />
                       ) : (
-                        <FileText size={15} className="pm-row-icon" />
+                        <FileText size={19} className="pm-row-icon" />
                       )}
                       <span className="pm-option-label pm-truncate">{entry.name}</span>
                     </span>
-                    {entry.isDir && <ChevronRight size={15} className="pm-row-icon" />}
+                    {entry.isDir && <ChevronRight size={18} className="pm-row-icon" />}
                   </button>
                 );
               })
@@ -829,7 +828,7 @@ export function ChatTab({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setPanel("plus")}
               >
-                <Folder size={11} />
+                <Folder size={13} />
                 <span>{activeWsName}</span>
               </button>
             )}
@@ -845,14 +844,14 @@ export function ChatTab({
             )}
             {attachments.map((att) => (
               <span key={att.id} className="pm-attach-chip">
-                {att.kind === "file" ? <FileText size={11} /> : <Sparkles size={11} />}
+                {att.kind === "file" ? <FileText size={13} /> : <Sparkles size={13} />}
                 <span>{att.name}</span>
                 <button
                   type="button"
                   aria-label={`移除 ${att.name}`}
                   onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
                 >
-                  <X size={10} />
+                  <X size={12} strokeWidth={2.2} />
                 </button>
               </span>
             ))}
@@ -871,7 +870,7 @@ export function ChatTab({
               setPanel((p) => (p === "none" ? "plus" : "none"));
             }}
           >
-            <Plus size={18} strokeWidth={1.9} />
+            <Plus size={23} strokeWidth={2} />
           </button>
           {selected?.kind === "group" && (
             <button
@@ -884,7 +883,7 @@ export function ChatTab({
                 setMentionOpen((o) => !o);
               }}
             >
-              <AtSign size={15} strokeWidth={1.9} />
+              <AtSign size={20} strokeWidth={2} />
             </button>
           )}
           <textarea
@@ -901,8 +900,14 @@ export function ChatTab({
                 setMentionOpen(true);
               }
             }}
+            enterKeyHint="send"
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                e.keyCode !== 229
+              ) {
                 e.preventDefault();
                 void handleSend();
               }
@@ -922,40 +927,28 @@ export function ChatTab({
                 setSending(false);
               }}
             >
-              <Square size={12} fill="currentColor" />
+              <Square size={15} fill="currentColor" />
             </button>
           ) : (
-            <>
-              <button
-                type="button"
-                className="pm-pill-icon pm-pill-icon-sub"
-                aria-label={voiceRecorder.recording ? "停止录音" : "语音输入"}
-                disabled={!selected || transcribing}
-                style={
-                  voiceRecorder.recording
-                    ? { color: "#ef4444" }
-                    : undefined
-                }
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void toggleVoiceInput()}
-              >
-                {voiceRecorder.recording ? (
-                  <Square size={12} fill="currentColor" />
-                ) : (
-                  <Mic size={16} strokeWidth={1.9} />
-                )}
-              </button>
-              <button
-                type="button"
-                className="pm-pill-send"
-                aria-label="发送"
-                disabled={!selected || (!draft.trim() && attachments.length === 0)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void handleSend()}
-              >
-                <ArrowUp size={17} strokeWidth={2.2} />
-              </button>
-            </>
+            <button
+              type="button"
+              className="pm-pill-icon pm-pill-icon-sub"
+              aria-label={voiceRecorder.recording ? "停止录音" : "语音输入"}
+              disabled={!selected || transcribing}
+              style={
+                voiceRecorder.recording
+                  ? { color: "#ef4444" }
+                  : undefined
+              }
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void toggleVoiceInput()}
+            >
+              {voiceRecorder.recording ? (
+                <Square size={15} fill="currentColor" />
+              ) : (
+                <Mic size={22} strokeWidth={1.95} />
+              )}
+            </button>
           )}
         </div>
       </div>

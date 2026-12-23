@@ -133,15 +133,15 @@ export function TasksTab({
         >
           <span className="pm-truncate">{activeWs ? activeWs.name : wsLoading ? "加载中…" : "暂无工作区"}</span>
           {activeWs && <span className="pm-muted">{activeWs.openTasks}</span>}
-          <ChevronDown size={14} className="pm-row-icon" />
+          <ChevronDown size={16} className="pm-row-icon" />
         </button>
         <button
           type="button"
-          className="pm-btn pm-btn-subtle"
+          className="pm-icon-btn"
           aria-label="刷新任务"
           onClick={() => void (activeRoot ? loadBoard() : loadWorkspaces())}
         >
-          <RefreshCw size={15} />
+          <RefreshCw size={18} strokeWidth={1.9} />
         </button>
       </div>
 
@@ -164,7 +164,7 @@ export function TasksTab({
           disabled={!activeRoot || !newTitle.trim() || creating}
           onClick={() => void handleCreate()}
         >
-          <Plus size={15} />
+          <Plus size={18} strokeWidth={2} />
           添加
         </button>
       </div>
@@ -201,7 +201,7 @@ export function TasksTab({
                 onClick={() => setStatusTask(task)}
               >
                 <span>{STATUS_LABELS[task.status] ?? task.status}</span>
-                <ChevronDown size={12} className="pm-row-icon" />
+                <ChevronDown size={14} className="pm-row-icon" />
               </button>
             </div>
           ))}
@@ -236,7 +236,7 @@ export function TasksTab({
                   </button>
                   <button
                     type="button"
-                    className="pm-btn pm-btn-sm pm-btn-primary"
+                    className="pm-icon-btn pm-icon-btn-primary"
                     aria-label={`立即运行 ${spec.title}`}
                     onClick={() =>
                       void mobileApi
@@ -245,7 +245,7 @@ export function TasksTab({
                         .catch((e) => setError(formatMobileError(e)))
                     }
                   >
-                    <Play size={12} />
+                    <Play size={15} />
                   </button>
                 </div>
               </div>
