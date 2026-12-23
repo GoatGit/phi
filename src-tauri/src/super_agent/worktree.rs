@@ -762,9 +762,56 @@ pub fn list_local_branches(root: &str) -> Result<Vec<String>, String> {
     Ok(branches)
 }
 
+/// 从已有本地分支在 `<仓库>/.worktrees/<slug>` 下新建工作树（`I-031`）。
+/// 严格拦截 `--` 开头参数注入、空名与路径穿越。
+pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String, String> {
+    let repo = Path::new(root);
+    if !repo.is_dir() {
+        return Err("workspace-not-dir".into());
+    }
+    let clean_branch = branch.trim();
+    if clean_branch.is_empty()
+        || clean_branch.starts_with('-')
+        || clean_branch.contains("..")
+        || clean_branch.contains('\0')
+        || clean_branch.chars().any(char::is_whitespace)
+    {
+        return Err("invalid-branch-name".into());
+    }
+    let folder = slug(name.trim());
+    if folder.is_empty() {
+        return Err("invalid-worktree-name".into());
+    }
+    let target_dir = repo.join(WORKTREES_DIR).join(&folder);
+    if target_dir.exists() {
+        return Err(format!("worktree-already-exists:{folder}"));
+    }
+    if let Some(parent) = target_dir.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("worktree-parent-failed:{e}"))?;
+    }
+    let target_str = target_dir.to_string_lossy().into_owned();
+    let output = git(repo, &["worktree", "add", "--", &target_str, clean_branch])?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("worktree-add-failed:{}", stderr.trim()));
+    }
+    Ok(target_str)
+}
+
 #[cfg(test)]
 mod base_behind_remote_tests {
-    use super::{base_behind_remote, list_local_branches};
+    use super::{base_behind_remote, create_from_branch, list_local_branches};
+
+    #[test]
+    fn create_from_branch_rejects_unsafe_branch_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_string_lossy();
+        assert!(create_from_branch(&root, "--detach", "wt").is_err());
+        assert!(create_from_branch(&root, "../evil", "wt").is_err());
+        assert!(create_from_branch(&root, "has space", "wt").is_err());
+        assert!(create_from_branch(&root, "", "wt").is_err());
+        assert!(create_from_branch(&root, "main", "").is_err());
+    }
 
     #[test]
     fn list_local_branches_returns_vec_for_git_repo() {

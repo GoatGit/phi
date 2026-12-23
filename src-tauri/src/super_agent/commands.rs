@@ -1803,3 +1803,21 @@ pub async fn router_worktree_branches(
         .await
         .map_err(|e| format!("worktree-branches-task-failed:{e}"))?
 }
+
+/// 从已有本地分支在 `<仓库>/.worktrees/` 下新建工作树（`I-031`）。
+#[tauri::command]
+pub async fn router_worktree_create_from_branch(
+    state: State<'_, AppState>,
+    root: String,
+    branch: String,
+    name: String,
+) -> Result<String, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        crate::super_agent::worktree::create_from_branch(&validated, &branch, &name)
+    })
+    .await
+    .map_err(|e| format!("worktree-create-branch-task-failed:{e}"))?
+}

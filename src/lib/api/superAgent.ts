@@ -760,6 +760,12 @@ export const superAgentApi = {
     invoke<number | null>("router_worktree_behind", { root }),
   worktreeBranches: (root: string) =>
     invoke<string[]>("router_worktree_branches", { root }),
+  worktreeCreateFromBranch: (root: string, branch: string, name: string) =>
+    invoke<string>("router_worktree_create_from_branch", {
+      root,
+      branch,
+      name,
+    }),
 };
 
 /** 并行工作树同文件碰撞条目（I-024）。 */
