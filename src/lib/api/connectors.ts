@@ -161,18 +161,23 @@ export const connectorsApi = {
     offset?: number;
     limit?: number;
   }): Promise<EmbeddedCatalogPage> {
-    return await invoke("openconnector_catalog", {
-      query: params.query ?? null,
-      filter: params.filter ?? null,
-      offset: params.offset ?? 0,
-      limit: params.limit ?? 36,
-    });
+    const key = `catalog:${params.filter ?? ""}:${params.query ?? ""}:${params.offset ?? 0}:${params.limit ?? 36}`;
+    return cachedConnectorCall(key, () =>
+      invoke("openconnector_catalog", {
+        query: params.query ?? null,
+        filter: params.filter ?? null,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? 36,
+      }),
+    );
   },
 
   async openConnectorProviderActions(
     service: string,
   ): Promise<EmbeddedCatalogAction[]> {
-    return await invoke("openconnector_provider_actions", { service });
+    return cachedConnectorCall(`actions:${service}`, () =>
+      invoke("openconnector_provider_actions", { service }),
+    );
   },
 
   async openConnectorConnectCredential(params: {
@@ -180,6 +185,7 @@ export const connectorsApi = {
     authType: "api_key" | "custom_credential";
     values: Record<string, string>;
   }): Promise<string> {
+    invalidateConnectorCache();
     return await invoke("openconnector_connect_credential", {
       service: params.service,
       authType: params.authType,
@@ -212,10 +218,13 @@ export const connectorsApi = {
   },
 
   async detectGhAuth(): Promise<GhAuthStatus> {
-    return await invoke("connector_detect_gh_auth");
+    return cachedConnectorCall("gh-auth", () =>
+      invoke("connector_detect_gh_auth"),
+    );
   },
 
   async connectGithubViaGh(): Promise<string> {
+    invalidateConnectorCache();
     return await invoke("connector_connect_github_via_gh", { apps: null });
   },
 
@@ -241,3 +250,37 @@ export const connectorsApi = {
     });
   },
 };
+
+const CONNECTOR_CACHE_TTL_MS = 15_000;
+const connectorCache = new Map<string, { expiresAt: number; value: unknown }>();
+const connectorInFlight = new Map<string, Promise<unknown>>();
+
+function cachedConnectorCall<T>(
+  key: string,
+  loader: () => Promise<T>,
+): Promise<T> {
+  const now = Date.now();
+  const hit = connectorCache.get(key);
+  if (hit && hit.expiresAt > now) {
+    return Promise.resolve(hit.value as T);
+  }
+  const pending = connectorInFlight.get(key);
+  if (pending) return pending as Promise<T>;
+  const promise = loader()
+    .then((value) => {
+      connectorCache.set(key, {
+        expiresAt: Date.now() + CONNECTOR_CACHE_TTL_MS,
+        value,
+      });
+      return value;
+    })
+    .finally(() => {
+      connectorInFlight.delete(key);
+    });
+  connectorInFlight.set(key, promise);
+  return promise;
+}
+
+function invalidateConnectorCache(): void {
+  connectorCache.clear();
+}

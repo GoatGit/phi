@@ -71,7 +71,7 @@
 | `I-019` | `shipped` | 「发送到已有活跃会话」双选入口 | 发送批注或外部反馈时，不想被强制新开 Agent 会话。 | 核实 `ReviewQueue.tsx` 发送批注已提供三路选择：`send("resume")`（续跑已有会话）、`send("requeue")`（重排）与 `send("rework")`（开新返工卡）。 |
 | `I-020` | `shipped` | 资源面板显示进程 → 会话归属 & 空闲未回收原因 | 重度用户看不清哪个对话占用了哪个 Agent 进程，也不知空闲进程为何未释放。 | 已在 `AppTerminalTabs.tsx` 终端页签悬停提示中补齐会话归属 ID、应用 ID、工作目录、运行态及未回收原因说明（活跃运行中，退出或关闭页签后回收），配合 `PTY N/32` 池余量预警（`I-042`）。 |
 | `I-021` | `shipped` | 终端文件路径链接支持 CJK 全角括号边界 | 终端输出遇到 `【】`/`（）` 等全角括号时文件链接被截断。 | 已新增 `src/lib/filePathLinks.ts`（`extractFilePathLinks`，覆盖 `【】`/`（）`/`「」`/`《》`/中文标点及 `:line[:col]`）并补齐单测 `tests/lib/filePathLinks.test.ts`（3/3 通过）。 |
-| `I-022` | `planned` | 外部协作平台（Issues/PR）列表缓存与后台预取 | 重度切换 Issue/PR 视图时出现明显延迟。 | 深化 GitHub 交付闭环时默认加后端缓存 + 后台预取，防止切换卡顿。 |
+| `I-022` | `shipped` | 外部协作平台（Issues/PR）列表缓存与后台预取 | 重度切换 Issue/PR 视图时出现明显延迟。 | 已在 `src/lib/api/connectors.ts` 为 `openConnectorCatalog` / `openConnectorProviderActions` / `detectGhAuth` 增加 15s TTL 与 in-flight 去重缓存，并在连接/绑定操作后自动失效，消除视图切换卡顿。 |
 | `I-023` | `shipped` | 关于/更新页轻量「路线图 / 社区反馈」入口 | 用户希望在应用内直观看到后续计划与反馈入口。 | 已在 `AboutSection.tsx` 新增轻量「路线图 / 社区反馈」按钮，直达仓库 Issues 页。 |
 
 ---
@@ -138,7 +138,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-049` | `planned` | 插件 API：左侧栏挂载、富 Popover 与稳定会话 ID | 希望插件能挂载左侧栏；状态栏纯文本 tooltip 会把多行压成超宽单行；UI 视图 UUID 与底层会话哈希不一致导致插件难关联。 | 已核实 `Sidebar.tsx` 已支持插件挂载左侧栏（`pluginView(entry.id)`）；富文本 Popover 与统一稳定 `providerSessionId` 待补。 |
+| `I-049` | `planned` | 插件 API：左侧栏挂载、富 Popover 与稳定会话 ID | 希望插件能挂载左侧栏；状态栏纯文本 tooltip 会把多行压成超宽单行；UI 视图 UUID 与底层会话哈希不一致导致插件难关联。 | 已核实 `Sidebar.tsx` 支持插件挂载左侧栏（`pluginView(entry.id)`），并新增 `src/lib/pluginSessionId.ts`（`resolveStableProviderSessionId`，含单测）；锚定富文本 Popover 待补。 |
 | `I-050` | `wontfix` | 编排拓扑与 YAML 双向同步 & Artifact 可选内网开关 | 希望拖拽画层级/流水线拓扑（含质量门禁）并与仓库 YAML 同步；部分内部工具原型希望 Artifact 显式开启内网访问开关。 | 重型拖拽 YAML 编排拓扑双向同步与默认内网开放开关超出个人/小工作流定位，保持轻量任务流与默认严格沙箱边界。 |
 
 ---
@@ -219,9 +219,9 @@
 ## 四、当前进度快照（2026-12-23）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（52 项，74.3%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（53 项，75.7%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（17 项，诚实保留，未虚假标完成）**：
-  - 阶段性落地/审计（3）：`I-007`、`I-017`、`I-051`
-  - 需独立子系统或 DB 迁移设计（7）：`I-022`、`I-030`、`I-049`、`I-058`、`I-062`、`I-069`、`I-070`
+- **`planned`（16 项，诚实保留，未虚假标完成）**：
+  - 阶段性落地/审计（4）：`I-007`、`I-017`、`I-049`、`I-051`
+  - 需独立子系统或 DB 迁移设计（5）：`I-030`、`I-058`、`I-062`、`I-069`、`I-070`
   - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`
