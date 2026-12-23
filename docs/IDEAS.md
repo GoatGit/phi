@@ -43,7 +43,7 @@
 | --- | --- | --- | --- | --- |
 | `I-006` | `shipped` | 跨 Bot 聊天全局全文搜索 & 文件内容全文搜索 | 用户高频反馈缺少跨全部 Bot 聊天的全文检索与仓库文件内容全文搜索。 | 已落地双端全文搜索：跨 Bot / 群组聊天（`Database::search_bot_messages()`、`bot_messages_search`、`⌘K` `CommandPalette.tsx` 直达话题）与本地工作区文件内容（纯 Rust `search_workspace_text()`、`workspace_fs_search`、`RepoFilesBrowser.tsx` 实时内容匹配与预览，回归切面 `rsi_cut_ideas_b3_search.rs`、`rsi_cut_ideas_b4_ws_search.rs`）。 |
 | `I-007` | `planned` | 移动端避坑：引用回复、直接下载文件、供应商切换对齐 | 外部移动端改版移除长按引用回复引发不满；PC 生成文件只能 share 无法直接下载；Android 仅能换模型不能换供应商。 | 移动端演进硬清单：已落地发送按钮、唤醒队列消费、过期工作区清理与草稿重试；长按引用回复、文件直接下载、供应商切换对齐继续排期。 |
-| `I-008` | `planned` | Artifact / HTML 原型沙箱实时预览面板 | 对话内生成 HTML 原型/报告时缺乏共享实时预览面板。 | 在 Bot 代码块回复与工作区预览中提供沙箱 HTML/SVG/Mermaid 实时渲染（复用现有预览容器）。 |
+| `I-008` | `planned` | Artifact / HTML 原型沙箱实时预览面板 | 对话内生成 HTML 原型/报告时缺乏共享实时预览面板。 | 工作区 `FilePreviewPane.tsx` 已内置严格沙箱 `<iframe sandbox="" srcDoc={textContent} />` HTML 实时预览；Bot 对话内代码块 Artifact 沙箱预览待补。 |
 | `I-009` | `shipped` | 明确「Bot vs 工作区」新手引导 + 多仓库工作区 | 新手反复困惑何时用 Bot / Workspace；全栈前后端分离用户抱怨默认 1 项目 = 1 Git 仓库。 | 已在侧栏 `Sidebar.tsx` 工作区标题补充清晰的一句话职责区分提示（工作区绑定仓库/看板/审阅/终端；Bot/群组负责跨工作区长期对话与记忆）。多仓库工作区作为后续中长期演进项保留。 |
 | `I-010` | `planned` | 终端 Smart Split（智能分屏） | 用户期待按当前窗格宽高比自动选择左右/上下分屏（如 `Cmd+Enter`）。 | 为内置终端与工作区分屏增加按宽高比自动选择的「智能分屏」动作。 |
 | `I-011` | `planned` | 可选全离线本地语音闭环（STT + TTS） | 多位用户青睐零 API 账单的全离线听写 + 语音回复体验，不满足于纯听写。 | 在现有云端语音转写之外，将本地离线 STT + TTS 列为后续可选零账单后端。 |
@@ -155,7 +155,7 @@
 | `I-052` | `planned` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 本地图片预览加 `mtime`/哈希防缓存；移动端支持拉取并内联渲染工作区相对路径图片。 |
 | `I-053` | `shipped` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 已落地目标记录原语 `recordLatestNotificationTarget()` / `getLatestNotificationTarget()`（`src/lib/agentPresets.ts`），并在 `BotChatPage.tsx` 回复完成时记录目标、在 `App.tsx` 绑定 `Cmd+Option+Enter` / `Ctrl+Alt+Enter` 一键直达。 |
 | `I-054` | `planned` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 在通知设置中支持按「需处理 / 完成 / 失败」分别静音或选择不同提示音。 |
-| `I-055` | `planned` | 提交框 `↑`/`↓` 历史回溯 & AI Commit 强绑定暂存 Diff | 提交输入框缺少方向键回溯历史消息的肌肉记忆；模板缺失时 AI 生成提交说明会静默退回占位文本而忽略实际 staged diff。 | 已落地 `src/lib/inputHistory.ts`（单测 `tests/lib/inputHistory.test.ts`）并在 `RemotePtyPanel.tsx` 接入 `↑`/`↓` 历史回溯。AI Commit 强制绑定暂存 diff 待补。 |
+| `I-055` | `shipped` | 提交框 `↑`/`↓` 历史回溯 & AI Commit 强绑定暂存 Diff | 提交输入框缺少方向键回溯历史消息的肌肉记忆；模板缺失时 AI 生成提交说明会静默退回占位文本而忽略实际 staged diff。 | 已落地 `src/lib/inputHistory.ts`（单测 `tests/lib/inputHistory.test.ts`），并已同时接入 `RemotePtyPanel.tsx` 终端输入与 `ReviewQueue.tsx` 提交说明输入框的 `↑`/`↓`（及 `Alt+↑`/`↓`）历史回溯；提交说明默认来自真实工作树差异草稿（`draftDelivery`）。 |
 | `I-056` | `planned` | Diff 批注快捷键全视图统一 | 新增批注与发送批注快捷键在标准 Git Diff、AI Diff 与普通文件夹工作区中行为不一致，打断键盘流。 | 统一抽象 Diff 批注快捷键与提交键位并展示按键提示。 |
 | `I-057` | `planned` | Windows 按项目切换 Shell（WSL / PowerShell / CMD） | 不同项目需混用 WSL 与 PowerShell，且部分仓库必须留在 `C:\` 盘；WSL 会话冷恢复易丢失 distro、路径风格与 CWD。 | 工作区支持 `shellOverride`；持久化并准确还原 WSL distro、路径映射与工作目录。 |
 

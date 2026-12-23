@@ -36,7 +36,7 @@ function DataTable({ rows }: { rows: string[][] }) {
         </thead>
         <tbody className="divide-y divide-border/70">
           {body.map((row, rIdx) => (
-            <tr key={rIdx} className="hover:bg-subtle/40">
+            <tr key={rIdx} className="hover:bg-subtle">
               {Array.from({ length: colCount }, (_, cIdx) => (
                 <td
                   key={cIdx}

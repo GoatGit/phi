@@ -24,6 +24,12 @@ import {
   type ReviewNote,
 } from "@/lib/api/superAgent";
 import { cn } from "@/lib/utils";
+import {
+  createInputHistory,
+  pushInputHistory,
+  stepInputHistoryDown,
+  stepInputHistoryUp,
+} from "@/lib/inputHistory";
 
 /**
  * 审阅队列（R-RV-5）。
@@ -56,6 +62,7 @@ export function ReviewQueue({
   const [draftOpen, setDraftOpen] = useState(false);
   const [draftLoading, setDraftLoading] = useState(false);
   const [draftCommit, setDraftCommit] = useState("");
+  const commitHistoryRef = useRef(createInputHistory());
   const [draftPrTitle, setDraftPrTitle] = useState("");
   const [draftPrBody, setDraftPrBody] = useState("");
   const [arena, setArena] = useState<ArenaComparison | null>(null);
@@ -223,13 +230,20 @@ export function ReviewQueue({
   const deliver = async (mode: DeliverMode, useDraft = false) => {
     if (!current) return;
     setWorking(true);
+    const trimmedDraftCommit = draftCommit.trim();
+    if (useDraft && trimmedDraftCommit) {
+      commitHistoryRef.current = pushInputHistory(
+        commitHistoryRef.current,
+        trimmedDraftCommit,
+      );
+    }
     try {
       const result = useDraft
         ? await superAgentApi.deliverReview(
             current.root,
             current.taskId,
             mode,
-            draftCommit,
+            trimmedDraftCommit || draftCommit,
             undefined,
             draftPrTitle,
             draftPrBody,
@@ -600,6 +614,41 @@ export function ReviewQueue({
                   rows={3}
                   value={draftCommit}
                   onChange={(e) => setDraftCommit(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    const el = e.currentTarget;
+                    if (
+                      e.key === "ArrowUp" &&
+                      (e.altKey ||
+                        (el.selectionStart === 0 && el.selectionEnd === 0))
+                    ) {
+                      const next = stepInputHistoryUp(
+                        commitHistoryRef.current,
+                        draftCommit,
+                      );
+                      if (next.value !== draftCommit) {
+                        e.preventDefault();
+                        commitHistoryRef.current = next.state;
+                        setDraftCommit(next.value);
+                      }
+                    } else if (
+                      e.key === "ArrowDown" &&
+                      (e.altKey ||
+                        (el.selectionStart === draftCommit.length &&
+                          el.selectionEnd === draftCommit.length))
+                    ) {
+                      const next = stepInputHistoryDown(
+                        commitHistoryRef.current,
+                        draftCommit,
+                      );
+                      if (next.value !== draftCommit) {
+                        e.preventDefault();
+                        commitHistoryRef.current = next.state;
+                        setDraftCommit(next.value);
+                      }
+                    }
+                  }}
+                  title="支持 ↑/↓（或 Alt+↑/↓）回溯历史提交说明"
                   className="w-full rounded-[6px] border border-border bg-canvas px-2 py-1.5 font-mono text-caption text-fg-1"
                 />
               </div>
