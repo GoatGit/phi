@@ -21,6 +21,53 @@ const GLOBAL_BOTS_DIR: &str = "bots";
 const PERSONA_FILE: &str = "persona.md";
 const MEMORY_FILE: &str = "memory.md";
 
+/// 跨 Bot / 群组话题全文搜索命中条目（`I-006`）。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotMessageSearchHit {
+    pub message_id: String,
+    pub thread_id: String,
+    pub target_kind: ThreadTargetKind,
+    pub target_id: String,
+    pub thread_title: String,
+    pub workspace_root: Option<String>,
+    pub sender_name: String,
+    pub snippet: String,
+    pub created_at: i64,
+}
+
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn make_search_snippet(content: &str, needle: &str, max_chars: usize) -> String {
+    let single_line: String = content
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lower_content = single_line.to_lowercase();
+    let lower_needle = needle.to_lowercase();
+    let Some(byte_idx) = lower_content.find(&lower_needle) else {
+        return single_line.chars().take(max_chars).collect();
+    };
+    let match_char = lower_content[..byte_idx].chars().count();
+    let total_chars = single_line.chars().count();
+    let half = max_chars / 2;
+    let start = match_char.saturating_sub(half);
+    let end = (start + max_chars).min(total_chars);
+    let core: String = single_line.chars().skip(start).take(end - start).collect();
+    let prefix = if start > 0 { "…" } else { "" };
+    let suffix = if end < total_chars { "…" } else { "" };
+    format!("{prefix}{core}{suffix}")
+}
+
 fn db_err(e: impl std::fmt::Display) -> AppError {
     AppError::Database(format!("Bots: {e}"))
 }
@@ -574,6 +621,56 @@ impl Database {
         }
         tx.commit().map_err(db_err)?;
         Ok(deleted)
+    }
+
+    /// 跨全部 Bot 与群组话题搜索消息内容（`I-006`）。
+    /// 对 `%` / `_` / `\` 做 `LIKE ... ESCAPE '\'` 转义，空查询返回空列表，结果按最新优先排序。
+    pub fn search_bot_messages(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<BotMessageSearchHit>, AppError> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let capped = limit.clamp(1, 100) as i64;
+        let pattern = format!("%{}%", escape_like_pattern(trimmed));
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare(
+                "SELECT m.id, m.thread_id, t.target_kind, t.target_id, t.title,
+                        t.workspace_root, m.sender_name, m.content, m.created_at
+                 FROM bot_messages m
+                 INNER JOIN bot_threads t ON t.id = m.thread_id
+                 WHERE m.content LIKE ?1 ESCAPE '\\'
+                 ORDER BY m.created_at DESC, m.rowid DESC
+                 LIMIT ?2",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![pattern, capped], |row| {
+                let kind_raw: String = row.get(2)?;
+                let content: String = row.get(7)?;
+                Ok(BotMessageSearchHit {
+                    message_id: row.get(0)?,
+                    thread_id: row.get(1)?,
+                    target_kind: ThreadTargetKind::parse(&kind_raw)
+                        .unwrap_or(ThreadTargetKind::Bot),
+                    target_id: row.get(3)?,
+                    thread_title: row.get(4)?,
+                    workspace_root: row.get(5)?,
+                    sender_name: row.get(6)?,
+                    snippet: make_search_snippet(&content, trimmed, 120),
+                    created_at: row.get(8)?,
+                })
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(db_err)?);
+        }
+        Ok(out)
     }
 
     // --------------------------------------------------------- bot_messages

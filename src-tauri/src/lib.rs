@@ -1660,6 +1660,7 @@ pub fn run() {
             bots::commands::bot_threads_delete_batch,
             bots::commands::bot_threads_mount_workspace,
             bots::commands::bot_messages_list,
+            bots::commands::bot_messages_search,
             bots::commands::bot_send_message,
             bots::commands::bot_cancel,
             bots::commands::bot_arena_select_winner,

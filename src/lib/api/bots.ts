@@ -209,6 +209,12 @@ export const botsApi = {
   listMessages(threadId: string): Promise<BotMessage[]> {
     return invoke("bot_messages_list", { threadId });
   },
+  searchMessages(
+    query: string,
+    limit?: number,
+  ): Promise<BotMessageSearchHit[]> {
+    return invoke("bot_messages_search", { query, limit: limit ?? null });
+  },
   cancelRun(threadId: string): Promise<boolean> {
     return invoke("bot_cancel", { threadId });
   },
@@ -343,4 +349,17 @@ export function createEmptyGroup(memberBotIds: string[] = []): BotGroup {
     createdAt: 0,
     updatedAt: 0,
   };
+}
+
+/** 跨 Bot / 群组话题全文搜索命中条目（I-006）。 */
+export interface BotMessageSearchHit {
+  messageId: string;
+  threadId: string;
+  targetKind: ThreadTargetKind;
+  targetId: string;
+  threadTitle: string;
+  workspaceRoot: string | null;
+  senderName: string;
+  snippet: string;
+  createdAt: number;
 }

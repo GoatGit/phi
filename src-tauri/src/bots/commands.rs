@@ -315,6 +315,19 @@ pub async fn bot_messages_list(
         .map_err(|e| e.to_string())
 }
 
+/// 跨全部 Bot 与群组话题搜索消息内容（`I-006`）。
+#[tauri::command]
+pub async fn bot_messages_search(
+    state: State<'_, AppState>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::bots::store::BotMessageSearchHit>, String> {
+    state
+        .db
+        .search_bot_messages(&query, limit.unwrap_or(30))
+        .map_err(|e| e.to_string())
+}
+
 /// 发送消息或继续接力调度（支持按单次发送动态指定群组协作模式、接力跳数上限与同题竞跑参战 Bot）。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
