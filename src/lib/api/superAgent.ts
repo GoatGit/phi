@@ -141,6 +141,10 @@ export interface RouterSettings {
   leaseSeconds: number;
   cooldownSeconds: number;
   judgeModel: string;
+  /** 后台自动化单轮 episode 步数上限（I-001，null = 默认）。 */
+  episodeMaxSteps?: number | null;
+  /** 后台自动化日费用熔断阈值（USD，I-001，null 或 <= 0 = 不启用）。 */
+  dailyCostBudgetUsd?: number | null;
   /** worker 后端（R-LF-1）：`auto` / `zellij` / `terminal`。 */
   workerBackend: string;
   /** 让智能体反向驱动 phi（R-CT）。关闭时本地端口根本不会监听。 */

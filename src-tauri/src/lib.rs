@@ -1718,6 +1718,7 @@ pub fn run() {
             net::commands::net_remote_pty_write,
             net::commands::net_remote_pty_close,
             net::commands::workspace_fs_list,
+            net::commands::workspace_fs_search,
             net::commands::workspace_fs_read,
             net::commands::workspace_fs_read_binary,
             voice::voice_start_recording,

@@ -632,6 +632,22 @@ impl Database {
         })
     }
 
+    /// 统计今日网关累计花费（USD），供 `I-001` 日预算熔断使用。
+    pub fn router_today_cost_usd(&self, now_ms: i64) -> Result<f64, AppError> {
+        let since_sec = start_of_today_ms(now_ms) / 1000;
+        let conn = lock_conn!(self.conn);
+        let total: f64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(CAST(total_cost_usd AS REAL)), 0.0)
+                 FROM proxy_request_logs
+                 WHERE created_at >= ?1",
+                params![since_sec],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        Ok(total.max(0.0))
+    }
+
     // -------------------------------------------------------------- schedules
 
     /// 一张卡上一次被排期触发的时刻（毫秒）。没跑过就是 `None`。

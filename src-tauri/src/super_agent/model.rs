@@ -247,6 +247,14 @@ pub struct RouterSettings {
     /// 取值是 phi 网关认的模型名；界面上给的是路由组别名 `group/<组名>`，
     /// 由网关展开成组内成员。没配、或网关没在监听，就退回规则版。
     pub episode_model: String,
+    /// 后台自动化单轮 episode 步数上限（`I-001`）。`None` = 使用默认值（`EPISODE_STEPS`），
+    /// 有效值钳位到 `1..=24`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_max_steps: Option<usize>,
+    /// 后台自动化日费用熔断阈值（美元，`I-001`）。`None` 或 `<= 0` = 不启用美元熔断；
+    /// 达到或超过时自动关闭本轮判官/模型调用，退回零成本确定性规则。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_cost_budget_usd: Option<f64>,
     /// worker 后端（R-LF-1）：`auto` / `zellij` / `terminal`。
     ///
     /// `auto` 是有 zellij 就用它、没有就退回托管终端；`zellij` 是「必须是它」，
@@ -301,6 +309,8 @@ impl Default for RouterSettings {
             worktree_delete_branch_on_failure: true,
             // 默认不用模型：先把确定性路径跑稳，模型是后来加上去的。
             episode_model: String::new(),
+            episode_max_steps: None,
+            daily_cost_budget_usd: None,
             // 打包态默认就用 zellij（R-LF-1 的拍板结论），没有它时自动退回托管终端。
             worker_backend: WORKER_BACKEND_AUTO.into(),
             control_enabled: false,
@@ -460,6 +470,25 @@ impl RouterSettings {
                         ..Default::default()
                     })
             })
+    }
+
+    /// 计算本轮 episode 实际允许的最大步数（钳位到 `1..=24`，默认退回 `default_steps`）。
+    pub fn effective_episode_steps(&self, default_steps: usize) -> usize {
+        self.episode_max_steps
+            .filter(|&n| n > 0)
+            .map(|n| n.clamp(1, 24))
+            .unwrap_or(default_steps)
+    }
+
+    /// 判断当日费用是否已触发 `I-001` 熔断（对 `None` / `<= 0` / `NaN` / `Infinity` 安全放行）。
+    pub fn daily_cost_budget_exceeded(&self, spent_usd: f64) -> bool {
+        let Some(budget) = self.daily_cost_budget_usd else {
+            return false;
+        };
+        if !budget.is_finite() || budget <= 0.0 || !spent_usd.is_finite() {
+            return false;
+        }
+        spent_usd >= budget
     }
 
     /// 把运行记录里的 `worker_app` 认回一个智能体 id。

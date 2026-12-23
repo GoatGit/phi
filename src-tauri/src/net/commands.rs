@@ -1112,6 +1112,124 @@ pub async fn workspace_fs_list(
     Ok(json!(entries))
 }
 
+/// 工作区文件内容全文搜索命中条目（`I-006`）。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSearchHit {
+    pub path: String,
+    pub line: usize,
+    pub snippet: String,
+}
+
+const WS_SEARCH_MAX_FILE_BYTES: u64 = 512 * 1024;
+const WS_SEARCH_MAX_SCANNED_FILES: usize = 5_000;
+const WS_SEARCH_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".worktrees",
+    ".next",
+    ".venv",
+    "__pycache__",
+];
+
+/// 在本地工作区内执行纯 Rust 安全文件内容搜索（`I-006`）：
+/// 跳过构建产物目录、符号链接、>512KB 大文件与二进制文件；大小写不敏感子串匹配。
+pub fn search_workspace_text(
+    root: &std::path::Path,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<WorkspaceSearchHit>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let needle = trimmed.to_lowercase();
+    let capped_hits = limit.clamp(1, 200);
+    let mut hits = Vec::new();
+    let mut scanned = 0usize;
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        if hits.len() >= capped_hits || scanned >= WS_SEARCH_MAX_SCANNED_FILES {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if hits.len() >= capped_hits || scanned >= WS_SEARCH_MAX_SCANNED_FILES {
+                break;
+            }
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("");
+                if WS_SEARCH_SKIP_DIRS.contains(&name) {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !meta.is_file() || meta.len() > WS_SEARCH_MAX_FILE_BYTES {
+                continue;
+            }
+            scanned += 1;
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if bytes.contains(&0) {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(root)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(&needle) {
+                    let snippet: String = line.trim().chars().take(160).collect();
+                    hits.push(WorkspaceSearchHit {
+                        path: rel.clone(),
+                        line: idx + 1,
+                        snippet,
+                    });
+                    if hits.len() >= capped_hits {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(hits)
+}
+
+#[tauri::command]
+pub async fn workspace_fs_search(
+    state: State<'_, AppState>,
+    root: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<WorkspaceSearchHit>, String> {
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
+    let max_hits = limit.unwrap_or(50);
+    tokio::task::spawn_blocking(move || search_workspace_text(&ws_root, &query, max_hits))
+        .await
+        .map_err(|e| format!("文件搜索任务失败：{e}"))?
+}
+
 #[tauri::command]
 pub async fn workspace_fs_read(
     state: State<'_, AppState>,

@@ -19,6 +19,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { CodeFileEditor } from "./CodeFileEditor";
 import { FilePreviewPane } from "./FilePreviewPane";
@@ -34,6 +35,12 @@ interface FsEntry {
   path: string;
   isDir: boolean;
   size: number;
+}
+
+interface WorkspaceSearchHit {
+  path: string;
+  line: number;
+  snippet: string;
 }
 
 interface PreviewState {
@@ -89,6 +96,13 @@ export function RepoFilesBrowser({
   const [editDraft, setEditDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [fileQuery, setFileQuery] = useState("");
+  const [contentHits, setContentHits] = useState<WorkspaceSearchHit[]>([]);
+  const [contentSearching, setContentSearching] = useState(false);
+  const [pendingNav, setPendingNav] = useState<
+    { kind: "open"; entry: FsEntry } | { kind: "up" } | null
+  >(null);
+  const isDirty = preview !== null && editDraft !== null && editDraft !== preview.content;
   const reqRef = useRef(0);
   const readReqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,10 +142,43 @@ export function RepoFilesBrowser({
     setEditDraft(null);
     setExtractedText("");
     setCwdRel("");
+    setContentHits([]);
     void loadDir("");
   }, [loadDir]);
 
-  const handleOpen = async (entry: FsEntry) => {
+  // 工作区文件内容全文搜索（I-006）：输入 >= 2 字符时防抖检索
+  useEffect(() => {
+    const q = fileQuery.trim();
+    if (q.length < 2) {
+      setContentHits([]);
+      setContentSearching(false);
+      return;
+    }
+    let alive = true;
+    setContentSearching(true);
+    const timer = setTimeout(() => {
+      void invoke<WorkspaceSearchHit[]>("workspace_fs_search", {
+        root,
+        query: q,
+        limit: 30,
+      })
+        .then((hits) => {
+          if (alive) setContentHits(Array.isArray(hits) ? hits : []);
+        })
+        .catch(() => {
+          if (alive) setContentHits([]);
+        })
+        .finally(() => {
+          if (alive) setContentSearching(false);
+        });
+    }, 220);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [root, fileQuery]);
+
+  const executeOpen = async (entry: FsEntry) => {
     if (entry.isDir) {
       readReqRef.current += 1;
       setPreview(null);
@@ -188,6 +235,14 @@ export function RepoFilesBrowser({
     }
   };
 
+  const handleOpen = (entry: FsEntry) => {
+    if (isDirty) {
+      setPendingNav({ kind: "open", entry });
+      return;
+    }
+    void executeOpen(entry);
+  };
+
   const handleSave = async () => {
     if (!preview || editDraft === null || saving) return;
     setSaving(true);
@@ -207,7 +262,7 @@ export function RepoFilesBrowser({
     }
   };
 
-  const handleGoUp = () => {
+  const executeGoUp = () => {
     if (!cwdRel) return;
     readReqRef.current += 1;
     const parts = cwdRel.split("/").filter(Boolean);
@@ -216,6 +271,15 @@ export function RepoFilesBrowser({
     setEditDraft(null);
     setExtractedText("");
     void loadDir(parts.join("/"));
+  };
+
+  const handleGoUp = () => {
+    if (!cwdRel) return;
+    if (isDirty) {
+      setPendingNav({ kind: "up" });
+      return;
+    }
+    executeGoUp();
   };
 
   const copyPayload = preview
@@ -244,6 +308,12 @@ export function RepoFilesBrowser({
       preview.category === "csv" ||
       preview.category === "tsv");
 
+  const filteredEntries = fileQuery.trim()
+    ? entries.filter((entry) =>
+        entry.name.toLowerCase().includes(fileQuery.trim().toLowerCase()),
+      )
+    : entries;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-4">
       <div className="flex items-center gap-2 text-[12px] text-fg-3">
@@ -261,6 +331,14 @@ export function RepoFilesBrowser({
         <span className="min-w-0 flex-1 truncate font-mono text-fg-2">
           /{cwdRel || "."}
         </span>
+        <input
+          type="search"
+          value={fileQuery}
+          onChange={(e) => setFileQuery(e.target.value)}
+          placeholder="筛选当前目录文件…"
+          aria-label="筛选当前目录文件"
+          className="h-7 w-40 rounded-control border border-border bg-surface px-2 text-[12px] text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
+        />
         <Button
           type="button"
           size="sm"
@@ -297,7 +375,7 @@ export function RepoFilesBrowser({
             <div className="py-8 text-center text-[12px] text-fg-3">空目录</div>
           ) : (
             <div className="space-y-0.5">
-              {entries.map((entry) => {
+              {filteredEntries.map((entry) => {
                 const Icon = entry.isDir ? Folder : fileIconFor(entry.path);
                 return (
                   <button
@@ -320,6 +398,41 @@ export function RepoFilesBrowser({
                   </button>
                 );
               })}
+            </div>
+          )}
+          {fileQuery.trim().length >= 2 && (
+            <div className="mt-3 border-t border-border pt-2">
+              <div className="px-2 pb-1 text-[10.5px] font-medium text-fg-3">
+                {contentSearching
+                  ? "正在搜索文件内容…"
+                  : `文件内容匹配（${contentHits.length}）`}
+              </div>
+              {contentHits.length > 0 && (
+                <div className="space-y-0.5">
+                  {contentHits.map((hit) => (
+                    <button
+                      key={`${hit.path}:${hit.line}`}
+                      type="button"
+                      onClick={() =>
+                        void handleOpen({
+                          name: hit.path.split("/").pop() || hit.path,
+                          path: hit.path,
+                          isDir: false,
+                          size: 0,
+                        })
+                      }
+                      className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-start transition-colors hover:bg-subtle"
+                    >
+                      <span className="truncate font-mono text-[11px] text-fg-2">
+                        {hit.path}:{hit.line}
+                      </span>
+                      <span className="truncate text-[10.5px] text-fg-3">
+                        {hit.snippet}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -447,6 +560,28 @@ export function RepoFilesBrowser({
           )}
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={pendingNav !== null}
+        title="放弃未保存的修改？"
+        message={
+          preview
+            ? `文件「${preview.path}」还有未保存的编辑内容。继续切换将丢失这些修改。`
+            : "当前文件还有未保存的编辑内容。继续切换将丢失这些修改。"
+        }
+        confirmText="放弃修改"
+        cancelText="继续编辑"
+        onConfirm={() => {
+          const target = pendingNav;
+          setPendingNav(null);
+          if (!target) return;
+          if (target.kind === "up") {
+            executeGoUp();
+          } else {
+            void executeOpen(target.entry);
+          }
+        }}
+        onCancel={() => setPendingNav(null)}
+      />
     </div>
   );
 }

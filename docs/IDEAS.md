@@ -31,7 +31,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-001` | `backlog` | 后台自动化任务独立选便宜小模型 + 单轮/日预算熔断 | 后台自动巡检默认高价模型，一轮消耗约 **4.3M token**，用户被迫手动关闭，并呼吁默认关闭。 | 守住「周期循环模型默认关」（见 `LESSONS.md`），为所有定时/巡检模型任务增加独立小模型选择器与预算熔断。 |
+| `I-001` | `planned` | 后台自动化任务独立选便宜小模型 + 单轮/日预算熔断 | 后台自动巡检默认高价模型，一轮消耗约 **4.3M token**，用户被迫手动关闭，并呼吁默认关闭。 | 已保持 `episode_model` 默认关闭（符合 `LESSONS.md`），并落地 `episodeMaxSteps`（钳位 `1..=24`）单轮步数上限、`dailyCostBudgetUsd` 日费用熔断、`router_today_cost_usd()` 统计及 `tick.rs` 自动降级至零成本规则（回归切面 `rsi_cut_ideas_b4_budget.rs`）。后续在 `AutoRouterPanel.tsx` 补齐设置输入控件。 |
 | `I-002` | `planned` | Worker 启动指令瘦身（按角色注入最小子集） | 每次派发让 worker 先读 **48 KB（12k–15k token）** 完整手册，上下文与费用浪费严重。 | 首期已落地（`super_agent/agents.rs`）：受限 Worker 自动裁剪 `需要先问用户` 列表，并新增 `compact_prompt_block()` 压缩记忆块空白与多余空行（回归切面 `rsi_cut_ideas_r2_slimming.rs`）。后续继续评估完整角色手册分片。 |
 | `I-003` | `shipped` | 层级 Bot 的 `Needs You` 上报权限硬策略 | 多层级协作时上下游 Bot 都会触发 `Needs You` 重复打扰，用户希望通过策略开关硬限制（如仅允许顶层节点上报）。 | 已落地后端硬策略 + DTO + `reconcile()` 运行时接线 + Bot 编辑弹窗开关（`BotEditorDialog.tsx`），默认 `true`，关闭后受限 Worker 仅上报 Lead Bot 汇总（回归切面 `rsi_cut_ideas_r1_escalation.rs`、`rsi_cut_ideas_r5_tier4_agent_match.rs`）。 |
 | `I-004` | `planned` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 已落地单 SQLite 事务的 `Database::delete_bot_threads()`、`bot_threads_delete_batch` 命令及 `BotChatPage.tsx` 话题菜单「清理其余 N 个话题」二次确认入口（回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。后续补齐自动归档与折叠分组。 |
@@ -41,7 +41,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-006` | `planned` | 跨 Bot 聊天全局全文搜索 & 文件内容全文搜索 | 用户高频反馈缺少跨全部 Bot 聊天的全文检索与仓库文件内容全文搜索。 | 已落地跨 Bot / 群组聊天全局搜索全链路：`Database::search_bot_messages()`、`bot_messages_search`、`botsApi.searchMessages()` 及 `⌘K` `CommandPalette.tsx` 防抖搜索与直达话题跳转（回归切面 `rsi_cut_ideas_b3_search.rs`）。后续补齐本地工作区文件内容全文搜索。 |
+| `I-006` | `shipped` | 跨 Bot 聊天全局全文搜索 & 文件内容全文搜索 | 用户高频反馈缺少跨全部 Bot 聊天的全文检索与仓库文件内容全文搜索。 | 已落地双端全文搜索：跨 Bot / 群组聊天（`Database::search_bot_messages()`、`bot_messages_search`、`⌘K` `CommandPalette.tsx` 直达话题）与本地工作区文件内容（纯 Rust `search_workspace_text()`、`workspace_fs_search`、`RepoFilesBrowser.tsx` 实时内容匹配与预览，回归切面 `rsi_cut_ideas_b3_search.rs`、`rsi_cut_ideas_b4_ws_search.rs`）。 |
 | `I-007` | `backlog` | 移动端避坑：引用回复、直接下载文件、供应商切换对齐 | 外部移动端改版移除长按引用回复引发不满；PC 生成文件只能 share 无法直接下载；Android 仅能换模型不能换供应商。 | PHI 移动端演进硬清单：保留引用回复、支持文件/媒体直接保存下载、供应商与模型切换对齐桌面端、Bot 文件夹同步。 |
 | `I-008` | `backlog` | Artifact / HTML 原型沙箱实时预览面板 | 对话内生成 HTML 原型/报告时缺乏共享实时预览面板。 | 在 Bot 代码块回复与工作区预览中提供沙箱 HTML/SVG/Mermaid 实时渲染。 |
 | `I-009` | `backlog` | 明确「Bot vs 工作区」新手引导 + 多仓库工作区 | 新手反复困惑何时用 Bot / Workspace；全栈前后端分离用户抱怨默认 1 项目 = 1 Git 仓库。 | 首启/空状态用一句话讲清两者分工；后续评估工作区挂载多 Git 仓库。 |
