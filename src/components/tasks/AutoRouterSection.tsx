@@ -54,7 +54,7 @@ const STATE_DOT: Record<string, string> = {
   failed: "bg-danger-text",
   paused: "bg-fg-3",
   done: "bg-fg-3",
-  idle: "bg-fg-3/40",
+  idle: "bg-fg-3",
 };
 
 /**

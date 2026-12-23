@@ -53,7 +53,11 @@ export function VoiceInputButton({
   const [customApiKey, setCustomApiKey] = useState("");
   const [customModel, setCustomModel] = useState("whisper-large-v3-turbo");
   const [savingSettings, setSavingSettings] = useState(false);
+  const [lastFailedAudio, setLastFailedAudio] = useState<RecordedAudio | null>(
+    null,
+  );
   const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -63,11 +67,34 @@ export function VoiceInputButton({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       clearTimer();
       void invoke("voice_cancel_recording").catch(() => undefined);
     };
   }, [clearTimer]);
+
+  // 打开配置弹窗时回填已保存的配置（API Key 仅返回脱敏占位符，后端保存时保留真 Key）
+  useEffect(() => {
+    if (!quotaDialogOpen) return;
+    let active = true;
+    void invoke<{
+      baseUrl?: string | null;
+      apiKey?: string | null;
+      model?: string | null;
+    }>("voice_get_settings")
+      .then((s) => {
+        if (!active) return;
+        setCustomBaseUrl(s.baseUrl ?? "");
+        setCustomApiKey(s.apiKey ?? "");
+        setCustomModel(s.model ?? "whisper-large-v3-turbo");
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [quotaDialogOpen]);
 
   const runTranscribe = useCallback(
     async (audio: RecordedAudio) => {
@@ -81,24 +108,43 @@ export function VoiceInputButton({
             regionHint: detectVoiceRegionHint(),
           },
         });
+        if (!mountedRef.current) return;
+        setLastFailedAudio(null);
         if (res.text.trim()) {
           onTranscribed(res.text.trim());
         } else {
           toast.info("未识别到清晰语音");
         }
       } catch (err) {
+        if (!mountedRef.current) return;
+        setLastFailedAudio(audio);
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("quota_exhausted") || msg.includes("not_configured")) {
           setQuotaDialogOpen(true);
         } else if (msg.includes("rate_limited")) {
-          toast.error("请求过于频繁，请稍后再试");
+          toast.error("请求过于频繁，请稍后再试", {
+            action: {
+              label: "重试",
+              onClick: () => void runTranscribe(audio),
+            },
+          });
         } else if (msg.includes("budget_paused")) {
-          toast.error("免费语音通道暂时繁忙，可配置自有 API Key 继续使用");
+          toast.error("免费语音通道暂时繁忙，可配置自有 API Key 继续使用", {
+            action: {
+              label: "配置",
+              onClick: () => setQuotaDialogOpen(true),
+            },
+          });
         } else {
-          toast.error(`语音转写失败：${msg}`);
+          toast.error(`语音转写失败：${msg}`, {
+            action: {
+              label: "重试",
+              onClick: () => void runTranscribe(audio),
+            },
+          });
         }
       } finally {
-        setTranscribing(false);
+        if (mountedRef.current) setTranscribing(false);
       }
     },
     [onTranscribed],
@@ -160,6 +206,7 @@ export function VoiceInputButton({
         return;
       }
       if (
+        !disabled &&
         e.altKey &&
         !e.metaKey &&
         !e.ctrlKey &&
@@ -172,7 +219,7 @@ export function VoiceInputButton({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [recording, handleCancel, handleToggle]);
+  }, [disabled, recording, handleCancel, handleToggle]);
 
   const handleSaveCustom = async () => {
     setSavingSettings(true);
@@ -186,6 +233,9 @@ export function VoiceInputButton({
       });
       toast.success("已保存自定义语音转写配置");
       setQuotaDialogOpen(false);
+      if (lastFailedAudio) {
+        void runTranscribe(lastFailedAudio);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -205,7 +255,7 @@ export function VoiceInputButton({
             type="button"
             aria-label="取消录音"
             onClick={handleCancel}
-            className="ms-0.5 flex h-4 w-4 items-center justify-center rounded-full hover:bg-danger/15"
+            className="ms-0.5 flex h-4 w-4 items-center justify-center rounded-full hover:bg-danger-soft"
           >
             <X className="h-3 w-3" />
           </button>

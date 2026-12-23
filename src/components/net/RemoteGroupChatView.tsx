@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import { BotMarkdown } from "@/components/bots/BotMarkdown";
+import { VoiceInputButton } from "@/components/bots/VoiceInputButton";
 import { Button } from "@/components/ui/button";
 import {
   netApi,
@@ -706,6 +707,7 @@ export function RemoteGroupChatView({
                 }
               }
               if (e.key === "Enter" && !e.shiftKey) {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 e.preventDefault();
                 handleSend();
               }
@@ -743,29 +745,37 @@ export function RemoteGroupChatView({
                 ))}
               </div>
             </div>
-            {sending ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={handleStop}
-                className="h-7 rounded-full px-3 text-[12px]"
-              >
-                <Square className="me-1 h-3 w-3 fill-current" />
-                停止
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                disabled={!draft.trim() && attachments.length === 0}
-                onClick={handleSend}
-                className="h-7 rounded-full px-3 text-[12px]"
-              >
-                <ArrowUp className="me-1 h-3 w-3" />
-                发送
-              </Button>
-            )}
+            <div className="flex shrink-0 items-center gap-1">
+              <VoiceInputButton
+                disabled={sending}
+                onTranscribed={(text) =>
+                  setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text))
+                }
+              />
+              {sending ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleStop}
+                  className="h-7 rounded-full px-3 text-[12px]"
+                >
+                  <Square className="me-1 h-3 w-3 fill-current" />
+                  停止
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!draft.trim() && attachments.length === 0}
+                  onClick={handleSend}
+                  className="h-7 rounded-full px-3 text-[12px]"
+                >
+                  <ArrowUp className="me-1 h-3 w-3" />
+                  发送
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </div>

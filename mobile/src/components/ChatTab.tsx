@@ -1084,6 +1084,19 @@ export function ChatTab({
                   <Mic size={22} strokeWidth={1.95} />
                 )}
               </button>
+              {!voiceRecorder.recording &&
+                (draft.trim().length > 0 || attachments.length > 0) && (
+                  <button
+                    type="button"
+                    className="pm-pill-send"
+                    aria-label="发送消息"
+                    disabled={!selected || transcribing}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void handleSend()}
+                  >
+                    <ArrowUp size={16} strokeWidth={2.2} />
+                  </button>
+                )}
             </>
           )}
         </div>

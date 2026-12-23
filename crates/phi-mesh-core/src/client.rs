@@ -217,7 +217,7 @@ impl MeshClient {
                 config_root,
                 trust,
                 target_node_id,
-                "ping",
+                crate::protocol::ops::NODE_PING,
                 json!({}),
                 Duration::from_secs(12),
             )

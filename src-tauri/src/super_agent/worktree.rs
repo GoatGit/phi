@@ -436,7 +436,7 @@ fn resolve_nearest(path: &Path) -> PathBuf {
 ///
 /// 只删 `<仓库>/.worktrees/` 下面的目录、只删 `phi/` 前缀的分支：传入的路径与分支
 /// 来自卡片记录，但它们毕竟是文件内容，不能当成「可以删任何地方」的凭据。
-pub(crate) fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(), String> {
+pub fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(), String> {
     let Some(repo) = repository_root(root)? else {
         return Ok(());
     };
@@ -452,12 +452,26 @@ pub(crate) fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(),
         return Err("worktree-foreign-path".into());
     }
     let base = repo.join(WORKTREES_DIR);
-    if !dir.starts_with(&base) {
+    // 禁止传入 `.worktrees` 目录本身或 `.worktrees/.`：必须是 `.worktrees/<name>` 直接子目录，
+    // 否则 `git worktree remove` 失败后的 `remove_dir_all` 会把整个 `.worktrees/` 连活跃树一并删光。
+    if !dir.starts_with(&base) || dir == base || dir.parent() != Some(base.as_path()) {
         return Err("worktree-foreign-path".into());
     }
-    // 目录已经存在时再比一次真实路径：符号链接等也能把 `starts_with` 骗过去。
-    if let (Ok(real_dir), Ok(real_base)) = (dir.canonicalize(), base.canonicalize()) {
-        if !real_dir.starts_with(&real_base) {
+    // 明确拒绝软链接目录本身，且若目标存在但 `canonicalize()` 失败则保守拒绝删除。
+    if let Ok(meta) = std::fs::symlink_metadata(&dir) {
+        if meta.file_type().is_symlink() {
+            return Err("worktree-foreign-path".into());
+        }
+        let real_base = base
+            .canonicalize()
+            .map_err(|_| "worktree-foreign-path".to_string())?;
+        let real_dir = dir
+            .canonicalize()
+            .map_err(|_| "worktree-foreign-path".to_string())?;
+        if real_dir == real_base
+            || !real_dir.starts_with(&real_base)
+            || real_dir.parent() != Some(real_base.as_path())
+        {
             return Err("worktree-foreign-path".into());
         }
     }

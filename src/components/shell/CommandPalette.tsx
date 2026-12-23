@@ -453,7 +453,7 @@ export function CommandPalette({
                       "flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-start transition-colors",
                       selected
                         ? "bg-subtle text-fg-1"
-                        : "text-fg-2 hover:bg-subtle/60",
+                        : "text-fg-2 hover:bg-subtle",
                     )}
                   >
                     {renderIcon(entry)}

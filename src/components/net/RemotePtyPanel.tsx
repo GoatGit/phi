@@ -44,6 +44,14 @@ export function RemotePtyPanel({
       if (disposed) return;
       const msg = ev.payload;
       if (!msg || msg.sessionId !== activeSidRef.current) return;
+      if (msg.ok === false || msg.error) {
+        const errText = msg.error || "远程终端连接异常";
+        setOutput((prev) => `${prev}\n[错误 · ${errText}]\n`);
+        toast.error(errText);
+        activeSidRef.current = null;
+        setSessionId(null);
+        return;
+      }
       const kind = msg.payload?.stream;
       if (kind === "stdout" || kind === "stderr") {
         const chunk = msg.payload?.data ?? "";
@@ -206,6 +214,7 @@ export function RemotePtyPanel({
             value={lineInput}
             onChange={(e) => setLineInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 const text = lineInput;

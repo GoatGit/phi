@@ -1942,6 +1942,7 @@ export function BotChatPage({
                       placeholder={t("bots.renameThreadPlaceholder")}
                       onChange={(e) => setEditingThreadTitle(e.target.value)}
                       onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         if (e.key === "Enter") {
                           e.preventDefault();
                           void handleRenameThread(th.id, editingThreadTitle);
@@ -2865,9 +2866,9 @@ export function BotChatPage({
               className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[14px] leading-relaxed text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60"
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+            <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
               {/* 左侧：+ 菜单（文件/文件夹/技能/图片）+ 群聊模式切换胶囊 + 模型选择器 */}
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                 <ComposerPlusMenu
                   disabled={sending || !activeThread}
                   onAdd={(items) =>
@@ -3010,7 +3011,7 @@ export function BotChatPage({
                         type="button"
                         disabled={sending || savingEngine}
                         aria-label={t("bots.composerEngineSelect")}
-                        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-border/70 bg-subtle px-2.5 text-[11px] font-medium text-fg-2 transition-colors hover:border-action hover:bg-subtle hover:text-fg-1 disabled:opacity-60"
+                        className="inline-flex h-6 min-w-0 max-w-full shrink items-center gap-1.5 rounded-full border border-border/70 bg-subtle px-2.5 text-[11px] font-medium text-fg-2 transition-colors hover:border-action hover:bg-subtle hover:text-fg-1 disabled:opacity-60"
                       >
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-action-hover" />
                         {targetKind === "group" && (
@@ -3027,7 +3028,7 @@ export function BotChatPage({
                           </span>
                         )}
                         {activeReasoningEffort && (
-                          <span className="hidden rounded bg-action/15 px-1 text-[9.5px] font-semibold uppercase text-action sm:inline">
+                          <span className="hidden rounded bg-action-soft px-1 text-[9.5px] font-semibold uppercase text-action sm:inline">
                             {activeReasoningEffort}
                           </span>
                         )}
@@ -3249,7 +3250,7 @@ export function BotChatPage({
               </div>
 
               {/* 右侧：语音输入 + 克制胶囊发送按钮（快捷键提示收敛至 tooltip） */}
-              <div className="flex items-center">
+              <div className="flex shrink-0 items-center">
                 <VoiceInputButton
                   disabled={sending || !activeThread}
                   onTranscribed={(text) =>

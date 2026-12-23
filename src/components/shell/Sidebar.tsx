@@ -459,7 +459,7 @@ function MainDirectory({
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              className="flex h-7 w-full items-center gap-2 rounded-control border border-border bg-surface px-2.5 text-[11.5px] text-fg-3 transition-colors hover:border-border-strong hover:text-fg-1"
+              className="flex h-7 w-full items-center gap-2 rounded-control border border-border bg-subtle px-2.5 text-[11.5px] text-fg-3 transition-colors hover:border-border-strong hover:text-fg-1"
             >
               <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">

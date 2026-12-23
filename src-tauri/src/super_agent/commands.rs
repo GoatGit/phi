@@ -1739,7 +1739,21 @@ pub async fn router_worktree_cleanup(
     let validated =
         crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
             .map_err(|e| e.to_string())?;
-    let keep = keep_names.unwrap_or_default();
+    let mut keep = keep_names.unwrap_or_default();
+    // 后端强制并入当前 DB 中所有活跃（非终态）运行的任务工作树名，绝不完全信任前端快照。
+    if let Ok(runs) = state.db.router_runs() {
+        for run in runs {
+            if run.state.is_running() {
+                let name = crate::super_agent::worktree::slug(&run.task_id);
+                if !name.is_empty() && !keep.iter().any(|k| k == &name) {
+                    keep.push(name);
+                }
+                if !keep.iter().any(|k| k == &run.task_id) {
+                    keep.push(run.task_id);
+                }
+            }
+        }
+    }
     let force_dirty = delete_dirty.unwrap_or(false);
     tokio::task::spawn_blocking(move || {
         crate::super_agent::worktree::cleanup_stale(&validated, &keep, force_dirty)

@@ -388,7 +388,7 @@ export function AutoRouterPanel({
             className={cn(
               "size-1.5 rounded-full",
               !enabled
-                ? "bg-fg-3/40"
+                ? "bg-fg-3"
                 : shadow
                   ? "bg-warning-text"
                   : "bg-action motion-safe:animate-pulse",

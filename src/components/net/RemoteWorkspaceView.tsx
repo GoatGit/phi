@@ -566,6 +566,7 @@ export function RemoteWorkspaceView({
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       if (e.key === "Enter") void handleCreateTask();
                     }}
                     placeholder="新建任务…"
@@ -798,10 +799,10 @@ export function RemoteWorkspaceView({
                             className={cn(
                               line.startsWith("+") &&
                                 !line.startsWith("+++") &&
-                                "bg-success-soft/60 text-success",
+                                "bg-success-soft text-success",
                               line.startsWith("-") &&
                                 !line.startsWith("---") &&
-                                "bg-danger-soft/60 text-danger-text",
+                                "bg-danger-soft text-danger-text",
                               line.startsWith("@@") && "text-action",
                             )}
                           >
@@ -855,6 +856,7 @@ export function RemoteWorkspaceView({
                         disabled={Boolean(runningStreamId)}
                         onChange={(e) => setCmd(e.target.value)}
                         onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                           if (e.key === "Enter") void handleRunCmd();
                         }}
                         placeholder={`在 ${workspace.name} 实时执行命令…`}

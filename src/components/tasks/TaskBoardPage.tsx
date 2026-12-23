@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
@@ -170,6 +170,9 @@ export function TaskBoardPage({
   const [board, setBoard] = useState<TaskBoard | null>(null);
   const [allTaskSpecs, setAllTaskSpecs] = useState<TaskSpec[]>([]);
   const [specBusyId, setSpecBusyId] = useState<string | null>(null);
+  const [deleteSpecTarget, setDeleteSpecTarget] = useState<TaskSpec | null>(
+    null,
+  );
   const [specsByBoardTask, setSpecsByBoardTask] = useState<
     Map<string, TaskSpec>
   >(() => new Map());
@@ -526,6 +529,21 @@ export function TaskBoardPage({
 
   const handleArchive = (task: TaskCard) => setArchiveTarget(task);
 
+  const handleSpecDeleteConfirm = async () => {
+    if (!deleteSpecTarget) return;
+    const spec = deleteSpecTarget;
+    setSpecBusyId(spec.id);
+    try {
+      await taskSpecsApi.remove(spec.id);
+      refreshTaskSpecs();
+      setDeleteSpecTarget(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSpecBusyId(null);
+    }
+  };
+
   const confirmArchive = async () => {
     const task = archiveTarget;
     setArchiveTarget(null);
@@ -580,25 +598,38 @@ export function TaskBoardPage({
   // 轮询只在看板/详情真的开着时跑；用户正在编辑输入框也不受影响——
   // 这里只替换 detail 数据，排期编辑器的本地状态留在组件里。
   const openTaskId = detail?.task.id ?? null;
+  const openTaskIdRef = useRef<string | null>(openTaskId);
+  openTaskIdRef.current = openTaskId;
   useEffect(() => {
     if (!activeRoot) return;
+    let alive = true;
     const root = activeRoot;
     const timer = window.setInterval(() => {
       void tasksApi
         .board(root)
-        .then(setBoard)
+        .then((nextBoard) => {
+          if (alive) setBoard(nextBoard);
+        })
         .catch(() => {
           // 轮询失败不打扰用户：下一次刷新会再试，手动刷新仍有明确报错。
         });
-      if (openTaskId) {
+      const currentTaskId = openTaskIdRef.current;
+      if (currentTaskId) {
         void tasksApi
-          .detail(root, openTaskId)
-          .then(setDetail)
+          .detail(root, currentTaskId)
+          .then((nextDetail) => {
+            if (alive && openTaskIdRef.current === currentTaskId) {
+              setDetail(nextDetail);
+            }
+          })
           .catch(() => {});
       }
     }, BOARD_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [activeRoot, openTaskId]);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [activeRoot]);
 
   const renderEmptyState = () => (
     <div className="flex min-h-0 flex-1 items-center justify-center p-8">
@@ -886,18 +917,6 @@ export function TaskBoardPage({
       }
     };
 
-    const handleSpecDelete = async (spec: TaskSpec) => {
-      setSpecBusyId(spec.id);
-      try {
-        await taskSpecsApi.remove(spec.id);
-        refreshTaskSpecs();
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
-      } finally {
-        setSpecBusyId(null);
-      }
-    };
-
     const filterChips: Array<{
       id: typeof boardFilter;
       label: string;
@@ -927,7 +946,7 @@ export function TaskBoardPage({
                 "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
                 boardFilter === chip.id
                   ? "border-accent bg-accent/15 font-medium text-accent"
-                  : "border-border bg-surface/60 text-fg-2 hover:text-fg-1",
+                  : "border-border bg-surface text-fg-2 hover:text-fg-1",
               )}
             >
               {chip.label}
@@ -979,13 +998,13 @@ export function TaskBoardPage({
                       className={cn(
                         "shrink-0 rounded px-1.5 py-0.5 text-[10px]",
                         status === "running"
-                          ? "bg-accent/15 text-accent"
+                          ? "bg-action-soft text-accent"
                           : status === "awaiting_user"
-                            ? "bg-warning/15 text-warning"
+                            ? "bg-warning-soft text-warning"
                             : status === "interrupted" || status === "error"
-                              ? "bg-danger/15 text-danger-text"
+                              ? "bg-danger-soft text-danger-text"
                               : spec.enabled
-                                ? "bg-success/15 text-success"
+                                ? "bg-success-soft text-success"
                                 : "bg-subtle text-fg-3",
                       )}
                     >
@@ -1032,7 +1051,7 @@ export function TaskBoardPage({
                     <button
                       type="button"
                       disabled={busySpec}
-                      onClick={() => void handleSpecDelete(spec)}
+                      onClick={() => setDeleteSpecTarget(spec)}
                       className="ms-auto rounded px-1.5 py-0.5 text-[10.5px] text-danger-text hover:bg-subtle disabled:opacity-50"
                     >
                       删除
@@ -1725,6 +1744,24 @@ export function TaskBoardPage({
         pending={busy}
         onConfirm={() => void confirmArchive()}
         onCancel={() => setArchiveTarget(null)}
+      />
+      <ConfirmDialog
+        isOpen={deleteSpecTarget !== null}
+        title="删除任务规则？"
+        message={
+          deleteSpecTarget
+            ? `确定要删除「${deleteSpecTarget.title || deleteSpecTarget.id}」吗？删除后将不再按定时或信号触发。`
+            : ""
+        }
+        confirmText="删除"
+        cancelText={t("common.cancel")}
+        pending={
+          deleteSpecTarget !== null && specBusyId === deleteSpecTarget.id
+        }
+        onConfirm={() => void handleSpecDeleteConfirm()}
+        onCancel={() => {
+          if (!specBusyId) setDeleteSpecTarget(null);
+        }}
       />
       <ConfirmDialog
         isOpen={Boolean(discardTarget)}

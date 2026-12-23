@@ -170,14 +170,28 @@ pub(crate) async fn run(ctx: TickContext<'_>, trigger: &str) -> Result<TickOutco
     }
 
     // 判官今天还有没有额度：额度用完或触发日费用熔断（I-001）时，整轮不调模型，只用确定性规则。
-    let daily_cost_exhausted = settings.daily_cost_budget_usd.is_some_and(|b| b > 0.0)
-        && ctx
-            .db
-            .router_today_cost_usd(ctx.now)
-            .is_ok_and(|spent| settings.daily_cost_budget_exceeded(spent));
-    if daily_cost_exhausted {
-        report.degraded.push("daily-cost-budget-used".into());
-    }
+    // 查询失败时保守 fail-closed（记录 warn 并关闭本轮模型调用），避免熔断静默失效。
+    let daily_cost_exhausted = if settings.daily_cost_budget_usd.is_some_and(|b| b > 0.0) {
+        match ctx.db.router_today_cost_usd(ctx.now) {
+            Ok(spent) => {
+                if settings.daily_cost_budget_exceeded(spent) {
+                    report.degraded.push("daily-cost-budget-used".into());
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(err) => {
+                log::warn!("router today cost check failed, failing closed: {err}");
+                report
+                    .degraded
+                    .push("daily-cost-budget-check-failed".into());
+                true
+            }
+        }
+    } else {
+        false
+    };
     let judge_available =
         !daily_cost_exhausted && quota.judge_calls < settings.judge_calls_per_day;
     if !daily_cost_exhausted && !judge_available {
