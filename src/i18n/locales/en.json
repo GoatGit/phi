@@ -1478,7 +1478,7 @@
     "checkForUpdates": "Check for Updates",
     "updateTo": "Update to v{{version}}",
     "restartToUpdate": "Restart to update to v{{version}}",
-    "restartNow": "Restart now",
+    "restartNow": "Restart Now",
     "downloading": "Downloading...",
     "downloadingPercent": "Downloading {{percent}}%",
     "manualDownload": "Manual Download",
@@ -1555,7 +1555,6 @@
     "exportFailedError": "Export config failed:",
     "restartRequired": "Restart Required",
     "restartRequiredMessage": "Modifying the PHI configuration directory requires restarting the application to take effect. Restart now?",
-    "restartNow": "Restart Now",
     "restartLater": "Restart Later",
     "restartFailed": "Application restart failed, please manually close and reopen.",
     "devModeRestartHint": "Dev Mode: Automatic restart not supported, please manually restart the application.",
@@ -1602,7 +1601,10 @@
     },
     "data": {
       "location": "Location"
-    }
+    },
+    "feedbackRoadmap": "Feedback & roadmap",
+    "confirmImportTitle": "Import configuration?",
+    "confirmImportMessage": "Importing {{file}} will overwrite current settings. A backup will be created automatically."
   },
   "apps": {
     "claude": "Claude",
@@ -3145,7 +3147,12 @@
     "retry": "Retry upgrade",
     "openReleases": "Open releases page",
     "openConfigDir": "Open config folder",
-    "quit": "Quit"
+    "quit": "Quit",
+    "portableTitle": "Portable build requires manual update",
+    "portableDescription": "In-app auto-update is not supported for portable builds. Download the latest archive from Releases and replace it manually.",
+    "offlineTitle": "Unable to reach update server",
+    "offlineDescription": "Failed to check for updates (you may be offline). Check your connection and try again, or download the installer manually.",
+    "retryCheck": "Retry check"
   },
   "errors": {
     "usage_query_failed": "Usage query failed",
@@ -5430,7 +5437,9 @@
     "groups": "Route group",
     "selectModel": "Select a model for {{name}}",
     "selectGroup": "Select a route group for {{name}}",
-    "appManagedModel": "Choose the current Claude Desktop model in the app."
+    "appManagedModel": "Choose the current Claude Desktop model in the app.",
+    "openAgent": "Open {{name}}",
+    "lightweightMode": "Lightweight mode"
   },
   "ledger": {
     "systemNotifications": "System budget notifications",
@@ -6752,7 +6761,8 @@
       "arenaPick": "Pick this candidate",
       "arenaWinner": "Picked",
       "arenaPickDone": "Picked {{candidate}} and cleaned up losing branches",
-      "deliverUnavailable": "No deliverable worktree branch"
+      "deliverUnavailable": "No deliverable worktree branch",
+      "arenaConfirmTitle": "Adopt this candidate?"
     },
     "audit": {
       "title": "Who changed this card"
@@ -6953,13 +6963,15 @@
     "liveStatus": {
       "dirty": "{{count}} dirty",
       "openTasks": "{{count}} open tasks"
-    }
+    },
+    "searchThreads": "Search topics…"
   },
   "commandPalette": {
     "title": "Command Palette",
     "placeholder": "Search bots, groups, workspaces, or actions…",
     "empty": "No matching items found",
-    "actionsSection": "Quick Actions"
+    "actionsSection": "Quick Actions",
+    "messagesSection": "Messages"
   },
   "connectors": {
     "title": "Connectors",

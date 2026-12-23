@@ -1555,7 +1555,6 @@
     "exportFailedError": "匯出設定失敗：",
     "restartRequired": "需要重新啟動應用程式",
     "restartRequiredMessage": "修改 PHI 設定目錄後需要重新啟動應用程式才能生效，是否立即重新啟動？",
-    "restartNow": "立即重新啟動",
     "restartLater": "稍後重新啟動",
     "restartFailed": "應用程式重新啟動失敗，請手動關閉後重新開啟。",
     "devModeRestartHint": "開發模式下不支援自動重新啟動，請手動重新啟動應用程式。",
@@ -1602,7 +1601,10 @@
     },
     "data": {
       "location": "儲存位置"
-    }
+    },
+    "feedbackRoadmap": "意見回饋與路線圖",
+    "confirmImportTitle": "確認匯入設定？",
+    "confirmImportMessage": "匯入 {{file}} 將覆蓋目前設定，匯入前會自動建立備份。"
   },
   "apps": {
     "claude": "Claude",
@@ -3145,7 +3147,12 @@
     "retry": "重試升級",
     "openReleases": "開啟發佈頁",
     "openConfigDir": "開啟設定目錄",
-    "quit": "結束"
+    "quit": "結束",
+    "portableTitle": "可攜版需手動更新",
+    "portableDescription": "目前為可攜版，不支援應用程式內自動覆蓋安裝。請前往發布頁下載新版壓縮檔並手動替換。",
+    "offlineTitle": "無法連線至更新伺服器",
+    "offlineDescription": "檢查可用更新失敗（可能處於離線狀態）。請檢查網路後重試，或手動下載新版安裝檔。",
+    "retryCheck": "重試檢查"
   },
   "errors": {
     "usage_query_failed": "用量查詢失敗",
@@ -5430,7 +5437,9 @@
     "groups": "路由組",
     "selectModel": "選擇 {{name}} 的模型",
     "selectGroup": "選擇 {{name}} 的路由組",
-    "appManagedModel": "Claude Desktop 的目前模型需在應用內選擇。"
+    "appManagedModel": "Claude Desktop 的目前模型需在應用內選擇。",
+    "openAgent": "開啟 {{name}}",
+    "lightweightMode": "輕量模式"
   },
   "ledger": {
     "systemNotifications": "系統預算通知",
@@ -6752,7 +6761,8 @@
       "arenaPick": "採納此方案",
       "arenaWinner": "已採納",
       "arenaPickDone": "已採納候選 {{candidate}} 並清理落選分支",
-      "deliverUnavailable": "沒有可交付的工作樹分支"
+      "deliverUnavailable": "沒有可交付的工作樹分支",
+      "arenaConfirmTitle": "確認採用此方案？"
     },
     "audit": {
       "title": "誰改過這張卡"
@@ -6953,13 +6963,15 @@
     "liveStatus": {
       "dirty": "{{count}} 處變更",
       "openTasks": "{{count}} 待辦"
-    }
+    },
+    "searchThreads": "搜尋話題…"
   },
   "commandPalette": {
     "title": "快捷命令面板",
     "placeholder": "搜尋 Bot、群組、工作區或快捷操作…",
     "empty": "未找到符合項目",
-    "actionsSection": "快捷操作"
+    "actionsSection": "快捷操作",
+    "messagesSection": "訊息內容"
   },
   "connectors": {
     "title": "連接器",

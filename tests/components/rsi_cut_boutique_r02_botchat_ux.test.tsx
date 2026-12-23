@@ -1,11 +1,21 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import i18n from "i18next";
 import zh from "@/i18n/locales/zh.json";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { botsApi, type BotMessage, type BotThread } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
+
+const renderWithQuery = (ui: React.ReactElement) =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      {ui}
+    </QueryClientProvider>,
+  );
 
 beforeAll(() => {
   i18n.addResourceBundle("zh", "translation", zh, true, true);
@@ -77,7 +87,7 @@ describe("Super RSI Boutique R02: BotChatPage retry, scroll pinning, and clipboa
     ]);
     const sendSpy = vi.spyOn(botsApi, "sendMessage");
 
-    render(
+    renderWithQuery(
       <BotChatPage
         targetKind="bot"
         bot={sampleBot}
@@ -103,7 +113,7 @@ describe("Super RSI Boutique R02: BotChatPage retry, scroll pinning, and clipboa
     const scrollIntoViewSpy = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoViewSpy;
 
-    const { container } = render(
+    const { container } = renderWithQuery(
       <BotChatPage
         targetKind="bot"
         bot={sampleBot}
@@ -146,7 +156,7 @@ describe("Super RSI Boutique R02: BotChatPage retry, scroll pinning, and clipboa
       configurable: true,
     });
 
-    render(
+    renderWithQuery(
       <BotChatPage
         targetKind="bot"
         bot={sampleBot}

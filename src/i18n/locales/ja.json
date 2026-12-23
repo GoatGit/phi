@@ -1555,7 +1555,6 @@
     "exportFailedError": "設定のエクスポートに失敗しました:",
     "restartRequired": "再起動が必要です",
     "restartRequiredMessage": "PHI の設定ディレクトリを変更すると再起動が必要です。今すぐ再起動しますか？",
-    "restartNow": "今すぐ再起動",
     "restartLater": "後で再起動",
     "restartFailed": "アプリの再起動に失敗しました。手動で閉じて再度開いてください。",
     "devModeRestartHint": "開発モードでは自動再起動をサポートしていません。手動で再起動してください。",
@@ -1602,7 +1601,10 @@
     },
     "data": {
       "location": "保存場所"
-    }
+    },
+    "feedbackRoadmap": "フィードバックとロードマップ",
+    "confirmImportTitle": "設定をインポートしますか？",
+    "confirmImportMessage": "{{file}} をインポートすると現在の設定を上書きします（事前に自動バックアップを作成します）。"
   },
   "apps": {
     "claude": "Claude",
@@ -3145,7 +3147,12 @@
     "retry": "更新を再試行",
     "openReleases": "リリースページを開く",
     "openConfigDir": "設定フォルダを開く",
-    "quit": "終了"
+    "quit": "終了",
+    "portableTitle": "ポータブル版は手動更新が必要です",
+    "portableDescription": "ポータブル版ではアプリ内自動更新に対応していません。リリースページから最新版をダウンロードして手動で置き換えてください。",
+    "offlineTitle": "更新サーバーに接続できません",
+    "offlineDescription": "更新の確認に失敗しました（オフラインの可能性があります）。接続を確認して再試行するか、手動でダウンロードしてください。",
+    "retryCheck": "再チェック"
   },
   "errors": {
     "usage_query_failed": "利用状況の取得に失敗しました",
@@ -5430,7 +5437,9 @@
     "groups": "ルートグループ",
     "selectModel": "{{name}} のモデルを選択",
     "selectGroup": "{{name}} のルートグループを選択",
-    "appManagedModel": "Claude Desktop の現在のモデルはアプリ内で選択してください。"
+    "appManagedModel": "Claude Desktop の現在のモデルはアプリ内で選択してください。",
+    "openAgent": "{{name}} を開く",
+    "lightweightMode": "軽量モード"
   },
   "ledger": {
     "systemNotifications": "システム予算通知",
@@ -6752,7 +6761,8 @@
       "arenaPick": "この案を採用",
       "arenaWinner": "採用済み",
       "arenaPickDone": "候補 {{candidate}} を採用し、他のブランチを整理しました",
-      "deliverUnavailable": "配信可能なワークツリーブランチがありません"
+      "deliverUnavailable": "配信可能なワークツリーブランチがありません",
+      "arenaConfirmTitle": "この案を採用しますか？"
     },
     "audit": {
       "title": "このカードを変更した相手"
@@ -6953,13 +6963,15 @@
     "liveStatus": {
       "dirty": "{{count}} 件の変更",
       "openTasks": "未完了 {{count}} 件"
-    }
+    },
+    "searchThreads": "トピックを検索…"
   },
   "commandPalette": {
     "title": "コマンドパレット",
     "placeholder": "Bot・グループ・ワークスペース・操作を検索…",
     "empty": "一致する項目が見つかりません",
-    "actionsSection": "クイック操作"
+    "actionsSection": "クイック操作",
+    "messagesSection": "メッセージ"
   },
   "connectors": {
     "title": "コネクタ",

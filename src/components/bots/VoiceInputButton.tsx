@@ -246,7 +246,7 @@ export function VoiceInputButton({
   return (
     <>
       {recording && (
-        <div className="me-1 inline-flex h-8 items-center gap-1.5 rounded-full border border-danger/30 bg-danger-soft px-2.5 text-[11.5px] font-medium text-danger-text">
+        <div className="me-1 inline-flex h-8 items-center gap-1.5 rounded-full border border-danger bg-danger-soft px-2.5 text-[11.5px] font-medium text-danger-text">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-danger" />
           <span className="font-mono tabular-nums">
             {formatTimer(elapsedSeconds)}
@@ -275,7 +275,7 @@ export function VoiceInputButton({
         className={cn(
           "me-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors disabled:opacity-50",
           recording
-            ? "border-danger bg-danger text-white hover:bg-danger/90"
+            ? "border-danger bg-danger text-white hover:brightness-95"
             : "border-border bg-subtle text-fg-2 hover:border-border-strong hover:text-fg-1",
         )}
       >

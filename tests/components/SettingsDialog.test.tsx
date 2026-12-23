@@ -304,6 +304,9 @@ describe("SettingsPage", () => {
     renderSettingsPage({ section: "data" });
 
     fireEvent.click(screen.getByRole("button", { name: /settings\.import/ }));
+    expect(importExportMock.importConfig).not.toHaveBeenCalled();
+    expect(screen.getByText("settings.confirmImportTitle")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "settings.import" }));
     expect(importExportMock.importConfig).toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: "settings.exportConfig" }),

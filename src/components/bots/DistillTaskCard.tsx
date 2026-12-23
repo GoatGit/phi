@@ -157,7 +157,7 @@ export function DistillTaskCard({
           disabled={submitting}
           placeholder="任务标题"
           aria-label="任务标题"
-          className="min-w-0 flex-1 bg-transparent text-[13.5px] font-medium text-fg-1 outline-none placeholder:text-fg-3 focus:rounded focus:bg-subtle/60 focus:px-1.5"
+          className="min-w-0 flex-1 bg-transparent text-[13.5px] font-medium text-fg-1 outline-none placeholder:text-fg-3 focus:rounded focus:bg-subtle focus:px-1.5"
         />
         {assigneeName && (
           <span className="mt-0.5 shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] text-fg-2">
@@ -183,7 +183,7 @@ export function DistillTaskCard({
 
       {/* 待决问题：逐条 Q→A，全部回答即解锁「创建并执行」 */}
       {questions.length > 0 && (
-        <div className="mt-2.5 space-y-2 rounded-control border border-border bg-subtle/40 px-2.5 py-2">
+        <div className="mt-2.5 space-y-2 rounded-control border border-border bg-subtle px-2.5 py-2">
           <div className="flex items-center justify-between text-[11px]">
             <span
               className={cn(

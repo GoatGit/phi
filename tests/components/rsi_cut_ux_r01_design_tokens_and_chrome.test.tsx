@@ -200,7 +200,7 @@ describe("RSI UX R01: 设计系统止血（杜绝静默丢弃样式）与侧栏/
     const botTitle = screen.getByRole("heading", {
       name: new RegExp(zh.bots.editor.editTitle),
     });
-    expect(botTitle.parentElement?.className).toContain("px-0");
+    expect(botTitle.parentElement?.className).toContain("px-6");
     u1();
 
     const { unmount: u2 } = render(
@@ -215,7 +215,7 @@ describe("RSI UX R01: 设计系统止血（杜绝静默丢弃样式）与侧栏/
     const grpTitle = screen.getByRole("heading", {
       name: zh.bots.groupEditor.newTitle,
     });
-    expect(grpTitle.parentElement?.className).toContain("px-0");
+    expect(grpTitle.parentElement?.className).toContain("px-6");
     u2();
 
     const { unmount: u3 } = render(
@@ -230,7 +230,7 @@ describe("RSI UX R01: 设计系统止血（杜绝静默丢弃样式）与侧栏/
     const memTitle = screen.getByRole("heading", {
       name: /双层记忆/,
     });
-    expect(memTitle.parentElement?.className).toContain("px-0");
+    expect(memTitle.parentElement?.className).toContain("px-6");
     u3();
   });
 });

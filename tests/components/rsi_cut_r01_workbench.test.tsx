@@ -7,6 +7,7 @@ import zh from "@/i18n/locales/zh.json";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { UpdateProvider } from "@/contexts/UpdateContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { botsApi } from "@/lib/api/bots";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { TerminalSession } from "@/lib/api/terminal";
 import {
@@ -117,8 +118,19 @@ describe("RSI Cut R01: 工作区跨 CLI 分屏状态与侧栏活跃子项展开"
     expect(state.activePaneByRoot["s2"]).toBeTruthy();
   });
 
-  it("侧栏工作区可展开查看活跃运行、待审阅与活跃终端子项，点击直达对应目标", async () => {
-    const onSelectActivity = vi.fn();
+  it("侧栏工作区可展开查看关联话题并点击直达", async () => {
+    const onSelectThread = vi.fn();
+    vi.spyOn(botsApi, "listThreadsForWorkspace").mockResolvedValue([
+      {
+        id: "thr-ws-1",
+        targetKind: "bot",
+        targetId: "eng",
+        title: "修复并发锁",
+        workspaceRoot: "/Users/dev/phi",
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ]);
     renderSidebar(
       <Sidebar
         view="workspace:board"
@@ -127,34 +139,8 @@ describe("RSI Cut R01: 工作区跨 CLI 分屏状态与侧栏活跃子项展开"
         workspaceBadges={{
           "/Users/dev/phi": { running: 1, review: 1, terminals: 1 },
         }}
-        workspaceActivities={{
-          "/Users/dev/phi": [
-            {
-              id: "run:TASK-1",
-              kind: "run",
-              label: "TASK-1 修复并发锁",
-              sublabel: "工程师",
-              taskId: "TASK-1",
-            },
-            {
-              id: "review:TASK-2",
-              kind: "review",
-              label: "TASK-2 新增交付闭环",
-              sublabel: "+42 −8",
-              taskId: "TASK-2",
-            },
-            {
-              id: "terminal:term-9",
-              kind: "terminal",
-              label: "codex",
-              sublabel: "phi",
-              appId: "codex",
-              sessionId: "term-9",
-            },
-          ],
-        }}
         onSelectWorkspace={vi.fn()}
-        onSelectWorkspaceActivity={onSelectActivity}
+        onSelectWorkspaceThread={onSelectThread}
         onAddWorkspace={vi.fn()}
         onRemoveWorkspace={vi.fn()}
         onSelectPage={vi.fn()}
@@ -164,14 +150,11 @@ describe("RSI Cut R01: 工作区跨 CLI 分屏状态与侧栏活跃子项展开"
     const expandBtn = screen.getByRole("button", { name: /展开.*PHI|PHI.*展开/ });
     await userEvent.click(expandBtn);
 
-    expect(screen.getByText("TASK-1 修复并发锁")).toBeTruthy();
-    expect(screen.getByText("TASK-2 新增交付闭环")).toBeTruthy();
-
-    const termItem = screen.getByRole("button", { name: /codex/ });
-    await userEvent.click(termItem);
-    expect(onSelectActivity).toHaveBeenCalledWith(
+    const topicBtn = await screen.findByRole("button", { name: /修复并发锁/ });
+    await userEvent.click(topicBtn);
+    expect(onSelectThread).toHaveBeenCalledWith(
       "/Users/dev/phi",
-      expect.objectContaining({ kind: "terminal", sessionId: "term-9" }),
+      expect.objectContaining({ id: "thr-ws-1", workspaceRoot: "/Users/dev/phi" }),
     );
   });
 });

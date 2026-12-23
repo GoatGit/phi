@@ -1555,7 +1555,6 @@
     "exportFailedError": "导出配置失败:",
     "restartRequired": "需要重启应用",
     "restartRequiredMessage": "修改 PHI 配置目录后需要重启应用才能生效，是否立即重启？",
-    "restartNow": "立即重启",
     "restartLater": "稍后重启",
     "restartFailed": "应用重启失败，请手动关闭后重新打开。",
     "devModeRestartHint": "开发模式下不支持自动重启，请手动重新启动应用。",
@@ -1602,7 +1601,10 @@
     },
     "data": {
       "location": "存储位置"
-    }
+    },
+    "feedbackRoadmap": "反馈与路线图",
+    "confirmImportTitle": "确认导入配置？",
+    "confirmImportMessage": "导入 {{file}} 将覆盖当前配置，导入前会自动创建备份。"
   },
   "apps": {
     "claude": "Claude",
@@ -3145,7 +3147,12 @@
     "retry": "重试升级",
     "openReleases": "打开发布页",
     "openConfigDir": "打开配置目录",
-    "quit": "退出"
+    "quit": "退出",
+    "portableTitle": "便携版需手动更新",
+    "portableDescription": "当前为便携版，不支持应用内自动覆盖安装。请前往发布页下载新版压缩包并手动替换。",
+    "offlineTitle": "无法连接更新服务器",
+    "offlineDescription": "检查可用更新失败（可能处于离线状态）。请检查网络后重试，或手动下载新版安装包。",
+    "retryCheck": "重试检查"
   },
   "errors": {
     "usage_query_failed": "用量查询失败",
@@ -5430,7 +5437,9 @@
     "groups": "路由组",
     "selectModel": "选择 {{name}} 的模型",
     "selectGroup": "选择 {{name}} 的路由组",
-    "appManagedModel": "Claude Desktop 的当前模型需在应用内选择。"
+    "appManagedModel": "Claude Desktop 的当前模型需在应用内选择。",
+    "openAgent": "打开 {{name}}",
+    "lightweightMode": "轻量模式"
   },
   "ledger": {
     "systemNotifications": "系统预算通知",
@@ -6752,7 +6761,8 @@
       "arenaPick": "采纳此方案",
       "arenaWinner": "已采纳",
       "arenaPickDone": "已采纳候选 {{candidate}} 并清理落选分支",
-      "deliverUnavailable": "没有可交付的工作树分支"
+      "deliverUnavailable": "没有可交付的工作树分支",
+      "arenaConfirmTitle": "确认采纳该方案？"
     },
     "audit": {
       "title": "谁改过这张卡"
@@ -6953,13 +6963,15 @@
     "liveStatus": {
       "dirty": "{{count}} 处变更",
       "openTasks": "{{count}} 待办"
-    }
+    },
+    "searchThreads": "搜索话题…"
   },
   "commandPalette": {
     "title": "快捷命令面板",
     "placeholder": "搜索 Bot、群组、工作区或快捷操作…",
     "empty": "未找到匹配项",
-    "actionsSection": "快捷操作"
+    "actionsSection": "快捷操作",
+    "messagesSection": "消息内容"
   },
   "connectors": {
     "title": "连接器",

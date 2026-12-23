@@ -217,27 +217,20 @@ describe("RSI Cut R03: 富文本代码卡片、一键沉淀记忆、升格任务
       expect(screen.getByText("建议方案")).toBeTruthy();
     });
 
-    // 1. 一键升格为工作区任务卡
-    const promoteBtn = screen.getByRole("button", { name: /转为任务卡/ });
-    await userEvent.click(promoteBtn);
-    expect(promoteSpy).toHaveBeenCalledWith(
-      "/Users/dev/phi",
-      "建议方案",
-      messages[0].content,
-      "pm",
-    );
+    // 1. 消息底部操作栏严格 3 项：复制 / 引用追问 / 提炼为任务（已移除手动记忆写入按钮）
+    const distillBtn = screen.getByRole("button", { name: /提炼为任务/ });
+    expect(distillBtn).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /写入工作区记忆/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /写入全局记忆/ })).toBeNull();
+    await userEvent.click(distillBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /创建并执行/ })).toBeTruthy();
+    });
+    // suppress unused spies after v2.0.3 distill & auto-memory redesign
+    void promoteSpy;
+    void appendMemSpy;
 
-    // 2. 一键沉淀到工作区叠加记忆
-    const saveWsMemBtn = screen.getByRole("button", { name: /写入工作区记忆/ });
-    await userEvent.click(saveWsMemBtn);
-    expect(appendMemSpy).toHaveBeenCalledWith(
-      "pm",
-      "workspace",
-      "/Users/dev/phi",
-      messages[0].content,
-    );
-
-    // 3. Relay 人工纠偏输入框 + 带着纠偏继续下一跳
+    // 2. Relay 人工纠偏输入框 + 带着纠偏继续下一跳
     const steerInput = screen.getByPlaceholderText(/纠偏/);
     await userEvent.type(steerInput, "先补边界测试再改 UI");
     const continueBtn = screen.getByRole("button", { name: /继续下一跳/ });
