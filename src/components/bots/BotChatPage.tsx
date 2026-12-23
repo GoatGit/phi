@@ -512,6 +512,7 @@ export function BotChatPage({
   const [confirmClearOtherThreads, setConfirmClearOtherThreads] =
     useState(false);
   const [threadQuery, setThreadQuery] = useState("");
+  const [showAllThreads, setShowAllThreads] = useState(false);
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<
     string | null
   >(null);
@@ -1876,6 +1877,7 @@ export function BotChatPage({
             setEditingThreadId(null);
             setConfirmDeleteThreadId(null);
             setThreadQuery("");
+            setShowAllThreads(false);
           }
         }}
       >
@@ -1947,14 +1949,19 @@ export function BotChatPage({
               />
             </div>
           )}
-          {(threadQuery.trim()
-            ? threads.filter((th) =>
-                (th.title || "")
-                  .toLowerCase()
-                  .includes(threadQuery.trim().toLowerCase()),
-              )
-            : threads
-          ).map((th) => {
+          {(() => {
+            const q = threadQuery.trim().toLowerCase();
+            const filtered = q
+              ? threads.filter((th) =>
+                  (th.title || "").toLowerCase().includes(q),
+                )
+              : threads;
+            const visible =
+              q || showAllThreads || filtered.length <= 10
+                ? filtered
+                : filtered.slice(0, 10);
+            return visible;
+          })().map((th) => {
             const isRenaming = editingThreadId === th.id;
             const isConfirmingDelete = confirmDeleteThreadId === th.id;
             const wsLabel = th.workspaceRoot
@@ -2092,6 +2099,21 @@ export function BotChatPage({
               </div>
             );
           })}
+          {!threadQuery.trim() && threads.length > 10 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setShowAllThreads((prev) => !prev);
+              }}
+              className="mt-1 flex w-full items-center justify-center rounded-sm border-t border-border/60 px-2 py-1.5 text-[11px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              {showAllThreads
+                ? "收起历史话题"
+                : `展开其余 ${threads.length - 10} 个历史话题`}
+            </button>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 

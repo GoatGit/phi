@@ -34,7 +34,7 @@
 | `I-001` | `shipped` | 后台自动化任务独立选便宜小模型 + 单轮/日预算熔断 | 后台自动巡检默认高价模型，一轮消耗约 **4.3M token**，用户被迫手动关闭，并呼吁默认关闭。 | 已保持 `episode_model` 默认关闭（符合 `LESSONS.md`），并落地 `episodeMaxSteps`（钳位 `1..=24`）单轮步数上限、`dailyCostBudgetUsd` 日费用熔断、`router_today_cost_usd()` 统计、`tick.rs` 自动降级及 `AutoRouterPanel.tsx` 配置输入控件（回归切面 `rsi_cut_ideas_b4_budget.rs`）。 |
 | `I-002` | `planned` | Worker 启动指令瘦身（按角色注入最小子集） | 每次派发让 worker 先读 **48 KB（12k–15k token）** 完整手册，上下文与费用浪费严重。 | 首期已落地（`super_agent/agents.rs`）：受限 Worker 自动裁剪 `需要先问用户` 列表，并新增 `compact_prompt_block()` 压缩记忆块空白与多余空行（回归切面 `rsi_cut_ideas_r2_slimming.rs`）。后续继续评估完整角色手册分片。 |
 | `I-003` | `shipped` | 层级 Bot 的 `Needs You` 上报权限硬策略 | 多层级协作时上下游 Bot 都会触发 `Needs You` 重复打扰，用户希望通过策略开关硬限制（如仅允许顶层节点上报）。 | 已落地后端硬策略 + DTO + `reconcile()` 运行时接线 + Bot 编辑弹窗开关（`BotEditorDialog.tsx`），默认 `true`，关闭后受限 Worker 仅上报 Lead Bot 汇总（回归切面 `rsi_cut_ideas_r1_escalation.rs`、`rsi_cut_ideas_r5_tier4_agent_match.rs`）。 |
-| `I-004` | `planned` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 已落地单 SQLite 事务的 `Database::delete_bot_threads()`、`bot_threads_delete_batch` 命令及 `BotChatPage.tsx` 话题菜单「清理其余 N 个话题」二次确认入口（回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。后续补齐自动归档与折叠分组。 |
+| `I-004` | `shipped` | Bot 内自动化话题自动归档、批量删除与折叠分组 | 主架构师 Bot 堆积 50+ 自动化子对话，宽屏都翻不到底，且只能逐条手动删除。 | 已落地单 SQLite 事务的 `Database::delete_bot_threads()`、`bot_threads_delete_batch` 命令及 `BotChatPage.tsx` 话题菜单搜索、「清理其余 N 个话题」二次确认与超过 10 条时自动折叠历史话题展开按钮（回归切面 `rsi_cut_ideas_b2_r2_batch_threads.rs`）。 |
 | `I-005` | `planned` | Worktree 磁盘统计、一键清理与依赖共享 | 高频使用后 worktree 堆积严重，每个 worktree 复制完整 `node_modules` 吃爆磁盘。 | 已落地 `dir_size_bytes()` / `scan_usage()` / `cleanup_stale()`、`router_worktree_usage` / `router_worktree_cleanup` 命令及 `AutoRouterPanel.tsx`「工作树磁盘占用」统计与一键清理入口（回归切面 `rsi_cut_ideas_b2_r1_worktree.rs`）。后续补齐 `.venv`/`node_modules` 共享引导。 |
 
 #### P1 / 中高价值
@@ -55,7 +55,7 @@
 | `I-012` | `shipped` | 自治多账号切换稳定性与封号风险提示 | Linux 下增删第二个同源账号曾出现死循环；用户普遍担心主账号因自治高频调用被风控。 | 已在 `AutoRouterPanel.tsx` 正式自动调度开启（`enabled && !shadow`）时显示限流与风控风险提示；保持并发与日配额限制。 |
 | `I-013` | `shipped` | 远端自动化权限隔离 | 任务跑在远端主机时，本地桌面端却弹出无障碍/录屏授权请求。 | 当前边界已守住：远端任务与 `node.ping`/RPC 不在本机触发无障碍/录屏权限申请，麦克风权限仅在用户主动录音时于本机请求。 |
 | `I-014` | `shipped` | 上游 CLI 升新模型但客户端未识别时的提示 | 上游 CLI 已支持新模型，但客户端未同步更新前列表看不到，用户容易困惑。 | 已在 `BotChatPage.tsx` 引擎/模型选择器内加入轻量提示：「未看到 CLI 新模型？升级本机 CLI 后重启 PHI 可刷新目录」。 |
-| `I-015` | `planned` | UI 精雕（圆角/分割线/微动画/实机与官网一致） | 用户对圆角与分割线不一致、微动画质感及官网截图与实机落差很敏感。 | 持续按 `DESIGN.md` 执行 UI 精雕：本轮已完成 `var()` 透明修饰符全量清理、群聊输入框防挤压、侧栏搜索框底色统一。 |
+| `I-015` | `planned` | UI 精雕（圆角/分割线/微动画/实机与官网一致） | 用户对圆角与分割线不一致、微动画质感及官网截图与实机落差很敏感。 | 持续按 `DESIGN.md` 执行 UI 精雕：本轮已完成 `var()` 透明修饰符清理（含 `FilePreviewPane.tsx`）、群聊输入框防挤压、侧栏搜索框底色统一。 |
 | `I-016` | `planned` | 侧栏/App Rail 强化项目色标与图标 | 重复展示分支/标题/Agent 名干扰扫读，希望强调项目色标。 | 工作区与任务列表降低重复文本噪音，强化项目图标/色标识别。 |
 
 ---
@@ -115,7 +115,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-034` | `planned` | 上下文膨胀诊断与记忆索引封顶（「优化工作区」） | 实测 9 个 Bot 5 天消耗 **2.05B token** 中 **48% 是启动上下文**；单个审阅 Bot 记忆文件膨胀至 **74KB（约 18K token/次）**；简单问答也让两个 worker 各误读 **1,732 词**无关文档。 | 核心记忆已设 `BOT_MEMORY_INJECT_LIMIT = 4000` 并配合 `compact_prompt_block()` 瘦身；上下文诊断视图与高频误读提示待补。 |
+| `I-034` | `shipped` | 上下文膨胀诊断与记忆索引封顶（「优化工作区」） | 实测 9 个 Bot 5 天消耗 **2.05B token** 中 **48% 是启动上下文**；单个审阅 Bot 记忆文件膨胀至 **74KB（约 18K token/次）**；简单问答也让两个 worker 各误读 **1,732 词**无关文档。 | 核心记忆已设 `BOT_MEMORY_INJECT_LIMIT = 4000` 并配合 `compact_prompt_block()` 瘦身；`BotMemoryDialog.tsx` 已内置字符计数与超限预警诊断（`overLimitHint`）。 |
 | `I-035` | `planned` | 定时自动化默认复用会话/工作树（防日增 24 棵树） | 每小时定时任务若默认新建 worktree 或新建终端，一天会堆积 **24 棵工作树 / 24 个标签页**，迅速拖垮磁盘与侧栏。 | 自动化/定时任务后续默认启用 `reuse-session` 复用模式，防止每小时堆积大量工作树与标签页。 |
 | `I-036` | `planned` | 「进程存活 + 输出活动」双判据与重连对账 | 死掉的后台命令在守护进程重启后仍显示运行 13h+（9/9 已完成任务残留运行态导致 Linux 任务上限耗尽）；仅看 PID 存活会漏检卡在权限/配额提示里的会话。 | 现有 `reconcile()` 已按退出记录 + 存活探测 + 看板列分流；后续补充输出推进时间双判据。 |
 | `I-037` | `planned` | 插件最小权限沙箱（严防宿主凭据暴露） | 插件若默认拥有宽泛宿主文件权限，可读取甚至篡改 SSH 私钥等敏感凭据。 | 为插件引入显式能力声明清单（文件/网络/凭据白名单），默认零敏感凭据访问权限。 |

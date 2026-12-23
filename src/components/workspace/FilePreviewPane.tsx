@@ -256,7 +256,7 @@ export function FilePreviewPane({
                   className={cn(
                     "whitespace-nowrap rounded-control px-2.5 py-1 text-[11.5px] transition-colors",
                     idx === sheetIndex
-                      ? "bg-accent/15 font-medium text-accent"
+                      ? "bg-action-soft font-medium text-action"
                       : "text-fg-2 hover:bg-subtle hover:text-fg-1",
                   )}
                 >
@@ -281,7 +281,7 @@ export function FilePreviewPane({
           {sections.map((slide, idx) => (
             <section
               key={idx}
-              className="space-y-2 rounded-panel border border-border bg-subtle/40 p-4"
+              className="space-y-2 rounded-panel border border-border bg-subtle p-4"
             >
               <div className="text-[11px] font-medium text-fg-3">
                 {slide.title}
