@@ -71,6 +71,7 @@ import { AgentFlowView } from "./AgentFlowView";
 import { AutoRouterPanel, RouterAgentDialog } from "./AutoRouterPanel";
 import { ReviewQueue } from "./ReviewQueue";
 import { RunStateBadge } from "./RunStateBadge";
+import { stalledMinutesLabel } from "@/lib/contextBudget";
 import {
   blankAgent,
   resolveRouterAgents,
@@ -1998,6 +1999,20 @@ function TaskCardView({
           )}
         >
           {(!compact || run?.state === "failed") && <RunStateBadge run={run} />}
+          {run &&
+            (run.state === "dispatched" || run.state === "working") &&
+            (() => {
+              const stalled = stalledMinutesLabel(
+                run.updatedAt,
+                Date.now(),
+              );
+              if (!stalled) return null;
+              return (
+                <span className="shrink-0 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                  {stalled}
+                </span>
+              );
+            })()}
           <span className="font-mono">{task.id}</span>
           {linkedSpec && !compact ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-1.5 py-[1px] text-[10px] text-accent">

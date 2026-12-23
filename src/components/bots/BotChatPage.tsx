@@ -64,6 +64,7 @@ import { BotMemoryDialog } from "./BotMemoryDialog";
 import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import { AttachmentChipsRow, ComposerPlusMenu } from "./ComposerPlusMenu";
 import { VoiceInputButton } from "./VoiceInputButton";
+import { estimateContextWatermark } from "@/lib/contextBudget";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import {
@@ -1788,6 +1789,26 @@ export function BotChatPage({
           <span>{t("bots.openTerminal")}</span>
         </Button>
       )}
+
+      {/* 上下文水位预警徽标（I-044）：仅在 >=300k warn / >=350k critical 时显示 */}
+      {(() => {
+        const wm = estimateContextWatermark(messages.map((m) => m.content));
+        if (wm.level === "ok") return null;
+        const k = Math.round(wm.estimatedTokens / 1000);
+        return (
+          <span
+            title={`估算上下文约 ${k}k tokens，建议新建话题交接以节省费用`}
+            className={cn(
+              "inline-flex h-6 shrink-0 items-center rounded-full px-2 text-[10.5px] font-medium tabular-nums",
+              wm.level === "critical"
+                ? "bg-danger-soft text-danger-text"
+                : "bg-warning-soft text-warning",
+            )}
+          >
+            {k}k
+          </span>
+        );
+      })()}
 
       {/* 双层记忆按钮（单 Bot 直接开，群组选成员开） */}
       {targetKind === "bot" && bot ? (

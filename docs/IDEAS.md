@@ -129,9 +129,9 @@
 | `I-041` | `planned` | 按 Bot 独立挂载 Skills（避免污染非开发 Bot） | Bot 只能通过「关联整个项目」继承 Skills，给研究/财务/助理类 Bot 塞进了 **50+ 编程技能**。 | 已落地后端字段、DTO 与权限判定：`RouterAgent.allowed_skill_ids`（`allowedSkillIds`、`None`=继承、`Some([])`=禁用、`Some([...])`=白名单）及 `allows_skill()`（回归测试 `rsi_cut_ideas_b9_skills.rs`）。后续接 `BotEditorDialog.tsx` 勾选 UI。 |
 | `I-042` | `planned` | PTY 池健康度监控与 CLI 资源自管理 | 残留 shell 与旧中继泄漏 PTY 直至耗尽系统上限报 `posix_spawnp failed`，报错晦涩难排查。 | 在资源视图与 CLI 暴露每台主机的 PTY 余量、活跃/脱离计数及安全清理命令。 |
 | `I-043` | `planned` | 可命名复用的 Agent 预设（引擎 + 供应商 + 模型） | 每次新建 Bot 或派发任务都要反复点三层下拉组合，复用成本高。 | 支持定义命名预设（引擎 + 供应商 + 模型），在对话、看板与竞跑中一键选用。 |
-| `I-044` | `planned` | 聊天 UI 上下文水位 / 速率窗口 & Minimap 交接标记 | 聊天界面缺失 CLI TUI 的状态栏（如 300k 黄灯 / 350k 红灯提示交接、5h/周速率窗口），切换模型时也看不清历史交接节点。 | 已落地水位估算原语 `estimateContextWatermark()`（`src/lib/contextBudget.ts`，300k warn / 350k critical，单测 `tests/lib/contextBudget.test.ts`）。后续接入对话顶栏状态指示与 Minimap 交接标记。 |
+| `I-044` | `shipped` | 聊天 UI 上下文水位 / 速率窗口 & Minimap 交接标记 | 聊天界面缺失 CLI TUI 的状态栏（如 300k 黄灯 / 350k 红灯提示交接、5h/周速率窗口），切换模型时也看不清历史交接节点。 | 已落地水位估算原语 `estimateContextWatermark()`（`src/lib/contextBudget.ts`，300k warn / 350k critical，单测 `tests/lib/contextBudget.test.ts`）并接入 `BotChatPage.tsx` 顶栏预警徽标。 |
 | `I-045` | `planned` | 跨工作区共享记忆 & 零权限 Bot 模板包 | 同一个 flaky test 根因在某 Agent 排查完后其他 Agent 不知情；用户希望一键导入角色设定 + 记忆骨架 + 脱敏 MCP 配置包。 | 提供本地共享记忆层（跨工作树可检索）及零权限校验的 Bot 模板导入导出包。 |
-| `I-046` | `planned` | 每日「卡住报告」与会话进展看板 | 把多个并行会话汇总为卡片（已完成/当前/下一步 +「10 分钟无进展」徽标），等待人工确认的永远置顶，显著拉升交付吞吐。 | 已落地 `sortNeedsYouFirst()` 与 `stalledMinutesLabel()` 原语（`src/lib/contextBudget.ts`，单测 `tests/lib/contextBudget.test.ts`）。后续接入看板总览排序与无进展徽标。 |
+| `I-046` | `shipped` | 每日「卡住报告」与会话进展看板 | 把多个并行会话汇总为卡片（已完成/当前/下一步 +「10 分钟无进展」徽标），等待人工确认的永远置顶，显著拉升交付吞吐。 | 已落地 `sortNeedsYouFirst()` 与 `stalledMinutesLabel()` 原语（`src/lib/contextBudget.ts`，单测 `tests/lib/contextBudget.test.ts`）并在 `TaskBoardPage.tsx` 运行中卡片接入无进展时长徽标。 |
 | `I-047` | `shipped` | Windows 后台子 CLI 无弹窗（防闪烁抢焦点） | Windows 插件拉起子 CLI 探针时会闪烁控制台窗口并抢走前台焦点，严重打断输入。 | 已在 `super_agent/worktree.rs` `git()` 与 `bots/engine.rs` `invoke_antigravity_cli()` 补齐 `CREATE_NO_WINDOW`（`0x0800_0000`），与现有 `codex_config.rs`/`commands/misc.rs`/`subscriptions.rs` 全链路对齐。 |
 
 #### P2 / 生态与进阶交互
