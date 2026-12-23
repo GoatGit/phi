@@ -212,14 +212,14 @@ export function renderInlineNodes(
   });
 }
 
-export function SimpleMarkdown({
+export const SimpleMarkdown = React.memo(function SimpleMarkdown({
   text,
   transformText,
 }: {
   text: string;
   transformText?: (text: string) => string;
 }) {
-  const blocks = parseMarkdownBlocks(text);
+  const blocks = React.useMemo(() => parseMarkdownBlocks(text), [text]);
   return (
     <div className="pm-md">
       {blocks.map((block, i) => {
@@ -253,4 +253,4 @@ export function SimpleMarkdown({
       })}
     </div>
   );
-}
+});

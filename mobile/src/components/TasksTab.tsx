@@ -36,6 +36,8 @@ export function TasksTab({
     () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey)?.[0]?.root ?? "",
   );
   const [wsLoading, setWsLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [tasks, setTasks] = useState<RemoteTask[]>([]);
   const [specs, setSpecs] = useState<RemoteTaskSpec[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -69,6 +71,7 @@ export function TasksTab({
   const loadBoard = useCallback(async () => {
     if (!activeRoot) return;
     const seq = ++boardSeqRef.current;
+    setLoading(true);
     setError(null);
     try {
       const [tRes, sRes] = await Promise.all([
@@ -81,10 +84,14 @@ export function TasksTab({
       onConnected?.();
     } catch (e) {
       if (seq === boardSeqRef.current) setError(formatMobileError(e));
+    } finally {
+      if (seq === boardSeqRef.current) setLoading(false);
     }
   }, [node.nodeId, activeRoot]);
 
   useEffect(() => {
+    setTasks([]);
+    setSpecs([]);
     void loadBoard();
   }, [loadBoard]);
 
@@ -103,13 +110,27 @@ export function TasksTab({
     }
   };
 
-  const handleStatusChange = async (taskId: string, nextStatus: string) => {
+  const withBusy = async (id: string, fn: () => Promise<void>) => {
+    if (busyIds[id]) return;
+    setBusyIds((prev) => ({ ...prev, [id]: true }));
     try {
-      await mobileApi.updateTaskStatus(node.nodeId, activeRoot, taskId, nextStatus);
-      await loadBoard();
+      await fn();
     } catch (e) {
       setError(formatMobileError(e));
+    } finally {
+      setBusyIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
+  };
+
+  const handleStatusChange = async (taskId: string, nextStatus: string) => {
+    await withBusy(taskId, async () => {
+      await mobileApi.updateTaskStatus(node.nodeId, activeRoot, taskId, nextStatus);
+      await loadBoard();
+    });
   };
 
   const visibleTasks =
@@ -139,6 +160,7 @@ export function TasksTab({
           type="button"
           className="pm-icon-btn"
           aria-label="刷新任务"
+          disabled={loading || wsLoading}
           onClick={() => void (activeRoot ? loadBoard() : loadWorkspaces())}
         >
           <RefreshCw size={18} strokeWidth={1.9} />
@@ -146,7 +168,7 @@ export function TasksTab({
       </div>
 
       {error && (
-        <div className="pm-card" style={{ borderColor: "var(--danger)" }}>
+        <div className="pm-card" role="alert" style={{ borderColor: "var(--danger)" }}>
           <span style={{ color: "var(--danger-text)", fontSize: 12 }}>{error}</span>
         </div>
       )}
@@ -154,9 +176,16 @@ export function TasksTab({
       <div className="pm-row">
         <input
           className="pm-input"
+          aria-label="新建任务标题"
           placeholder="新建任务标题…"
           value={newTitle}
           onChange={(e) => setNewTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              void handleCreate();
+            }
+          }}
         />
         <button
           type="button"
@@ -198,6 +227,7 @@ export function TasksTab({
                 type="button"
                 className="pm-picker-btn pm-picker-btn-sm"
                 aria-label={`修改任务 ${task.title} 状态`}
+                disabled={Boolean(busyIds[task.id])}
                 onClick={() => setStatusTask(task)}
               >
                 <span>{STATUS_LABELS[task.status] ?? task.status}</span>
@@ -225,11 +255,12 @@ export function TasksTab({
                   <button
                     type="button"
                     className="pm-btn pm-btn-sm pm-btn-subtle"
+                    disabled={Boolean(busyIds[`toggle:${spec.id}`])}
                     onClick={() =>
-                      void mobileApi
-                        .toggleTaskSpec(node.nodeId, spec.id, !spec.enabled)
-                        .then(() => loadBoard())
-                        .catch((e) => setError(formatMobileError(e)))
+                      void withBusy(`toggle:${spec.id}`, async () => {
+                        await mobileApi.toggleTaskSpec(node.nodeId, spec.id, !spec.enabled);
+                        await loadBoard();
+                      })
                     }
                   >
                     {spec.enabled ? "暂停" : "启用"}
@@ -238,11 +269,12 @@ export function TasksTab({
                     type="button"
                     className="pm-icon-btn pm-icon-btn-primary"
                     aria-label={`立即运行 ${spec.title}`}
+                    disabled={Boolean(busyIds[`run:${spec.id}`])}
                     onClick={() =>
-                      void mobileApi
-                        .runTaskSpec(node.nodeId, spec.id)
-                        .then(() => loadBoard())
-                        .catch((e) => setError(formatMobileError(e)))
+                      void withBusy(`run:${spec.id}`, async () => {
+                        await mobileApi.runTaskSpec(node.nodeId, spec.id);
+                        await loadBoard();
+                      })
                     }
                   >
                     <Play size={15} />

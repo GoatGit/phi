@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Mic } from "lucide-react";
 import {
+  ArrowDown,
   AtSign,
   ChevronRight,
   FileText,
   Folder,
+  Mic,
   Plus,
   Sparkles,
   Square,
@@ -104,34 +105,67 @@ export function ChatTab({
   const [transcribing, setTranscribing] = useState(false);
   const [voiceQuotaOpen, setVoiceQuotaOpen] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+  const voiceTargetKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    voiceTargetKeyRef.current = selected ? `${selected.kind}:${selected.id}` : null;
+    transcribeAbortRef.current?.abort();
+    transcribeAbortRef.current = null;
+    voiceRecorder.cancel();
+    setVoiceError(null);
+    setTranscribing(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.kind, selected?.id]);
+
+  useEffect(
+    () => () => {
+      transcribeAbortRef.current?.abort();
+      transcribeAbortRef.current = null;
+    },
+    [],
+  );
 
   const runVoiceTranscribe = async (audio: RecordedAudio) => {
+    const reqKey = voiceTargetKeyRef.current;
+    transcribeAbortRef.current?.abort();
+    const controller = new AbortController();
+    transcribeAbortRef.current = controller;
     setTranscribing(true);
     setVoiceError(null);
     try {
-      const text = await transcribeMobileAudio(audio, node.nodeId);
+      const text = await transcribeMobileAudio(audio, node.nodeId, controller.signal);
+      if (controller.signal.aborted || voiceTargetKeyRef.current !== reqKey) return;
       if (text) {
         setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text));
       } else {
         setVoiceError("未识别到清晰语音");
       }
     } catch (err) {
+      if (controller.signal.aborted || voiceTargetKeyRef.current !== reqKey) return;
       const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("aborted")) return;
       if (msg.includes("quota_exhausted") || msg.includes("not_configured")) {
         setVoiceQuotaOpen(true);
       } else if (msg.includes("rate_limited")) {
         setVoiceError("请求过于频繁，请稍后再试");
       } else if (msg.includes("budget_paused")) {
         setVoiceError("免费语音通道暂时繁忙，请在桌面端配置自有 Key");
+      } else if (msg.includes("transcribe_timeout")) {
+        setVoiceError("语音转写超时，请检查网络后重试");
       } else {
         setVoiceError("语音转写失败，请稍后重试");
       }
     } finally {
-      setTranscribing(false);
+      if (transcribeAbortRef.current === controller) {
+        transcribeAbortRef.current = null;
+        setTranscribing(false);
+      }
     }
   };
 
   const toggleVoiceInput = async () => {
+    setVoiceError(null);
     if (voiceRecorder.recording) {
       const audio = voiceRecorder.stop();
       if (audio) await runVoiceTranscribe(audio);
@@ -141,8 +175,15 @@ export function ChatTab({
       await voiceRecorder.start((audio) => {
         void runVoiceTranscribe(audio);
       });
-    } catch {
-      setVoiceError("无法访问麦克风，请在系统设置中授权");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("microphone_unavailable") || msg.includes("NotFoundError")) {
+        setVoiceError("当前设备未检测到可用麦克风");
+      } else if (msg.includes("NotReadableError")) {
+        setVoiceError("麦克风正被其他应用占用");
+      } else {
+        setVoiceError("无法访问麦克风，请在系统设置中授权");
+      }
     }
   };
   const [groupMode, setGroupMode] = useState<"mention" | "arena" | "relay">("mention");
@@ -166,11 +207,24 @@ export function ChatTab({
   const panelSeqRef = useRef(0);
   const targetKeyRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const forceScrollRef = useRef(true);
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastNewChatTokenRef = useRef(newChatToken ?? 0);
 
   const selectedKey = selected ? `${selected.kind}:${selected.id}` : null;
   const wsCacheKey = selectedKey ? `chat-ws:${node.nodeId}:${selectedKey}` : null;
+
+  const resetActiveRun = useCallback(() => {
+    const reqId = activeRequestIdRef.current;
+    if (reqId) {
+      void mobileApi.cancelRun(node.nodeId, reqId).catch(() => undefined);
+    }
+    activeRequestIdRef.current = null;
+    setSending(false);
+  }, [node.nodeId]);
 
   useEffect(() => {
     targetKeyRef.current = selectedKey;
@@ -181,6 +235,10 @@ export function ChatTab({
     if (newChatToken === undefined || newChatToken === lastNewChatTokenRef.current) return;
     lastNewChatTokenRef.current = newChatToken;
     threadSeqRef.current++;
+    resetActiveRun();
+    isNearBottomRef.current = true;
+    forceScrollRef.current = true;
+    setShowJumpBottom(false);
     setThreadId(null);
     setMessages([]);
     setAttachments([]);
@@ -188,7 +246,7 @@ export function ChatTab({
     setPanel("none");
     setMentionOpen(false);
     textareaRef.current?.focus();
-  }, [newChatToken]);
+  }, [newChatToken, resetActiveRun]);
 
   const loadTargets = useCallback(async () => {
     setLoading(true);
@@ -240,11 +298,16 @@ export function ChatTab({
   }, [loadTargets]);
 
   useEffect(() => {
+    resetActiveRun();
+    isNearBottomRef.current = true;
+    forceScrollRef.current = true;
+    setShowJumpBottom(false);
     setThreadId(null);
     setMessages([]);
     setMentionOpen(false);
     setPanel("none");
     setAttachments([]);
+    setError(null);
     panelSeqRef.current++;
     if (!selected) return;
     if (selected.kind === "group") {
@@ -291,8 +354,21 @@ export function ChatTab({
   }, [selectedKey, loadThread]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (!endRef.current) return;
+    if (!forceScrollRef.current && !isNearBottomRef.current) return;
+    const behavior = forceScrollRef.current ? "auto" : "smooth";
+    forceScrollRef.current = false;
+    endRef.current.scrollIntoView({ behavior, block: "end" });
   }, [messages.length, sending]);
+
+  const handleStreamScroll = useCallback(() => {
+    const el = streamRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = dist < 80;
+    isNearBottomRef.current = near;
+    setShowJumpBottom((prev) => (prev === !near ? prev : !near));
+  }, []);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -306,6 +382,11 @@ export function ChatTab({
       setPanel("none");
       return;
     }
+    threadSeqRef.current++;
+    resetActiveRun();
+    isNearBottomRef.current = true;
+    forceScrollRef.current = true;
+    setShowJumpBottom(false);
     setSelectedWs(root);
     if (wsCacheKey) writeMobileCache(wsCacheKey, root);
     panelSeqRef.current++;
@@ -444,10 +525,10 @@ export function ChatTab({
       if (activeRequestIdRef.current !== requestId) return;
       if (targetKeyRef.current === reqTargetKey) {
         setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        if (!overrideText && bodyText) setDraft(bodyText);
+        if (!overrideText && sentAttachments.length > 0) setAttachments(sentAttachments);
+        setError(formatMobileError(e));
       }
-      if (!overrideText && bodyText) setDraft(bodyText);
-      if (!overrideText && sentAttachments.length > 0) setAttachments(sentAttachments);
-      setError(formatMobileError(e));
     } finally {
       if (activeRequestIdRef.current === requestId) {
         activeRequestIdRef.current = null;
@@ -456,9 +537,18 @@ export function ChatTab({
     }
   };
 
-  const awaitingMsg = [...messages]
-    .reverse()
-    .find((m) => m.senderKind === "bot" && hasAwaitUserSignal(m.content));
+  const awaitingMsg = useMemo(
+    () =>
+      [...messages]
+        .reverse()
+        .find((m) => m.senderKind === "bot" && hasAwaitUserSignal(m.content)),
+    [messages],
+  );
+
+  const fmtMention = useCallback(
+    (tok: string) => resolveBotMentions(tok, bots),
+    [bots],
+  );
 
   const filteredSkills = skills.filter((s) => {
     const q = skillQuery.trim().toLowerCase();
@@ -495,9 +585,9 @@ export function ChatTab({
   return (
     <div className="pm-chat-canvas">
       {/* 对话主视口：全屏无边框阅读体验 */}
-      <div className="pm-chat-stream">
+      <div className="pm-chat-stream" ref={streamRef} onScroll={handleStreamScroll}>
         {error && (
-          <div className="pm-card" style={{ borderColor: "var(--danger)", marginBottom: 8 }}>
+          <div className="pm-card" role="alert" style={{ borderColor: "var(--danger)", marginBottom: 8 }}>
             <span style={{ color: "var(--danger-text)", fontSize: 12 }}>{error}</span>
           </div>
         )}
@@ -518,7 +608,6 @@ export function ChatTab({
           <div className="pm-msg-list">
             {messages.map((m) => {
               const stripped = stripAwaitUserMarker(m.content);
-              const fmtMention = (tok: string) => resolveBotMentions(tok, bots);
               if (m.senderKind === "user") {
                 const { attachments: msgAtts, body } = splitUserMessageAttachments(stripped);
                 return (
@@ -576,6 +665,22 @@ export function ChatTab({
 
       {/* 底部悬浮区：精简状态条 + 扁平 @提及弹出条 + ChatGPT 同款悬浮胶囊输入栏 */}
       <div className="pm-pill-dock">
+        {showJumpBottom && messages.length > 0 && (
+          <div className="pm-jump-wrap">
+            <button
+              type="button"
+              className="pm-jump-btn"
+              aria-label="回到底部"
+              onClick={() => {
+                isNearBottomRef.current = true;
+                setShowJumpBottom(false);
+                endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+              }}
+            >
+              <ArrowDown size={18} strokeWidth={2.1} />
+            </button>
+          </div>
+        )}
         {mentionOpen && selected?.kind === "group" && (
           <div className="pm-mention-popover">
             <div className="pm-mention-head">
@@ -608,6 +713,29 @@ export function ChatTab({
               ))}
             </div>
           </div>
+        )}
+
+        {voiceRecorder.recording && (
+          <div className="pm-voice-status" role="status">
+            <span className="pm-voice-rec-label">
+              录音中 {String(Math.floor(voiceRecorder.elapsedSeconds / 60)).padStart(2, "0")}:
+              {String(voiceRecorder.elapsedSeconds % 60).padStart(2, "0")}
+            </span>
+          </div>
+        )}
+        {!voiceRecorder.recording && transcribing && (
+          <div className="pm-voice-status" role="status">
+            <span className="pm-muted">正在识别语音…</span>
+          </div>
+        )}
+        {!voiceRecorder.recording && !transcribing && (
+          <>
+            {voiceError && (
+              <div className="pm-voice-status" role="alert">
+                <span className="pm-voice-err">{voiceError}</span>
+              </div>
+            )}
+          </>
         )}
 
         <BottomSheet
@@ -930,42 +1058,36 @@ export function ChatTab({
               <Square size={15} fill="currentColor" />
             </button>
           ) : (
-            <button
-              type="button"
-              className="pm-pill-icon pm-pill-icon-sub"
-              aria-label={voiceRecorder.recording ? "停止录音" : "语音输入"}
-              disabled={!selected || transcribing}
-              style={
-                voiceRecorder.recording
-                  ? { color: "#ef4444" }
-                  : undefined
-              }
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void toggleVoiceInput()}
-            >
-              {voiceRecorder.recording ? (
-                <Square size={15} fill="currentColor" />
-              ) : (
-                <Mic size={22} strokeWidth={1.95} />
+            <>
+              {voiceRecorder.recording && (
+                <button
+                  type="button"
+                  className="pm-pill-icon pm-pill-icon-sub"
+                  aria-label="取消录音"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => voiceRecorder.cancel()}
+                >
+                  <X size={18} strokeWidth={2} />
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                className={`pm-pill-icon pm-pill-icon-sub ${voiceRecorder.recording ? "pm-pill-rec" : ""}`}
+                aria-label={voiceRecorder.recording ? "停止录音" : transcribing ? "正在转写语音" : "语音输入"}
+                disabled={!selected || transcribing}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void toggleVoiceInput()}
+              >
+                {voiceRecorder.recording ? (
+                  <Square size={15} fill="currentColor" />
+                ) : (
+                  <Mic size={22} strokeWidth={1.95} />
+                )}
+              </button>
+            </>
           )}
         </div>
       </div>
-
-      {voiceError && (
-        <div
-          role="alert"
-          style={{
-            marginTop: 6,
-            fontSize: 12,
-            color: "#ef4444",
-            textAlign: "center",
-          }}
-        >
-          {voiceError}
-        </div>
-      )}
 
       <BottomSheet
         open={voiceQuotaOpen}

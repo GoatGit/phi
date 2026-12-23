@@ -103,9 +103,12 @@ export function detectMobileVoiceRegion(): "cn" | "overseas" {
 const DEFAULT_CN_RELAY_URL = "https://phi-voirelay-cn-gbdflyapas.cn-hongkong.fcapp.run";
 const DEFAULT_OVERSEAS_RELAY_URL = "https://phi-voirelay-hk-gugflyapas.cn-hongkong.fcapp.run";
 
+const TRANSCRIBE_TIMEOUT_MS = 30_000;
+
 export async function transcribeMobileAudio(
   audio: RecordedAudio,
   deviceId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const region = detectMobileVoiceRegion();
   const relayUrl =
@@ -115,18 +118,35 @@ export async function transcribeMobileAudio(
       : (import.meta.env.VITE_VOICE_RELAY_OVERSEAS_URL as string | undefined) ||
         DEFAULT_OVERSEAS_RELAY_URL;
   const base = relayUrl.trim().replace(/\/+$/, "");
-  const res = await fetch(`${base}/v1/voice/transcribe`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-PHI-Device-Id": deviceId || "mobile-unknown",
-      "X-PHI-App-Version": "mobile-0.1.2",
-    },
-    body: JSON.stringify({
-      audioBase64: audio.audioBase64,
-      mimeType: audio.mimeType,
-    }),
-  });
+  const controller = new AbortController();
+  const onOuterAbort = () => controller.abort();
+  if (signal?.aborted) throw new Error("aborted");
+  signal?.addEventListener("abort", onOuterAbort, { once: true });
+  const timer = window.setTimeout(() => controller.abort(), TRANSCRIBE_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${base}/v1/voice/transcribe`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "X-PHI-Device-Id": deviceId || "mobile-unknown",
+        "X-PHI-App-Version": "mobile-0.1.3",
+      },
+      body: JSON.stringify({
+        audioBase64: audio.audioBase64,
+        mimeType: audio.mimeType,
+      }),
+    });
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error(signal?.aborted ? "aborted" : "transcribe_timeout");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener("abort", onOuterAbort);
+  }
   if (res.status === 402) throw new Error("quota_exhausted");
   if (res.status === 429) throw new Error("rate_limited");
   if (res.status === 503) throw new Error("budget_paused");
@@ -146,8 +166,13 @@ export function useVoiceRecorder() {
   const chunksRef = useRef<Float32Array[]>([]);
   const timerRef = useRef<number | null>(null);
   const sampleRateRef = useRef(TARGET_SAMPLE_RATE);
+  const mountedRef = useRef(true);
+  const startingRef = useRef(false);
+  const recordingRef = useRef(false);
+  const startSeqRef = useRef(0);
 
   const cleanup = useCallback(() => {
+    startSeqRef.current++;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -165,61 +190,109 @@ export function useVoiceRecorder() {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    startingRef.current = false;
+    recordingRef.current = false;
   }, []);
 
-  useEffect(() => cleanup, [cleanup]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cleanup();
+    };
+  }, [cleanup]);
 
   const stop = useCallback((): RecordedAudio | null => {
     const chunks = chunksRef.current;
     const rate = sampleRateRef.current;
     cleanup();
-    setRecording(false);
-    setElapsedSeconds(0);
+    if (mountedRef.current) {
+      setRecording(false);
+      setElapsedSeconds(0);
+    }
     chunksRef.current = [];
     if (!chunks.length) return null;
     return encodeWavBase64(chunks, rate);
   }, [cleanup]);
 
+  const cancel = useCallback(() => {
+    chunksRef.current = [];
+    cleanup();
+    if (mountedRef.current) {
+      setRecording(false);
+      setElapsedSeconds(0);
+    }
+  }, [cleanup]);
+
   const start = useCallback(
     async (onAutoStop?: (audio: RecordedAudio) => void) => {
-      if (recording) return;
+      if (startingRef.current || recordingRef.current) return;
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("microphone_unavailable");
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      const ctx = new AudioCtx();
-      sampleRateRef.current = ctx.sampleRate || TARGET_SAMPLE_RATE;
-      const source = ctx.createMediaStreamSource(stream);
-      const processor = ctx.createScriptProcessor(4096, 1, 1);
-      chunksRef.current = [];
-      processor.onaudioprocess = (event) => {
-        chunksRef.current.push(
-          new Float32Array(event.inputBuffer.getChannelData(0)),
-        );
-      };
-      source.connect(processor);
-      processor.connect(ctx.destination);
-      streamRef.current = stream;
-      ctxRef.current = ctx;
-      procRef.current = processor;
-      setRecording(true);
-      setElapsedSeconds(0);
-      const startedAt = Date.now();
-      timerRef.current = window.setInterval(() => {
-        const secs = Math.floor((Date.now() - startedAt) / 1000);
-        setElapsedSeconds(secs);
-        if (secs >= MAX_DURATION_SECONDS) {
-          const audio = stop();
-          if (audio && onAutoStop) onAutoStop(audio);
+      startingRef.current = true;
+      const startToken = ++startSeqRef.current;
+      let stream: MediaStream | null = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (!mountedRef.current || startToken !== startSeqRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
         }
-      }, 250);
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        const ctx = new AudioCtx();
+        streamRef.current = stream;
+        ctxRef.current = ctx;
+        if (ctx.state === "suspended") {
+          await ctx.resume().catch(() => undefined);
+        }
+        if (!mountedRef.current || startToken !== startSeqRef.current) {
+          if (startToken === startSeqRef.current) cleanup();
+          return;
+        }
+        sampleRateRef.current = ctx.sampleRate || TARGET_SAMPLE_RATE;
+        const source = ctx.createMediaStreamSource(stream);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        chunksRef.current = [];
+        processor.onaudioprocess = (event) => {
+          chunksRef.current.push(
+            new Float32Array(event.inputBuffer.getChannelData(0)),
+          );
+        };
+        source.connect(processor);
+        processor.connect(ctx.destination);
+        procRef.current = processor;
+        recordingRef.current = true;
+        setRecording(true);
+        setElapsedSeconds(0);
+        const startedAt = Date.now();
+        timerRef.current = window.setInterval(() => {
+          const secs = Math.floor((Date.now() - startedAt) / 1000);
+          if (mountedRef.current) setElapsedSeconds(secs);
+          if (secs >= MAX_DURATION_SECONDS) {
+            const audio = stop();
+            if (audio && onAutoStop && mountedRef.current) onAutoStop(audio);
+          }
+        }, 250);
+      } catch (err) {
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+        }
+        if (startToken === startSeqRef.current) {
+          cleanup();
+          throw err;
+        }
+      } finally {
+        if (startToken === startSeqRef.current) {
+          startingRef.current = false;
+        }
+      }
     },
-    [recording, stop],
+    [cleanup, stop],
   );
 
-  return { recording, elapsedSeconds, start, stop };
+  return { recording, elapsedSeconds, start, stop, cancel };
 }

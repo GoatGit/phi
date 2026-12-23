@@ -32,6 +32,7 @@ export function ReviewTab({
   const [reviewTasks, setReviewTasks] = useState<RemoteTask[]>([]);
   const [wsPickerOpen, setWsPickerOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [busyTaskIds, setBusyTaskIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const diffSeqRef = useRef(0);
 
@@ -81,6 +82,10 @@ export function ReviewTab({
   }, [node.nodeId, activeRoot]);
 
   useEffect(() => {
+    setIsRepo(true);
+    setStatusRaw("");
+    setRawDiff("");
+    setReviewTasks([]);
     void loadDiff();
   }, [loadDiff]);
 
@@ -88,11 +93,19 @@ export function ReviewTab({
   const diffLines = parseUnifiedDiff(rawDiff);
 
   const decideTask = async (taskId: string, nextStatus: "Done" | "In Progress") => {
+    if (busyTaskIds[taskId]) return;
+    setBusyTaskIds((prev) => ({ ...prev, [taskId]: true }));
     try {
       await mobileApi.updateTaskStatus(node.nodeId, activeRoot, taskId, nextStatus);
       await loadDiff();
     } catch (e) {
       setError(formatMobileError(e));
+    } finally {
+      setBusyTaskIds((prev) => {
+        const next = { ...prev };
+        delete next[taskId];
+        return next;
+      });
     }
   };
 
@@ -125,7 +138,7 @@ export function ReviewTab({
       </div>
 
       {error && (
-        <div className="pm-card" style={{ borderColor: "var(--danger)" }}>
+        <div className="pm-card" role="alert" style={{ borderColor: "var(--danger)" }}>
           <span style={{ color: "var(--danger-text)", fontSize: 12 }}>{error}</span>
         </div>
       )}
@@ -143,6 +156,7 @@ export function ReviewTab({
                   <button
                     type="button"
                     className="pm-btn pm-btn-sm pm-btn-primary"
+                    disabled={Boolean(busyTaskIds[task.id])}
                     onClick={() => void decideTask(task.id, "Done")}
                   >
                     <Check size={16} strokeWidth={2.1} />
@@ -151,6 +165,7 @@ export function ReviewTab({
                   <button
                     type="button"
                     className="pm-btn pm-btn-sm pm-btn-danger"
+                    disabled={Boolean(busyTaskIds[task.id])}
                     onClick={() => void decideTask(task.id, "In Progress")}
                   >
                     <RotateCcw size={15} strokeWidth={2} />

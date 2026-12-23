@@ -89,16 +89,29 @@ export function App() {
   const [newChatToken, setNewChatToken] = useState(0);
 
   const statusRunningRef = useRef(false);
+  const refreshSeqRef = useRef(0);
+  const visibilityInFlightRef = useRef(false);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
+
   useEffect(() => {
     statusRunningRef.current = Boolean(status?.running);
   }, [status?.running]);
 
+  useEffect(() => {
+    const el = drawerRef.current as (HTMLElement & { inert?: boolean }) | null;
+    if (el) el.inert = !drawerOpen;
+  }, [drawerOpen, onboarded, nodesLoaded, nodes.length]);
+
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     const [s, list, p] = await Promise.all([
       mobileApi.status(),
       mobileApi.listNodes(),
       mobileApi.getPrefs(),
     ]);
+    if (seq !== refreshSeqRef.current) return;
+    setInitError(null);
     setStatus(s);
     setNodes(list);
     setNodesLoaded(true);
@@ -114,7 +127,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void refresh().catch(() => undefined);
+    void refresh().catch((e) => {
+      setInitError(e instanceof Error ? e.message : String(e));
+    });
   }, [refresh]);
 
   useEffect(() => {
@@ -141,11 +156,15 @@ export function App() {
   // App 从后台切回前台时自动重建 QUIC 连接并拉取待处理唤醒信号
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || visibilityInFlightRef.current) return;
+      visibilityInFlightRef.current = true;
       void mobileApi
         .reconnectAll()
         .then(() => refresh())
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          visibilityInFlightRef.current = false;
+        });
       void mobileApi.pollWakeInbox().catch(() => undefined);
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -233,7 +252,7 @@ export function App() {
   return (
     <div className={`pm-app-frame ${drawerOpen ? "pm-drawer-is-open" : ""}`}>
       {/* 左侧滑出抽屉（ChatGPT iOS 风格） */}
-      <aside className="pm-drawer" aria-label="侧边导航" aria-hidden={!drawerOpen}>
+      <aside ref={drawerRef} className="pm-drawer" aria-label="侧边导航" aria-hidden={!drawerOpen}>
         <div className="pm-drawer-top">
           <div className="pm-brand">
             <img src={phiLogoLight} alt="" className="pm-brand-logo pm-brand-logo-light" />
@@ -460,6 +479,11 @@ export function App() {
         </header>
 
         <main className={`pm-body ${effectiveTab === "chat" ? "pm-body-chat" : ""}`}>
+          {initError && (effectiveTab === "devices" || !activeNode) && (
+            <div className="pm-banner pm-banner-err" role="alert" style={{ marginBottom: 10 }}>
+              初始化失败：{initError}
+            </div>
+          )}
           {effectiveTab === "devices" || !activeNode ? (
             <DevicesTab
               status={status}

@@ -132,6 +132,11 @@ export function DevicesTab({
   };
 
   const handleSavePush = async (nextEnabled: boolean) => {
+    if (nextEnabled && !pushToken.trim()) {
+      setShowPushToken(true);
+      setError("请先在下方填入设备推送令牌后再开启唤醒通知");
+      return;
+    }
     const prev = pushEnabled;
     setPushEnabled(nextEnabled);
     setError(null);
@@ -144,7 +149,11 @@ export function DevicesTab({
       await onRefresh();
     } catch (e) {
       setPushEnabled(prev);
-      setError(formatMobileError(e));
+      setError(
+        !nextEnabled
+          ? `关闭失败（云端注销失败），请联网后重试：${formatMobileError(e)}`
+          : formatMobileError(e),
+      );
     }
   };
 
@@ -178,8 +187,8 @@ export function DevicesTab({
         </div>
       </div>
 
-      {notice && <div className="pm-banner pm-banner-ok" style={{ color: "var(--success-text)" }}>{notice}</div>}
-      {error && <div className="pm-banner pm-banner-err" style={{ color: "var(--danger-text)" }}>{error}</div>}
+      {notice && <div className="pm-banner pm-banner-ok" role="status" style={{ color: "var(--success-text)" }}>{notice}</div>}
+      {error && <div className="pm-banner pm-banner-err" role="alert" style={{ color: "var(--danger-text)" }}>{error}</div>}
 
       <div className="pm-section-block">
         <div className="pm-row-between" style={{ padding: "0 4px 6px" }}>
@@ -380,9 +389,16 @@ export function DevicesTab({
               <Terminal size={17} strokeWidth={1.9} className="pm-row-icon" />
               <input
                 className="pm-input pm-mono"
+                aria-label="终端命令"
                 placeholder="git status"
                 value={cmd}
                 onChange={(e) => setCmd(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault();
+                    void handleExec();
+                  }
+                }}
               />
               <button
                 type="button"
@@ -395,7 +411,8 @@ export function DevicesTab({
             </div>
             {termOut && (
               <pre className="pm-diff">
-                {termOut.stdout || termOut.stderr || `退出码 ${termOut.exitCode ?? 0}`}
+                {[termOut.stdout, termOut.stderr].filter(Boolean).join("\n") ||
+                  `退出码 ${termOut.exitCode ?? 0}`}
               </pre>
             )}
           </div>
@@ -434,6 +451,8 @@ export function DevicesTab({
             </span>
             <button
               type="button"
+              role="switch"
+              aria-checked={pushEnabled}
               className={`pm-btn pm-btn-sm ${pushEnabled ? "pm-btn-primary" : "pm-btn-subtle"}`}
               onClick={() => void handleSavePush(!pushEnabled)}
             >
@@ -456,6 +475,7 @@ export function DevicesTab({
             <div className="pm-group-row pm-group-pad-sm">
               <input
                 className="pm-input pm-mono"
+                aria-label="推送设备令牌"
                 placeholder="Device token"
                 value={pushToken}
                 onChange={(e) => setPushToken(e.target.value)}
