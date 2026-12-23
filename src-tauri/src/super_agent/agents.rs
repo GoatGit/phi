@@ -226,12 +226,12 @@ impl RouterAgent {
                 "上报权限：禁止直接向用户发起 Needs You；遇阻或需拍板时，请上报 Lead Bot 汇总后由群主转交用户。",
             );
         }
-        let prompt = self.prompt.trim();
+        let prompt = compact_prompt_block(self.prompt.trim());
         if !prompt.is_empty() {
             if !text.is_empty() {
                 text.push_str("\n\n");
             }
-            text.push_str(prompt);
+            text.push_str(&prompt);
         }
         text
     }
@@ -475,6 +475,7 @@ impl RouterSettings {
 }
 
 /// 将不可信外部内容（Issue/PR/网页正文等）包裹在显式边界内并转义伪造闭合标签（`I-027`）。
+#[allow(dead_code)]
 pub fn wrap_untrusted_external(source: &str, content: &str) -> String {
     let clean_source: String = source
         .chars()
@@ -495,6 +496,7 @@ pub fn wrap_untrusted_external(source: &str, content: &str) -> String {
 }
 
 /// 检测自治流程中应强制人工审批的高危命令/动作（`I-027`）。
+#[allow(dead_code)]
 pub fn requires_human_approval(command: &str) -> bool {
     let lower = command.to_lowercase();
     let patterns = [
