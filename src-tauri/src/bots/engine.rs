@@ -1112,6 +1112,8 @@ async fn invoke_antigravity_cli(
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| matches!(s.as_str(), "low" | "medium" | "high" | "xhigh" | "max"));
     let mut cmd = tokio::process::Command::new(&agy_bin);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     cmd.arg("--output-format")
         .arg("stream-json")
         .arg("--model")

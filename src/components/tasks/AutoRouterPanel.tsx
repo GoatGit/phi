@@ -433,6 +433,11 @@ export function AutoRouterPanel({
               judge: status?.today?.judgeCalls ?? 0,
             })}
           </p>
+          {enabled && !shadow && (
+            <p className="m-0 mt-1.5 rounded bg-warning-soft px-2 py-1 text-[10.5px] leading-snug text-warning">
+              高频自动调度可能触发上游账号限流或风控，建议控制并发与日限额。
+            </p>
+          )}
         </div>
 
         {!settings ? (
