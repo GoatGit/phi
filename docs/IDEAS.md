@@ -87,7 +87,7 @@
 | `I-024` | `shipped` | 并行 Worktree 同文件碰撞预警 & 冲突/落后徽标 | 多个并行 Agent 虽隔离在不同 worktree，但改到同一文件时执行期毫无提示，合并时才爆发大冲突；用户也无法从卡片一眼看出哪棵树已落后主干或需 rebase。 | 已落地全链路并行冲突预警：`WorktreeOverlap`、`detect_overlaps()`、`router_worktree_overlaps`、`superAgentApi.worktreeOverlaps()` 及 `AutoRouterPanel.tsx` `WorktreeCleanupRow` 冲突文件警告（回归切面 `rsi_cut_ideas_b6_overlaps.rs`）。 |
 | `I-025` | `shipped` | Worktree 安全删除门禁 & 建树前拉取最新基准 | 本地基准分支过期导致新建 worktree 立刻分叉；删除 worktree/分支时解析边界失误会误删仍有未合并提交或开放 PR 的分支。 | 已落地全链路安全删除门禁（拒删根目录/软链、跳过脏树/非 `phi/` 分支、后端强制并入 DB 活跃运行记录）以及 `base_behind_remote()` / `router_worktree_behind` / `AutoRouterPanel.tsx` 基准分支落后上游提示。 |
 | `I-026` | `planned` | 长运行内存封顶与 Windows/Linux 多会话稳定性 | 长时间运行数天后终端守护进程内存只增不减（单进程 300–400MB 乃至整机 OOM），Windows 并行超过 3 个会话偶发「未响应」或崩溃，Linux 切会话卡顿。 | 核心内存上限与子进程清理已落地（`TERMINAL_EXEC` 64KB 流式限长 + 进程组超时清理、`invoke_antigravity_cli` 195s 超时 + stderr 64KB 限长 + `ActiveBotRunGuard`）；Windows/Linux 多日长跑压测待补。 |
-| `I-027` | `planned` | 外部内容提示词注入防护 & 自治权限默认收敛 | Agent 自治读取外部 Issue/PR/网页内容并自带推送/发消息权限时，提示词注入与误操作风险极高，用户必须靠读安全文档自行兜底。 | 已在 `src-tauri/src/super_agent/agents.rs` 新增 `wrap_untrusted_external()`（伪造闭合标签中和 + 显式边界声明）与 `requires_human_approval()` 高危命令识别原语及单测；全链路自动接线与审批弹窗待补。 |
+| `I-027` | `shipped` | 外部内容提示词注入防护 & 自治权限默认收敛 | Agent 自治读取外部 Issue/PR/网页内容并自带推送/发消息权限时，提示词注入与误操作风险极高，用户必须靠读安全文档自行兜底。 | 已核实 `task_specs.rs` 的 `fire_signal_event()` 仅向任务传入 `signal:{source}` 标签而不拼接原始外部 `detail` 正文；`super_agent/agents.rs` 已内置 `wrap_untrusted_external()`（伪造闭合标签中和 + 显式边界声明）、`requires_human_approval()` 高危命令识别原语与单测，并配合 CLI 白名单参数拒绝放宽沙箱（`I-028`）。 |
 
 #### P1 / 协作与工作流
 
