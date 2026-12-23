@@ -1,7 +1,7 @@
 import React from "react";
 
 export interface InlineToken {
-  kind: "text" | "bold" | "italic" | "code" | "link" | "mention";
+  kind: "text" | "bold" | "italic" | "code" | "link" | "image" | "mention";
   text: string;
   href?: string;
 }
@@ -84,6 +84,33 @@ export function parseInlineMarkdown(line: string): InlineToken[] {
         tokens.push({ kind: "italic", text: line.slice(i + 1, end) });
         i = end + 1;
         continue;
+      }
+    }
+
+    // 图片 ![alt](url)（严格白名单 http/https，自适应手机视口宽度）
+    if (
+      ch === "!" &&
+      line[i + 1] === "[" &&
+      i + 2 < lastCloseBracket &&
+      lastCloseBracket + 1 < lastCloseParen
+    ) {
+      const closeBracket = line.indexOf("]", i + 2);
+      if (
+        closeBracket > i + 1 &&
+        line[closeBracket + 1] === "(" &&
+        closeBracket + 2 <= lastCloseParen
+      ) {
+        if (!parenPairs) parenPairs = buildParenPairs(line);
+        const closeParen = parenPairs[closeBracket + 1];
+        if (closeParen > closeBracket + 1) {
+          const alt = line.slice(i + 2, closeBracket);
+          const href = line.slice(closeBracket + 2, closeParen).trim();
+          if (isSafeHref(href)) {
+            tokens.push({ kind: "image", text: alt, href });
+            i = closeParen + 1;
+            continue;
+          }
+        }
       }
     }
 
@@ -200,6 +227,24 @@ export function renderInlineNodes(
     if (tok.kind === "code") return <code key={key} className="pm-inline-code">{tok.text}</code>;
     if (tok.kind === "mention") {
       return <span key={key} className="pm-mention-chip">{transformText ? transformText(tok.text) : tok.text}</span>;
+    }
+    if (tok.kind === "image" && tok.href) {
+      return (
+        <img
+          key={key}
+          src={tok.href}
+          alt={tok.text}
+          loading="lazy"
+          style={{
+            display: "block",
+            maxWidth: "100%",
+            maxHeight: 360,
+            objectFit: "contain",
+            borderRadius: 8,
+            margin: "6px 0",
+          }}
+        />
+      );
     }
     if (tok.kind === "link" && tok.href) {
       return (
