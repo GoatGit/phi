@@ -308,9 +308,11 @@ export function RepoFilesBrowser({
       preview.category === "csv" ||
       preview.category === "tsv");
 
-  const filteredEntries = fileQuery.trim()
+  // Unicode NFC 归一化匹配（I-068），兼容 macOS NFD 分解式重音/韩文文件名
+  const normalizedQuery = fileQuery.trim().normalize("NFC").toLowerCase();
+  const filteredEntries = normalizedQuery
     ? entries.filter((entry) =>
-        entry.name.toLowerCase().includes(fileQuery.trim().toLowerCase()),
+        entry.name.normalize("NFC").toLowerCase().includes(normalizedQuery),
       )
     : entries;
 

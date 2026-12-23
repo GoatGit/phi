@@ -101,6 +101,46 @@ export function ChatTab({
   const [threadId, setThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<RemoteMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const draftDirtyRef = useRef<{ key: string; value: string } | null>(null);
+  const draftCacheKey = selected
+    ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}`
+    : null;
+
+  // I-065：切换目标时恢复草稿，并在 localStorage 写入失败时保留脏标记自动重试
+  useEffect(() => {
+    if (!draftCacheKey) return;
+    try {
+      const saved = localStorage.getItem(draftCacheKey);
+      if (saved) setDraft(saved);
+    } catch {
+      // 读取失败不阻断输入
+    }
+  }, [draftCacheKey]);
+
+  useEffect(() => {
+    if (!draftCacheKey) return;
+    const flush = () => {
+      const pending = draftDirtyRef.current;
+      if (!pending) return;
+      try {
+        if (pending.value) {
+          localStorage.setItem(pending.key, pending.value);
+        } else {
+          localStorage.removeItem(pending.key);
+        }
+        draftDirtyRef.current = null;
+      } catch {
+        // 写入失败保留脏标记，等待下次输入或切后台时重试
+      }
+    };
+    draftDirtyRef.current = { key: draftCacheKey, value: draft };
+    flush();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [draftCacheKey, draft]);
   const voiceRecorder = useVoiceRecorder();
   const [transcribing, setTranscribing] = useState(false);
   const [voiceQuotaOpen, setVoiceQuotaOpen] = useState(false);
