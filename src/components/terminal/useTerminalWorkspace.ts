@@ -18,6 +18,7 @@ import {
   contains,
   navigatePane,
   paneIds,
+  pickSmartSplitDirection,
   removePane,
   setRatioAtPath,
   splitAt,
@@ -474,8 +475,14 @@ export function useTerminalWorkspace(
         ? value.sessions.find((session) => session.id === id)
         : value.current;
       if (action === "new") value.newTerminal();
-      if (action.startsWith("split:") && target)
-        value.splitPane(target.id, action.slice(6) as SplitDirection);
+      if (action.startsWith("split:") && target) {
+        const rawDir = action.slice(6);
+        const dir: SplitDirection =
+          rawDir === "smart"
+            ? pickSmartSplitDirection(window.innerWidth, window.innerHeight)
+            : (rawDir as SplitDirection);
+        value.splitPane(target.id, dir);
+      }
       if ((action === "pane-previous" || action === "pane-next") && target)
         value.focusRelative(target.id, action === "pane-next" ? 1 : -1);
       if (action === "focus" && target) value.noteFocus(target.id);

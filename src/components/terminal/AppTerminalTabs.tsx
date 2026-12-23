@@ -5,7 +5,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { AppId } from "@/lib/api";
 import type { TerminalWorkspace } from "./useTerminalWorkspace";
-import type { SplitDirection } from "./splitTree";
+import {
+  pickSmartSplitDirection,
+  type SplitDirection,
+} from "./splitTree";
 import {
   Dialog,
   DialogContent,
@@ -163,6 +166,20 @@ export function AppTerminalTabs({
               <Columns2 className="h-4 w-4 -scale-x-100" />
               {t("terminal.split.left")}
               <span className="ms-auto text-caption text-fg-3">⌥⌘D</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => {
+                const box = rail.current?.getBoundingClientRect();
+                split(
+                  pickSmartSplitDirection(
+                    box?.width || window.innerWidth,
+                    window.innerHeight,
+                  ),
+                );
+              }}
+            >
+              <Columns2 className="h-4 w-4 text-action" />
+              智能分屏（按宽高比）
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => split("up")}>
               <Rows2 className="h-4 w-4 -scale-y-100" />
