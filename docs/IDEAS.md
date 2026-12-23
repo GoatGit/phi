@@ -45,7 +45,7 @@
 | `I-007` | `planned` | 移动端避坑：引用回复、直接下载文件、供应商切换对齐 | 外部移动端改版移除长按引用回复引发不满；PC 生成文件只能 share 无法直接下载；Android 仅能换模型不能换供应商。 | 移动端演进硬清单：已落地发送按钮、唤醒队列消费、过期工作区清理与草稿重试；长按引用回复、文件直接下载、供应商切换对齐继续排期。 |
 | `I-008` | `planned` | Artifact / HTML 原型沙箱实时预览面板 | 对话内生成 HTML 原型/报告时缺乏共享实时预览面板。 | 工作区 `FilePreviewPane.tsx` 已内置严格沙箱 `<iframe sandbox="" srcDoc={textContent} />` HTML 实时预览；Bot 对话内代码块 Artifact 沙箱预览待补。 |
 | `I-009` | `shipped` | 明确「Bot vs 工作区」新手引导 + 多仓库工作区 | 新手反复困惑何时用 Bot / Workspace；全栈前后端分离用户抱怨默认 1 项目 = 1 Git 仓库。 | 已在侧栏 `Sidebar.tsx` 工作区标题补充清晰的一句话职责区分提示（工作区绑定仓库/看板/审阅/终端；Bot/群组负责跨工作区长期对话与记忆）。多仓库工作区作为后续中长期演进项保留。 |
-| `I-010` | `planned` | 终端 Smart Split（智能分屏） | 用户期待按当前窗格宽高比自动选择左右/上下分屏（如 `Cmd+Enter`）。 | 为内置终端与工作区分屏增加按宽高比自动选择的「智能分屏」动作。 |
+| `I-010` | `planned` | 终端 Smart Split（智能分屏） | 用户期待按当前窗格宽高比自动选择左右/上下分屏（如 `Cmd+Enter`）。 | 已在 `src/components/terminal/splitTree.ts` 新增纯函数 `pickSmartSplitDirection(width, height)`（宽大于等于高时向右分屏，否则向下分屏）；快捷键 `Cmd+Enter` UI 接线待补。 |
 | `I-011` | `planned` | 可选全离线本地语音闭环（STT + TTS） | 多位用户青睐零 API 账单的全离线听写 + 语音回复体验，不满足于纯听写。 | 在现有云端语音转写之外，将本地离线 STT + TTS 列为后续可选零账单后端。 |
 
 #### P2 / 体验与信任细节
@@ -67,7 +67,7 @@
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
 | `I-017` | `planned` | 消息与代码联合回退（Rewind） | 希望在对话节点上把聊天轮次与对应代码改动一起回滚。 | 结合 PHI 工作树，后续支持按对话消息节点绑定 git checkpoint 一键联合回退。 |
-| `I-018` | `planned` | 输入框旁实时 MCP 就绪状态灯 & 按意图推荐工具 | 希望发送前直接看到 MCP 是否在线，并按 Prompt 推荐相关插件/MCP。 | 已在 `BotChatPage.tsx` 输入框旁接入当前引擎已启用 MCP 服务数量状态灯（复用 `useAllMcpServers()`）；按意图推荐插件/Skill/MCP 待补。 |
+| `I-018` | `shipped` | 输入框旁实时 MCP 就绪状态灯 & 按意图推荐工具 | 希望发送前直接看到 MCP 是否在线，并按 Prompt 推荐相关插件/MCP。 | 已在 `BotChatPage.tsx` 输入框旁接入当前引擎已启用 MCP 服务数量状态灯（复用 `useAllMcpServers()`），并通过 `suggestMcpToolsForDraft()` 按输入关键词零开销提示匹配的已就绪 MCP 工具。 |
 | `I-019` | `planned` | 「发送到已有活跃会话」双选入口 | 发送批注或外部反馈时，不想被强制新开 Agent 会话。 | 审阅/批注/外部反馈发送给 Agent 时，后续支持追加到当前活跃会话。 |
 | `I-020` | `planned` | 资源面板显示进程 → 会话归属 & 空闲未回收原因 | 重度用户看不清哪个对话占用了哪个 Agent 进程，也不知空闲进程为何未释放。 | 托盘/资源视图补充 Agent 进程归属和空闲超时未回收原因。 |
 | `I-021` | `shipped` | 终端文件路径链接支持 CJK 全角括号边界 | 终端输出遇到 `【】`/`（）` 等全角括号时文件链接被截断。 | 已新增 `src/lib/filePathLinks.ts`（`extractFilePathLinks`，覆盖 `【】`/`（）`/`「」`/`《》`/中文标点及 `:line[:col]`）并补齐单测 `tests/lib/filePathLinks.test.ts`（3/3 通过）。 |

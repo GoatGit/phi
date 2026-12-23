@@ -5,8 +5,10 @@ import {
   getLatestNotificationTarget,
   loadAgentPresets,
   recordLatestNotificationTarget,
+  suggestMcpToolsForDraft,
   upsertAgentPreset,
 } from "@/lib/agentPresets";
+import { pickSmartSplitDirection } from "@/components/terminal/splitTree";
 
 describe("agentPresets (I-043)", () => {
   beforeEach(() => {
@@ -60,5 +62,26 @@ describe("latestNotificationTarget (I-053)", () => {
     });
     clearLatestNotificationTarget();
     expect(getLatestNotificationTarget()).toBeNull();
+  });
+});
+
+describe("suggestMcpToolsForDraft (I-018)", () => {
+  it("matches enabled MCP server names by draft intent keywords", () => {
+    const enabled = ["connector-github", "connector-notion", "local-fs"];
+    expect(suggestMcpToolsForDraft("帮我查一下这个 PR 的评论", enabled)).toEqual([
+      "connector-github",
+    ]);
+    expect(suggestMcpToolsForDraft("整理 Notion 知识库", enabled)).toEqual([
+      "connector-notion",
+    ]);
+    expect(suggestMcpToolsForDraft("你好", enabled)).toEqual([]);
+  });
+});
+
+describe("pickSmartSplitDirection (I-010)", () => {
+  it("splits right when wide and down when tall", () => {
+    expect(pickSmartSplitDirection(800, 400)).toBe("right");
+    expect(pickSmartSplitDirection(400, 800)).toBe("down");
+    expect(pickSmartSplitDirection(500, 0)).toBe("right");
   });
 });

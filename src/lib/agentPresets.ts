@@ -110,3 +110,38 @@ export function getLatestNotificationTarget(): NotificationTarget | null {
 export function clearLatestNotificationTarget(): void {
   latestNotificationTarget = null;
 }
+
+const MCP_INTENT_KEYWORDS: Array<{ keywords: string[]; match: string[] }> = [
+  { keywords: ["github", "pr", "issue", "仓库", "拉取请求"], match: ["github"] },
+  { keywords: ["notion", "笔记", "知识库"], match: ["notion"] },
+  { keywords: ["gmail", "邮件", "email", "inbox"], match: ["gmail", "email"] },
+  { keywords: ["figma", "设计稿"], match: ["figma"] },
+  { keywords: ["slack", "discord", "频道"], match: ["slack", "discord"] },
+  { keywords: ["linear", "jira"], match: ["linear", "jira"] },
+  { keywords: ["sqlite", "postgres", "数据库", "sql"], match: ["sqlite", "postgres", "mysql", "db"] },
+];
+
+/** 按草稿关键词轻量推荐已启用的 MCP 服务（I-018，纯本地零模型开销）。 */
+export function suggestMcpToolsForDraft(
+  draft: string,
+  enabledServerNames: string[],
+): string[] {
+  const text = draft.trim().toLowerCase();
+  if (!text || enabledServerNames.length === 0) return [];
+  const wanted = new Set<string>();
+  for (const rule of MCP_INTENT_KEYWORDS) {
+    if (rule.keywords.some((kw) => text.includes(kw))) {
+      for (const m of rule.match) wanted.add(m);
+    }
+  }
+  if (wanted.size === 0) return [];
+  return enabledServerNames
+    .filter((name) => {
+      const lower = name.toLowerCase();
+      for (const m of wanted) {
+        if (lower.includes(m)) return true;
+      }
+      return false;
+    })
+    .slice(0, 3);
+}

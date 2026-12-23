@@ -6,6 +6,17 @@
 
 export type SplitDirection = "left" | "right" | "up" | "down";
 
+/** 根据当前窗格宽高比自动选择分屏方向（I-010 Smart Split）。 */
+export function pickSmartSplitDirection(
+  width: number,
+  height: number,
+): SplitDirection {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || height <= 0) {
+    return "right";
+  }
+  return width >= height ? "right" : "down";
+}
+
 export type SplitNode =
   | { kind: "pane"; id: string }
   | {

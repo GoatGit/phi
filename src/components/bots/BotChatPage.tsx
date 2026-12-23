@@ -65,7 +65,10 @@ import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import { AttachmentChipsRow, ComposerPlusMenu } from "./ComposerPlusMenu";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { estimateContextWatermark } from "@/lib/contextBudget";
-import { recordLatestNotificationTarget } from "@/lib/agentPresets";
+import {
+  recordLatestNotificationTarget,
+  suggestMcpToolsForDraft,
+} from "@/lib/agentPresets";
 import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
@@ -624,13 +627,23 @@ export function BotChatPage({
       ).trim() || "claude"
     : "claude";
   const { data: allMcpServers } = useAllMcpServers();
-  const readyMcpCount = useMemo(() => {
-    if (!allMcpServers) return null;
+  const enabledMcpNames = useMemo(() => {
+    if (!allMcpServers) return [] as string[];
     const servers = Object.values(allMcpServers);
-    if (servers.length === 0) return null;
     const key = activeEngineId as keyof (typeof servers)[number]["apps"];
-    return servers.filter((srv) => Boolean(srv.apps?.[key])).length;
+    return servers
+      .filter((srv) => Boolean(srv.apps?.[key]))
+      .map((srv) => srv.name || srv.id);
   }, [allMcpServers, activeEngineId]);
+  const readyMcpCount = allMcpServers
+    ? Object.keys(allMcpServers).length === 0
+      ? null
+      : enabledMcpNames.length
+    : null;
+  const suggestedMcpNames = useMemo(
+    () => suggestMcpToolsForDraft(draft, enabledMcpNames),
+    [draft, enabledMcpNames],
+  );
   const activeChatModel = activeEngineBot
     ? activeEngineOverride !== undefined
       ? activeEngineOverride.chatModel
@@ -2899,6 +2912,11 @@ export function BotChatPage({
                     setAttachments((prev) => prev.filter((x) => x.id !== id))
                   }
                 />
+              </div>
+            )}
+            {suggestedMcpNames.length > 0 && (
+              <div className="px-4 pt-1 text-[10.5px] text-fg-3">
+                已就绪可用工具：{suggestedMcpNames.join("、")}
               </div>
             )}
             <textarea
