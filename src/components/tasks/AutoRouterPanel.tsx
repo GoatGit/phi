@@ -161,7 +161,7 @@ function WorktreeCleanupRow({
   const scan = async () => {
     setScanning(true);
     try {
-      const [lists, overlapLists, behindLists] = await Promise.all([
+      const [lists, overlapLists, behindLists, cpList] = await Promise.all([
         Promise.all(roots.map((r) => superAgentApi.worktreeUsage(r))),
         Promise.all(
           roots.map((r) =>
@@ -173,7 +173,11 @@ function WorktreeCleanupRow({
             superAgentApi.worktreeBehind(r).catch(() => null),
           ),
         ),
+        roots[0]
+          ? superAgentApi.worktreeCheckpoints(roots[0]).catch(() => [])
+          : Promise.resolve([] as Array<[string, string]>),
       ]);
+      setCheckpoints(cpList);
       const flat = lists.flat();
       const overlapFiles = Array.from(
         new Set(overlapLists.flat().map((o) => o.file)),
