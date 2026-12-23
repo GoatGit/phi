@@ -270,6 +270,37 @@ function renderInline(text: string): ReactNode[] {
       }
     }
 
+    // 图片 ![alt](url)（严格白名单 http/https，防恶意协议与超大图片撑爆布局）
+    if (ch === "!" && text[i + 1] === "[" && !noMoreCloseBracket && parenMap) {
+      if (nextCloseBracket <= i + 1) {
+        nextCloseBracket = text.indexOf("]", i + 2);
+        if (nextCloseBracket === -1) {
+          noMoreCloseBracket = true;
+        }
+      }
+      if (!noMoreCloseBracket) {
+        const imgLink = parseMarkdownLink(text, i + 1, nextCloseBracket, parenMap);
+        if (imgLink) {
+          const safeSrc = parseSafeHttpUrl(imgLink.href);
+          if (safeSrc) {
+            flushPlain(i);
+            nodes.push(
+              <img
+                key={key++}
+                src={safeSrc}
+                alt={imgLink.label}
+                loading="lazy"
+                className="my-1.5 block max-h-96 max-w-full rounded-control border border-border object-contain"
+              />,
+            );
+            i = imgLink.end;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+    }
+
     // 链接 [label](url)（单调推进 `nextCloseBracket` + O(1) 括号查表，严格白名单 http/https）
     if (ch === "[" && !noMoreCloseBracket && parenMap) {
       if (nextCloseBracket <= i) {

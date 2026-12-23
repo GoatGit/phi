@@ -152,7 +152,7 @@
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
 | `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 聊天输入框、内置终端与移动端后续统一识别剪贴板图片；目标宿主未就绪时先暂存并提示。 |
-| `I-052` | `planned` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 本地图片预览加 `mtime`/哈希防缓存；移动端支持拉取并内联渲染工作区相对路径图片。 |
+| `I-052` | `planned` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | `BotMarkdown.tsx` 已新增严格 `http/https` 白名单的 `![alt](url)` 安全内联图片渲染（`loading="lazy"` + 自适应圆角边界）；本地相对路径热刷新与移动端内联渲染待补。 |
 | `I-053` | `shipped` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 已落地目标记录原语 `recordLatestNotificationTarget()` / `getLatestNotificationTarget()`（`src/lib/agentPresets.ts`），并在 `BotChatPage.tsx` 回复完成时记录目标、在 `App.tsx` 绑定 `Cmd+Option+Enter` / `Ctrl+Alt+Enter` 一键直达。 |
 | `I-054` | `planned` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 在通知设置中支持按「需处理 / 完成 / 失败」分别静音或选择不同提示音。 |
 | `I-055` | `shipped` | 提交框 `↑`/`↓` 历史回溯 & AI Commit 强绑定暂存 Diff | 提交输入框缺少方向键回溯历史消息的肌肉记忆；模板缺失时 AI 生成提交说明会静默退回占位文本而忽略实际 staged diff。 | 已落地 `src/lib/inputHistory.ts`（单测 `tests/lib/inputHistory.test.ts`），并已同时接入 `RemotePtyPanel.tsx` 终端输入与 `ReviewQueue.tsx` 提交说明输入框的 `↑`/`↓`（及 `Alt+↑`/`↓`）历史回溯；提交说明默认来自真实工作树差异草稿（`draftDelivery`）。 |
