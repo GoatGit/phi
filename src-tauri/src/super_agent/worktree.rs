@@ -798,9 +798,91 @@ pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String
     Ok(target_str)
 }
 
+const CHECKPOINT_REF_PREFIX: &str = "refs/phi-checkpoints/";
+
+/// 创建非破坏性 Git 检查点引用（不修改工作区与暂存区，`I-017`）。
+/// 有未提交改动时通过 `git stash create` 记录快照对象；干净时记录 `HEAD`。
+pub fn create_checkpoint(root: &str, label: &str) -> Result<String, String> {
+    let repo = Path::new(root);
+    if !repo.is_dir() {
+        return Err("workspace-not-dir".into());
+    }
+    let clean_label = slug(label.trim());
+    if clean_label.is_empty() {
+        return Err("invalid-checkpoint-label".into());
+    }
+    let oid = match git(repo, &["stash", "create", &format!("phi-checkpoint:{clean_label}")]) {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if text.is_empty() {
+                let head = git(repo, &["rev-parse", "HEAD"])?;
+                if !head.status.success() {
+                    return Err("checkpoint-head-failed".into());
+                }
+                String::from_utf8_lossy(&head.stdout).trim().to_string()
+            } else {
+                text
+            }
+        }
+        _ => {
+            let head = git(repo, &["rev-parse", "HEAD"])?;
+            if !head.status.success() {
+                return Err("checkpoint-head-failed".into());
+            }
+            String::from_utf8_lossy(&head.stdout).trim().to_string()
+        }
+    };
+    let ref_name = format!("{CHECKPOINT_REF_PREFIX}{clean_label}");
+    let updated = git(repo, &["update-ref", &ref_name, &oid])?;
+    if !updated.status.success() {
+        return Err("checkpoint-ref-failed".into());
+    }
+    Ok(oid)
+}
+
+/// 列出仓库下的 `refs/phi-checkpoints/*` 检查点名与对应 OID（`I-017`）。
+pub fn list_checkpoints(root: &str) -> Result<Vec<(String, String)>, String> {
+    let repo = Path::new(root);
+    if !repo.is_dir() {
+        return Err("workspace-not-dir".into());
+    }
+    let output = git(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short) %(objectname)",
+            CHECKPOINT_REF_PREFIX,
+        ],
+    )?;
+    if !output.status.success() {
+        return Ok(Vec::new());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut items = Vec::new();
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(name), Some(oid)) = (parts.next(), parts.next()) {
+            items.push((name.to_string(), oid.to_string()));
+        }
+    }
+    Ok(items)
+}
+
 #[cfg(test)]
 mod base_behind_remote_tests {
-    use super::{base_behind_remote, create_from_branch, list_local_branches};
+    use super::{
+        base_behind_remote, create_checkpoint, create_from_branch, list_checkpoints,
+        list_local_branches,
+    };
+
+    #[test]
+    fn checkpoints_validate_label_and_list_empty_repo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let _ = super::git(dir.path(), &["init"]);
+        let root = dir.path().to_string_lossy();
+        assert!(create_checkpoint(&root, "").is_err());
+        assert_eq!(list_checkpoints(&root).unwrap(), Vec::new());
+    }
 
     #[test]
     fn create_from_branch_rejects_unsafe_branch_names() {

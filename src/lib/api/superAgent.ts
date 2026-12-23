@@ -766,6 +766,10 @@ export const superAgentApi = {
       branch,
       name,
     }),
+  worktreeCheckpointCreate: (root: string, label: string) =>
+    invoke<string>("router_worktree_checkpoint_create", { root, label }),
+  worktreeCheckpoints: (root: string) =>
+    invoke<Array<[string, string]>>("router_worktree_checkpoints", { root }),
 };
 
 /** 并行工作树同文件碰撞条目（I-024）。 */

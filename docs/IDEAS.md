@@ -66,7 +66,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-017` | `planned` | 消息与代码联合回退（Rewind） | 希望在对话节点上把聊天轮次与对应代码改动一起回滚。 | 结合 PHI 工作树，后续支持按对话消息节点绑定 git checkpoint 一键联合回退。 |
+| `I-017` | `planned` | 消息与代码联合回退（Rewind） | 希望在对话节点上把聊天轮次与对应代码改动一起回滚。 | 已落地非破坏性 Git 检查点后端与 API 原语（`create_checkpoint` / `list_checkpoints` 使用 `refs/phi-checkpoints/*` + `git stash create`、`router_worktree_checkpoint_create` / `router_worktree_checkpoints`、`superAgentApi`，附单测）；消息节点绑定与 UI 一键联合回退待补。 |
 | `I-018` | `shipped` | 输入框旁实时 MCP 就绪状态灯 & 按意图推荐工具 | 希望发送前直接看到 MCP 是否在线，并按 Prompt 推荐相关插件/MCP。 | 已在 `BotChatPage.tsx` 输入框旁接入当前引擎已启用 MCP 服务数量状态灯（复用 `useAllMcpServers()`），并通过 `suggestMcpToolsForDraft()` 按输入关键词零开销提示匹配的已就绪 MCP 工具。 |
 | `I-019` | `shipped` | 「发送到已有活跃会话」双选入口 | 发送批注或外部反馈时，不想被强制新开 Agent 会话。 | 核实 `ReviewQueue.tsx` 发送批注已提供三路选择：`send("resume")`（续跑已有会话）、`send("requeue")`（重排）与 `send("rework")`（开新返工卡）。 |
 | `I-020` | `planned` | 资源面板显示进程 → 会话归属 & 空闲未回收原因 | 重度用户看不清哪个对话占用了哪个 Agent 进程，也不知空闲进程为何未释放。 | 托盘/资源视图补充 Agent 进程归属和空闲超时未回收原因。 |

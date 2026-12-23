@@ -1821,3 +1821,34 @@ pub async fn router_worktree_create_from_branch(
     .await
     .map_err(|e| format!("worktree-create-branch-task-failed:{e}"))?
 }
+
+/// 创建非破坏性 Git 检查点引用（`I-017`）。
+#[tauri::command]
+pub async fn router_worktree_checkpoint_create(
+    state: State<'_, AppState>,
+    root: String,
+    label: String,
+) -> Result<String, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        crate::super_agent::worktree::create_checkpoint(&validated, &label)
+    })
+    .await
+    .map_err(|e| format!("worktree-checkpoint-create-failed:{e}"))?
+}
+
+/// 列出仓库下的 Git 检查点（`I-017`）。
+#[tauri::command]
+pub async fn router_worktree_checkpoints(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Vec<(String, String)>, String> {
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || crate::super_agent::worktree::list_checkpoints(&validated))
+        .await
+        .map_err(|e| format!("worktree-checkpoints-list-failed:{e}"))?
+}
