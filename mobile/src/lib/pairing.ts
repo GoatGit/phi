@@ -67,6 +67,9 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
   if (!raw.trim()) return [];
   return raw.split(/\r?\n/).map((line) => {
     if (line.startsWith("@@")) return { kind: "hunk", text: line };
+    if (line.startsWith("\\ No newline")) {
+      return { kind: "meta", text: "无文件尾换行符 (No newline at end of file)" };
+    }
     if (
       line.startsWith("diff --git ") ||
       line.startsWith("index ") ||
@@ -115,7 +118,9 @@ function decodeGitQuotedToken(token: string): string {
       bytes.push(...new TextEncoder().encode(ch));
     }
   }
-  return new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(bytes));
+  return new TextDecoder("utf-8", { fatal: false })
+    .decode(new Uint8Array(bytes))
+    .normalize("NFC");
 }
 
 /** 去掉 git status --short 对路径加的引号并解码八进制 UTF-8 转义及重命名箭头。 */
