@@ -128,7 +128,7 @@
 | `I-040` | `planned` | 按任务复杂度与额度窗口自动路由 + 交叉模型审阅 | 将任务分 4 档（轻量/日常/进阶/前沿）并结合订阅 5h/周重置窗口派发，配合异构模型审阅，实测高价模型占比 **68%→32%、成本降 30%、日合入 PR 从 2–15 升至 20–28**。 | 强化 PHI 路由策略：支持任务分级预设、额度重置窗口感知及「编码模型 ≠ 审阅模型」交叉复核模板。 |
 | `I-041` | `shipped` | 按 Bot 独立挂载 Skills（避免污染非开发 Bot） | Bot 只能通过「关联整个项目」继承 Skills，给研究/财务/助理类 Bot 塞进了 **50+ 编程技能**。 | 已落地后端字段 `allowed_skill_ids` / `allows_skill()`（`rsi_cut_ideas_b9_skills.rs`）与 `BotEditorDialog.tsx` 技能白名单选择UI（全部继承 / 禁用全部 / 逐项勾选）。 |
 | `I-042` | `planned` | PTY 池健康度监控与 CLI 资源自管理 | 残留 shell 与旧中继泄漏 PTY 直至耗尽系统上限报 `posix_spawnp failed`，报错晦涩难排查。 | 在资源视图与 CLI 暴露每台主机的 PTY 余量、活跃/脱离计数及安全清理命令。 |
-| `I-043` | `planned` | 可命名复用的 Agent 预设（引擎 + 供应商 + 模型） | 每次新建 Bot 或派发任务都要反复点三层下拉组合，复用成本高。 | 支持定义命名预设（引擎 + 供应商 + 模型），在对话、看板与竞跑中一键选用。 |
+| `I-043` | `planned` | 可命名复用的 Agent 预设（引擎 + 供应商 + 模型） | 每次新建 Bot 或派发任务都要反复点三层下拉组合，复用成本高。 | 已落地 `src/lib/agentPresets.ts`（`DEFAULT_AGENT_PRESETS` / `loadAgentPresets` / `upsertAgentPreset`，单测 `tests/lib/agentPresets.test.ts`）。后续接入创建弹窗与竞跑一键选用。 |
 | `I-044` | `shipped` | 聊天 UI 上下文水位 / 速率窗口 & Minimap 交接标记 | 聊天界面缺失 CLI TUI 的状态栏（如 300k 黄灯 / 350k 红灯提示交接、5h/周速率窗口），切换模型时也看不清历史交接节点。 | 已落地水位估算原语 `estimateContextWatermark()`（`src/lib/contextBudget.ts`，300k warn / 350k critical，单测 `tests/lib/contextBudget.test.ts`）并接入 `BotChatPage.tsx` 顶栏预警徽标。 |
 | `I-045` | `planned` | 跨工作区共享记忆 & 零权限 Bot 模板包 | 同一个 flaky test 根因在某 Agent 排查完后其他 Agent 不知情；用户希望一键导入角色设定 + 记忆骨架 + 脱敏 MCP 配置包。 | 提供本地共享记忆层（跨工作树可检索）及零权限校验的 Bot 模板导入导出包。 |
 | `I-046` | `shipped` | 每日「卡住报告」与会话进展看板 | 把多个并行会话汇总为卡片（已完成/当前/下一步 +「10 分钟无进展」徽标），等待人工确认的永远置顶，显著拉升交付吞吐。 | 已落地 `sortNeedsYouFirst()` 与 `stalledMinutesLabel()` 原语（`src/lib/contextBudget.ts`，单测 `tests/lib/contextBudget.test.ts`）并在 `TaskBoardPage.tsx` 运行中卡片接入无进展时长徽标。 |
@@ -153,7 +153,7 @@
 | --- | --- | --- | --- | --- |
 | `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 聊天输入框、内置终端与移动端后续统一识别剪贴板图片；目标宿主未就绪时先暂存并提示。 |
 | `I-052` | `planned` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 本地图片预览加 `mtime`/哈希防缓存；移动端支持拉取并内联渲染工作区相对路径图片。 |
-| `I-053` | `planned` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 提供可配置的快捷键，一键打开并聚焦最新通知对应的工作区、Bot 或审阅条目。 |
+| `I-053` | `planned` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 已落地目标记录原语 `recordLatestNotificationTarget()` / `getLatestNotificationTarget()`（`src/lib/agentPresets.ts`，单测 `tests/lib/agentPresets.test.ts`）。后续绑定全局快捷键与通知触发点。 |
 | `I-054` | `planned` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 在通知设置中支持按「需处理 / 完成 / 失败」分别静音或选择不同提示音。 |
 | `I-055` | `planned` | 提交框 `↑`/`↓` 历史回溯 & AI Commit 强绑定暂存 Diff | 提交输入框缺少方向键回溯历史消息的肌肉记忆；模板缺失时 AI 生成提交说明会静默退回占位文本而忽略实际 staged diff。 | 已落地 `src/lib/inputHistory.ts`（单测 `tests/lib/inputHistory.test.ts`）并在 `RemotePtyPanel.tsx` 接入 `↑`/`↓` 历史回溯。AI Commit 强制绑定暂存 diff 待补。 |
 | `I-056` | `planned` | Diff 批注快捷键全视图统一 | 新增批注与发送批注快捷键在标准 Git Diff、AI Diff 与普通文件夹工作区中行为不一致，打断键盘流。 | 统一抽象 Diff 批注快捷键与提交键位并展示按键提示。 |
@@ -198,7 +198,7 @@
 | --- | --- | --- | --- | --- |
 | `I-070` | `planned` | 持久化终端悬浮方向键/快捷栏展开状态 | 每次切会话或重启都要重新展开方向键/Tab/Ctrl/Esc 快捷栏，体验割裂。 | 本地持久化移动端终端辅助栏展开态与常用键顺序。 |
 | `I-071` | `planned` | 移动端内嵌预览自适应手机视口 | 手机打开预览页若镜像桌面端分栏窄宽，内容会被挤成不可读的细条。 | 移动端预览一律使用独立全宽视口，不继承桌面分栏尺寸。 |
-| `I-072` | `planned` | Android 分发与升级路径清晰化 | 官网只引导直接下载 APK 而不区分商店渠道，易让普通 Android 用户困惑。 | 在下载页与端内升级提示中清晰标注当前 Android 安装渠道与对应更新方式。 |
+| `I-072` | `shipped` | Android 分发与升级路径清晰化 | 官网只引导直接下载 APK 而不区分商店渠道，易让普通 Android 用户困惑。 | 已在移动端 `DevicesTab.tsx` 针对 Android 设备显式展示安装与升级渠道提示（直接安装 / GitHub Releases，提示从同一渠道覆盖安装）。 |
 
 ---
 

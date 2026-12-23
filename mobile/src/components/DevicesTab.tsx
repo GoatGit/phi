@@ -3,8 +3,11 @@ import {
   Bell,
   ChevronRight,
   Laptop,
+  Monitor,
+  Moon,
   Plus,
   RefreshCw,
+  Sun,
   Terminal,
   Trash2,
 } from "./icons/phiIconSet";
@@ -422,15 +425,16 @@ export function DevicesTab({
       <div className="pm-section-block">
         <div className="pm-section-label">偏好设置</div>
         <div className="pm-group">
-          <div className="pm-group-row pm-group-pad-sm">
-            <div className="pm-segmented" style={{ width: "100%" }} role="radiogroup" aria-label="外观模式">
+          <div className="pm-group-row pm-theme-row">
+            <span className="pm-row-label">明暗</span>
+            <div className="pm-segmented pm-segmented-inline" role="radiogroup" aria-label="外观模式">
               {(
                 [
-                  ["system", "跟随系统"],
-                  ["light", "浅色"],
-                  ["dark", "深色"],
+                  ["system", "跟随系统", Monitor],
+                  ["light", "浅色", Sun],
+                  ["dark", "深色", Moon],
                 ] as const
-              ).map(([id, label]) => (
+              ).map(([id, label, Icon]) => (
                 <button
                   key={id}
                   type="button"
@@ -439,7 +443,8 @@ export function DevicesTab({
                   className={`pm-seg-btn ${theme === id ? "pm-seg-btn-active" : ""}`}
                   onClick={() => onThemeChange(id)}
                 >
-                  {label}
+                  <Icon size={14} strokeWidth={1.9} />
+                  <span>{label}</span>
                 </button>
               ))}
             </div>
@@ -453,12 +458,20 @@ export function DevicesTab({
               type="button"
               role="switch"
               aria-checked={pushEnabled}
-              className={`pm-btn pm-btn-sm ${pushEnabled ? "pm-btn-primary" : "pm-btn-subtle"}`}
+              aria-label="唤醒通知"
+              className={`pm-switch ${pushEnabled ? "pm-switch-on" : ""}`}
               onClick={() => void handleSavePush(!pushEnabled)}
             >
-              {pushEnabled ? "已开启" : "未开启"}
+              <span className="pm-switch-thumb" aria-hidden />
             </button>
           </div>
+          {status?.platform === "android" && (
+            <div className="pm-group-row">
+              <span className="pm-task-meta">
+                安装渠道：直接安装 / GitHub Releases（更新时请从同一渠道覆盖安装）
+              </span>
+            </div>
+          )}
           <button
             type="button"
             className="pm-group-row pm-group-btn"
