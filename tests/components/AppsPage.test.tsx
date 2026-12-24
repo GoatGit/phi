@@ -896,7 +896,7 @@ describe("AppsPage route-only apps", () => {
     );
   });
 
-  it("lists the new route-only apps with install actions and a sidebar switch", async () => {
+  it("lists the new route-only apps with install actions", async () => {
     vi.resetModules();
     missing.add("command-code");
     await renderApps();
@@ -907,8 +907,8 @@ describe("AppsPage route-only apps", () => {
       row.getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
     expect(
-      row.getByRole("switch", { name: /appsPage\.showInSidebar/ }),
-    ).toBeInTheDocument();
+      row.queryByRole("switch", { name: /appsPage\.showInSidebar/ }),
+    ).not.toBeInTheDocument();
     for (const name of ["Crush", "Droid", "Kimi Code", "AtomCode", "OmO"]) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
@@ -916,16 +916,12 @@ describe("AppsPage route-only apps", () => {
 });
 
 describe("AppsPage visibility column", () => {
-  it("renders the sidebar visibility switches small with the action color", async () => {
+  it("hides the obsolete sidebar visibility switches by default", async () => {
     vi.resetModules();
     await renderApps();
-    const switches = screen.getAllByRole("switch", {
-      name: /appsPage\.showInSidebar/,
-    });
-    expect(switches.length).toBeGreaterThan(0);
-    for (const element of switches) {
-      expect(element).toHaveAttribute("data-size", "sm");
-      expect(element).not.toHaveAttribute("data-tone");
-    }
+    expect(
+      screen.queryByRole("switch", { name: /appsPage\.showInSidebar/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("appsPage.columnVisible")).not.toBeInTheDocument();
   });
 });

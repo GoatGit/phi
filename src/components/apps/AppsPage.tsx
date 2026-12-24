@@ -123,7 +123,7 @@ export function AppsPage({
   onBack,
   embedded = false,
   onOpenApp,
-  hideVisibility = false,
+  hideVisibility = true,
 }: {
   onBack?: () => void;
   /** 设置或路由页内标签打开：不画自己的页头，操作按钮放到内容顶部。 */
