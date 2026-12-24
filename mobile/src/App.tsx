@@ -156,26 +156,45 @@ export function App() {
     void mobileApi.status().then(setStatus).catch(() => undefined);
   }, []);
 
-  // App 从后台切回前台时自动重建 QUIC 连接并拉取待处理唤醒信号
+  // App 从后台切回前台时并行重建 QUIC 连接并拉取签名唤醒收件箱（I-061 / I-064）
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== "visible" || visibilityInFlightRef.current) return;
       visibilityInFlightRef.current = true;
-      void mobileApi
+      const startedAt = Date.now();
+      const reconnectTask = mobileApi
         .reconnectAll()
-        .then(() => refresh())
-        .catch(() => undefined)
-        .finally(() => {
-          visibilityInFlightRef.current = false;
-        });
-      void mobileApi
+        .then(() => {
+          try {
+            localStorage.setItem("phi-mobile-last-reconnect-ms", String(Date.now() - startedAt));
+          } catch {
+            // ignore storage errors
+          }
+          return refresh();
+        })
+        .catch(() => undefined);
+      const wakeTask = mobileApi
         .pollWakeInbox()
         .then((events) => {
           if (Array.isArray(events) && events.length > 0) {
+            const latest = events[events.length - 1];
+            const latency =
+              typeof latest?.createdAt === "number" ? Math.max(0, Date.now() - latest.createdAt) : null;
+            try {
+              localStorage.setItem("phi-mobile-last-wake-at", String(Date.now()));
+              if (latency !== null) {
+                localStorage.setItem("phi-mobile-last-wake-latency-ms", String(latency));
+              }
+            } catch {
+              // ignore storage errors
+            }
             void refresh();
           }
         })
         .catch(() => undefined);
+      void Promise.allSettled([reconnectTask, wakeTask]).finally(() => {
+        visibilityInFlightRef.current = false;
+      });
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);

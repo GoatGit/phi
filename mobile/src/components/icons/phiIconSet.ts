@@ -1,7 +1,7 @@
 /**
  * 全站统一图标入口（Phi Caliper 体系）。
  *
- * - 47 个高频语义图标使用 `PhiIcons.tsx` 定制「φ 精密仪」SVG（断口几何 + 选择性信号点）
+ * - 55 个高频语义图标使用 `PhiIcons.tsx` 定制「φ 精密仪」SVG（断口几何 + 选择性信号点）
  * - 其余通用辅助符号（箭头、折叠尖角、旋转加载等）透传 `lucide-react`，确保全站导入路径单一、零缺口。
  */
 export * from "lucide-react";
@@ -32,15 +32,21 @@ export {
   PhiHome as Home,
   PhiInfo as Info,
   PhiKeyRound as KeyRound,
+  PhiLaptop as Laptop,
   PhiLayers as Layers,
   PhiLayoutGrid as LayoutGrid,
   PhiListChecks as ListChecks,
+  PhiListTodo as ListTodo,
   PhiMessageSquare as MessageSquare,
   PhiMessagesSquare as MessagesSquare,
+  PhiMic as Mic,
+  PhiMonitorSmartphone as MonitorSmartphone,
   PhiPencil as Pencil,
   PhiPlug as Plug,
   PhiPlus as Plus,
+  PhiPower as Power,
   PhiPullRequest as GitPullRequest,
+  PhiRadio as Radio,
   PhiRefreshCw as RefreshCw,
   PhiRelay as Workflow,
   PhiReview as FilePenLine,
@@ -52,6 +58,7 @@ export {
   PhiSettings as Settings,
   PhiShieldCheck as ShieldCheck,
   PhiSlidersHorizontal as SlidersHorizontal,
+  PhiSmartphone as Smartphone,
   PhiSparkles as Sparkles,
   PhiSquareKanban as SquareKanban,
   PhiTerminal as Terminal,
@@ -60,5 +67,6 @@ export {
   PhiTrash2 as Trash2,
   PhiUser as User,
   PhiUsers as Users,
+  PhiWifi as Wifi,
   PhiZap as Zap,
 } from "./PhiIcons";

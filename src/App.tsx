@@ -95,6 +95,8 @@ import type {
 } from "@/lib/api/net";
 import { useBots } from "@/hooks/useBots";
 import { BotChatPage } from "@/components/bots/BotChatPage";
+import { TuiStatusBar } from "@/components/shell/TuiStatusBar";
+import { TuiKeybindLayer } from "@/components/shell/TuiKeybindLayer";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
 import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
 import { botsApi, type BotGroup, type ThreadTargetKind } from "@/lib/api/bots";
@@ -313,6 +315,7 @@ function App() {
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [tuiHelpOpen, setTuiHelpOpen] = useState(false);
   const [inboxAttentionCount, setInboxAttentionCount] = useState(0);
   useEffect(() => {
     if (!isTauri()) return;
@@ -2584,8 +2587,9 @@ function App() {
     <WindowControlsContext.Provider
       value={useAppWindowControls ? <WindowControls /> : null}
     >
-      <div className="phi-glass-shell flex h-screen overflow-hidden text-fg-1 selection:bg-action-soft">
-        <Sidebar
+      <div className="phi-glass-shell flex h-screen flex-col overflow-hidden text-fg-1 selection:bg-action-soft">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <Sidebar
           view={currentView}
           bots={botsStore.bots}
           botGroups={botsStore.groups}
@@ -2730,6 +2734,7 @@ function App() {
             {selectedRemote?.kind === "bot" ? (
               <RemoteBotChatView
                 bot={selectedRemote.bot}
+                remoteWorkspaces={remoteNodes.workspaces}
                 preferredThreadId={preferredRemoteThreadId}
                 onConsumedPreferredThread={() =>
                   setPreferredRemoteThreadId(null)
@@ -2739,6 +2744,7 @@ function App() {
               <RemoteGroupChatView
                 group={selectedRemote.group}
                 remoteBots={remoteNodes.bots}
+                remoteWorkspaces={remoteNodes.workspaces}
                 preferredThreadId={preferredRemoteThreadId}
                 onConsumedPreferredThread={() =>
                   setPreferredRemoteThreadId(null)
@@ -2777,7 +2783,20 @@ function App() {
             )}
           </div>
         </main>
+        </div>
+        <TuiStatusBar
+          currentView={currentView}
+          selectedRemoteKind={selectedRemote?.kind ?? null}
+          onOpenHelp={() => setTuiHelpOpen(true)}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        />
       </div>
+      <TuiKeybindLayer
+        helpOpen={tuiHelpOpen}
+        onHelpOpenChange={setTuiHelpOpen}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        currentView={selectedRemoteKey ?? currentView}
+      />
       <TerminalCloseDialog workspace={terminals} />
       <TerminalLaunchDialog workspace={terminals} />
 

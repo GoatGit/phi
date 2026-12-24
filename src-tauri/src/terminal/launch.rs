@@ -32,6 +32,148 @@ pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// 工作区级 Shell 覆盖（I-057 / I-060）：支持 Windows/WSL2/PowerShell/CMD/sh。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellOverride {
+    #[default]
+    Auto,
+    Wsl,
+    PowerShell,
+    Cmd,
+    Sh,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceShellSpec {
+    #[serde(default)]
+    pub shell: ShellOverride,
+    #[serde(default)]
+    pub wsl_distro: Option<String>,
+}
+
+/// 校验 WSL 发行版名称，避免参数注入。
+pub fn validate_wsl_distro(raw: &str) -> Result<String, String> {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return Ok(String::new());
+    }
+    if clean.len() > 64
+        || !clean
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+    {
+        return Err("invalid-wsl-distro".into());
+    }
+    Ok(clean.to_string())
+}
+
+/// Windows 盘符路径转为 WSL 挂载路径（如 `C:\Users\a b` → `/mnt/c/Users/a b`）。
+pub fn windows_to_wsl_path(path: &str) -> Option<String> {
+    let bytes = path.trim().as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    if bytes.len() > 2 && bytes[2] != b'\\' && bytes[2] != b'/' {
+        return None;
+    }
+    let drive = (bytes[0] as char).to_ascii_lowercase();
+    let rest = if bytes.len() > 2 {
+        path.trim()[3..].replace('\\', "/")
+    } else {
+        String::new()
+    };
+    let rest = rest.trim_start_matches('/');
+    if rest.is_empty() {
+        Some(format!("/mnt/{drive}"))
+    } else {
+        Some(format!("/mnt/{drive}/{rest}"))
+    }
+}
+
+/// WSL 挂载路径转回 Windows 盘符路径（如 `/mnt/c/Users/a b` → `C:\Users\a b`）。
+pub fn wsl_to_windows_path(path: &str) -> Option<String> {
+    let trimmed = path.trim();
+    let after = trimmed.strip_prefix("/mnt/")?;
+    let mut chars = after.chars();
+    let drive = chars.next()?;
+    if !drive.is_ascii_alphabetic() {
+        return None;
+    }
+    match chars.next() {
+        None => Some(format!("{}:\\", drive.to_ascii_uppercase())),
+        Some('/') => {
+            let rest = &after[2..].replace('/', "\\");
+            let rest = rest.trim_start_matches('\\');
+            if rest.is_empty() {
+                Some(format!("{}:\\", drive.to_ascii_uppercase()))
+            } else {
+                Some(format!("{}:\\{}", drive.to_ascii_uppercase(), rest))
+            }
+        }
+        Some(_) => None,
+    }
+}
+
+/// 构造跨平台安全的 Shell 启动 argv（用于工作区 Shell 覆盖与 WSL CWD 恢复）。
+pub fn build_shell_launch_argv(
+    spec: &WorkspaceShellSpec,
+    cwd: &str,
+) -> Result<Vec<String>, String> {
+    let clean_cwd = cwd.trim();
+    if clean_cwd.contains('\0') {
+        return Err("invalid-directory".into());
+    }
+    match spec.shell {
+        ShellOverride::Auto => Ok(Vec::new()),
+        ShellOverride::Wsl => {
+            let mut argv = vec!["wsl.exe".to_string()];
+            if let Some(ref distro) = spec.wsl_distro {
+                let valid = validate_wsl_distro(distro)?;
+                if !valid.is_empty() {
+                    argv.push("-d".into());
+                    argv.push(valid);
+                }
+            }
+            if !clean_cwd.is_empty() {
+                let wsl_cwd = windows_to_wsl_path(clean_cwd)
+                    .or_else(|| clean_cwd.starts_with('/').then(|| clean_cwd.to_string()))
+                    .ok_or_else(|| "invalid-wsl-directory".to_string())?;
+                argv.push("--cd".into());
+                argv.push(wsl_cwd);
+            }
+            Ok(argv)
+        }
+        ShellOverride::PowerShell => {
+            let mut argv = vec![
+                "powershell.exe".to_string(),
+                "-NoLogo".to_string(),
+                "-NoExit".to_string(),
+            ];
+            if !clean_cwd.is_empty() {
+                // PowerShell 单引号字面量内用双单引号转义，避免 `$()`/反引号注入
+                let escaped = clean_cwd.replace('\'', "''");
+                argv.push("-Command".into());
+                argv.push(format!("Set-Location -LiteralPath '{escaped}'"));
+            }
+            Ok(argv)
+        }
+        ShellOverride::Cmd => {
+            if clean_cwd.contains('"') {
+                return Err("invalid-directory".into());
+            }
+            let mut argv = vec!["cmd.exe".to_string()];
+            if !clean_cwd.is_empty() {
+                argv.push("/K".into());
+                argv.push(format!("cd /d \"{clean_cwd}\""));
+            }
+            Ok(argv)
+        }
+        ShellOverride::Sh => Ok(vec!["sh".to_string(), "-il".to_string()]),
+    }
+}
+
 /// 后台 worker 的非交互启动参数。
 ///
 /// 这不是风格选择，是「调度器能不能知道任务停了」的前提：交互式 TUI 跑完一轮会
@@ -599,6 +741,55 @@ mod tests {
             .unwrap();
         assert_eq!(output.status.code(), Some(3));
         assert!(output.stdout.is_empty());
+    }
+
+    #[test]
+    fn windows_and_wsl_paths_roundtrip_safely() {
+        assert_eq!(
+            windows_to_wsl_path(r"C:\Users\dev\my repo"),
+            Some("/mnt/c/Users/dev/my repo".to_string())
+        );
+        assert_eq!(windows_to_wsl_path("D:/"), Some("/mnt/d".to_string()));
+        assert_eq!(windows_to_wsl_path(r"\\server\share"), None);
+        assert_eq!(
+            wsl_to_windows_path("/mnt/c/Users/dev/my repo"),
+            Some(r"C:\Users\dev\my repo".to_string())
+        );
+        assert_eq!(wsl_to_windows_path("/mnt/d"), Some("D:\\".to_string()));
+        assert_eq!(wsl_to_windows_path("/home/dev"), None);
+    }
+
+    #[test]
+    fn shell_override_argv_escapes_paths_and_rejects_bad_distro() {
+        let wsl = build_shell_launch_argv(
+            &WorkspaceShellSpec {
+                shell: ShellOverride::Wsl,
+                wsl_distro: Some("Ubuntu-24.04".into()),
+            },
+            r"C:\work\my app",
+        )
+        .unwrap();
+        assert_eq!(
+            wsl,
+            vec!["wsl.exe", "-d", "Ubuntu-24.04", "--cd", "/mnt/c/work/my app"]
+        );
+        assert!(build_shell_launch_argv(
+            &WorkspaceShellSpec {
+                shell: ShellOverride::Wsl,
+                wsl_distro: Some("Ubuntu; rm -rf /".into()),
+            },
+            r"C:\work",
+        )
+        .is_err());
+        let ps = build_shell_launch_argv(
+            &WorkspaceShellSpec {
+                shell: ShellOverride::PowerShell,
+                wsl_distro: None,
+            },
+            r"C:\it's $(bad)",
+        )
+        .unwrap();
+        assert_eq!(ps[4], "Set-Location -LiteralPath 'C:\\it''s $(bad)'");
     }
 
     #[test]

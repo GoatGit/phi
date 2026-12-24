@@ -1,16 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Power, Terminal } from "lucide-react";
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal as XTerm } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { Eraser, Power, Terminal } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { netApi } from "@/lib/api/net";
-import {
-  createInputHistory,
-  pushInputHistory,
-  stepInputHistoryDown,
-  stepInputHistoryUp,
-} from "@/lib/inputHistory";
 
 interface PtyDataEvent {
   sessionId: string;
@@ -24,6 +20,8 @@ interface PtyDataEvent {
   error?: string | null;
 }
 
+const SCROLLBACK_LINES = 5_000;
+
 export function RemotePtyPanel({
   nodeId,
   cwd,
@@ -35,13 +33,87 @@ export function RemotePtyPanel({
 }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
-  const [output, setOutput] = useState("");
-  const [lineInput, setLineInput] = useState("");
+  const [termSize, setTermSize] = useState<{ cols: number; rows: number } | null>(
+    null,
+  );
   const activeSidRef = useRef<string | null>(null);
-  const historyRef = useRef(createInputHistory());
   const mountedRef = useRef(true);
-  const preRef = useRef<HTMLPreElement>(null);
-  const stickToBottomRef = useRef(true);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const xtermRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const isDark =
+      document.documentElement.classList.contains("dark") ||
+      document.documentElement.dataset.theme === "dark";
+    const term = new XTerm({
+      cursorBlink: true,
+      fontSize: 12.5,
+      lineHeight: 1.35,
+      fontFamily:
+        'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+      scrollback: SCROLLBACK_LINES,
+      convertEol: true,
+      theme: isDark
+        ? {
+            background: "#0f1115",
+            foreground: "#e5e7eb",
+            cursor: "#e5e7eb",
+            selectionBackground: "#334155",
+          }
+        : {
+            background: "#fafafa",
+            foreground: "#18181b",
+            cursor: "#18181b",
+            selectionBackground: "#cbd5e1",
+          },
+    });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(el);
+    try {
+      fitAddon.fit();
+      setTermSize({ cols: term.cols, rows: term.rows });
+    } catch {
+      // jsdom or hidden container
+    }
+    term.writeln("点击「打开交互会话」启动远程全双工终端（支持 ANSI / Ctrl+C / 方向键 / Tab）");
+
+    const dataDispose = term.onData((data) => {
+      const sid = activeSidRef.current;
+      if (!sid) return;
+      void netApi.remotePtyWrite(sid, data).catch((err) => {
+        if (mountedRef.current) {
+          toast.error(err instanceof Error ? err.message : String(err));
+        }
+      });
+    });
+
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => {
+            try {
+              fitAddon.fit();
+              setTermSize({ cols: term.cols, rows: term.rows });
+            } catch {
+              // ignore resize errors while hidden
+            }
+          })
+        : null;
+    observer?.observe(el);
+
+    xtermRef.current = term;
+    fitRef.current = fitAddon;
+    return () => {
+      observer?.disconnect();
+      dataDispose.dispose();
+      xtermRef.current = null;
+      fitRef.current = null;
+      term.dispose();
+    };
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -51,9 +123,10 @@ export function RemotePtyPanel({
       if (disposed) return;
       const msg = ev.payload;
       if (!msg || msg.sessionId !== activeSidRef.current) return;
+      const term = xtermRef.current;
       if (msg.ok === false || msg.error) {
         const errText = msg.error || "远程终端连接异常";
-        setOutput((prev) => `${prev}\n[错误 · ${errText}]\n`);
+        term?.writeln(`\r\n\x1b[31m[错误 · ${errText}]\x1b[0m`);
         toast.error(errText);
         activeSidRef.current = null;
         setSessionId(null);
@@ -62,17 +135,10 @@ export function RemotePtyPanel({
       const kind = msg.payload?.stream;
       if (kind === "stdout" || kind === "stderr") {
         const chunk = msg.payload?.data ?? "";
-        setOutput((prev) => {
-          const next = prev + chunk;
-          if (next.length <= 64_000) return next;
-          const tail = next.slice(-64_000);
-          const nl = tail.indexOf("\n");
-          return nl >= 0 && nl < 4096 ? tail.slice(nl + 1) : tail;
-        });
+        if (chunk) term?.write(chunk);
       } else if (kind === "exit") {
-        setOutput(
-          (prev) =>
-            `${prev}\n[会话已结束 · exit ${msg.payload?.exitCode ?? 0}]\n`,
+        term?.writeln(
+          `\r\n\x1b[90m[会话已结束 · exit ${msg.payload?.exitCode ?? 0}]\x1b[0m`,
         );
         activeSidRef.current = null;
         setSessionId(null);
@@ -94,17 +160,18 @@ export function RemotePtyPanel({
     };
   }, [nodeId, cwd]);
 
-  useEffect(() => {
-    const el = preRef.current;
-    if (!el || !stickToBottomRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [output]);
-
   const handleOpen = async () => {
     if (activeSidRef.current || connecting || sessionId) return;
     setConnecting(true);
-    setOutput("");
-    stickToBottomRef.current = true;
+    const term = xtermRef.current;
+    term?.clear();
+    term?.reset();
+    try {
+      fitRef.current?.fit();
+      if (term) setTermSize({ cols: term.cols, rows: term.rows });
+    } catch {
+      // ignore
+    }
     const sid = `pty-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     activeSidRef.current = sid;
     try {
@@ -114,6 +181,7 @@ export function RemotePtyPanel({
         return;
       }
       setSessionId(sid);
+      term?.focus();
     } catch (e) {
       if (activeSidRef.current === sid) {
         activeSidRef.current = null;
@@ -132,6 +200,7 @@ export function RemotePtyPanel({
     if (!activeSidRef.current) return;
     try {
       await netApi.remotePtyWrite(activeSidRef.current, raw);
+      xtermRef.current?.focus();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
@@ -146,15 +215,31 @@ export function RemotePtyPanel({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[12px] text-fg-3">
           <Terminal className="h-3.5 w-3.5" />
           <span>
             {sessionId ? `交互会话已连接 · ${workspaceName}` : "未连接交互会话"}
           </span>
+          {termSize && (
+            <span className="font-mono text-[11px] text-fg-3">
+              {termSize.cols}×{termSize.rows}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => xtermRef.current?.clear()}
+            className="h-7 px-2 text-[11.5px]"
+            aria-label="清屏"
+            title="清屏"
+          >
+            <Eraser className="h-3.5 w-3.5" />
+          </Button>
           {sessionId ? (
             <>
               <Button
@@ -200,67 +285,11 @@ export function RemotePtyPanel({
         </div>
       </div>
 
-      <pre
-        ref={preRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stickToBottomRef.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-        }}
-        className="h-80 overflow-auto rounded-panel border border-border bg-surface p-3 font-mono text-[11.5px] leading-relaxed text-fg-1"
-      >
-        {output ||
-          (sessionId
-            ? "等待输出…"
-            : "点击「打开交互会话」启动远程全双工 Shell")}
-      </pre>
-
-      {sessionId && (
-        <div className="flex items-center gap-2">
-          <Input
-            value={lineInput}
-            onChange={(e) => setLineInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                const res = stepInputHistoryUp(historyRef.current, lineInput);
-                historyRef.current = res.state;
-                setLineInput(res.value);
-                return;
-              }
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                const res = stepInputHistoryDown(historyRef.current, lineInput);
-                historyRef.current = res.state;
-                setLineInput(res.value);
-                return;
-              }
-              if (e.key === "Enter") {
-                e.preventDefault();
-                const text = lineInput;
-                historyRef.current = pushInputHistory(historyRef.current, text);
-                setLineInput("");
-                void handleSend(`${text}\n`);
-              }
-            }}
-            placeholder="输入命令或交互应答，Enter 发送…"
-            className="h-8 font-mono text-[12px]"
-          />
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => {
-              const text = lineInput;
-              setLineInput("");
-              void handleSend(`${text}\n`);
-            }}
-            className="h-8 px-3 text-[12px]"
-          >
-            发送
-          </Button>
-        </div>
-      )}
+      <div
+        ref={hostRef}
+        className="h-96 overflow-hidden rounded-panel border border-border bg-surface p-2"
+        onClick={() => xtermRef.current?.focus()}
+      />
     </div>
   );
 }

@@ -157,6 +157,9 @@ export const netApi = {
   async start(): Promise<NetStatus> {
     return await invoke("net_start");
   },
+  async stop(): Promise<NetStatus> {
+    return await invoke("net_stop");
+  },
   async pairCreate(origin?: string): Promise<PairCreateResult> {
     return await invoke("net_pair_create", { origin: origin ?? null });
   },
@@ -199,6 +202,7 @@ export const netApi = {
     prompt: string;
     requestId?: string;
     threadId?: string | null;
+    workspaceRoot?: string | null;
   }): Promise<RemoteBotInvokeResult> {
     return await invoke("net_remote_bot_invoke", {
       nodeId: params.nodeId,
@@ -209,6 +213,7 @@ export const netApi = {
       prompt: params.prompt,
       requestId: params.requestId ?? null,
       threadId: params.threadId ?? null,
+      workspaceRoot: params.workspaceRoot ?? null,
     });
   },
   async remoteWorkspaces(nodeId: string): Promise<RemoteWorkspaceList> {
@@ -224,6 +229,7 @@ export const netApi = {
     nodeId: string;
     groupId: string;
     threadId?: string | null;
+    workspaceRoot?: string | null;
     content?: string | null;
     mode?: string | null;
     maxHops?: number | null;
@@ -234,6 +240,7 @@ export const netApi = {
       nodeId: params.nodeId,
       groupId: params.groupId,
       threadId: params.threadId ?? null,
+      workspaceRoot: params.workspaceRoot ?? null,
       content: params.content ?? null,
       mode: params.mode ?? null,
       maxHops: params.maxHops ?? null,
@@ -308,7 +315,14 @@ export const netApi = {
     nodeId: string,
     targetKind: "bot" | "group",
     targetId: string,
-  ): Promise<Array<{ id: string; title: string; updatedAt: number }>> {
+  ): Promise<
+    Array<{
+      id: string;
+      title: string;
+      workspaceRoot?: string | null;
+      updatedAt: number;
+    }>
+  > {
     return await invoke("net_remote_thread_list", {
       nodeId,
       targetKind,

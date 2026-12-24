@@ -22,7 +22,7 @@ import {
   Terminal,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
@@ -659,6 +659,8 @@ export function RemoteWorkspaceView({
               <button
                 key={item.id}
                 type="button"
+                role="tab"
+                aria-selected={tab === item.id}
                 onClick={() => {
                   setTab(item.id);
                   if (item.id === "chat") {
@@ -928,9 +930,14 @@ export function RemoteWorkspaceView({
                                 setSearchResults(r.matches ?? []);
                               }
                             })
-                            .catch(() => {
+                            .catch((err) => {
                               if (seq === searchReqRef.current) {
                                 setSearchResults([]);
+                                toast.error(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "远程文件搜索失败",
+                                );
                               }
                             })
                             .finally(() => {
@@ -940,6 +947,7 @@ export function RemoteWorkspaceView({
                             });
                         }
                       }}
+                      aria-label="搜索远程文件名"
                       placeholder="搜索文件名…"
                       className="h-7 w-48 ps-6 text-[11.5px]"
                     />

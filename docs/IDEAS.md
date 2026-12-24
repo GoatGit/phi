@@ -86,7 +86,7 @@
 | --- | --- | --- | --- | --- |
 | `I-024` | `shipped` | 并行 Worktree 同文件碰撞预警 & 冲突/落后徽标 | 多个并行 Agent 虽隔离在不同 worktree，但改到同一文件时执行期毫无提示，合并时才爆发大冲突；用户也无法从卡片一眼看出哪棵树已落后主干或需 rebase。 | 已落地全链路并行冲突预警：`WorktreeOverlap`、`detect_overlaps()`、`router_worktree_overlaps`、`superAgentApi.worktreeOverlaps()` 及 `AutoRouterPanel.tsx` `WorktreeCleanupRow` 冲突文件警告（回归切面 `rsi_cut_ideas_b6_overlaps.rs`）。 |
 | `I-025` | `shipped` | Worktree 安全删除门禁 & 建树前拉取最新基准 | 本地基准分支过期导致新建 worktree 立刻分叉；删除 worktree/分支时解析边界失误会误删仍有未合并提交或开放 PR 的分支。 | 已落地全链路安全删除门禁（拒删根目录/软链、跳过脏树/非 `phi/` 分支、后端强制并入 DB 活跃运行记录）以及 `base_behind_remote()` / `router_worktree_behind` / `AutoRouterPanel.tsx` 基准分支落后上游提示。 |
-| `I-026` | `planned` | 长运行内存封顶与 Windows/Linux 多会话稳定性 | 长时间运行数天后终端守护进程内存只增不减（单进程 300–400MB 乃至整机 OOM），Windows 并行超过 3 个会话偶发「未响应」或崩溃，Linux 切会话卡顿。 | 核心内存上限与子进程清理已落地（`TERMINAL_EXEC` 64KB 流式限长 + 进程组超时清理、`invoke_antigravity_cli` 195s 超时 + stderr 64KB 限长 + `ActiveBotRunGuard`）；Windows/Linux 多日长跑压测待补。 |
+| `I-026` | `planned` | 长运行内存封顶与 Windows/Linux 多会话稳定性 | 长时间运行数天后终端守护进程内存只增不减（单进程 300–400MB 乃至整机 OOM），Windows 并行超过 3 个会话偶发「未响应」或崩溃，Linux 切会话卡顿。 | 核心上限与清理已落地：`TERMINAL_EXEC` 64KB 限长、`terminal.stream` 4MB 总输出封顶与强杀进程组、远程 PTY `scrollback: 5000`、`invoke_antigravity_cli` 195s 超时 + stderr 64KB 限长；Windows/Linux 多日真机压测待补。 |
 | `I-027` | `shipped` | 外部内容提示词注入防护 & 自治权限默认收敛 | Agent 自治读取外部 Issue/PR/网页内容并自带推送/发消息权限时，提示词注入与误操作风险极高，用户必须靠读安全文档自行兜底。 | 已核实 `task_specs.rs` 的 `fire_signal_event()` 仅向任务传入 `signal:{source}` 标签而不拼接原始外部 `detail` 正文；`super_agent/agents.rs` 已内置 `wrap_untrusted_external()`（伪造闭合标签中和 + 显式边界声明）、`requires_human_approval()` 高危命令识别原语与单测，并配合 CLI 白名单参数拒绝放宽沙箱（`I-028`）。 |
 
 #### P1 / 协作与工作流
@@ -157,7 +157,7 @@
 | `I-054` | `shipped` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 已落地 `src/lib/notifyChime.ts`（默认全静音，`needsYou` / `done` / `error` 独立配置 `off`/`soft`/`ping`/`alert` 音效与 Web Audio 合成，含单测），并接入 `GeneralSection.tsx`「事件提示音」设置卡片与 `BotChatPage.tsx` 完成提醒触发。 |
 | `I-055` | `shipped` | 提交框 `↑`/`↓` 历史回溯 & AI Commit 强绑定暂存 Diff | 提交输入框缺少方向键回溯历史消息的肌肉记忆；模板缺失时 AI 生成提交说明会静默退回占位文本而忽略实际 staged diff。 | 已落地 `src/lib/inputHistory.ts`（单测 `tests/lib/inputHistory.test.ts`），并已同时接入 `RemotePtyPanel.tsx` 终端输入与 `ReviewQueue.tsx` 提交说明输入框的 `↑`/`↓`（及 `Alt+↑`/`↓`）历史回溯；提交说明默认来自真实工作树差异草稿（`draftDelivery`）。 |
 | `I-056` | `shipped` | Diff 批注快捷键全视图统一 | 新增批注与发送批注快捷键在标准 Git Diff、AI Diff 与普通文件夹工作区中行为不一致，打断键盘流。 | 已新增统一快捷键原语 `src/lib/diffShortcuts.ts`（`isDiffNoteSubmitShortcut` / `isDiffNoteCancelShortcut` / `DIFF_NOTE_SUBMIT_HINT`，含 IME 守卫），并在 `RunDiffSection.tsx` 接入 `⌘/Ctrl+Enter` 保存、`Esc` 取消及按键提示。 |
-| `I-057` | `planned` | Windows 按项目切换 Shell（WSL / PowerShell / CMD） | 不同项目需混用 WSL 与 PowerShell，且部分仓库必须留在 `C:\` 盘；WSL 会话冷恢复易丢失 distro、路径风格与 CWD。 | 工作区支持 `shellOverride`；持久化并准确还原 WSL distro、路径映射与工作目录。 |
+| `I-057` | `shipped` | Windows 按项目切换 Shell（WSL / PowerShell / CMD） | 不同项目需混用 WSL 与 PowerShell，且部分仓库必须留在 `C:\` 盘；WSL 会话冷恢复易丢失 distro、路径风格与 CWD。 | 已落地工作区级 `shellOverride`（`auto`/`wsl`/`powershell`/`cmd`/`sh` + WSL 发行版校验）、跨平台 `windows_to_wsl_path`/`wsl_to_windows_path` 与安全 argv 构造；Windows/WSL2 真机冷恢复待实测。 |
 
 #### P2 / 生命周期与细节
 
@@ -165,7 +165,7 @@
 | --- | --- | --- | --- | --- |
 | `I-058` | `shipped` | 工作区休眠/唤醒钩子 & 防止手动休眠被误唤醒 | 用户希望休眠/唤醒工作区时自动启停关联开发服务；部分实现中已手动休眠的工作区会被后台自动拉起执行 `--resume`。 | 已落地 `src/lib/workspaceSleep.ts`（`isWorkspaceSleeping` / `setWorkspaceSleeping` / `canAutoResumeWorkspace`，含单测），并接入 `AutoRouterPanel.tsx` 工作区「休眠 / 唤醒」切换按钮与「已休眠 · 暂停自动恢复」徽标。 |
 | `I-059` | `shipped` | 临时截图/附件命名唯一化（防历史图片被覆盖） | 连续多步截图若复用同一个临时文件名，会导致对话历史里的旧图片被新图覆盖或显示错乱。 | 已新增 `uniqueAttachmentFilename(prefix, ext)`（`src/lib/filePathLinks.ts`，毫秒时间戳 + 随机 UUID 片段 + 前缀/扩展名净化）并补齐单测 `tests/lib/filePathLinks.test.ts`。 |
-| `I-060` | `planned` | Windows + WSL2 下结构化聊天视图对齐原生体验 | WSL2 环境中结构化聊天视图与 CLI 终端切换能力明显滞后于 macOS/Linux。 | 补齐 WSL2 路径下的结构化聊天会话与终端无缝切换。 |
+| `I-060` | `planned` | Windows + WSL2 下结构化聊天视图对齐原生体验 | WSL2 环境中结构化聊天视图与 CLI 终端切换能力明显滞后于 macOS/Linux。 | 已补齐工作区 Shell 覆盖与 WSL 路径互转基础能力；Windows + WSL2 真机端到端结构化聊天与终端切换待实测验证。 |
 
 ---
 
@@ -177,9 +177,9 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-061` | `planned` | 原生系统推送通道（APNs / FCM）与低延迟投递 | 仅靠前台 WebSocket 订阅时，切后台即被系统断连静默丢事件；部分中继推送出现 7–10 分钟延迟。 | 已修复 `pollWakeInbox()` 前台消费与离线关闭唤醒开关；原生 APNs/FCM 零正文唤醒与投递延迟监控继续排期。 |
-| `I-062` | `planned` | 移动端完整渲染并可作答权限审批弹窗 | 桌面 CLI 卡在权限确认弹窗时，手机只显示「等待用户输入」却无操作界面，外出时任务彻底僵死。 | 已修复 `[[AWAIT_USER]]` 历史卡片常驻问题；桌面 CLI 阻塞式权限审批结构化下发移动端继续排期。 |
-| `I-063` | `planned` | 移动端终端触摸滚动与软键盘解耦 | 滑动停止惯性易误判为点击导致软键盘反复弹出/收起；辅助键栏滑动易误输入；部分平板外接鼠标/触控板无法滚屏。 | 严格区分 tap 与 scroll/pan 阈值，支持跟手 120Hz 惯性滚动并兼容外接键鼠滚轮。 |
+| `I-061` | `planned` | 原生系统推送通道（APNs / FCM）与低延迟投递 | 仅靠前台 WebSocket 订阅时，切后台即被系统断连静默丢事件；部分中继推送出现 7–10 分钟延迟。 | 已完成设备 Ed25519 签名 `/push/*` 控制面认证、防重放 nonce、前台并行重连与延迟采样记录；待外部配置 APNs/FCM 转发网关凭证并启用 `PUSH_REQUIRE_SIGNATURE=true` 后完成真机验收。 |
+| `I-062` | `shipped` | 移动端完整渲染并可作答权限审批弹窗 | 桌面 CLI 卡在权限确认弹窗时，手机只显示「等待用户输入」却无操作界面，外出时任务彻底僵死。 | 已在移动端 `ChatTab` 落地结构化操作授权确认卡片（解析命令摘要、高风险命令警示、允许继续 / 拒绝 / 暂缓补充快捷响应）。 |
+| `I-063` | `shipped` | 移动端终端触摸滚动与软键盘解耦 | 滑动停止惯性易误判为点击导致软键盘反复弹出/收起；辅助键栏滑动易误输入；部分平板外接鼠标/触控板无法滚屏。 | 已落地输出区与快捷栏 tap-vs-pan 10px 阈值解耦、横向滑动防误触、以及外接键盘 `↑/↓/Esc/Ctrl+L` 快捷键；真机 120Hz 手感待抽检。 |
 | `I-064` | `shipped` | 回前台极速重连（告别 4–8s 卡顿） | 切回前台时串行等待存活探针超时，每次唤醒干等 4–8 秒。 | 已修复 `node.ping` 协议错配误杀健康 QUIC 连接，并将 `mobile/src-tauri/src/lib.rs` 的 `mobile_reconnect_all()` 从串行 `for` 改为 `tokio::task::JoinSet` 全节点并发探测，消除多设备串行超时卡顿。 |
 
 #### P1 / 稳定性与高频体验
@@ -188,7 +188,7 @@
 | --- | --- | --- | --- | --- |
 | `I-065` | `shipped` | 移动端草稿持久化失败后可自动重试 | 本地存储偶发写入失败一次后就停掉保存调度，导致后续输入在重启 App 后全部丢失。 | 已在 `mobile/src/components/ChatTab.tsx` 实现按目标键持久化草稿，写入失败保留脏标记并在下次输入/切后台自动重试。 |
 | `I-066` | `shipped` | 聊天消息发送后防跳动/闪烁 & 同步滚动偏好 | 发送后消息列表来回跳动约 1 秒（滚底与保持可视位置冲突）；输入时无视桌面端「输入时不强制滚底」配置。 | 已在移动端 `ChatTab.tsx` 统一采用瞬时 `auto` 锚定避免 WebView `smooth` 动画回弹跳动，并在输入草稿或离底阅读期间跳过自动滚底。 |
-| `I-067` | `planned` | Android 终端行高防重叠 & 分屏/折叠屏不重启 | 部分 Android 机型终端 WebView 字符大小错位、行高重叠；进入分屏或折叠屏切换时进程重启或布局挤压。 | 显式锁死 Android 终端等宽字体度量与行高，正确处理分屏/折叠屏窗口变更。 |
+| `I-067` | `shipped` | Android 终端行高防重叠 & 分屏/折叠屏不重启 | 部分 Android 机型终端 WebView 字符大小错位、行高重叠；进入分屏或折叠屏切换时进程重启或布局挤压。 | 已锁死移动端终端等宽字体栈与 `lineHeight: 1.5` / `tabular-nums` / `textSizeAdjust: 100%`，并在 `AndroidManifest.xml` 补齐 `density|fontScale` `configChanges`。 |
 | `I-068` | `shipped` | 移动端大 Diff 准确性、尾换行可见与 Unicode 文件名归一化 | 大提交 Diff 在手机端将未改区块误标增删甚至漏改动；隐藏尾换行修改；分解式重音/韩文文件名在文件搜索与 Diff 审阅中被漏掉。 | 已在桌面 `RepoFilesBrowser.tsx` 与移动端 `mobile/src/lib/pairing.ts`（`decodeGitQuotedToken`）落地 Unicode NFC 归一化；并在桌面 `SessionDiff.tsx` 与移动端 `parseUnifiedDiff()` 恢复显示 `\ No newline at end of file` 尾换行标记。 |
 | `I-069` | `shipped` | 移动端聊天/终端一键拍照直传 | 排查线下设备、报错屏幕或白板时，缺少直接调相机拍照发送的入口。 | 已落地 `ops::ATTACHMENT_SAVE`（`peer_can_chat` 权限 + `2.5 MiB` 限额 + `spawn_blocking` 落盘）、`mobile_save_temp_attachment` 及移动端 `ChatTab.tsx` 加号面板「拍照直传（`capture="environment"`）/ 选择图片」入口（客户端 ≤1600px JPEG 压缩、唯一命名、`[引用图片: ...]` 气泡徽章）；移动端当前无独立终端页。 |
 
@@ -219,8 +219,7 @@
 ## 四、当前进度快照（2026-12-24）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（61 项，87.1%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（65 项，92.9%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（8 项，诚实保留，未虚假标完成）**：
-  - 需跨端阻塞式 CLI 审批协议（1）：`I-062`
-  - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`
+- **`planned`（4 项，诚实保留，未虚假标完成）**：
+  - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（4）：`I-011`、`I-026`、`I-060`、`I-061`

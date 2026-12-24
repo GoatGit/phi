@@ -30,6 +30,7 @@ import {
   formatMobileError,
   generateRequestId,
   hasAwaitUserSignal,
+  parseApprovalPrompt,
   resolveBotMentions,
   splitUserMessageAttachments,
   stripAwaitUserMarker,
@@ -418,7 +419,10 @@ export function ChatTab({
           if (!prev) return prev;
           const stillExists = nextWs.some((w) => w.root === prev);
           if (!stillExists) {
-            if (wsCacheKey) writeMobileCache(wsCacheKey, "");
+            const activeKey = targetKeyRef.current
+              ? `chat-ws:${node.nodeId}:${targetKeyRef.current}`
+              : null;
+            if (activeKey) writeMobileCache(activeKey, "");
             return "";
           }
           return prev;
@@ -560,6 +564,22 @@ export function ChatTab({
     setFsDir("");
     setPanelError(null);
     setPanel("none");
+  };
+
+  const openWorkspaces = async () => {
+    setMentionOpen(false);
+    setPanel("ws");
+    if (workspaces.length > 0) return;
+    const seq = ++panelSeqRef.current;
+    try {
+      const res = await mobileApi.remoteWorkspaces(node.nodeId);
+      if (seq !== panelSeqRef.current) return;
+      const nextWs = res.workspaces ?? [];
+      setWorkspaces(nextWs);
+      writeMobileCache(wsListCacheKey, nextWs);
+    } catch (e) {
+      if (seq === panelSeqRef.current) setError(formatMobileError(e));
+    }
   };
 
   const openSkills = async () => {
@@ -886,30 +906,97 @@ export function ChatTab({
                 </div>
               );
             })}
-            {awaitingMsg && (
-              <div className="pm-card pm-stack" style={{ borderColor: "var(--warning)", background: "var(--warning-soft)" }}>
-                <div className="pm-row">
-                  <Sparkles size={17} color="var(--warning-text)" />
-                  <span className="pm-title" style={{ fontSize: 13 }}>等待你拍板</span>
+            {awaitingMsg && (() => {
+              const approval = parseApprovalPrompt(awaitingMsg.content);
+              return (
+                <div
+                  className="pm-card pm-stack"
+                  style={{
+                    borderColor: approval.highRisk ? "var(--danger, #e5484d)" : "var(--warning)",
+                    background: approval.highRisk ? "var(--danger-soft, var(--warning-soft))" : "var(--warning-soft)",
+                    gap: 8,
+                  }}
+                >
+                  <div className="pm-row" style={{ justifyContent: "space-between", gap: 8 }}>
+                    <div className="pm-row" style={{ gap: 6 }}>
+                      <Sparkles
+                        size={17}
+                        color={approval.highRisk ? "var(--danger, #e5484d)" : "var(--warning-text)"}
+                      />
+                      <span className="pm-title" style={{ fontSize: 13 }}>
+                        {approval.highRisk ? "高风险操作待确认" : "操作授权确认"}
+                      </span>
+                    </div>
+                    {approval.highRisk && (
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          color: "var(--danger, #e5484d)",
+                          padding: "2px 6px",
+                          borderRadius: 6,
+                          border: "1px solid var(--danger, #e5484d)",
+                        }}
+                      >
+                        需谨慎
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12.5, lineHeight: 1.45, color: "var(--fg-1)" }}>
+                    {approval.summary}
+                  </div>
+                  {approval.command && (
+                    <pre
+                      className="pm-mono"
+                      style={{
+                        margin: 0,
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        background: "var(--surface)",
+                        border: "1px solid var(--border)",
+                        fontSize: 11.5,
+                        lineHeight: 1.45,
+                        overflowX: "auto",
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-all",
+                      }}
+                    >
+                      {approval.command}
+                    </pre>
+                  )}
+                  <div className="pm-row" style={{ flexWrap: "wrap", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="pm-btn pm-btn-primary pm-btn-sm"
+                      onClick={() =>
+                        void handleSend("允许执行，请按方案继续", selected?.kind === "group")
+                      }
+                    >
+                      允许继续
+                    </button>
+                    <button
+                      type="button"
+                      className="pm-btn pm-btn-sm"
+                      onClick={() =>
+                        void handleSend("拒绝执行该操作，请停止并说明替代方案", selected?.kind === "group")
+                      }
+                    >
+                      拒绝
+                    </button>
+                    <button
+                      type="button"
+                      className="pm-btn pm-btn-sm"
+                      onClick={() => {
+                        setDraft("先暂停，补充一点修改意见：");
+                        textareaRef.current?.focus();
+                      }}
+                    >
+                      暂缓补充
+                    </button>
+                  </div>
                 </div>
-                <div className="pm-row">
-                  <button
-                    type="button"
-                    className="pm-btn pm-btn-primary pm-btn-sm"
-                    onClick={() => void handleSend("确认，按方案继续执行", selected?.kind === "group")}
-                  >
-                    同意继续
-                  </button>
-                  <button
-                    type="button"
-                    className="pm-btn pm-btn-sm"
-                    onClick={() => setDraft("先暂停，补充一点修改意见：")}
-                  >
-                    暂缓修改
-                  </button>
-                </div>
-              </div>
-            )}
+              );
+            })()}
             {sending && <div className="pm-msg pm-msg-bot pm-muted">正在思考…</div>}
             <div ref={endRef} />
           </div>
@@ -1002,7 +1089,7 @@ export function ChatTab({
             <button
               type="button"
               className="pm-group-row pm-group-btn"
-              onClick={() => setPanel("ws")}
+              onClick={() => void openWorkspaces()}
             >
               <span className="pm-row">
                 <Folder size={19} className="pm-row-icon" />

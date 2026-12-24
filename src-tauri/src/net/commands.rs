@@ -88,10 +88,26 @@ pub async fn net_status(state: State<'_, AppState>) -> Result<NetStatus, String>
 #[tauri::command]
 pub async fn net_start(app: AppHandle, state: State<'_, AppState>) -> Result<NetStatus, String> {
     attach_app_handle(app).await;
+    super::transport::set_user_paused(false);
     let node_id = ensure_started(state.db.clone()).await?;
     let trusted_count = list_trusted_nodes(state.db.as_ref()).len();
     Ok(NetStatus {
         running: true,
+        node_id,
+        display_name: local_display_name(),
+        platform: current_platform().to_string(),
+        broker_origin: DEFAULT_NET_BROKER_ORIGIN.to_string(),
+        trusted_count,
+        last_error: None,
+    })
+}
+
+#[tauri::command]
+pub async fn net_stop(state: State<'_, AppState>) -> Result<NetStatus, String> {
+    let node_id = super::transport::stop_runtime().await?;
+    let trusted_count = list_trusted_nodes(state.db.as_ref()).len();
+    Ok(NetStatus {
+        running: false,
         node_id,
         display_name: local_display_name(),
         platform: current_platform().to_string(),
@@ -408,6 +424,7 @@ pub async fn net_remote_bot_invoke(
     prompt: String,
     request_id: Option<String>,
     thread_id: Option<String>,
+    workspace_root: Option<String>,
 ) -> Result<RemoteBotInvokeResult, String> {
     attach_app_handle(app).await;
     let req_id = request_id
@@ -426,6 +443,7 @@ pub async fn net_remote_bot_invoke(
             "system": system.unwrap_or_default(),
             "prompt": prompt,
             "threadId": thread_id,
+            "workspaceRoot": workspace_root,
         }),
         Duration::from_secs(120),
     )
@@ -828,6 +846,7 @@ pub async fn net_remote_group_send(
     node_id: String,
     group_id: String,
     thread_id: Option<String>,
+    workspace_root: Option<String>,
     content: Option<String>,
     mode: Option<String>,
     max_hops: Option<u32>,
@@ -847,6 +866,7 @@ pub async fn net_remote_group_send(
             "requestId": req_id,
             "groupId": group_id,
             "threadId": thread_id,
+            "workspaceRoot": workspace_root,
             "content": content,
             "mode": mode,
             "maxHops": max_hops,
@@ -1665,6 +1685,184 @@ const ALLOWED_PEER_CALL_OPS: &[&str] = &[
     "fs.write",
     "fs.search",
 ];
+
+/// 本地工作区 Git 状态与 Diff（只读，严格校验已登记工作区路径，带 15s 超时与 256KB 截断）。
+#[tauri::command]
+pub async fn workspace_git_diff(
+    state: State<'_, AppState>,
+    root: String,
+    path: Option<String>,
+    staged: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    const MAX_DIFF_BYTES: usize = 256 * 1024;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
+    let target_rel = path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(ref rel) = target_rel {
+        // 阻止路径穿越；允许已删除文件的相对路径通过语法检查（仅拒绝 .. 与绝对路径）
+        let p = std::path::Path::new(rel);
+        if p.is_absolute()
+            || rel.contains('\0')
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
+        {
+            return Err("invalid-path".into());
+        }
+    }
+    let staged_only = staged.unwrap_or(false);
+
+    async fn run_git(
+        cwd: &std::path::Path,
+        args: Vec<String>,
+    ) -> Result<Result<std::process::Output, std::io::Error>, tokio::time::error::Elapsed> {
+        let mut cmd = tokio::process::Command::new("git");
+        cmd.args(args)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        tokio::time::timeout(Duration::from_secs(15), cmd.output()).await
+    }
+
+    let status_out = run_git(
+        &ws_root,
+        vec![
+            "-c".into(),
+            "core.quotePath=false".into(),
+            "status".into(),
+            "--short".into(),
+            "--branch".into(),
+        ],
+    )
+    .await;
+    let (is_repo, status_text) = match status_out {
+        Ok(Ok(o)) if o.status.success() => {
+            (true, String::from_utf8_lossy(&o.stdout).to_string())
+        }
+        _ => (false, String::new()),
+    };
+    if !is_repo {
+        return Ok(json!({
+            "isRepo": false,
+            "branch": "",
+            "files": [],
+            "diff": "",
+            "truncated": false,
+        }));
+    }
+
+    let mut branch = String::new();
+    let mut files: Vec<serde_json::Value> = Vec::new();
+    for (idx, line) in status_text.lines().enumerate() {
+        if idx == 0 && line.starts_with("## ") {
+            branch = line
+                .trim_start_matches("## ")
+                .split("...")
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            continue;
+        }
+        if line.len() < 4 {
+            continue;
+        }
+        let code = line[..2].trim();
+        let file_path = line[3..].trim();
+        if file_path.is_empty() {
+            continue;
+        }
+        files.push(json!({
+            "status": if code.is_empty() { "M" } else { code },
+            "path": file_path,
+        }));
+    }
+
+    let mut diff_args: Vec<String> = vec!["-c".into(), "core.quotePath=false".into(), "diff".into(), "--no-color".into()];
+    if staged_only {
+        diff_args.push("--cached".into());
+    }
+    if let Some(ref rel) = target_rel {
+        diff_args.push("--".into());
+        diff_args.push(rel.clone());
+    }
+
+    let diff_out = run_git(&ws_root, diff_args).await;
+    let (mut diff_text, mut truncated) = match diff_out {
+        Ok(Ok(o)) if o.status.success() => {
+            let bytes = o.stdout;
+            if bytes.len() <= MAX_DIFF_BYTES {
+                (String::from_utf8_lossy(&bytes).to_string(), false)
+            } else {
+                let mut end = MAX_DIFF_BYTES;
+                while end > 0 && !std::str::from_utf8(&bytes[..end]).is_ok() {
+                    end -= 1;
+                }
+                (String::from_utf8_lossy(&bytes[..end]).to_string(), true)
+            }
+        }
+        _ => (String::new(), false),
+    };
+
+    // 单文件未跟踪时，补充 --no-index diff 以便直接预览新文件全部新增行
+    if diff_text.is_empty() && !staged_only {
+        if let Some(ref rel) = target_rel {
+            let is_untracked = files.iter().any(|f| {
+                f.get("path").and_then(serde_json::Value::as_str) == Some(rel.as_str())
+                    && f.get("status").and_then(serde_json::Value::as_str) == Some("??")
+            });
+            if is_untracked {
+                let null_dev = if cfg!(windows) { "NUL" } else { "/dev/null" };
+                let out = run_git(
+                    &ws_root,
+                    vec![
+                        "-c".into(),
+                        "core.quotePath=false".into(),
+                        "diff".into(),
+                        "--no-color".into(),
+                        "--no-index".into(),
+                        "--".into(),
+                        null_dev.into(),
+                        rel.clone(),
+                    ],
+                )
+                .await;
+                if let Ok(Ok(o)) = out {
+                    let bytes = o.stdout;
+                    if bytes.len() <= MAX_DIFF_BYTES {
+                        diff_text = String::from_utf8_lossy(&bytes).to_string();
+                        truncated = false;
+                    } else {
+                        let mut end = MAX_DIFF_BYTES;
+                        while end > 0 && !std::str::from_utf8(&bytes[..end]).is_ok() {
+                            end -= 1;
+                        }
+                        diff_text = String::from_utf8_lossy(&bytes[..end]).to_string();
+                        truncated = true;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(json!({
+        "isRepo": true,
+        "branch": branch,
+        "files": files,
+        "diff": diff_text,
+        "truncated": truncated,
+    }))
+}
 
 /// 受信任远端节点 RPC 透传（本地白名单 + 远端强权限与路径沙盒双重校验）。
 #[tauri::command]

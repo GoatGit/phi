@@ -5,6 +5,7 @@ import {
   Monitor,
   Moon,
   Sun,
+  Terminal,
 } from "@/components/icons/phiIconSet";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import { useTheme } from "@/components/theme-provider";
@@ -115,6 +116,11 @@ export function GeneralSection({
                     value: "dark",
                     label: t("settings.themeDark"),
                     icon: Moon,
+                  },
+                  {
+                    value: "tui",
+                    label: t("settings.themeTui"),
+                    icon: Terminal,
                   },
                 ]}
               />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
-import { ArrowUp, Square, X } from "lucide-react";
+import { ArrowUp, Square, X } from "./icons/phiIconSet";
 
 interface VoiceWaveformBarProps {
   levelsRef: MutableRefObject<number[]>;

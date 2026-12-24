@@ -694,6 +694,7 @@ async fn mobile_register_push_token(
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
     let clean = token.trim().to_string();
+    let signing_key = phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
     if enabled && !clean.is_empty() {
         let node_id = state.mesh.ensure_started(&state.config_root).await?;
         let platform = match current_platform() {
@@ -707,13 +708,18 @@ async fn mobile_register_push_token(
                 platform: platform.to_string(),
                 token: clean.clone(),
             },
+            signing_key.as_ref(),
         )
         .await?;
     } else if !enabled && (had_token || !clean.is_empty()) {
         // 离线或 Broker 异常时仍允许先在本地关闭唤醒通知，避免开关弹回
         if let Ok(node_id) = state.mesh.ensure_started(&state.config_root).await {
-            if let Err(err) =
-                broker::unregister_push_token(Some(&state.broker_origin(None)), &node_id).await
+            if let Err(err) = broker::unregister_push_token(
+                Some(&state.broker_origin(None)),
+                &node_id,
+                signing_key.as_ref(),
+            )
+            .await
             {
                 eprintln!("[phi-mobile] 远端注销推送令牌失败（已本地关闭）：{err}");
             }
@@ -730,7 +736,13 @@ async fn mobile_register_push_token(
 #[tauri::command]
 async fn mobile_poll_wake_inbox(state: State<'_, MobileState>) -> Result<Vec<WakeEvent>, String> {
     let node_id = state.mesh.ensure_started(&state.config_root).await?;
-    broker::poll_wake_inbox(Some(&state.broker_origin(None)), &node_id).await
+    let signing_key = phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
+    broker::poll_wake_inbox(
+        Some(&state.broker_origin(None)),
+        &node_id,
+        signing_key.as_ref(),
+    )
+    .await
 }
 
 fn resolve_config_root(app: &AppHandle) -> PathBuf {

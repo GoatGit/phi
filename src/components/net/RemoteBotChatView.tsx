@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowUp,
@@ -11,10 +11,11 @@ import {
   Loader2,
   MessageSquarePlus,
   Quote,
+  RefreshCw,
   RotateCcw,
   Square,
   Trash2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -80,16 +81,28 @@ interface RemoteThreadSummary {
 
 export function RemoteBotChatView({
   bot,
+  remoteWorkspaces,
   preferredThreadId = null,
   onConsumedPreferredThread,
 }: {
   bot: RemoteBotItem;
+  remoteWorkspaces?: RemoteWorkspaceItem[];
   preferredThreadId?: string | null;
   onConsumedPreferredThread?: () => void;
 }) {
   const storeKey = `${bot.nodeId}:${bot.id}`;
-  const { messages, threadId, sending, activeRequestId } =
+  const { messages, threadId, workspaceRoot, sending, activeRequestId } =
     useRemoteBotState(storeKey);
+  const mountedRoot = workspaceRoot ?? null;
+  const setMountedRoot = useCallback(
+    (nextRoot: string | null) => {
+      patchBotState(storeKey, (prev) => ({
+        ...prev,
+        workspaceRoot: nextRoot,
+      }));
+    },
+    [storeKey],
+  );
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -100,8 +113,11 @@ export function RemoteBotChatView({
 
   // P0: 远程话题持久化与工作区挂载
   const [threads, setThreads] = useState<RemoteThreadSummary[]>([]);
-  const [workspaces, setWorkspaces] = useState<RemoteWorkspaceItem[]>([]);
-  const [mountedRoot, setMountedRoot] = useState<string | null>(null);
+  const [fetchedWorkspaces, setFetchedWorkspaces] = useState<
+    RemoteWorkspaceItem[] | null
+  >(null);
+  const [wsLoading, setWsLoading] = useState(false);
+  const [wsError, setWsError] = useState<string | null>(null);
   const [wsBranch, setWsBranch] = useState<string | null>(null);
 
   // P0: 右键 3 项菜单 & 提炼为任务
@@ -139,9 +155,46 @@ export function RemoteBotChatView({
   botKeyRef.current = storeKey;
   const threadLoadSeqRef = useRef(0);
   const msgLoadSeqRef = useRef(0);
+  const wsReqRef = useRef(0);
+  const mountActionSeqRef = useRef(0);
   const preferredThreadIdRef = useRef<string | null>(preferredThreadId);
   preferredThreadIdRef.current = preferredThreadId;
   const machineLabel = shortMachineName(bot.nodeName);
+
+  const fallbackWorkspaces = useMemo(
+    () => (remoteWorkspaces ?? []).filter((ws) => ws.nodeId === bot.nodeId),
+    [bot.nodeId, remoteWorkspaces],
+  );
+  const workspaces = useMemo(
+    () =>
+      fetchedWorkspaces && fetchedWorkspaces.length > 0
+        ? fetchedWorkspaces
+        : fetchedWorkspaces !== null && fallbackWorkspaces.length === 0
+          ? fetchedWorkspaces
+          : fallbackWorkspaces,
+    [fallbackWorkspaces, fetchedWorkspaces],
+  );
+
+  const loadWorkspaces = useCallback(async () => {
+    const seq = ++wsReqRef.current;
+    setWsLoading(true);
+    setWsError(null);
+    try {
+      const res = await netApi.remoteWorkspaces(bot.nodeId);
+      if (seq !== wsReqRef.current) return;
+      if (res.ok) {
+        setFetchedWorkspaces(res.workspaces);
+        setWsError(null);
+      } else {
+        setWsError(formatRemotePeerError(res.error, "获取远端工作区失败"));
+      }
+    } catch (err) {
+      if (seq !== wsReqRef.current) return;
+      setWsError(formatRemotePeerError(err, "获取远端工作区失败"));
+    } finally {
+      if (seq === wsReqRef.current) setWsLoading(false);
+    }
+  }, [bot.nodeId]);
 
   const loadThreads = useCallback(async () => {
     const seq = ++threadLoadSeqRef.current;
@@ -201,13 +254,15 @@ export function RemoteBotChatView({
     let cancelled = false;
     threadLoadSeqRef.current++;
     msgLoadSeqRef.current++;
+    wsReqRef.current++;
     distillSeqRef.current++;
+    const mountSeqAtStart = mountActionSeqRef.current;
     setSelectedEngine(bot.appId || "antigravity");
     setSelectedModel("");
     setThreads([]);
-    setWorkspaces([]);
+    setFetchedWorkspaces(null);
+    setWsError(null);
     setEngines([]);
-    setMountedRoot(null);
     setWsBranch(null);
     setDraft("");
     setAttachments([]);
@@ -221,23 +276,21 @@ export function RemoteBotChatView({
       if (cancelled) return;
       const targetPreferred = preferredThreadIdRef.current;
       const currentThreadId = getBotState(storeKey).threadId;
+      const allowMountSync = mountActionSeqRef.current === mountSeqAtStart;
       if (targetPreferred) {
         const matched = list.find((t) => t.id === targetPreferred);
-        if (matched) setMountedRoot(matched.workspaceRoot ?? null);
+        if (matched && allowMountSync)
+          setMountedRoot(matched.workspaceRoot ?? null);
       } else if (!existingThreadId && !currentThreadId && list.length > 0) {
-        setMountedRoot(list[0].workspaceRoot ?? null);
+        if (allowMountSync) setMountedRoot(list[0].workspaceRoot ?? null);
         void loadThreadMessages(list[0].id);
       } else if (currentThreadId) {
         const matched = list.find((t) => t.id === currentThreadId);
-        if (matched) setMountedRoot(matched.workspaceRoot ?? null);
+        if (matched && allowMountSync)
+          setMountedRoot(matched.workspaceRoot ?? null);
       }
     });
-    void netApi
-      .remoteWorkspaces(bot.nodeId)
-      .then((res) => {
-        if (!cancelled && res.ok) setWorkspaces(res.workspaces);
-      })
-      .catch(() => {});
+    void loadWorkspaces();
     void netApi
       .remoteEngines(bot.nodeId)
       .then((res) => {
@@ -373,16 +426,30 @@ export function RemoteBotChatView({
   };
 
   const handleMountWorkspace = async (root: string | null) => {
-    const prev = mountedRoot;
+    const prev = getBotState(storeKey).workspaceRoot ?? null;
+    const actionSeq = ++mountActionSeqRef.current;
     setMountedRoot(root);
-    if (!threadId) return;
+    const activeTid = getBotState(storeKey).threadId;
+    if (!activeTid) return;
     try {
       await netApi.peerCall(bot.nodeId, "thread.mount_workspace", {
-        threadId,
+        threadId: activeTid,
         workspaceRoot: root,
       });
+      if (actionSeq !== mountActionSeqRef.current) return;
       void loadThreads();
     } catch (err) {
+      if (actionSeq !== mountActionSeqRef.current) return;
+      const raw = err instanceof Error ? err.message : String(err ?? "");
+      if (raw.includes("thread-not-found")) {
+        patchBotState(storeKey, (cur) => ({
+          ...cur,
+          threadId: null,
+          workspaceRoot: root,
+        }));
+        toast.info("原远端话题已不存在，后续消息将在新话题中使用该工作区");
+        return;
+      }
       setMountedRoot(prev);
       toast.error(formatRemotePeerError(err, "挂载工作区失败"));
     }
@@ -432,6 +499,7 @@ export function RemoteBotChatView({
         prompt: clean,
         requestId: reqId,
         threadId: getBotState(storeKey).threadId,
+        workspaceRoot: getBotState(storeKey).workspaceRoot ?? null,
       });
       patchBotState(storeKey, (prev) => {
         if (prev.activeRequestId !== reqId) return prev;
@@ -684,7 +752,13 @@ export function RemoteBotChatView({
         actions={
           <div className="flex items-center gap-1.5">
             {/* 挂载工作区 */}
-            <DropdownMenu>
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open && (workspaces.length === 0 || wsError)) {
+                  void loadWorkspaces();
+                }
+              }}
+            >
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="h-7 px-2 text-[11.5px]">
                   <Folder className="me-1 h-3.5 w-3.5 text-fg-3" />
@@ -698,7 +772,7 @@ export function RemoteBotChatView({
                   )}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuContent align="end" className="w-60">
                 <DropdownMenuLabel className="text-[11px] text-fg-3">
                   远端工作区（{machineLabel}）
                 </DropdownMenuLabel>
@@ -708,18 +782,59 @@ export function RemoteBotChatView({
                     解除挂载
                   </DropdownMenuItem>
                 )}
-                {workspaces.map((ws) => (
-                  <DropdownMenuItem
-                    key={ws.root}
-                    onSelect={() => void handleMountWorkspace(ws.root)}
-                  >
-                    <Folder className="me-2 h-3.5 w-3.5 text-fg-3" />
-                    <span className="truncate">{ws.name}</span>
-                    {mountedRoot === ws.root && (
-                      <Check className="ms-auto h-3.5 w-3.5 text-action" />
-                    )}
+                {wsLoading && workspaces.length === 0 ? (
+                  <DropdownMenuItem disabled>
+                    <Loader2 className="me-2 h-3.5 w-3.5 animate-spin" />
+                    加载工作区中…
                   </DropdownMenuItem>
-                ))}
+                ) : workspaces.length === 0 ? (
+                  <>
+                    <DropdownMenuItem disabled>
+                      <span className="truncate">
+                        {wsError ? wsError : "暂无可选工作区"}
+                      </span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={(e) => {
+                        e.preventDefault();
+                        void loadWorkspaces();
+                      }}
+                    >
+                      <RefreshCw className="me-2 h-3.5 w-3.5 text-fg-3" />
+                      重新加载工作区
+                    </DropdownMenuItem>
+                  </>
+                ) : (
+                  <>
+                    {workspaces.map((ws) => (
+                      <DropdownMenuItem
+                        key={ws.root}
+                        onSelect={() => void handleMountWorkspace(ws.root)}
+                      >
+                        <Folder className="me-2 h-3.5 w-3.5 text-fg-3" />
+                        <span className="truncate">{ws.name}</span>
+                        {mountedRoot === ws.root && (
+                          <Check className="ms-auto h-3.5 w-3.5 text-action" />
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={(e) => {
+                        e.preventDefault();
+                        void loadWorkspaces();
+                      }}
+                    >
+                      <RefreshCw
+                        className={cn(
+                          "me-2 h-3.5 w-3.5 text-fg-3",
+                          wsLoading && "animate-spin",
+                        )}
+                      />
+                      刷新工作区列表
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -811,7 +926,10 @@ export function RemoteBotChatView({
           setSelectionMenu({ x: Math.max(8, x), y: Math.max(8, y), text: selected });
         }}
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-4">
+        <div
+          data-tui-stream
+          className="mx-auto flex max-w-3xl flex-col gap-4"
+        >
           {messages.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-16 text-center">
               <AgentAvatar
@@ -833,6 +951,8 @@ export function RemoteBotChatView({
             messages.map((m) => (
               <div
                 key={m.id}
+                data-tui-user-row={m.role === "user" ? "" : undefined}
+                data-tui-bot-row={m.role === "assistant" ? "" : undefined}
                 className={
                   m.role === "user"
                     ? "flex justify-end"
@@ -848,6 +968,8 @@ export function RemoteBotChatView({
                   />
                 )}
                 <div
+                  data-tui-user-msg={m.role === "user" ? "" : undefined}
+                  data-tui-bot-body={m.role === "assistant" ? "" : undefined}
                   className={
                     m.role === "user"
                       ? "max-w-[78%] whitespace-pre-wrap rounded-2xl bg-selected px-4 py-2.5 text-[13.5px] text-fg-1"
@@ -931,8 +1053,14 @@ export function RemoteBotChatView({
         </div>
       </div>
 
-      <div className="border-t border-border bg-surface/60 px-6 py-3">
-        <div className="phi-composer mx-auto max-w-3xl rounded-panel border border-border bg-surface px-3.5 py-2.5">
+      <div
+        data-tui-dock
+        className="border-t border-border bg-surface/60 px-6 py-3"
+      >
+        <div
+          data-tui-dock-inner
+          className="phi-composer mx-auto max-w-3xl rounded-panel border border-border bg-surface px-3.5 py-2.5"
+        >
           {distillReceipt && !distillState && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-1.5 text-[12px]">
               <div className="flex min-w-0 items-center gap-2">
@@ -1000,8 +1128,12 @@ export function RemoteBotChatView({
               setAttachments((prev) => prev.filter((x) => x.id !== id))
             }
           />
-          <textarea
-            ref={textareaRef}
+          <div data-tui-input-row className="flex items-start">
+            <span data-tui-prompt aria-hidden className="hidden">
+              &gt;
+            </span>
+            <textarea
+              ref={textareaRef}
             rows={2}
             value={draft}
             disabled={sending}
@@ -1046,11 +1178,16 @@ export function RemoteBotChatView({
                 handleSend();
               }
             }}
+            aria-label={`给 ${bot.name} 发消息`}
             placeholder={`给 ${bot.name} 发消息…（输入 / 创建任务）`}
             className="w-full resize-none bg-transparent text-[13.5px] text-fg-1 placeholder:text-fg-3 focus:outline-none"
           />
-          <div className="mt-2 flex items-center justify-between">
-            <div className="flex items-center gap-2">
+          </div>
+          <div
+            data-tui-composer-bar
+            className="mt-2 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <ComposerPlusMenu
                 nodeId={bot.nodeId}
                 disabled={sending}
@@ -1075,34 +1212,40 @@ export function RemoteBotChatView({
                     {machineLabel} 引擎与模型
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  {engines.map((eng) => (
-                    <DropdownMenuSub key={eng.id}>
-                      <DropdownMenuSubTrigger className="text-[12px]">
-                        <span>{eng.label || botEngineLabel(eng.id)}</span>
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="max-h-60 overflow-y-auto">
-                        <DropdownMenuItem
-                          onSelect={() => {
-                            setSelectedEngine(eng.id);
-                            setSelectedModel("");
-                          }}
-                        >
-                          默认模型
-                        </DropdownMenuItem>
-                        {eng.availableModels.map((mod) => (
+                  {engines.length === 0 ? (
+                    <div className="px-2 py-2 text-[11.5px] text-fg-3">
+                      暂无可用引擎
+                    </div>
+                  ) : (
+                    engines.map((eng) => (
+                      <DropdownMenuSub key={eng.id}>
+                        <DropdownMenuSubTrigger className="text-[12px]">
+                          <span>{eng.label || botEngineLabel(eng.id)}</span>
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="max-h-60 overflow-y-auto">
                           <DropdownMenuItem
-                            key={mod}
                             onSelect={() => {
                               setSelectedEngine(eng.id);
-                              setSelectedModel(mod);
+                              setSelectedModel("");
                             }}
                           >
-                            {mod}
+                            默认模型
                           </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  ))}
+                          {eng.availableModels.map((mod) => (
+                            <DropdownMenuItem
+                              key={mod}
+                              onSelect={() => {
+                                setSelectedEngine(eng.id);
+                                setSelectedModel(mod);
+                              }}
+                            >
+                              {mod}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    ))
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

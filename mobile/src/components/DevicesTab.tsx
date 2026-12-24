@@ -507,14 +507,17 @@ export function DevicesTab({
             />
           </button>
           {showPushToken && (
-            <div className="pm-group-row pm-group-pad-sm">
+            <div className="pm-group-row pm-group-pad-sm pm-stack" style={{ gap: 6 }}>
               <input
                 className="pm-input pm-mono"
                 aria-label="推送设备令牌"
-                placeholder="Device token"
+                placeholder="Device token (APNs / FCM)"
                 value={pushToken}
                 onChange={(e) => setPushToken(e.target.value)}
               />
+              <span className="pm-task-meta" style={{ fontSize: 11, lineHeight: 1.45 }}>
+                仅向控制面发送无正文唤醒类型并附带设备 Ed25519 签名；未配置 APNs/FCM 转发网关时，回到前台会自动拉取唤醒收件箱补偿。
+              </span>
             </div>
           )}
         </div>

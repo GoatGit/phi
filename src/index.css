@@ -2034,7 +2034,7 @@ body.tray-window #root {
   overflow: hidden;
 }
 .tray-window {
-  padding: 1px;
+  padding: 0;
 }
 .tray-panel {
   display: flex;
@@ -2045,9 +2045,6 @@ body.tray-window #root {
   border: 1px solid var(--glass-border-strong);
   border-radius: 16px;
   background: var(--glass-popover-bg);
-  box-shadow: var(--glass-popover-shadow);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
   color: var(--text-1);
   font-size: 13px;
 }
@@ -2055,27 +2052,57 @@ body.tray-window #root {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px 9px 14px;
+  padding: 10px 10px 8px 13px;
 }
 .tray-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 15px;
+  gap: 7px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 .tray-brand img {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   object-fit: contain;
+}
+.tray-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 12px 9px;
+  padding: 4px 5px 4px 10px;
+  border-radius: 11px;
+  border: 1px solid hsl(var(--border) / 0.8);
+  background: hsl(var(--foreground) / 0.035);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+.tray-quick-bar:focus-within {
+  border-color: var(--action-bg);
+  background: hsl(var(--background) / 0.55);
+}
+.tray-quick-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12.5px;
+}
+.tray-quick-input::placeholder {
+  color: var(--text-3);
 }
 .tray-segmented {
   height: 30px;
   padding: 2px;
   border-radius: 10px;
-  border: 1px solid hsl(var(--border) / 0.7);
-  background: hsl(var(--foreground) / 0.05);
+  border: 1px solid hsl(var(--border) / 0.65);
+  background: hsl(var(--foreground) / 0.045);
 }
 .tray-segmented-trigger {
   height: 100%;
@@ -2089,10 +2116,45 @@ body.tray-window #root {
     box-shadow 140ms ease;
 }
 .tray-segmented-trigger[data-state="active"] {
-  background: hsl(var(--background) / 0.85);
+  background: hsl(var(--background) / 0.9);
   color: var(--text-1);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+.tray-list-group {
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid hsl(var(--border) / 0.72);
+  background: hsl(var(--foreground) / 0.025);
+}
+.tray-list-row + .tray-list-row {
+  border-top: 1px solid hsl(var(--border) / 0.55);
+}
+.tray-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 11px;
+  border: 1px solid hsl(var(--border) / 0.72);
+  background: hsl(var(--border) / 0.65);
+}
+.tray-metric-strip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 8px;
+  background: hsl(var(--background) / 0.52);
+}
+.tray-metric-strip dt {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.tray-metric-strip dd {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
 }
 .tray-panel button > svg[data-icon] {
   width: 14px;
@@ -2283,4 +2345,618 @@ button:hover [data-phi-signal="true"] {
 [data-state="active"] [data-phi-signal-stroke="true"],
 button:hover [data-phi-signal-stroke="true"] {
   stroke: var(--action-bg, #f97316);
+}
+
+/* ── 纯 TUI 主题（html.tui，叠加在 .dark 之上） ──────────────────────────────
+   设计签名：纯黑曜石实色平面 + 零玻璃模糊 + 锐利直角 + 1px 结构细框 + 等宽字体。
+   不改变页面布局与交互，切回浅色/深色/跟随系统即刻恢复液态玻璃与圆角。 */
+html.tui {
+  --bg-app: #0c0e11;
+  --bg-sidebar: #101318;
+  --bg-subtle: #161b22;
+  --bg-selected: #1f2630;
+  --bg-card: #12161c;
+  --border-subtle: #212731;
+  --border-strong: #3a4452;
+
+  --text-1: #d8dee9;
+  --text-2: #9aa5b4;
+  --text-3: #6e7887;
+
+  /* TUI 终端强调色：琥珀光标 + 翠绿成功 + 青色信息 */
+  --action-bg: #f59e0b;
+  --action-fg: #0c0e11;
+  --action-hover: #fbbf24;
+  --action-text: #fbbf24;
+  --action-soft: rgba(245, 158, 11, 0.14);
+  --inverse-bg: #d8dee9;
+  --inverse-fg: #0c0e11;
+  --inverse-hover: #e5e9f0;
+  --overlay: rgba(0, 0, 0, 0.78);
+
+  --direct-fill: #38bdf8;
+  --direct-text: #7dd3fc;
+  --direct-soft: rgba(56, 189, 248, 0.12);
+  --route-fill: #4ade80;
+  --route-text: #86efac;
+  --route-soft: rgba(74, 222, 128, 0.12);
+  --stack-fill: #a78bfa;
+  --stack-text: #c4b5fd;
+  --stack-soft: rgba(167, 139, 250, 0.12);
+
+  --success: #4ade80;
+  --success-text: #4ade80;
+  --success-soft: #0c2216;
+  --warning: #fbbf24;
+  --warning-text: #fcd34d;
+  --warning-soft: #261b08;
+  --danger: #f87171;
+  --danger-text: #fca5a5;
+  --danger-soft: #2a1111;
+
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-card: none;
+  --shadow-card-hover: none;
+
+  /* 彻底关闭液态玻璃：实色终端底 + 1px 直线框 */
+  --glass-shell-bg: #0c0e11;
+  --glass-shell-opaque: #0c0e11;
+  --glass-sidebar-bg: #101318;
+  --glass-canvas-bg: #0c0e11;
+  --glass-header-bg: #101318;
+  --glass-surface-bg: #12161c;
+  --glass-popover-bg: #101318;
+  --glass-pill-bg: #1f2630;
+  --glass-pill-hover: #161b22;
+  --glass-border: #252c36;
+  --glass-border-strong: #3a4452;
+  --glass-highlight: none;
+  --glass-canvas-shadow: none;
+  --glass-popover-shadow: none;
+  --glass-pill-shadow: none;
+
+  --tui-mono: "JetBrains Mono", "Maple Mono", "Berkeley Mono", "Geist Mono",
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "PingFang SC", "Noto Sans SC", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+html.tui body {
+  font-family: var(--tui-mono);
+  background: #0c0e11;
+  color: #d8dee9;
+  letter-spacing: -0.01em;
+}
+
+/* 去除玻璃模糊与投影，统一锐利直角边框 */
+html.tui .glass,
+html.tui .glass-card,
+html.tui .glass-card-active,
+html.tui .glass-header,
+html.tui .phi-composer,
+html.tui .phi-glass-btn-outline,
+html.tui .phi-glass-btn-solid,
+html.tui .phi-glass-pill,
+html.tui .tray-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
+html.tui .phi-composer {
+  max-width: none !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-top: 1px solid #2b323c !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+html.tui .phi-composer:focus-within {
+  border-top-color: #f59e0b !important;
+}
+
+/* 全局容器、面板、按钮、输入框收敛为锐利终端直角（保留 tiny 状态圆点与头像） */
+html.tui .rounded-panel,
+html.tui .rounded-card,
+html.tui .rounded-control,
+html.tui .rounded-2xl,
+html.tui .rounded-xl,
+html.tui .rounded-lg,
+html.tui .rounded-md {
+  border-radius: 0px !important;
+}
+
+html.tui button:focus-visible,
+html.tui input:focus-visible,
+html.tui textarea:focus-visible,
+html.tui [role="tab"]:focus-visible {
+  outline: 1px solid #f59e0b !important;
+  outline-offset: 0px;
+}
+
+html.tui .tray-segmented,
+html.tui .tray-segmented-trigger,
+html.tui .tray-quick-bar,
+html.tui .tray-list-group,
+html.tui .tray-metric-strip,
+html.tui .tray-agent-group,
+html.tui .tray-selector {
+  border-radius: 0px !important;
+  box-shadow: none !important;
+}
+
+html.tui .tray-panel {
+  border: 1px solid #3a4452;
+  background: #0c0e11;
+}
+
+html.tui .tray-segmented-trigger[data-state="active"] {
+  background: #f59e0b;
+  color: #0c0e11;
+}
+
+/* 左侧导航激活项改成 TUI 光标高亮条 */
+html.tui [aria-current="page"] {
+  border-left: 2px solid #f59e0b !important;
+  background: #161b22 !important;
+}
+
+html.tui .phi-glass-pill [data-phi-signal="true"],
+html.tui [aria-current="page"] [data-phi-signal="true"],
+html.tui [aria-selected="true"] [data-phi-signal="true"],
+html.tui [data-state="active"] [data-phi-signal="true"],
+html.tui button:hover [data-phi-signal="true"] {
+  fill: #f59e0b;
+}
+
+html.tui .phi-glass-pill [data-phi-signal-stroke="true"],
+html.tui [aria-current="page"] [data-phi-signal-stroke="true"],
+html.tui [aria-selected="true"] [data-phi-signal-stroke="true"],
+html.tui [data-state="active"] [data-phi-signal-stroke="true"],
+html.tui button:hover [data-phi-signal-stroke="true"] {
+  stroke: #f59e0b;
+}
+
+/* ── 纯 TUI 会话页 & 输入框（对齐真实 CLI 终端体验） ──────────────────────── */
+html.tui [data-tui-topbar] {
+  height: 36px !important;
+  padding-inline: 16px !important;
+  background: #0c0e11;
+  border-bottom: 1px solid #212731 !important;
+}
+html.tui [data-tui-topbar] button,
+html.tui [data-tui-topbar] a,
+html.tui [data-tui-topbar] [class*="rounded-full"] {
+  border-radius: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding-inline: 6px !important;
+  height: 24px !important;
+  font-size: 12px !important;
+}
+html.tui [data-tui-topbar] button:hover {
+  background: #161b22 !important;
+  color: #f59e0b !important;
+}
+html.tui [data-tui-topbar] img {
+  display: none !important;
+}
+
+/* 消息流：铺满全宽，去掉居中窄栏与聊天气泡感 */
+html.tui [data-tui-stream] {
+  max-width: none !important;
+  margin-inline: 0 !important;
+  gap: 14px !important;
+  padding-inline: 4px;
+}
+
+/* 用户输入：全宽终端命令行 `> ...`（无橙色气泡） */
+html.tui [data-tui-user-row] {
+  justify-content: flex-start !important;
+}
+html.tui [data-tui-user-msg] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  max-width: none !important;
+  padding: 6px 10px !important;
+  border-radius: 0 !important;
+  background: #141921 !important;
+  border-left: 2px solid #f59e0b;
+  color: #e5e9f0 !important;
+  box-shadow: none !important;
+  font-size: 13px !important;
+  line-height: 1.55 !important;
+}
+html.tui [data-tui-user-msg]::before {
+  content: ">";
+  color: #f59e0b;
+  font-weight: 700;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+/* 助手回复：去头像与玻璃卡片框，左对齐等宽终端输出 + 绿点状态头 */
+html.tui [data-tui-bot-row] {
+  gap: 0 !important;
+}
+html.tui [data-tui-bot-row] > div:first-child:has(img),
+html.tui [data-tui-bot-row] > img,
+html.tui [data-tui-bot-row] > span:first-child {
+  display: none !important;
+}
+html.tui [data-tui-bot-header] {
+  gap: 8px !important;
+  font-size: 12px !important;
+  color: #8b949e;
+}
+html.tui [data-tui-bot-header]::before {
+  content: "●";
+  color: #4ade80;
+  font-size: 9px;
+  line-height: 1;
+}
+html.tui [data-tui-bot-header] [class*="rounded-full"] {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  color: #6e7887 !important;
+}
+html.tui [data-tui-bot-body] {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 2px 0 2px 16px !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+html.tui [data-tui-bot-body] pre {
+  background: #11161d !important;
+  border: 1px solid #252c36 !important;
+  border-radius: 0 !important;
+}
+html.tui [data-tui-bot-body] hr {
+  border-color: #252c36 !important;
+  border-style: dashed !important;
+}
+html.tui [data-tui-bot-row] button[class*="rounded-control"] {
+  border-radius: 0 !important;
+}
+
+/* 输入框：无圆角盒子！上下 1px 终端分割线 + 行首琥珀 `>` 光标 + 底部纯文本状态栏 */
+html.tui [data-tui-dock] {
+  padding: 0 !important;
+  border-top: 0 !important;
+  background: #0c0e11;
+}
+html.tui [data-tui-dock-inner] {
+  max-width: none !important;
+  margin-inline: 0 !important;
+}
+html.tui [data-tui-input-row] {
+  align-items: flex-start;
+  padding: 6px 16px 4px;
+}
+html.tui [data-tui-prompt] {
+  display: inline-block !important;
+  padding-top: 4px;
+  padding-right: 10px;
+  color: #f59e0b;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  flex-shrink: 0;
+  user-select: none;
+}
+html.tui [data-tui-input-row] textarea {
+  min-height: 30px !important;
+  padding: 4px 0 4px 0 !important;
+  font-size: 13.5px !important;
+  line-height: 1.5 !important;
+  color: #e5e9f0 !important;
+}
+html.tui [data-tui-input-row] textarea:focus-visible {
+  outline: none !important;
+}
+html.tui [data-tui-composer-bar] {
+  margin-top: 0 !important;
+  border-top: 1px solid #212731;
+  background: #0e1116;
+  padding: 4px 16px !important;
+  min-height: 28px;
+}
+html.tui [data-tui-composer-bar] button,
+html.tui [data-tui-composer-bar] label,
+html.tui [data-tui-composer-bar] [class*="rounded-full"] {
+  border-radius: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  height: 22px !important;
+  padding-inline: 6px !important;
+  font-size: 11.5px !important;
+  color: #8b949e !important;
+}
+html.tui [data-tui-composer-bar] button:hover {
+  color: #fbbf24 !important;
+  background: #161b22 !important;
+}
+html.tui [data-tui-composer-bar] button[class*="bg-action"] {
+  color: #f59e0b !important;
+  font-weight: 600 !important;
+}
+html.tui [data-tui-composer-bar] button[class*="bg-action"]:hover {
+  background: #f59e0b !important;
+  color: #0c0e11 !important;
+}
+html.tui [data-tui-composer-bar] span.h-1\.5.w-1\.5,
+html.tui [data-tui-composer-bar] span.h-2.w-2 {
+  border-radius: 9999px !important;
+  padding: 0 !important;
+  height: 6px !important;
+  width: 6px !important;
+}
+
+/* ── 纯 TUI 左侧导航栏（ratatui / lazygit 风格） ─────────────────────────── */
+html.tui [data-tui-sidebar] {
+  background: #0e1116 !important;
+  border-right: 1px solid #212731 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  font-size: 12px !important;
+}
+html.tui [data-tui-sidebar] .phi-glass-nav-item,
+html.tui [data-tui-sidebar] .phi-glass-pill {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+html.tui [data-tui-sidebar] .phi-glass-pill,
+html.tui [data-tui-sidebar] [aria-current="page"] {
+  background: #161b22 !important;
+  color: #e5e9f0 !important;
+  border-left: 2px solid #f59e0b !important;
+}
+html.tui [data-tui-sidebar] button:hover {
+  background: #141921 !important;
+  color: #fbbf24 !important;
+}
+html.tui [data-tui-sidebar] button,
+html.tui [data-tui-sidebar] kbd,
+html.tui [data-tui-sidebar] a {
+  border-radius: 0 !important;
+}
+html.tui [data-tui-sidebar] kbd {
+  background: transparent !important;
+  border: 1px solid #2b323c !important;
+  color: #6e7887 !important;
+}
+/* 虚线分区隔断 */
+html.tui [data-tui-sidebar] [class*="border-t"] {
+  border-top-style: dashed !important;
+  border-top-color: #252c36 !important;
+}
+/* 所有计数/标签徽章改为无背景等宽 `[N]` 文本感（跳过小圆点） */
+html.tui [data-tui-sidebar] span[class*="rounded-full"]:not(.h-1\.5):not(.h-2):not(.h-2\.5):not(.h-3\.5):not(.h-8) {
+  border-radius: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  padding-inline: 2px !important;
+  min-width: 0 !important;
+  height: auto !important;
+  font-family: var(--tui-mono) !important;
+  font-size: 11px !important;
+  box-shadow: none !important;
+}
+/* Bot 头像在 TUI 下收成锐利小方块，保留高辨识度又不显气泡感 */
+html.tui [data-tui-sidebar] img,
+html.tui [data-tui-sidebar] span.h-8.w-8,
+html.tui [data-tui-sidebar] [class*="rounded-[24%]"],
+html.tui [data-tui-sidebar] [class*="rounded-[28%]"] {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+html.tui [data-tui-sidebar] [class*="ring-"] {
+  --tw-ring-shadow: 0 0 #0000 !important;
+}
+
+/* ── Phase 1–3 全局 TUI 覆盖：全站一致度、工具步骤、Markdown、键盘光标 ──── */
+
+/* 瞬间干脆的动效：移除弹性缩放与长过渡，仅保留光标/加载动画 */
+html.tui *:not(.animate-spin):not(.animate-pulse) {
+  transition-duration: 0ms !important;
+}
+
+/* 全站弹窗 / 抽屉 / 菜单 / Toast / 卡片统一锐利直角 + 实色 1px 细框 */
+html.tui .phi-glass-canvas {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+html.tui [role="dialog"],
+html.tui [role="menu"],
+html.tui [role="listbox"],
+html.tui [data-sonner-toast],
+html.tui .phi-glass-popover,
+html.tui .phi-glass-card,
+html.tui [class*="shadow-v7"] {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.tui [role="dialog"],
+html.tui [role="menu"],
+html.tui [role="listbox"] {
+  background: #0e1116 !important;
+  border: 1px solid #3a4452 !important;
+}
+
+/* 全站非小圆点 rounded-full 按钮/徽章收敛为直角 */
+html.tui main button[class*="rounded-full"],
+html.tui main a[class*="rounded-full"],
+html.tui main [role="tab"],
+html.tui main span[class*="rounded-full"]:not(.h-1\.5):not(.h-2):not(.h-2\.5):not(.h-3) {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* 工具执行步骤：`● tool_name summary 0.4s` 单行紧凑 TUI 风格 */
+html.tui [data-tui-steps] {
+  background: transparent !important;
+  border: 0 !important;
+  border-left: 1px dashed #2b323c !important;
+  border-radius: 0 !important;
+  padding: 2px 0 2px 10px !important;
+  font-family: var(--tui-mono) !important;
+  font-size: 11.5px !important;
+}
+html.tui [data-tui-step-row] button::before {
+  content: "●";
+  margin-right: 4px;
+  font-size: 9px;
+  color: #4ade80;
+}
+html.tui [data-tui-step-row][data-state="active"] button::before {
+  color: #f59e0b;
+}
+html.tui [data-tui-step-row] svg {
+  display: none !important;
+}
+
+/* Markdown 纯 TUI 排版：# 标题、│ 引用、细线等宽表格、虚线分割 */
+html.tui [data-tui-bot-body] {
+  font-size: 12.5px !important;
+  line-height: 1.5 !important;
+}
+html.tui [data-tui-bot-body] h1::before {
+  content: "# ";
+  color: #f59e0b;
+}
+html.tui [data-tui-bot-body] h2::before {
+  content: "## ";
+  color: #f59e0b;
+}
+html.tui [data-tui-bot-body] h3::before {
+  content: "### ";
+  color: #38bdf8;
+}
+html.tui [data-tui-bot-body] blockquote {
+  border-left: 2px solid #3a4452 !important;
+  background: #12161c !important;
+  padding: 4px 10px !important;
+  color: #9aa5b4 !important;
+}
+html.tui [data-tui-bot-body] table {
+  border-collapse: collapse !important;
+  font-size: 12px !important;
+}
+html.tui [data-tui-bot-body] th,
+html.tui [data-tui-bot-body] td {
+  border: 1px solid #2b323c !important;
+  padding: 4px 8px !important;
+}
+html.tui [data-tui-bot-body] th {
+  background: #141921 !important;
+  color: #f59e0b !important;
+}
+html.tui [data-tui-bot-body] code:not(pre code) {
+  background: #161b22 !important;
+  border: 1px solid #252c36 !important;
+  border-radius: 0 !important;
+  color: #7dd3fc !important;
+  padding: 0 3px !important;
+}
+
+/* 全局列表 / 看板紧凑度 */
+html.tui main [class*="rounded-panel"],
+html.tui main [class*="rounded-card"] {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Phase 3 键盘导航光标（j / k / gg / G） */
+html.tui [data-tui-cursor="true"] {
+  outline: 1px solid #f59e0b !important;
+  outline-offset: -1px !important;
+  background: rgba(245, 158, 11, 0.12) !important;
+  color: #fbbf24 !important;
+}
+html.tui[data-tui-pane="sidebar"] [data-tui-sidebar] {
+  border-right-color: #f59e0b !important;
+}
+html.tui[data-tui-pane="main"] main {
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45) !important;
+}
+
+/* R3: 全面清除普通 Tailwind shadow-*（保留 ring-*）、font-sans 泄漏与高亮 Tab 对比度 */
+html.tui .font-sans {
+  font-family: var(--tui-mono) !important;
+}
+html.tui [class*="shadow-"] {
+  --tw-shadow: 0 0 #0000 !important;
+  --tw-shadow-colored: 0 0 #0000 !important;
+  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000), 0 0 #0000 !important;
+}
+html.tui [data-tui-dock-inner] {
+  max-width: none !important;
+  margin-inline: 0 !important;
+}
+html.tui [data-tui-dock-inner]:has(> [data-tui-input-row]) {
+  background: transparent !important;
+  border: 0 !important;
+  border-top: 1px solid #2b323c !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+html.tui [data-tui-dock-inner]:has(> [data-tui-input-row]):focus-within {
+  border-top-color: #f59e0b !important;
+}
+html.tui [data-tui-dock-inner]:has(> [data-tui-input-row]) > :not([data-tui-input-row]):not([data-tui-composer-bar]) {
+  padding-inline: 16px;
+}
+html.tui input:not([type="checkbox"]):not([type="radio"]),
+html.tui select {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+html.tui [role="tab"][aria-selected="true"],
+html.tui [role="tab"][data-state="active"] {
+  background: #f59e0b !important;
+  color: #0c0e11 !important;
+  border-color: #f59e0b !important;
+  font-weight: 600 !important;
+}
+html.tui [role="tab"][aria-selected="true"].px-0\.5,
+html.tui [role="tab"][aria-selected="true"].-mb-px {
+  padding-inline: 10px !important;
+}
+html.tui [role="tab"][aria-selected="true"] .bg-action,
+html.tui [role="tab"][data-state="active"] .bg-action {
+  background: #0c0e11 !important;
+}
+html.tui [role="tab"][aria-selected="true"] .bg-success {
+  box-shadow: 0 0 0 1px #0c0e11 !important;
+}
+html.tui div:not([role="tablist"]):has(> button[role="tab"][aria-selected="true"]) {
+  background: #f59e0b !important;
+  border-radius: 0 !important;
+}
+html.tui div:not([role="tablist"]):has(> button[role="tab"][aria-selected="true"]) > button:not([role="tab"]) {
+  color: #0c0e11 !important;
+}
+html.tui [role="tab"][aria-selected="true"][data-tui-cursor="true"],
+html.tui [role="tab"][data-state="active"][data-tui-cursor="true"] {
+  outline: 2px solid #e5e9f0 !important;
+  outline-offset: -2px !important;
 }

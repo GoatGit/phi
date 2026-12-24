@@ -37,6 +37,28 @@
     });
   }
 
+  var heroCaption = document.getElementById('hero-shot-caption');
+  document.querySelectorAll('.hero-shot-tab').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var target = btn.getAttribute('data-shot');
+      document.querySelectorAll('.hero-shot-tab').forEach(function (b) {
+        b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
+      });
+      document.querySelectorAll('[data-shot-panel]').forEach(function (p) {
+        var active = p.getAttribute('data-shot-panel') === target;
+        p.classList.toggle('active', active);
+        if (active && heroCaption) {
+          var nextCap = p.getAttribute('data-caption');
+          if (nextCap) heroCaption.textContent = nextCap;
+        }
+        if (p.tagName === 'VIDEO') {
+          if (active) p.play && p.play().catch(function () {});
+          else p.pause && p.pause();
+        }
+      });
+    });
+  });
+
   document.querySelectorAll('.m-tab-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var target = btn.getAttribute('data-pane');

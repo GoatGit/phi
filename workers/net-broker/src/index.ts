@@ -15,6 +15,8 @@ export interface Env {
   PUSH_WEBHOOK_SECRET?: string;
   /** Optional bearer secret required for /push/* endpoints when configured. */
   PUSH_AUTH_SECRET?: string;
+  /** Set to "true" or "1" after clients upgrade to require per-device Ed25519 signatures on /push/*. */
+  PUSH_REQUIRE_SIGNATURE?: string;
   /** Optional comma-separated allowed browser origins (defaults to local/tauri origins). */
   ALLOWED_ORIGINS?: string;
 }
@@ -57,6 +59,12 @@ const WAKE_INBOX_MAX = 50;
 const PUSH_WEBHOOK_TIMEOUT_MS = 5_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 60;
+const SIGNATURE_MAX_SKEW_MS = 5 * 60_000;
+const MAX_SEEN_NONCES = 10_000;
+const HEADER_NODE_ID = "X-PHI-Node-Id";
+const HEADER_TIMESTAMP = "X-PHI-Timestamp";
+const HEADER_NONCE = "X-PHI-Nonce";
+const HEADER_SIGNATURE = "X-PHI-Signature";
 const ALLOWED_WAKE_KINDS = new Set<WakeEventKind>([
   "await_user",
   "task_done",
@@ -101,6 +109,103 @@ function checkPushAuth(request: Request, env: Env): boolean {
   return constantTimeEquals(auth.slice(7).trim(), secret);
 }
 
+function isSignatureRequired(env: Env): boolean {
+  const raw = env.PUSH_REQUIRE_SIGNATURE?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
+
+function decodeHexBytes(hex: string, expectedBytes: number): Uint8Array | null {
+  if (hex.length !== expectedBytes * 2 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    return null;
+  }
+  const out = new Uint8Array(expectedBytes);
+  for (let i = 0; i < expectedBytes; i += 1) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function toHex(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+interface VerifiedPushIdentity {
+  nodeId: string;
+  nonce: string;
+  timestampMs: number;
+}
+
+/**
+ * Verify per-device Ed25519 request signature over:
+ *   `<METHOD>\n<PATH_AND_QUERY>\n<TIMESTAMP_MS>\n<NONCE>\n<SHA256_HEX_BODY>`
+ */
+async function verifyPushSignature(
+  request: Request,
+  rawBody: Uint8Array,
+  env: Env,
+): Promise<
+  | { ok: true; identity: VerifiedPushIdentity | null }
+  | { ok: false; status: number; error: string }
+> {
+  const nodeId = request.headers.get(HEADER_NODE_ID)?.trim() ?? "";
+  const tsRaw = request.headers.get(HEADER_TIMESTAMP)?.trim() ?? "";
+  const nonce = request.headers.get(HEADER_NONCE)?.trim() ?? "";
+  const sigHex = request.headers.get(HEADER_SIGNATURE)?.trim() ?? "";
+  const hasAny = Boolean(nodeId || tsRaw || nonce || sigHex);
+  if (!hasAny) {
+    if (isSignatureRequired(env)) {
+      return { ok: false, status: 401, error: "signature_required" };
+    }
+    return { ok: true, identity: null };
+  }
+  if (!nodeId || !tsRaw || !nonce || !sigHex) {
+    return { ok: false, status: 401, error: "invalid_signature" };
+  }
+  if (!/^\d{10,16}$/.test(tsRaw) || nonce.length < 16 || nonce.length > 64) {
+    return { ok: false, status: 401, error: "invalid_signature" };
+  }
+  const timestampMs = Number(tsRaw);
+  const now = Date.now();
+  if (!Number.isFinite(timestampMs) || Math.abs(now - timestampMs) > SIGNATURE_MAX_SKEW_MS) {
+    return { ok: false, status: 401, error: "timestamp_out_of_range" };
+  }
+  const pubBytes = decodeHexBytes(nodeId, 32);
+  const sigBytes = decodeHexBytes(sigHex, 64);
+  if (!pubBytes || !sigBytes) {
+    return { ok: false, status: 401, error: "invalid_node_key" };
+  }
+  const url = new URL(request.url);
+  const pathAndQuery = `${url.pathname}${url.search}`;
+  const bodyHash = toHex(await crypto.subtle.digest("SHA-256", rawBody));
+  const canonical = `${request.method.toUpperCase()}\n${pathAndQuery}\n${tsRaw}\n${nonce}\n${bodyHash}`;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      pubBytes,
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+    const valid = await crypto.subtle.verify(
+      "Ed25519",
+      key,
+      sigBytes,
+      new TextEncoder().encode(canonical),
+    );
+    if (!valid) {
+      return { ok: false, status: 401, error: "invalid_signature" };
+    }
+  } catch {
+    return { ok: false, status: 401, error: "invalid_signature" };
+  }
+  return { ok: true, identity: { nodeId: nodeId.toLowerCase(), nonce, timestampMs } };
+}
+
 function isValidNodeId(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -113,7 +218,8 @@ function corsHeaders(origin = "tauri://localhost"): Record<string, string> {
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers":
+      "Content-Type, Authorization, X-PHI-Node-Id, X-PHI-Timestamp, X-PHI-Nonce, X-PHI-Signature",
     Vary: "Origin",
   };
 }
@@ -161,9 +267,34 @@ function generateSixDigitCode(): string {
 export class PairingHub {
   private state: DurableObjectState;
   private rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  private seenNonces = new Map<string, number>();
 
   constructor(state: DurableObjectState) {
     this.state = state;
+  }
+
+  private checkAndRecordNonce(
+    nodeId: string,
+    nonce: string,
+    now: number,
+  ): boolean {
+    if (!nodeId || !nonce) return true;
+    const key = `${nodeId}:${nonce}`;
+    const expiry = this.seenNonces.get(key);
+    if (expiry && expiry > now) {
+      return false;
+    }
+    if (this.seenNonces.size >= MAX_SEEN_NONCES) {
+      for (const [k, exp] of this.seenNonces) {
+        if (exp <= now) this.seenNonces.delete(k);
+      }
+      if (this.seenNonces.size >= MAX_SEEN_NONCES) {
+        const oldestKey = this.seenNonces.keys().next().value;
+        if (oldestKey) this.seenNonces.delete(oldestKey);
+      }
+    }
+    this.seenNonces.set(key, now + SIGNATURE_MAX_SKEW_MS);
+    return true;
   }
 
   private isRateLimited(key: string, now: number): boolean {
@@ -190,6 +321,13 @@ export class PairingHub {
     const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
     if (url.pathname.startsWith("/push/") && this.isRateLimited(`push:${clientIp}`, now)) {
       return json({ ok: false, error: "rate_limited" }, 429);
+    }
+    if (url.pathname.startsWith("/push/")) {
+      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
+      const verifiedNonce = request.headers.get("X-PHI-Verified-Nonce")?.trim() ?? "";
+      if (verifiedNodeId && verifiedNonce && !this.checkAndRecordNonce(verifiedNodeId, verifiedNonce, now)) {
+        return json({ ok: false, error: "replayed_nonce" }, 409);
+      }
     }
     if (url.pathname.startsWith("/pair/") && this.isRateLimited(`pair:${clientIp}`, now)) {
       return json({ ok: false, error: "rate_limited" }, 429);
@@ -273,6 +411,7 @@ export class PairingHub {
     }
 
     if (request.method === "POST" && url.pathname === "/push/register") {
+      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (
         !body ||
@@ -283,6 +422,9 @@ export class PairingHub {
         body.token.trim().length > 512
       ) {
         return json({ ok: false, error: "invalid_push_registration" }, 400);
+      }
+      if (verifiedNodeId && body.nodeId.trim().toLowerCase() !== verifiedNodeId) {
+        return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
       const record: PushTokenRecord = {
         nodeId: body.nodeId.trim(),
@@ -295,15 +437,20 @@ export class PairingHub {
     }
 
     if (request.method === "DELETE" && url.pathname === "/push/register") {
+      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
       const nodeId = (url.searchParams.get("nodeId") ?? "").trim();
       if (!isValidNodeId(nodeId)) {
         return json({ ok: false, error: "invalid_node_id" }, 400);
+      }
+      if (verifiedNodeId && nodeId.toLowerCase() !== verifiedNodeId) {
+        return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
       await this.state.storage.delete(`push:token:${nodeId}`);
       return json({ ok: true });
     }
 
     if (request.method === "POST" && url.pathname === "/push/wake") {
+      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (!body) {
         return json({ ok: false, error: "invalid_wake_payload" }, 400);
@@ -321,6 +468,9 @@ export class PairingHub {
         !ALLOWED_WAKE_KINDS.has(body.kind as WakeEventKind)
       ) {
         return json({ ok: false, error: "invalid_wake_payload" }, 400);
+      }
+      if (verifiedNodeId && body.fromNodeId.trim().toLowerCase() !== verifiedNodeId) {
+        return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
       const event: WakeEventRecord = {
         id: crypto.randomUUID(),
@@ -351,9 +501,13 @@ export class PairingHub {
     }
 
     if (request.method === "GET" && url.pathname === "/push/inbox") {
+      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
       const nodeId = (url.searchParams.get("nodeId") ?? "").trim();
       if (!isValidNodeId(nodeId)) {
         return json({ ok: false, error: "invalid_node_id" }, 400);
+      }
+      if (verifiedNodeId && nodeId.toLowerCase() !== verifiedNodeId) {
+        return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
       const inboxKey = `push:inbox:${nodeId}`;
       const existing =
@@ -390,13 +544,39 @@ export default {
         origin,
       );
     }
-    if (url.pathname.startsWith("/push/") && !checkPushAuth(request, env)) {
-      return json({ ok: false, error: "unauthorized" }, 401, origin);
+    let hubRequest = request;
+    if (url.pathname.startsWith("/push/")) {
+      if (!checkPushAuth(request, env)) {
+        return json({ ok: false, error: "unauthorized" }, 401, origin);
+      }
+      const rawBody =
+        request.method === "GET" || request.method === "DELETE"
+          ? new Uint8Array(0)
+          : new Uint8Array(await request.arrayBuffer());
+      const sigResult = await verifyPushSignature(request, rawBody, env);
+      if (!sigResult.ok) {
+        return json({ ok: false, error: sigResult.error }, sigResult.status, origin);
+      }
+      const forwardHeaders = new Headers(request.headers);
+      forwardHeaders.delete("X-PHI-Verified-Node-Id");
+      forwardHeaders.delete("X-PHI-Verified-Nonce");
+      if (sigResult.identity) {
+        forwardHeaders.set("X-PHI-Verified-Node-Id", sigResult.identity.nodeId);
+        forwardHeaders.set("X-PHI-Verified-Nonce", sigResult.identity.nonce);
+      }
+      hubRequest = new Request(request.url, {
+        method: request.method,
+        headers: forwardHeaders,
+        body:
+          request.method === "GET" || request.method === "DELETE"
+            ? undefined
+            : rawBody,
+      });
     }
     if (url.pathname === "/push/wake" && request.method === "POST") {
       const id = env.PAIRING_HUB.idFromName("global-pairing-v1");
       const stub = env.PAIRING_HUB.get(id);
-      const hubResp = await stub.fetch(request);
+      const hubResp = await stub.fetch(hubRequest);
       if (!hubResp.ok) {
         const headers = new Headers(hubResp.headers);
         headers.set("Access-Control-Allow-Origin", origin);
@@ -454,7 +634,7 @@ export default {
     ) {
       const id = env.PAIRING_HUB.idFromName("global-pairing-v1");
       const stub = env.PAIRING_HUB.get(id);
-      const hubResp = await stub.fetch(request);
+      const hubResp = await stub.fetch(hubRequest);
       const headers = new Headers(hubResp.headers);
       headers.set("Access-Control-Allow-Origin", origin);
       return new Response(hubResp.body, { status: hubResp.status, headers });

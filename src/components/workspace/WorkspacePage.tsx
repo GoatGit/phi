@@ -12,6 +12,11 @@ import type { BotGroup, ThreadTargetKind } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { WorkspaceTab } from "@/lib/navigation";
+import {
+  getWorkspaceShellOverride,
+  setWorkspaceShellOverride,
+  type ShellOverride,
+} from "@/lib/workspaceShell";
 import { WorkspaceBotsMenu } from "./WorkspaceBotsMenu";
 import { WorkspaceChatView } from "./WorkspaceChatView";
 import { RepoFilesBrowser } from "./RepoFilesBrowser";
@@ -141,6 +146,12 @@ export function WorkspacePage({
 }: WorkspacePageProps) {
   const { t } = useTranslation();
   const [launching, setLaunching] = useState(false);
+  const [shellCfg, setShellCfg] = useState(() =>
+    getWorkspaceShellOverride(workspace.root),
+  );
+  useEffect(() => {
+    setShellCfg(getWorkspaceShellOverride(workspace.root));
+  }, [workspace.root]);
   const [splitState, setSplitState] = useState<WorkspaceSplitState>({
     trees: {},
     activePaneByRoot: {},
@@ -678,15 +689,64 @@ export function WorkspacePage({
         actions={
           <div className="flex items-center gap-1.5">
             {tab === "terminal" && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onTabChange("sessions")}
-                className="h-7 px-2 text-caption text-fg-2 hover:text-fg-1"
-              >
-                {t("workspace.tabSessions")}
-              </Button>
+              <>
+                <select
+                  aria-label="工作区 Shell"
+                  value={shellCfg.shell}
+                  onChange={(e) => {
+                    const nextShell = e.target.value as ShellOverride;
+                    const next = {
+                      shell: nextShell,
+                      ...(nextShell === "wsl" && shellCfg.wslDistro
+                        ? { wslDistro: shellCfg.wslDistro }
+                        : {}),
+                    };
+                    try {
+                      setWorkspaceShellOverride(workspace.root, next);
+                      setShellCfg(next);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : String(err));
+                    }
+                  }}
+                  className="h-7 rounded-control border border-border bg-surface px-1.5 text-caption text-fg-2 focus:border-border-strong focus:outline-none"
+                >
+                  <option value="auto">Shell: 自动</option>
+                  <option value="wsl">WSL2</option>
+                  <option value="powershell">PowerShell</option>
+                  <option value="cmd">CMD</option>
+                  <option value="sh">sh</option>
+                </select>
+                {shellCfg.shell === "wsl" && (
+                  <input
+                    type="text"
+                    aria-label="WSL 发行版"
+                    value={shellCfg.wslDistro ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setShellCfg((prev) => ({ ...prev, wslDistro: val }));
+                      try {
+                        setWorkspaceShellOverride(workspace.root, {
+                          shell: "wsl",
+                          wslDistro: val,
+                        });
+                      } catch {
+                        // 等待输入合法名称后再持久化
+                      }
+                    }}
+                    placeholder="默认发行版"
+                    className="h-7 w-24 rounded-control border border-border bg-surface px-1.5 font-mono text-[11px] text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
+                  />
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onTabChange("sessions")}
+                  className="h-7 px-2 text-caption text-fg-2 hover:text-fg-1"
+                >
+                  {t("workspace.tabSessions")}
+                </Button>
+              </>
             )}
             {!isMissing &&
             tab !== "chat" &&

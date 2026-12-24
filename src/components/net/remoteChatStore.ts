@@ -23,6 +23,7 @@ export interface RemoteGroupTurn {
 interface RemoteBotState {
   messages: RemoteBotTurn[];
   threadId: string | null;
+  workspaceRoot?: string | null;
   sending: boolean;
   activeRequestId: string | null;
 }
@@ -30,6 +31,7 @@ interface RemoteBotState {
 interface RemoteGroupState {
   messages: RemoteGroupTurn[];
   threadId: string | null;
+  workspaceRoot?: string | null;
   awaitingUser: boolean;
   sending: boolean;
   activeRequestId: string | null;
@@ -83,10 +85,12 @@ export function getBotState(key: string): RemoteBotState {
   if (!state) {
     const saved = readJson<RemoteBotTurn[]>(`${BOT_STORAGE_PREFIX}${key}`);
     const savedThread = readJson<string>(`${BOT_STORAGE_PREFIX}${key}:thread`);
+    const savedWs = readJson<string>(`${BOT_STORAGE_PREFIX}${key}:ws`);
     state = {
       messages: Array.isArray(saved) ? saved : [],
       threadId:
         typeof savedThread === "string" && savedThread ? savedThread : null,
+      workspaceRoot: typeof savedWs === "string" && savedWs ? savedWs : null,
       sending: false,
       activeRequestId: null,
     };
@@ -100,7 +104,14 @@ export function patchBotState(
   updater: (prev: RemoteBotState) => RemoteBotState,
 ) {
   const prev = getBotState(key);
-  const next = updater(prev);
+  const rawNext = updater(prev);
+  const next: RemoteBotState = {
+    ...rawNext,
+    workspaceRoot:
+      rawNext.workspaceRoot !== undefined
+        ? rawNext.workspaceRoot
+        : prev.workspaceRoot ?? null,
+  };
   botStates.set(key, next);
   if (next.messages !== prev.messages) {
     const trimmed = next.messages.slice(-MAX_PERSISTED_MESSAGES);
@@ -115,6 +126,13 @@ export function patchBotState(
       removeKey(`${BOT_STORAGE_PREFIX}${key}:thread`);
     } else {
       writeJson(`${BOT_STORAGE_PREFIX}${key}:thread`, next.threadId);
+    }
+  }
+  if (next.workspaceRoot !== prev.workspaceRoot) {
+    if (!next.workspaceRoot) {
+      removeKey(`${BOT_STORAGE_PREFIX}${key}:ws`);
+    } else {
+      writeJson(`${BOT_STORAGE_PREFIX}${key}:ws`, next.workspaceRoot);
     }
   }
   notify(botListeners, key);
@@ -146,11 +164,16 @@ export function getGroupState(key: string): RemoteGroupState {
     const saved = readJson<{
       messages?: RemoteGroupTurn[];
       threadId?: string | null;
+      workspaceRoot?: string | null;
       awaitingUser?: boolean;
     }>(`${GROUP_STORAGE_PREFIX}${key}`);
     state = {
       messages: Array.isArray(saved?.messages) ? saved.messages : [],
       threadId: typeof saved?.threadId === "string" ? saved.threadId : null,
+      workspaceRoot:
+        typeof saved?.workspaceRoot === "string" && saved.workspaceRoot
+          ? saved.workspaceRoot
+          : null,
       awaitingUser: Boolean(saved?.awaitingUser),
       sending: false,
       activeRequestId: null,
@@ -165,20 +188,29 @@ export function patchGroupState(
   updater: (prev: RemoteGroupState) => RemoteGroupState,
 ) {
   const prev = getGroupState(key);
-  const next = updater(prev);
+  const rawNext = updater(prev);
+  const next: RemoteGroupState = {
+    ...rawNext,
+    workspaceRoot:
+      rawNext.workspaceRoot !== undefined
+        ? rawNext.workspaceRoot
+        : prev.workspaceRoot ?? null,
+  };
   groupStates.set(key, next);
   if (
     next.messages !== prev.messages ||
     next.threadId !== prev.threadId ||
+    next.workspaceRoot !== prev.workspaceRoot ||
     next.awaitingUser !== prev.awaitingUser
   ) {
     const trimmed = next.messages.slice(-MAX_PERSISTED_MESSAGES);
-    if (trimmed.length === 0 && !next.threadId) {
+    if (trimmed.length === 0 && !next.threadId && !next.workspaceRoot) {
       removeKey(`${GROUP_STORAGE_PREFIX}${key}`);
     } else {
       writeJson(`${GROUP_STORAGE_PREFIX}${key}`, {
         messages: trimmed,
         threadId: next.threadId,
+        workspaceRoot: next.workspaceRoot ?? null,
         awaitingUser: next.awaitingUser,
       });
     }

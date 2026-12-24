@@ -943,6 +943,15 @@ fn normalize_agy_model_name(raw: &str) -> String {
     trimmed.to_string()
 }
 
+/// 当模型名已内嵌 `(Low)` / `(Medium)` / `(High)` 等推理档位后缀时，
+/// `agy` 会拒绝同时传入 `--effort`（报 exit 1: `--effort is not supported`）。
+fn agy_model_has_effort_suffix(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    ["(none)", "(low)", "(medium)", "(high)", "(xhigh)", "(max)"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+}
+
 pub(crate) fn find_agy_binary() -> Option<std::path::PathBuf> {
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
@@ -967,6 +976,33 @@ pub(crate) fn find_agy_binary() -> Option<std::path::PathBuf> {
     None
 }
 
+/// 为 `agy` 非交互 `--print` 模式生成限定在挂载工作区内的 `write_file` 授权 JSON，
+/// 避免 `Edit` / `write_file` 因 headless 无法弹窗确认而被软拒绝并中止整轮回复。
+fn build_agy_write_allow_settings(
+    workspace_root: Option<&str>,
+) -> Option<(std::path::PathBuf, String)> {
+    let raw = workspace_root?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = std::path::Path::new(raw);
+    if !path.is_dir() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(path).ok()?;
+    let canon_str = canonical.to_string_lossy().into_owned();
+    let mut allow = vec![format!("write_file({canon_str})")];
+    if raw != canon_str {
+        allow.push(format!("write_file({raw})"));
+    }
+    let settings = serde_json::json!({
+        "permissions": {
+            "allow": allow,
+        }
+    });
+    Some((canonical, settings.to_string()))
+}
+
 enum AgyStreamEvent {
     Delta(String),
     Tool {
@@ -977,7 +1013,13 @@ enum AgyStreamEvent {
         output: Option<String>,
         duration_ms: Option<i64>,
     },
-    Result(String),
+    Result {
+        response: String,
+        status: Option<String>,
+        error: Option<String>,
+        finished_reason: Option<String>,
+        denied_actions: Vec<String>,
+    },
 }
 
 fn summarize_tool_params(params: Option<&serde_json::Value>) -> String {
@@ -1011,11 +1053,67 @@ fn parse_agy_stream_event(line: &str) -> Option<AgyStreamEvent> {
     let val: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
     let event = val.get("event").and_then(serde_json::Value::as_str)?;
     if event == "result" {
-        let resp = val
-            .get("result")
-            .and_then(|r| r.get("response"))
-            .and_then(serde_json::Value::as_str)?;
-        return Some(AgyStreamEvent::Result(resp.to_string()));
+        let r = val.get("result")?;
+        let resp = r
+            .get("response")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let status = r
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .map(ToString::to_string);
+        let error = r
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let finished_reason = r
+            .get("finished_reason")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let denied_actions = r
+            .get("denied_actions")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        item.get("display_name")
+                            .or_else(|| item.get("action"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        return Some(AgyStreamEvent::Result {
+            response: resp,
+            status,
+            error,
+            finished_reason,
+            denied_actions,
+        });
+    }
+    if event == "error" {
+        let error = val
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| val.get("message").and_then(serde_json::Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)?;
+        return Some(AgyStreamEvent::Result {
+            response: String::new(),
+            status: Some("ERROR".to_string()),
+            error: Some(error),
+            finished_reason: None,
+            denied_actions: Vec::new(),
+        });
     }
     if event != "step_update" {
         return None;
@@ -1087,6 +1185,7 @@ async fn invoke_antigravity_cli(
     model: &str,
     system: &str,
     prompt: &str,
+    workspace_root: Option<&str>,
     stream_ctx: Option<(&tauri::AppHandle, &str, &RouterAgent)>,
 ) -> Result<(String, i64, String), String> {
     use tauri::Emitter;
@@ -1114,8 +1213,14 @@ async fn invoke_antigravity_cli(
         .arg("stream-json")
         .arg("--model")
         .arg(&normalized_model);
+    if let Some((canonical_ws, settings_json)) = build_agy_write_allow_settings(workspace_root) {
+        cmd.current_dir(&canonical_ws);
+        cmd.arg("--settings").arg(settings_json);
+    }
     if let Some(effort) = effort_arg.as_deref() {
-        cmd.arg("--effort").arg(effort);
+        if !agy_model_has_effort_suffix(&normalized_model) {
+            cmd.arg("--effort").arg(effort);
+        }
     }
     let mut child = cmd
         .arg("--print-timeout")
@@ -1148,6 +1253,12 @@ async fn invoke_antigravity_cli(
 
     let mut accumulated = String::new();
     let mut fallback_response = String::new();
+    let mut result_error: Option<String> = None;
+    let mut result_status: Option<String> = None;
+    let mut finished_reason: Option<String> = None;
+    let mut denied_actions: Vec<String> = Vec::new();
+    let mut tool_steps_seen: usize = 0;
+    let mut last_tool_name = String::new();
     let stdout_pipe = child.stdout.take();
     if let Some(stdout) = stdout_pipe {
         let mut lines = BufReader::new(stdout).lines();
@@ -1176,6 +1287,8 @@ async fn invoke_antigravity_cli(
                     output,
                     duration_ms,
                 }) => {
+                    tool_steps_seen += 1;
+                    last_tool_name = tool_name.clone();
                     if let Some((app, thread_id, bot)) = stream_ctx {
                         let _ = app.emit(
                             "bot:stream-step",
@@ -1193,8 +1306,28 @@ async fn invoke_antigravity_cli(
                         );
                     }
                 }
-                Some(AgyStreamEvent::Result(resp)) => {
-                    fallback_response = resp;
+                Some(AgyStreamEvent::Result {
+                    response,
+                    status,
+                    error,
+                    finished_reason: reason,
+                    denied_actions: denied,
+                }) => {
+                    if !response.is_empty() {
+                        fallback_response = response;
+                    }
+                    if status.is_some() {
+                        result_status = status;
+                    }
+                    if error.is_some() {
+                        result_error = error;
+                    }
+                    if reason.is_some() {
+                        finished_reason = reason;
+                    }
+                    if !denied.is_empty() {
+                        denied_actions = denied;
+                    }
                 }
                 None => {}
             }
@@ -1224,10 +1357,12 @@ async fn invoke_antigravity_cli(
                 normalized_model,
             ));
         }
-        let detail = if !stderr.is_empty() {
-            stderr
+        let detail = if let Some(err) = result_error.as_deref() {
+            err
+        } else if !stderr.is_empty() {
+            stderr.as_str()
         } else {
-            final_text
+            final_text.as_str()
         };
         return Err(format!(
             "agy-failed (exit {:?}): {}",
@@ -1236,7 +1371,57 @@ async fn invoke_antigravity_cli(
         ));
     }
     if final_text.is_empty() {
-        return Err("agy-empty-reply: Antigravity CLI 返回了空内容".to_string());
+        if let Some(err) = result_error.as_deref() {
+            return Err(format!(
+                "agy-failed: {}",
+                err.chars().take(400).collect::<String>()
+            ));
+        }
+        if !denied_actions.is_empty() {
+            return Err(format!(
+                "agy-empty-reply: Antigravity CLI 因非交互模式未授权 {} 工具而中止了本轮回复",
+                denied_actions.join("、")
+            ));
+        }
+        if !stderr.is_empty() {
+            let tail: String = stderr.chars().take(320).collect();
+            return Err(format!("agy-empty-reply: Antigravity CLI 返回了空内容（{tail}）"));
+        }
+        if tool_steps_seen > 0 {
+            let tool_hint = if last_tool_name.is_empty() {
+                String::new()
+            } else {
+                format!("，最后工具：{last_tool_name}")
+            };
+            return Err(format!(
+                "agy-empty-reply: Antigravity CLI 在执行 {tool_steps_seen} 步工具后未返回正文（非交互 --print 模式下写文件/需确认工具会被自动拒绝并中止本轮{tool_hint}；可在会话中要求先只读分析）"
+            ));
+        }
+        if let Some(reason) = finished_reason.as_deref() {
+            return Err(format!(
+                "agy-empty-reply: Antigravity CLI 返回了空内容（finished_reason={reason}）"
+            ));
+        }
+        let status_hint = result_status
+            .as_deref()
+            .filter(|s| !s.eq_ignore_ascii_case("SUCCESS"))
+            .map(|s| format!("（status={s}）"))
+            .unwrap_or_default();
+        return Err(format!(
+            "agy-empty-reply: Antigravity CLI 返回了空内容{status_hint}"
+        ));
+    }
+    if result_status
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("ERROR"))
+    {
+        if let Some(err) = result_error.as_deref() {
+            return Ok((
+                format!("{final_text}\n\n（本轮中途出错：{err}）"),
+                elapsed_ms,
+                normalized_model,
+            ));
+        }
     }
     Ok((final_text, elapsed_ms, normalized_model))
 }
@@ -1257,6 +1442,17 @@ pub(crate) async fn invoke_bot_chat_with_stream(
     prompt: &str,
     thread_id: Option<&str>,
 ) -> Result<(String, i64, String), String> {
+    invoke_bot_chat_with_stream_and_workspace(app, bot, system, prompt, thread_id, None).await
+}
+
+pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+    thread_id: Option<&str>,
+    workspace_root: Option<&str>,
+) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
     let is_antigravity = bot.app_id.trim().eq_ignore_ascii_case("antigravity");
     let routable_in_gateway = app
@@ -1265,7 +1461,7 @@ pub(crate) async fn invoke_bot_chat_with_stream(
         .unwrap_or(false);
     if is_antigravity && !routable_in_gateway {
         let ctx = thread_id.map(|tid| (app, tid, bot));
-        return invoke_antigravity_cli(&model, system, prompt, ctx).await;
+        return invoke_antigravity_cli(&model, system, prompt, workspace_root, ctx).await;
     }
     let mcp_servers = resolve_authorized_mcp_servers(app, bot);
     let sidecar = SidecarEpisode::bundled(app)
@@ -1421,9 +1617,15 @@ pub async fn send_message(
                 );
                 let prompt = compose_user_prompt(&history_before, &user_text);
 
-                let reply_msg =
-                    match invoke_bot_chat_with_stream(app, &bot, &sys, &prompt, Some(thread_id))
-                        .await
+                let reply_msg = match invoke_bot_chat_with_stream_and_workspace(
+                    app,
+                    &bot,
+                    &sys,
+                    &prompt,
+                    Some(thread_id),
+                    workspace_root,
+                )
+                .await
                     {
                         Ok((text, duration_ms, model)) => {
                             let mut attachments = Vec::new();
@@ -2302,6 +2504,36 @@ mod tests {
             }
             _ => panic!("expected tool event"),
         }
+        let err_result_line = r#"{"event":"result","result":{"status":"ERROR","response":"","error":"print timeout","finished_reason":"print_timeout","denied_actions":[{"action":"write_file","display_name":"Edit"}]}}"#;
+        match parse_agy_stream_event(err_result_line) {
+            Some(AgyStreamEvent::Result {
+                response,
+                status,
+                error,
+                finished_reason,
+                denied_actions,
+            }) => {
+                assert_eq!(response, "");
+                assert_eq!(status.as_deref(), Some("ERROR"));
+                assert_eq!(error.as_deref(), Some("print timeout"));
+                assert_eq!(finished_reason.as_deref(), Some("print_timeout"));
+                assert_eq!(denied_actions, vec!["Edit".to_string()]);
+            }
+            _ => panic!("expected result error event"),
+        }
+        assert!(agy_model_has_effort_suffix("Gemini Helium (Medium)"));
+        assert!(agy_model_has_effort_suffix("Gemini Neon (high)"));
+        assert!(!agy_model_has_effort_suffix("Gemini Helium"));
+        assert!(build_agy_write_allow_settings(None).is_none());
+        let dir = std::env::temp_dir();
+        let (_, json_str) =
+            build_agy_write_allow_settings(dir.to_str()).expect("temp dir settings");
+        let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("valid json");
+        let allow = parsed["permissions"]["allow"]
+            .as_array()
+            .expect("allow array");
+        assert!(!allow.is_empty());
+        assert!(allow[0].as_str().unwrap().starts_with("write_file("));
     }
 
     #[test]

@@ -58,6 +58,36 @@ export function stripAwaitUserMarker(text: string): string {
   return text.replace(/\[\[AWAIT_USER\]\]/g, "").trim();
 }
 
+export interface ApprovalSummary {
+  summary: string;
+  command?: string;
+  highRisk: boolean;
+}
+
+const HIGH_RISK_PATTERN =
+  /\b(rm\s+-rf|git\s+push\s+--force|git\s+reset\s+--hard|sudo|drop\s+table|chmod\s+777|mkfs)\b/i;
+
+/** 从带 `[[AWAIT_USER]]` 信号的消息中提取结构化审批摘要与待执行命令。 */
+export function parseApprovalPrompt(text: string): ApprovalSummary {
+  const clean = stripAwaitUserMarker(text);
+  const fenced = clean.match(/```(?:sh|bash|zsh|shell|cmd|powershell)?\s*\n([\s\S]*?)```/i);
+  let command: string | undefined;
+  if (fenced && fenced[1].trim()) {
+    command = fenced[1].trim().split(/\r?\n/).slice(0, 3).join("\n");
+  } else {
+    const inline = clean.match(/`([^`\n]{3,140})`/);
+    if (inline) command = inline[1].trim();
+  }
+  const summaryLines = clean
+    .replace(/```[\s\S]*?```/g, "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const summary = (summaryLines[0] ?? "需要确认是否继续执行当前步骤").slice(0, 140);
+  const highRisk = HIGH_RISK_PATTERN.test(command ?? "") || HIGH_RISK_PATTERN.test(clean);
+  return { summary, command, highRisk };
+}
+
 export interface DiffLine {
   kind: "add" | "del" | "hunk" | "meta" | "ctx";
   text: string;

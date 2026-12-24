@@ -2374,10 +2374,12 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
             section: Some(target?.to_string()),
             ..Default::default()
         },
-        "page" if matches!(target, Some("routingOverview" | "usage")) => TrayNavigation {
-            page: target.map(str::to_string),
-            ..Default::default()
-        },
+        "page" if matches!(target, Some("routingOverview" | "usage" | "inbox" | "devices")) => {
+            TrayNavigation {
+                page: target.map(str::to_string),
+                ..Default::default()
+            }
+        }
         "app" => TrayNavigation {
             app: Some(app(target?)?),
             ..Default::default()

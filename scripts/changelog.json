@@ -1,5 +1,32 @@
 [
   {
+    "version": "2.0.5",
+    "date": "2026-12-25",
+    "items": {
+      "zh": [
+        "新增纯 TUI 终端主题（黑曜石等宽平面 + 琥珀提示符 + h/l/j/k/gg/G/? 分区键盘导航），并精简全站外层浮框与远端输入框双顶线。",
+        "新增 phi gateway 独立本地网关（start / env / status）与 phi daemon start --with-gateway 无头常驻模式，任意兼容 CLI / IDE / SDK 可直接接入故障切换、缓存与成本账本。",
+        "重塑 macOS 托盘面板为「待办 / 设备 / 网关」三栏，并在托盘与用量页补齐真实「故障切换救回 / 成功率 / 缓存命中读取」指标。",
+        "左侧「设备」入口与页面统一更名为「多端中心」，补齐全套自绘 PhiIcons 图标系统。",
+        "修复远端工作区选择器与 headless 写入授权问题，并全面更新官网（usephi.dev）真实界面切换窗口、24 款带 Logo 支持工具墙与 README。"
+      ],
+      "en": [
+        "Added a pure TUI terminal theme (obsidian monospace planes, amber prompt, and h/l/j/k/gg/G/? pane-aware keyboard navigation) and removed redundant outer and composer borders.",
+        "Added standalone phi gateway (start / env / status) and headless phi daemon start --with-gateway so any compatible CLI, IDE, or SDK can plug into failover, caching, and the cost ledger.",
+        "Redesigned the macOS tray panel into Inbox / Devices / Gateway and surfaced live failover rescues, reliability, and cache-read metrics in both tray and usage views.",
+        "Renamed the Devices hub page to Devices Hub and completed migration to the bespoke PhiIcons system.",
+        "Fixed remote workspace selection and headless write permissions, and updated usephi.dev with a real interface switcher, 24 tool logos, and refreshed READMEs."
+      ],
+      "ja": [
+        "純 TUI ターミナルテーマ（オブシディアン等幅面・アンバープロンプト・h/l/j/k/gg/G/? ペイン別操作）を追加し、重複枠線を簡素化しました。",
+        "独立ローカルゲートウェイ phi gateway（start / env / status）とヘッドレス phi daemon start --with-gateway を追加し、任意の CLI / IDE / SDK から自動切替・キャッシュ・台帳を利用可能にしました。",
+        "macOS トレイパネルを「受信箱 / デバイス / ゲートウェイ」に刷新し、トレイと利用状況画面にフェイルオーバー救済・成功率・キャッシュ読込指標を追加しました。",
+        "「デバイス」画面を「デバイスハブ」へ改称し、独自 PhiIcons アイコンセットへの移行を完了しました。",
+        "遠隔ワークスペース選択とヘッドレス書込権限を修正し、公式サイト（usephi.dev）を実画面スイッチャー・24 ツールロゴ・新 README に更新しました。"
+      ]
+    }
+  },
+  {
     "version": "2.0.1",
     "date": "2026-12-22",
     "items": {

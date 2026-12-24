@@ -1,10 +1,93 @@
+use crate::identity::encode_hex;
 use crate::protocol::{
     is_allowed_broker_origin, NodePermissions, PairCreateResult, PairPollResult,
     PushTokenRegistration, TrustedNode, WakeEvent, WakeEventKind, DEFAULT_NET_BROKER_ORIGIN,
 };
+use iroh::SecretKey;
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::time::Duration;
+
+pub const HEADER_NODE_ID: &str = "X-PHI-Node-Id";
+pub const HEADER_TIMESTAMP: &str = "X-PHI-Timestamp";
+pub const HEADER_NONCE: &str = "X-PHI-Nonce";
+pub const HEADER_SIGNATURE: &str = "X-PHI-Signature";
+
+/// 构造 Worker 与客户端一致的 Ed25519 规范化待签名字符串。
+pub fn canonical_request_string(
+    method: &str,
+    path_and_query: &str,
+    timestamp_ms: i64,
+    nonce: &str,
+    body: &[u8],
+) -> String {
+    let body_hash = encode_hex(&Sha256::digest(body));
+    format!(
+        "{}\n{}\n{}\n{}\n{}",
+        method.to_ascii_uppercase(),
+        path_and_query,
+        timestamp_ms,
+        nonce,
+        body_hash
+    )
+}
+
+/// 使用节点 Ed25519 私钥生成 `/push/*` 控制面请求签名头。
+pub fn sign_request_headers(
+    signing_key: &SecretKey,
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+    timestamp_ms: i64,
+    nonce: &str,
+) -> [(String, String); 4] {
+    let canonical = canonical_request_string(method, path_and_query, timestamp_ms, nonce, body);
+    let sig = signing_key.sign(canonical.as_bytes());
+    [
+        (HEADER_NODE_ID.to_string(), signing_key.public().to_string()),
+        (HEADER_TIMESTAMP.to_string(), timestamp_ms.to_string()),
+        (HEADER_NONCE.to_string(), nonce.to_string()),
+        (HEADER_SIGNATURE.to_string(), encode_hex(&sig.to_bytes())),
+    ]
+}
+
+fn apply_signature_headers(
+    mut req: reqwest::RequestBuilder,
+    signing_key: Option<&SecretKey>,
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+) -> reqwest::RequestBuilder {
+    if let Some(key) = signing_key {
+        let ts = chrono::Utc::now().timestamp_millis();
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        for (name, value) in sign_request_headers(key, method, path_and_query, body, ts, &nonce) {
+            req = req.header(name, value);
+        }
+    }
+    req
+}
+
+fn build_url_with_query(
+    base: &str,
+    path: &str,
+    params: &[(&str, &str)],
+) -> Result<(reqwest::Url, String), String> {
+    let mut url = reqwest::Url::parse(&format!("{base}{path}"))
+        .map_err(|e| format!("构造控制面地址失败：{e}"))?;
+    if !params.is_empty() {
+        let mut pairs = url.query_pairs_mut();
+        for (k, v) in params {
+            pairs.append_pair(k, v);
+        }
+    }
+    let path_and_query = match url.query() {
+        Some(q) if !q.is_empty() => format!("{}?{q}", url.path()),
+        _ => url.path().to_string(),
+    };
+    Ok((url, path_and_query))
+}
 
 fn normalize_origin(origin: Option<&str>) -> String {
     origin
@@ -92,6 +175,11 @@ fn translate_broker_error(code: Option<&str>, fallback: &str) -> String {
         Some("code_already_used") => "配对码已被使用".into(),
         Some("cannot_pair_with_self") => "不能与当前设备配对".into(),
         Some("rate_limited") => "请求过于频繁，请稍后再试".into(),
+        Some("signature_required") => "控制面要求设备签名认证，请升级客户端".into(),
+        Some("invalid_signature") | Some("invalid_node_key") => "设备签名校验失败".into(),
+        Some("timestamp_out_of_range") => "设备时钟偏差过大，请校准系统时间后重试".into(),
+        Some("replayed_nonce") => "请求已重放，请重试".into(),
+        Some("node_id_mismatch") => "签名身份与目标节点不匹配".into(),
         Some(other) if !other.trim().is_empty() => other.to_string(),
         _ => fallback.to_string(),
     }
@@ -201,11 +289,16 @@ pub async fn pair_poll(
 pub async fn register_push_token(
     origin: Option<&str>,
     reg: &PushTokenRegistration,
+    signing_key: Option<&SecretKey>,
 ) -> Result<(), String> {
     let base = normalize_origin(origin);
-    let resp = http_client()?
-        .post(format!("{base}/push/register"))
-        .json(reg)
+    let path = "/push/register";
+    let body = serde_json::to_vec(reg).map_err(|e| format!("序列化推送注册失败：{e}"))?;
+    let req = http_client()?
+        .post(format!("{base}{path}"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.clone());
+    let resp = apply_signature_headers(req, signing_key, "POST", path, &body)
         .send()
         .await
         .map_err(|e| format!("注册推送令牌失败：{e}"))?;
@@ -220,11 +313,16 @@ pub async fn register_push_token(
 }
 
 /// 注销移动端推送令牌（用户关闭零正文唤醒通知时清理控制面绑定）。
-pub async fn unregister_push_token(origin: Option<&str>, node_id: &str) -> Result<(), String> {
+pub async fn unregister_push_token(
+    origin: Option<&str>,
+    node_id: &str,
+    signing_key: Option<&SecretKey>,
+) -> Result<(), String> {
     let base = normalize_origin(origin);
-    let resp = http_client()?
-        .delete(format!("{base}/push/register"))
-        .query(&[("nodeId", node_id.trim())])
+    let (url, path_and_query) =
+        build_url_with_query(&base, "/push/register", &[("nodeId", node_id.trim())])?;
+    let req = http_client()?.delete(url);
+    let resp = apply_signature_headers(req, signing_key, "DELETE", &path_and_query, b"")
         .send()
         .await
         .map_err(|e| format!("注销推送令牌失败：{e}"))?;
@@ -252,15 +350,21 @@ pub async fn send_wake_signal(
     from_node_id: &str,
     target_node_id: &str,
     kind: WakeEventKind,
+    signing_key: Option<&SecretKey>,
 ) -> Result<(bool, Option<String>), String> {
     let base = normalize_origin(origin);
-    let resp = http_client()?
-        .post(format!("{base}/push/wake"))
-        .json(&json!({
-            "fromNodeId": from_node_id,
-            "targetNodeId": target_node_id,
-            "kind": kind,
-        }))
+    let path = "/push/wake";
+    let body = serde_json::to_vec(&json!({
+        "fromNodeId": from_node_id,
+        "targetNodeId": target_node_id,
+        "kind": kind,
+    }))
+    .map_err(|e| format!("序列化唤醒信号失败：{e}"))?;
+    let req = http_client()?
+        .post(format!("{base}{path}"))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.clone());
+    let resp = apply_signature_headers(req, signing_key, "POST", path, &body)
         .send()
         .await
         .map_err(|e| format!("发送唤醒信号失败：{e}"))?;
@@ -275,11 +379,13 @@ pub async fn send_wake_signal(
 pub async fn poll_wake_inbox(
     origin: Option<&str>,
     node_id: &str,
+    signing_key: Option<&SecretKey>,
 ) -> Result<Vec<WakeEvent>, String> {
     let base = normalize_origin(origin);
-    let resp = http_client()?
-        .get(format!("{base}/push/inbox"))
-        .query(&[("nodeId", node_id.trim())])
+    let (url, path_and_query) =
+        build_url_with_query(&base, "/push/inbox", &[("nodeId", node_id.trim())])?;
+    let req = http_client()?.get(url);
+    let resp = apply_signature_headers(req, signing_key, "GET", &path_and_query, b"")
         .send()
         .await
         .map_err(|e| format!("拉取唤醒队列失败：{e}"))?;
@@ -288,4 +394,53 @@ pub async fn poll_wake_inbox(
         return Err(translate_broker_error(data.error.as_deref(), "拉取唤醒队列失败"));
     }
     Ok(data.events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::decode_hex_32;
+
+    #[test]
+    fn sign_request_headers_verify_with_public_key() {
+        let key = SecretKey::from_bytes(&[7u8; 32]);
+        let body = br#"{"fromNodeId":"a","targetNodeId":"b","kind":"await_user"}"#;
+        let headers = sign_request_headers(
+            &key,
+            "POST",
+            "/push/wake",
+            body,
+            1_700_000_000_000,
+            "nonce1234567890abcdef",
+        );
+        assert_eq!(headers[0].0, HEADER_NODE_ID);
+        assert_eq!(headers[0].1.len(), 64);
+        assert_eq!(decode_hex_32(&headers[0].1).unwrap(), *key.public().as_bytes());
+        assert_eq!(headers[3].0, HEADER_SIGNATURE);
+        assert_eq!(headers[3].1.len(), 128);
+
+        let canonical = canonical_request_string(
+            "POST",
+            "/push/wake",
+            1_700_000_000_000,
+            "nonce1234567890abcdef",
+            body,
+        );
+        let mut sig_bytes = [0u8; 64];
+        for i in 0..64 {
+            sig_bytes[i] = u8::from_str_radix(&headers[3].1[i * 2..i * 2 + 2], 16).unwrap();
+        }
+        let sig = iroh::Signature::from_bytes(&sig_bytes);
+        assert!(key.public().verify(canonical.as_bytes(), &sig).is_ok());
+        assert!(key.public().verify(b"tampered", &sig).is_err());
+    }
+
+    #[test]
+    fn build_url_with_query_keeps_signed_path_and_wire_url_in_sync() {
+        let (url, path_and_query) =
+            build_url_with_query("https://broker.example", "/push/inbox", &[("nodeId", "abc 123")])
+                .unwrap();
+        assert_eq!(url.path(), "/push/inbox");
+        assert_eq!(path_and_query, "/push/inbox?nodeId=abc+123");
+    }
 }

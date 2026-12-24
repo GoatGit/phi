@@ -1,4 +1,4 @@
-import { Clock, ListTodo, Radio, Swords, Workflow } from "lucide-react";
+import { Clock, ListTodo, Radio, Swords, Workflow } from "@/components/icons/phiIconSet";
 import { SLASH_TASK_COMMANDS, type SlashTaskCommandDef } from "./taskCommands";
 import { cn } from "@/lib/utils";
 

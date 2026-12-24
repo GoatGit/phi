@@ -84,6 +84,7 @@ class LocalizedPage(HTMLParser):
             "data-tag-picked",
             "data-tag-option",
             "data-reply-template",
+            "data-caption",
         ):
             if key in attributes:
                 attributes[key] = self.translate(attributes[key])
@@ -112,7 +113,7 @@ class LocalizedPage(HTMLParser):
             attributes.pop("selected", None)
             if target == self.locale:
                 attributes["selected"] = None
-        for key in ("src", "href"):
+        for key in ("src", "href", "poster"):
             if attributes.get(key, "").startswith(("assets/", "css/", "js/")):
                 attributes[key] = "../" + attributes[key]
         if language_nav:

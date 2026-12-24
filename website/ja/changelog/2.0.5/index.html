@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#fffdfa">
+  <title>2.0.5 — 変更履歴 — PHI</title>
+  <meta name="description" content="PHI の各リリースでの変更点：新機能、改善、修正。">
+  <link rel="canonical" href="https://usephi.dev/ja/changelog/2.0.5/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/changelog/2.0.5/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/changelog/2.0.5/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/changelog/2.0.5/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/changelog/2.0.5/">
+  <meta property="og:title" content="2.0.5 — 変更履歴 — PHI">
+  <meta property="og:description" content="PHI の各リリースでの変更点：新機能、改善、修正。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usephi.dev/ja/changelog/2.0.5/">
+  <meta property="og:locale" content="ja_JP">
+  <link rel="icon" type="image/svg+xml" href="/assets/phi-app.svg">
+  <link rel="stylesheet" href="/css/style.css?v=flow-5">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へスキップ</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/ja/" aria-label="PHI ホーム"><img src="/assets/phi-app.svg" width="34" height="34" alt=""><span>PHI</span></a>
+      <nav class="language-switch" aria-label="言語を選択">
+        <select aria-label="言語を選択" onchange="switch (this.value) { case &quot;https://usephi.dev/changelog/2.0.5/&quot;: window.location.assign(&quot;https://usephi.dev/changelog/2.0.5/&quot;); break; case &quot;https://usephi.dev/en/changelog/2.0.5/&quot;: window.location.assign(&quot;https://usephi.dev/en/changelog/2.0.5/&quot;); break; case &quot;https://usephi.dev/ja/changelog/2.0.5/&quot;: window.location.assign(&quot;https://usephi.dev/ja/changelog/2.0.5/&quot;); break; }">
+          <option value="https://usephi.dev/changelog/2.0.5/" lang="zh-CN">中文</option>
+          <option value="https://usephi.dev/en/changelog/2.0.5/" lang="en">English</option>
+          <option value="https://usephi.dev/ja/changelog/2.0.5/" lang="ja" selected>日本語</option>
+        </select>
+        <noscript>
+          <a href="https://usephi.dev/changelog/2.0.5/" lang="zh-CN" hreflang="zh-CN">中文</a>
+          <a href="https://usephi.dev/en/changelog/2.0.5/" lang="en" hreflang="en">English</a>
+          <a href="https://usephi.dev/ja/changelog/2.0.5/" lang="ja" hreflang="ja" aria-current="page">日本語</a>
+        </noscript>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="changelog">
+    <section class="chapter wrap" aria-labelledby="version-title">
+      <div class="chapter-intro">
+        <p class="changelog-kicker">変更履歴</p>
+        <h1 id="version-title">2.0.5</h1>
+        <time class="changelog-date" datetime="2026-12-25">2026-12-25</time>
+      </div>
+      <ul class="changelog-items">
+
+          <li>純 TUI ターミナルテーマ（オブシディアン等幅面・アンバープロンプト・h/l/j/k/gg/G/? ペイン別操作）を追加し、重複枠線を簡素化しました。</li>
+          <li>独立ローカルゲートウェイ phi gateway（start / env / status）とヘッドレス phi daemon start --with-gateway を追加し、任意の CLI / IDE / SDK から自動切替・キャッシュ・台帳を利用可能にしました。</li>
+          <li>macOS トレイパネルを「受信箱 / デバイス / ゲートウェイ」に刷新し、トレイと利用状況画面にフェイルオーバー救済・成功率・キャッシュ読込指標を追加しました。</li>
+          <li>「デバイス」画面を「デバイスハブ」へ改称し、独自 PhiIcons アイコンセットへの移行を完了しました。</li>
+          <li>遠隔ワークスペース選択とヘッドレス書込権限を修正し、公式サイト（usephi.dev）を実画面スイッチャー・24 ツールロゴ・新 README に更新しました。</li>
+      </ul>
+      <p class="changelog-back"><a href="../">← すべてのバージョン</a> · <a href="../2.0.1/">2.0.1 →</a></p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div class="footer-main">
+      <a class="brand" href="/ja/" aria-label="PHI ホーム"><img src="/assets/phi-app.svg" width="26" height="26" alt=""><span>PHI</span></a>
+      <div class="footer-links"><a href="https://github.com/GoatGit/phi">ソースの変更履歴を読む</a><a href="https://github.com/GoatGit/phi/releases/latest">Releases</a></div>
+    </div>
+    <p class="credits">項目ごとの履歴はリポジトリの CHANGELOG にもあります。</p>
+  </footer>
+</body>
+</html>

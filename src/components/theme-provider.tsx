@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-type Theme = "light" | "dark" | "system";
+export type Theme = "light" | "dark" | "tui" | "system";
 
 interface ThemeProviderProps {
   children: React.ReactNode;
@@ -28,17 +28,19 @@ const ThemeProviderContext = createContext<ThemeContextValue | undefined>(
  * 切换 html 上的 light / dark。切换期间暂停所有过渡（`.theme-switching`），
  * 否则各处的 transition-colors 会让颜色一块块慢慢变过去。
  */
-function applyColorScheme(isDark: boolean) {
+function applyColorScheme(isDark: boolean, isTui: boolean) {
   const root = window.document.documentElement;
   if (
     root.classList.contains("dark") === isDark &&
-    root.classList.contains("light") === !isDark
+    root.classList.contains("light") === !isDark &&
+    root.classList.contains("tui") === isTui
   ) {
     return;
   }
   root.classList.add("theme-switching");
   root.classList.toggle("dark", isDark);
   root.classList.toggle("light", !isDark);
+  root.classList.toggle("tui", isTui);
   // 强制重排一次，让不带过渡的新颜色先落定，再在第二帧恢复过渡。
   void window.document.body?.offsetHeight;
   window.requestAnimationFrame(() => {
@@ -59,7 +61,12 @@ export function ThemeProvider({
     }
 
     const stored = window.localStorage.getItem(storageKey) as Theme | null;
-    if (stored === "light" || stored === "dark" || stored === "system") {
+    if (
+      stored === "light" ||
+      stored === "dark" ||
+      stored === "tui" ||
+      stored === "system"
+    ) {
       return stored;
     }
 
@@ -74,6 +81,7 @@ export function ThemeProvider({
         event.key === storageKey &&
         (event.newValue === "light" ||
           event.newValue === "dark" ||
+          event.newValue === "tui" ||
           event.newValue === "system")
       )
         setThemeState(event.newValue);
@@ -95,12 +103,13 @@ export function ThemeProvider({
       return;
     }
 
+    const isTui = theme === "tui";
     const isDark =
       theme === "system"
         ? window.matchMedia &&
           window.matchMedia("(prefers-color-scheme: dark)").matches
-        : theme === "dark";
-    applyColorScheme(isDark);
+        : theme === "dark" || isTui;
+    applyColorScheme(isDark, isTui);
   }, [theme]);
 
   useEffect(() => {
@@ -114,7 +123,7 @@ export function ThemeProvider({
         return;
       }
 
-      applyColorScheme(mediaQuery.matches);
+      applyColorScheme(mediaQuery.matches, false);
     };
 
     if (theme === "system") {
@@ -148,6 +157,8 @@ export function ThemeProvider({
     // allowing effect #3's media query listener to fire on system theme changes.
     if (theme === "system") {
       updateNativeTheme("system");
+    } else if (theme === "tui") {
+      updateNativeTheme("dark");
     } else {
       updateNativeTheme(theme);
     }

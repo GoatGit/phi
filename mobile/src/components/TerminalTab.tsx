@@ -18,6 +18,9 @@ const HISTORY_KEY_PREFIX = "phi-mobile-term-history:";
 const CWD_KEY_PREFIX = "phi-mobile-term-cwd:";
 const MAX_HISTORY = 30;
 const MAX_ENTRIES = 50;
+const TAP_PAN_THRESHOLD_PX = 10;
+const TERM_FONT_FAMILY =
+  '"JetBrains Mono", "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 const QUICK_SNIPPETS = [
   { label: "git status", cmd: "git status -sb" },
@@ -81,6 +84,10 @@ export function TerminalTab({
   const [quickBarOpen, setQuickBarOpen] = useState<boolean>(readQuickBarOpen);
   const outputRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const quickTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const quickMovedRef = useRef(false);
+  const outTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const outMovedRef = useRef(false);
 
   useEffect(() => {
     setCwd(readCwd(node.nodeId));
@@ -205,7 +212,7 @@ export function TerminalTab({
               border: "none",
               color: "var(--fg-1)",
               fontSize: 16,
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              fontFamily: TERM_FONT_FAMILY,
               outline: "none",
             }}
           />
@@ -225,15 +232,50 @@ export function TerminalTab({
       <div
         ref={outputRef}
         className="pm-card"
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          if (!t) return;
+          outTouchStartRef.current = { x: t.clientX, y: t.clientY };
+          outMovedRef.current = false;
+        }}
+        onTouchMove={(e) => {
+          const start = outTouchStartRef.current;
+          const t = e.touches[0];
+          if (!start || !t) return;
+          if (
+            Math.abs(t.clientX - start.x) > TAP_PAN_THRESHOLD_PX ||
+            Math.abs(t.clientY - start.y) > TAP_PAN_THRESHOLD_PX
+          ) {
+            outMovedRef.current = true;
+          }
+        }}
+        onTouchEnd={() => {
+          // 仅忽略滚动手势后的误触，避免滑动输出时反复弹出/收起软键盘（I-063）
+          outTouchStartRef.current = null;
+        }}
+        onClick={() => {
+          if (outMovedRef.current) {
+            outMovedRef.current = false;
+            return;
+          }
+          const sel = typeof window !== "undefined" ? window.getSelection() : null;
+          if (sel && sel.toString().length > 0) return;
+          inputRef.current?.focus();
+        }}
         style={{
           flex: 1,
           minHeight: 160,
           overflowY: "auto",
+          overscrollBehavior: "contain",
           touchAction: "pan-y",
           WebkitOverflowScrolling: "touch",
-          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+          fontFamily: TERM_FONT_FAMILY,
           fontSize: 14,
-          lineHeight: 1.45,
+          lineHeight: 1.5,
+          fontVariantNumeric: "tabular-nums",
+          fontSynthesis: "none",
+          WebkitTextSizeAdjust: "100%",
+          textSizeAdjust: "100%",
           padding: 10,
           display: "flex",
           flexDirection: "column",
@@ -315,10 +357,34 @@ export function TerminalTab({
 
         {quickBarOpen && (
           <div
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              if (!t) return;
+              quickTouchStartRef.current = { x: t.clientX, y: t.clientY };
+              quickMovedRef.current = false;
+            }}
+            onTouchMove={(e) => {
+              const start = quickTouchStartRef.current;
+              const t = e.touches[0];
+              if (!start || !t) return;
+              if (
+                Math.abs(t.clientX - start.x) > TAP_PAN_THRESHOLD_PX ||
+                Math.abs(t.clientY - start.y) > TAP_PAN_THRESHOLD_PX
+              ) {
+                quickMovedRef.current = true;
+              }
+            }}
+            onTouchEnd={() => {
+              quickTouchStartRef.current = null;
+            }}
             style={{
               display: "flex",
-              flexWrap: "wrap",
+              flexWrap: "nowrap",
+              overflowX: "auto",
+              touchAction: "pan-x",
+              WebkitOverflowScrolling: "touch",
               gap: 6,
+              paddingBottom: 2,
             }}
           >
             {QUICK_SNIPPETS.map((item) => (
@@ -327,8 +393,19 @@ export function TerminalTab({
                 type="button"
                 className="pm-btn pm-btn-sm"
                 disabled={!canTerminal || running}
-                onClick={() => void runCommand(item.cmd)}
-                style={{ fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+                onClick={() => {
+                  if (quickMovedRef.current) {
+                    quickMovedRef.current = false;
+                    return;
+                  }
+                  void runCommand(item.cmd);
+                }}
+                style={{
+                  fontSize: 11,
+                  fontFamily: TERM_FONT_FAMILY,
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
+                }}
               >
                 {item.label}
               </button>
@@ -337,18 +414,28 @@ export function TerminalTab({
               type="button"
               className="pm-btn pm-btn-sm"
               onClick={() => {
+                if (quickMovedRef.current) {
+                  quickMovedRef.current = false;
+                  return;
+                }
                 setCommand((prev) => `${prev}\t`);
                 inputRef.current?.focus();
               }}
-              style={{ fontSize: 11 }}
+              style={{ fontSize: 11, flexShrink: 0 }}
             >
               Tab
             </button>
             <button
               type="button"
               className="pm-btn pm-btn-sm"
-              onClick={() => setCommand("")}
-              style={{ fontSize: 11 }}
+              onClick={() => {
+                if (quickMovedRef.current) {
+                  quickMovedRef.current = false;
+                  return;
+                }
+                setCommand("");
+              }}
+              style={{ fontSize: 11, flexShrink: 0 }}
             >
               Esc
             </button>
@@ -369,6 +456,21 @@ export function TerminalTab({
           className="pm-pill-input"
           value={command}
           onChange={(e) => setCommand(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              stepHistory(1);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              stepHistory(-1);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setCommand("");
+            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+              e.preventDefault();
+              setEntries([]);
+            }
+          }}
           placeholder={canTerminal ? "输入远程 shell 命令…" : "未授予终端权限"}
           disabled={!canTerminal}
           autoCapitalize="none"
@@ -376,8 +478,10 @@ export function TerminalTab({
           spellCheck={false}
           enterKeyHint="go"
           style={{
-            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+            fontFamily: TERM_FONT_FAMILY,
             fontSize: 16,
+            lineHeight: 1.4,
+            fontVariantNumeric: "tabular-nums",
           }}
         />
         <button

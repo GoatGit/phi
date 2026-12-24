@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Loader2, Mic, Square, X } from "lucide-react";
+import { Loader2, Mic, Square, X } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {

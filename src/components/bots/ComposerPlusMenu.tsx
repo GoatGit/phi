@@ -8,7 +8,7 @@ import {
   Plus,
   Sparkles,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {

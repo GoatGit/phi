@@ -57,4 +57,11 @@ test("net-broker CORS allows DELETE and restricts origins", () => {
     source.includes("checkPushAuth"),
     "push routes must support PUSH_AUTH_SECRET bearer auth",
   );
+  assert.ok(
+    source.includes("verifyPushSignature") &&
+      source.includes("PUSH_REQUIRE_SIGNATURE") &&
+      source.includes("replayed_nonce") &&
+      source.includes("node_id_mismatch"),
+    "push routes must verify Ed25519 signatures, reject replays, and bind nodeId ownership",
+  );
 });

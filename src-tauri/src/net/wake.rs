@@ -28,12 +28,14 @@ pub fn emit_mobile_wake_async(
         return;
     }
     tokio::spawn(async move {
+        let signing_key = super::identity::load_or_create_secret_key().ok();
         for target_id in targets {
             let _ = phi_mesh_core::broker::send_wake_signal(
                 origin.as_deref(),
                 &from_node_id,
                 &target_id,
                 kind.clone(),
+                signing_key.as_ref(),
             )
             .await;
         }

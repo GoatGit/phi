@@ -397,6 +397,50 @@ pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
     Ok(node_id)
 }
 
+fn user_paused_flag() -> &'static std::sync::atomic::AtomicBool {
+    static PAUSED: OnceLock<std::sync::atomic::AtomicBool> = OnceLock::new();
+    PAUSED.get_or_init(|| std::sync::atomic::AtomicBool::new(false))
+}
+
+pub fn set_user_paused(paused: bool) {
+    user_paused_flag().store(paused, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn is_user_paused() -> bool {
+    user_paused_flag().load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// 用户主动暂停 P2P 直连：关闭活跃端点、清理连接池与活跃 PTY 会话，并抑制后台自动重拉。
+pub async fn stop_runtime() -> Result<String, String> {
+    set_user_paused(true);
+    let node_id = current_node_id().await?;
+    let endpoint = {
+        let mut guard = runtime_slot().lock().await;
+        guard.last_error = None;
+        guard.endpoint.take()
+    };
+    {
+        let mut pool = connection_pool().lock().await;
+        for (_, conn) in pool.drain() {
+            conn.close(0u32.into(), b"user-paused");
+        }
+    }
+    {
+        let mut sessions = active_pty_sessions().lock().await;
+        for (_, (_, tx)) in sessions.drain() {
+            let _ = tx.try_send(MeshRequest {
+                id: uuid::Uuid::new_v4().to_string(),
+                op: "pty.close".into(),
+                payload: json!({}),
+            });
+        }
+    }
+    if let Some(ep) = endpoint {
+        ep.close().await;
+    }
+    Ok(node_id)
+}
+
 /// 后台自动启动与断线自愈守护任务：
 /// - 启动即拉起 P2P 监听，失败时按指数退避重试
 /// - 定期检测端点是否存活并自动重新绑定
@@ -409,6 +453,10 @@ pub fn start_background_supervisor(db: Arc<Database>) {
     tokio::spawn(async move {
         let mut retry_delay_secs = 2u64;
         loop {
+            if is_user_paused() {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                continue;
+            }
             match ensure_started(db.clone()).await {
                 Ok(_) => {
                     retry_delay_secs = 2;
@@ -438,7 +486,8 @@ pub fn start_background_supervisor(db: Arc<Database>) {
     });
 }
 
-/// 解析远端对话请求的 `workspaceRoot`：仅允许已登记在 PC 上的工作区（防路径注入与未授权探测）。
+/// 解析远端对话请求的 `workspaceRoot`：仅允许已登记在 PC 上的工作区（防路径注入与未授权探测），
+/// 同时支持未初始化 `backlog/` 的普通已登记工作区与符号链接路径。
 fn resolve_requested_workspace(
     db: &Database,
     remote_id: &str,
@@ -451,8 +500,9 @@ fn resolve_requested_workspace(
     if !peer_can_tasks(db, remote_id) {
         return Err("permission-denied:tasks".into());
     }
-    let ws = crate::tasks::commands::open_in(db, clean)?;
-    Ok(Some(ws.root.to_string_lossy().to_string()))
+    let validated = crate::bots::bridge::validate_registered_workspace(db, clean)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(validated))
 }
 
 fn peer_can_chat(db: &Database, remote_id: &str) -> bool {
@@ -707,6 +757,9 @@ async fn handle_terminal_stream(
     drop(tx_line);
 
     let mut seq = 0u64;
+    let mut emitted_bytes = 0usize;
+    let mut output_truncated = false;
+    const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
     let mut cancelled = false;
     let mut timed_out = false;
     let deadline = tokio::time::sleep(Duration::from_secs(120));
@@ -718,6 +771,27 @@ async fn handle_terminal_stream(
                 match maybe {
                     Some((kind, line)) => {
                         seq += 1;
+                        emitted_bytes = emitted_bytes.saturating_add(line.len());
+                        if emitted_bytes > MAX_STREAM_BYTES {
+                            output_truncated = true;
+                            let _ = write_frame(
+                                send,
+                                &MeshResponse {
+                                    id: req.id.clone(),
+                                    ok: true,
+                                    payload: json!({
+                                        "seq": seq,
+                                        "stream": "stderr",
+                                        "data": "[输出超过 4MB 上限，已主动截断并终止进程]",
+                                        "truncated": true,
+                                    }),
+                                    error: None,
+                                },
+                            )
+                            .await;
+                            kill_child_group(&mut child).await;
+                            break;
+                        }
                         if write_frame(
                             send,
                             &MeshResponse {
@@ -765,7 +839,9 @@ async fn handle_terminal_stream(
     }
     let exit_code = child.wait().await.ok().and_then(|s| s.code());
     let elapsed_ms = started.elapsed().as_millis() as i64;
-    let err_msg = if cancelled {
+    let err_msg = if output_truncated {
+        Some("stream-output-truncated".into())
+    } else if cancelled {
         Some("cancelled".to_string())
     } else if timed_out {
         Some("terminal-timeout".to_string())
@@ -1641,13 +1717,31 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+            let explicit_group_ws_raw = req
+                .payload
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let requested_group_ws = if incoming_thread_id.is_none() {
                 match resolve_requested_workspace(
                     db,
                     remote_id,
-                    req.payload.get("workspaceRoot").and_then(Value::as_str),
+                    explicit_group_ws_raw,
                     group.default_workspace.clone(),
                 ) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(e),
+                        };
+                    }
+                }
+            } else if let Some(raw_ws) = explicit_group_ws_raw {
+                match resolve_requested_workspace(db, remote_id, Some(raw_ws), None) {
                     Ok(v) => Some(v),
                     Err(e) => {
                         return MeshResponse {
@@ -1667,6 +1761,20 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         if t.target_kind == crate::bots::model::ThreadTargetKind::Group
                             && t.target_id == group.id =>
                     {
+                        if let Some(Some(ref target_ws)) = requested_group_ws {
+                            if t.workspace_root.as_deref() != Some(target_ws.as_str()) {
+                                if let Err(e) =
+                                    db.mount_bot_thread_workspace(tid, Some(target_ws.clone()))
+                                {
+                                    return MeshResponse {
+                                        id: req.id,
+                                        ok: false,
+                                        payload: json!({}),
+                                        error: Some(e.to_string()),
+                                    };
+                                }
+                            }
+                        }
                         tid.to_string()
                     }
                     Ok(Some(_)) => {
@@ -1954,6 +2062,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             }
 
+            let explicit_bot_ws_raw = req
+                .payload
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let incoming_thread_id = req
                 .payload
                 .get("threadId")
@@ -1967,6 +2081,11 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                             if t.target_kind == crate::bots::model::ThreadTargetKind::Bot
                                 && t.target_id == probe_bot.id =>
                         {
+                            if explicit_bot_ws_raw.is_some()
+                                && t.workspace_root.as_deref() != requested_bot_ws.as_deref()
+                            {
+                                let _ = db.mount_bot_thread_workspace(tid, requested_bot_ws.clone());
+                            }
                             Some(tid.to_string())
                         }
                         _ => None,
@@ -2034,12 +2153,18 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let outcome = if early_cancelled {
                 None
             } else {
-                let invoke_fut = crate::bots::engine::invoke_bot_chat_with_stream(
+                let effective_ws = persisted_thread_id
+                    .as_deref()
+                    .and_then(|tid| db.get_bot_thread(tid).ok().flatten())
+                    .and_then(|t| t.workspace_root)
+                    .or_else(|| requested_bot_ws.clone());
+                let invoke_fut = crate::bots::engine::invoke_bot_chat_with_stream_and_workspace(
                     &app_handle,
                     &probe_bot,
                     &effective_system,
                     prompt,
                     persisted_thread_id.as_deref(),
+                    effective_ws.as_deref(),
                 );
                 if let Some(rx) = cancel_rx {
                     tokio::select! {
@@ -4376,5 +4501,95 @@ mod tests {
         .await;
         assert!(!resp.ok);
         assert_eq!(resp.error.as_deref(), Some("permission-denied:global-memory-write"));
+    }
+
+    #[test]
+    fn resolve_requested_workspace_accepts_plain_registered_dir_and_rejects_unregistered() {
+        let db = Database::memory().expect("mem db");
+        let peer_id = "trusted-tasks-peer";
+        crate::net::trust::upsert_trusted_node(
+            &db,
+            crate::net::protocol::TrustedNode {
+                node_id: peer_id.into(),
+                display_name: "laptop".into(),
+                platform: "macos".into(),
+                paired_at_ms: 0,
+                permissions: crate::net::protocol::NodePermissions {
+                    chat: true,
+                    tasks: true,
+                    connectors: false,
+                    terminal: false,
+                },
+                last_seen_ms: None,
+                last_rtt_ms: None,
+                last_path: None,
+            },
+        )
+        .expect("upsert");
+
+        // 1. 普通已登记目录（未初始化 backlog/）应当允许挂载
+        let plain_dir = tempfile::tempdir().expect("plain dir");
+        let plain_str = plain_dir.path().to_string_lossy().into_owned();
+        let plain_canon = plain_dir
+            .path()
+            .canonicalize()
+            .expect("canon")
+            .to_string_lossy()
+            .into_owned();
+        db.add_task_workspace(&plain_str).expect("register plain");
+
+        let ok = resolve_requested_workspace(&db, peer_id, Some(&plain_str), None)
+            .expect("plain registered dir should be accepted");
+        assert_eq!(ok.as_deref(), Some(plain_canon.as_str()));
+
+        // 2. 通过符号链接登记的目录也应被正确识别
+        #[cfg(unix)]
+        {
+            let link_parent = tempfile::tempdir().expect("link parent");
+            let link_path = link_parent.path().join("alias-ws");
+            std::os::unix::fs::symlink(plain_dir.path(), &link_path).expect("symlink");
+            let link_str = link_path.to_string_lossy().into_owned();
+            let db_sym = Database::memory().expect("mem db sym");
+            crate::net::trust::upsert_trusted_node(
+                &db_sym,
+                crate::net::protocol::TrustedNode {
+                    node_id: peer_id.into(),
+                    display_name: "laptop".into(),
+                    platform: "macos".into(),
+                    paired_at_ms: 0,
+                    permissions: crate::net::protocol::NodePermissions {
+                        chat: true,
+                        tasks: true,
+                        connectors: false,
+                        terminal: false,
+                    },
+                    last_seen_ms: None,
+                    last_rtt_ms: None,
+                    last_path: None,
+                },
+            )
+            .expect("upsert sym");
+            db_sym
+                .add_task_workspace(&link_str)
+                .expect("register symlink");
+            let ok_sym = resolve_requested_workspace(&db_sym, peer_id, Some(&link_str), None)
+                .expect("symlinked registered dir should be accepted");
+            assert_eq!(ok_sym.as_deref(), Some(plain_canon.as_str()));
+        }
+
+        // 3. 未登记目录必须拒绝
+        let unregistered = tempfile::tempdir().expect("unregistered dir");
+        let unreg_str = unregistered.path().to_string_lossy().into_owned();
+        let err = resolve_requested_workspace(&db, peer_id, Some(&unreg_str), None)
+            .expect_err("unregistered dir must be denied");
+        assert!(
+            err.contains("workspace-not-registered"),
+            "unexpected err: {err}"
+        );
+
+        // 4. 无 tasks 权限的对端必须拒绝
+        let perm_err = resolve_requested_workspace(&db, "untrusted-peer", Some(&plain_str), None)
+            .expect_err("peer without tasks permission must be denied");
+        assert_eq!(perm_err, "permission-denied:tasks");
     }
 }

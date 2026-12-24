@@ -1,16 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
-import { Power } from "lucide-react";
 import {
+  ArrowUp,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
+  Laptop,
+  Loader2,
+  Plus,
   RefreshCw,
   Settings,
   Signal,
+  Smartphone,
 } from "@/components/icons/phiIconSet";
 import { APP_ICON_MAP, getAppLabel } from "@/config/appConfig";
 import {
@@ -21,9 +27,12 @@ import {
 import { usageApi } from "@/lib/api/usage";
 import { gatewayApi } from "@/lib/api/gateway";
 import { proxyApi } from "@/lib/api/proxy";
+import { tasksApi, type InboxTaskItem } from "@/lib/api/tasks";
+import { netApi, type TrustedNode } from "@/lib/api/net";
+import { botsApi } from "@/lib/api/bots";
+import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -40,6 +49,86 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import phiLogoLight from "@/assets/icons/phi/phi-logo-light.png";
 import phiLogoDark from "@/assets/icons/phi/phi-logo-dark.png";
+
+type TrayTab = "inbox" | "devices" | "gateway";
+
+interface TrayInboxRow {
+  key: string;
+  title: string;
+  workspaceName: string;
+  machineLabel: string | null;
+  bucket: "attention" | "running";
+  stateLabel: string;
+  elapsedLabel: string | null;
+}
+
+function formatElapsed(startedAtMs: number | null | undefined): string | null {
+  if (!startedAtMs) return null;
+  const sec = Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m`;
+  const hr = Math.floor(min / 60);
+  return `${hr}h ${min % 60}m`;
+}
+
+function classifyInboxItem(
+  item: InboxTaskItem,
+  machineLabel: string | null,
+): TrayInboxRow | null {
+  const runState = item.run?.state ?? null;
+  const statusLower = (item.task.status ?? "").toLowerCase();
+  const key = `${machineLabel ?? "local"}:${item.root}:${item.task.id}`;
+  if (
+    runState === "needs-you" ||
+    runState === "failed" ||
+    statusLower.includes("review") ||
+    statusLower.includes("审阅") ||
+    statusLower.includes("待确认")
+  ) {
+    const stateLabel =
+      runState === "failed"
+        ? "失败"
+        : runState === "needs-you"
+          ? "待确认"
+          : "待审阅";
+    return {
+      key,
+      title: item.task.title,
+      workspaceName: item.workspaceName,
+      machineLabel,
+      bucket: "attention",
+      stateLabel,
+      elapsedLabel: null,
+    };
+  }
+  if (
+    runState === "working" ||
+    runState === "dispatched" ||
+    statusLower.includes("progress") ||
+    statusLower.includes("进行中")
+  ) {
+    return {
+      key,
+      title: item.task.title,
+      workspaceName: item.workspaceName,
+      machineLabel,
+      bucket: "running",
+      stateLabel: "执行中",
+      elapsedLabel: formatElapsed(item.run?.startedAt),
+    };
+  }
+  return null;
+}
+
+function formatPairCode(code: string): string {
+  const clean = code.replace(/\s+/g, "");
+  return clean.length === 6 ? `${clean.slice(0, 3)} ${clean.slice(3)}` : clean;
+}
+
+function isMobilePlatform(platform: string): boolean {
+  return /ios|android|iphone|ipad/i.test(platform);
+}
 
 function Options({
   options,
@@ -92,6 +181,7 @@ function Options({
     </Select>
   );
 }
+
 function AgentCard({
   agent,
   expanded,
@@ -112,7 +202,6 @@ function AgentCard({
     agent.gateway ? "trayPanel.selectGroup" : "trayPanel.selectModel",
     { name: agent.name },
   );
-  // 卡片摘要展示当前出口（PHI 或直连供应商）；未配置时明确写「未配置」。
   const outletText = agent.providerName ?? t("trayPanel.unconfigured");
   return (
     <div
@@ -131,7 +220,7 @@ function AgentCard({
         <span className="tray-agent-icon" aria-hidden>
           {APP_ICON_MAP[agent.id]?.icon}
         </span>
-        <strong className="text-[13px] text-fg-1">{agent.name}</strong>
+        <strong className="text-[12.5px] text-fg-1">{agent.name}</strong>
         <span
           className={cn(
             "tray-model-summary",
@@ -163,11 +252,11 @@ function AgentCard({
       {expanded && (
         <div
           id={`agent-${agent.id}`}
-          className="flex flex-col gap-2 pb-3 pl-[40px] pr-3 pt-0.5"
+          className="flex flex-col gap-2 pb-2.5 pl-[38px] pr-3 pt-0.5"
         >
           <div className="flex items-center justify-between gap-3 py-0.5">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="text-[12px] font-medium text-fg-1">
+              <span className="text-[11.5px] font-medium text-fg-1">
                 {outletText}
               </span>
               <span
@@ -257,39 +346,145 @@ function AgentCard({
     </div>
   );
 }
-function Stats({ items }: { items: [string, string][] }) {
-  return (
-    <dl className="tray-stats">
-      {items.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+
 export function TrayPanel() {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
-  const [tab, setTab] = useState("agents");
+  const [tab, setTab] = useState<TrayTab>("inbox");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [confirmingQuit, setConfirmingQuit] = useState(false);
+
+  // 一句话快指令状态
+  const [quickPrompt, setQuickPrompt] = useState("");
+  const [quickNotice, setQuickNotice] = useState<{
+    tone: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const quickTimerRef = useRef<number | null>(null);
+
+  // 6 位配对码状态
+  const [pairCode, setPairCode] = useState<{
+    code: string;
+    expiresAtMs: number;
+  } | null>(null);
+  const [pairSecondsLeft, setPairSecondsLeft] = useState(0);
+  const [pairCopied, setPairCopied] = useState(false);
+  const [pairStatusText, setPairStatusText] = useState<string | null>(null);
+
   const snapshot = useQuery({
     queryKey: ["tray-panel"],
     queryFn: trayPanelApi.snapshot,
-    refetchInterval: visible ? 3000 : false,
+    refetchInterval: visible ? 5000 : false,
   });
+
+  const nodesQuery = useQuery({
+    queryKey: ["tray-devices"],
+    queryFn: async (): Promise<{
+      nodes: TrustedNode[];
+      onlineIds: string[];
+    }> => {
+      const nodes = await netApi.listNodes();
+      if (!nodes || nodes.length === 0) {
+        return { nodes: [], onlineIds: [] };
+      }
+      try {
+        const wsLists = await netApi.allRemoteWorkspaces();
+        const onlineIds = wsLists
+          .filter((g) => g.ok)
+          .map((g) => g.nodeId);
+        return { nodes, onlineIds };
+      } catch {
+        return { nodes, onlineIds: [] };
+      }
+    },
+    refetchInterval: visible ? (tab === "devices" ? 8000 : 20000) : false,
+  });
+
+  const onlineIds = nodesQuery.data?.onlineIds ?? [];
+  const onlineKey = onlineIds.slice().sort().join(",");
+
+  const inboxQuery = useQuery({
+    queryKey: ["tray-inbox", onlineKey],
+    queryFn: async (): Promise<TrayInboxRow[]> => {
+      const localItems = await tasksApi.inbox().catch(() => [] as InboxTaskItem[]);
+      const rows: TrayInboxRow[] = [];
+      for (const item of localItems) {
+        const row = classifyInboxItem(item, null);
+        if (row) rows.push(row);
+      }
+      if (onlineIds.length > 0) {
+        const nodeMap = new Map(
+          (nodesQuery.data?.nodes ?? []).map((n) => [n.nodeId, n.displayName]),
+        );
+        const remoteRes = await Promise.allSettled(
+          onlineIds.map(async (nodeId) => {
+            const res = await netApi.peerCall<{ items?: InboxTaskItem[] }>(
+              nodeId,
+              "task.inbox",
+              {},
+            );
+            return {
+              nodeId,
+              items: Array.isArray(res?.items) ? res.items : [],
+            };
+          }),
+        );
+        for (const r of remoteRes) {
+          if (r.status !== "fulfilled") continue;
+          const label = shortMachineName(
+            nodeMap.get(r.value.nodeId) ?? r.value.nodeId.slice(0, 8),
+          );
+          for (const item of r.value.items) {
+            const row = classifyInboxItem(item, label);
+            if (row) rows.push(row);
+          }
+        }
+      }
+      return rows;
+    },
+    refetchInterval: visible ? 10000 : false,
+  });
+
+  const start = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }, []);
+
+  const usage = useQuery({
+    queryKey: ["tray-usage", start],
+    queryFn: () => usageApi.getUsageSummary(start / 1000),
+    enabled: visible,
+    refetchInterval: visible ? 15000 : false,
+  });
+
+  const routes = useQuery({
+    queryKey: ["tray-routes"],
+    queryFn: () => gatewayApi.tracePage(),
+    enabled: visible && tab === "gateway",
+    refetchInterval: visible && tab === "gateway" ? 5000 : false,
+  });
+
+  const load = useQuery({
+    queryKey: ["tray-system-load"],
+    queryFn: trayPanelApi.systemLoad,
+    enabled: visible && tab === "gateway",
+    refetchInterval: visible && tab === "gateway" ? 5000 : false,
+    staleTime: 4000,
+  });
+
   const refreshQueries = () => client.invalidateQueries();
+
   const action = useMutation({
     mutationFn: (id: string) => trayPanelApi.action(id),
-    onSuccess: async (warnings) => {
-      setWarnings(warnings);
+    onSuccess: async (nextWarnings) => {
+      setWarnings(nextWarnings);
     },
     onSettled: refreshQueries,
   });
+
   const toggle = useMutation({
     mutationFn: async ({
       agent,
@@ -307,35 +502,97 @@ export function TrayPanel() {
       await refreshQueries();
     },
   });
+
   const refresh = useMutation({
     mutationFn: async () => {
       await trayPanelApi.refresh();
       await refreshQueries();
     },
   });
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  const usage = useQuery({
-    queryKey: ["tray-usage", start.getTime()],
-    queryFn: () => usageApi.getUsageSummary(start.getTime() / 1000),
-    enabled: visible && tab === "usage",
-    refetchInterval: visible && tab === "usage" ? 15000 : false,
+
+  const quickDispatch = useMutation({
+    mutationFn: async (text: string) => {
+      const bots = await botsApi.listBots();
+      const target =
+        bots.find((b) => b.id.toLowerCase() === "lead") ??
+        bots.find((b) => b.name.toLowerCase().includes("lead")) ??
+        bots[0];
+      if (!target) {
+        throw new Error("还没有可用的 Bot，请先在工作台创建");
+      }
+      const title = text.slice(0, 28);
+      const thread = await botsApi.createThread("bot", target.id, title, null);
+      void botsApi.sendMessage(thread.id, text).catch(() => undefined);
+      return target.name;
+    },
+    onSuccess: (botName) => {
+      setQuickPrompt("");
+      setQuickNotice({ tone: "ok", text: `已派给 ${botName}` });
+      void client.invalidateQueries({ queryKey: ["tray-inbox"] });
+      if (quickTimerRef.current !== null) window.clearTimeout(quickTimerRef.current);
+      quickTimerRef.current = window.setTimeout(() => setQuickNotice(null), 3200);
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      setQuickNotice({ tone: "err", text: msg });
+    },
   });
-  const routes = useQuery({
-    queryKey: ["tray-routes"],
-    queryFn: () => gatewayApi.tracePage(),
-    enabled: visible && tab === "routes",
-    refetchInterval: visible && tab === "routes" ? 3000 : false,
+
+  const pairCreate = useMutation({
+    mutationFn: () => netApi.pairCreate(),
+    onSuccess: (res) => {
+      const rawExp = res.expiresAt ?? 0;
+      const expiresAtMs =
+        rawExp > 0
+          ? rawExp < 1e12
+            ? rawExp * 1000
+            : rawExp
+          : Date.now() + 60_000;
+      setPairCode({ code: res.code, expiresAtMs });
+      setPairSecondsLeft(Math.max(1, Math.ceil((expiresAtMs - Date.now()) / 1000)));
+      setPairCopied(false);
+      setPairStatusText("等待手机输入配对码…");
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPairStatusText(`生成失败：${msg}`);
+    },
   });
-  // 本机负载：只在用量页可见时轮询；CPU 占用率要两个采样点做差，
-  // 采样约 300ms，5 秒一次足够跟手又不常驻打查询。
-  const load = useQuery({
-    queryKey: ["tray-system-load"],
-    queryFn: trayPanelApi.systemLoad,
-    enabled: visible && tab === "usage",
-    refetchInterval: visible && tab === "usage" ? 5000 : false,
-    staleTime: 4000,
-  });
+
+  useEffect(() => {
+    if (!pairCode) return;
+    let cancelled = false;
+    const tick = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((pairCode.expiresAtMs - Date.now()) / 1000));
+      setPairSecondsLeft(left);
+      if (left === 0) {
+        setPairCode(null);
+        setPairStatusText("配对码已过期，请重新生成");
+      }
+    }, 1000);
+    const poll = window.setInterval(() => {
+      void netApi
+        .pairPoll(pairCode.code)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.status === "paired") {
+            setPairCode(null);
+            setPairStatusText("配对成功，设备已上线");
+            void client.invalidateQueries({ queryKey: ["tray-devices"] });
+          } else if (res.status === "expired") {
+            setPairCode(null);
+            setPairStatusText("配对码已过期，请重新生成");
+          }
+        })
+        .catch(() => undefined);
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(tick);
+      window.clearInterval(poll);
+    };
+  }, [pairCode, client]);
+
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented)
@@ -359,23 +616,25 @@ export function TrayPanel() {
       window.removeEventListener("keydown", key);
       window.removeEventListener("focus", focus);
       window.removeEventListener("blur", blur);
+      if (quickTimerRef.current !== null) window.clearTimeout(quickTimerRef.current);
       void off.then((f) => f());
     };
   }, [client]);
+
   const data = snapshot.data;
   useEffect(() => {
     if (!data?.routingInUse && confirmingQuit) {
       setConfirmingQuit(false);
     }
   }, [confirmingQuit, data?.routingInUse]);
+
   const busy = action.isPending || toggle.isPending;
-  // 默认展开第一个已接入的应用（没有已接入时展开第一个），其余卡片收起。
   const first =
     data?.agents.find((a) => a.connected)?.id ?? data?.agents[0]?.id;
   const selected = expanded ?? first;
   const error = snapshot.error ?? action.error ?? toggle.error ?? refresh.error;
-  const message = (error: unknown) => {
-    const text = String(error);
+  const message = (err: unknown) => {
+    const text = String(err);
     return t(text, { defaultValue: text });
   };
   const num = (value: number) =>
@@ -386,11 +645,38 @@ export function TrayPanel() {
     refresh.reset();
     action.mutate(id);
   };
+
+  const inboxRows = inboxQuery.data ?? [];
+  const attentionRows = inboxRows.filter((r) => r.bucket === "attention");
+  const runningRows = inboxRows.filter((r) => r.bucket === "running");
+  const devices = nodesQuery.data?.nodes ?? [];
+  const onlineSet = new Set(onlineIds);
   const connectedCount = data?.agents.filter((a) => a.connected).length ?? 0;
+  const costText = usage.data ? `$${Number(usage.data.totalCost).toFixed(2)}` : null;
+
+  const submitQuick = () => {
+    const clean = quickPrompt.trim();
+    if (!clean || quickDispatch.isPending) return;
+    setQuickNotice(null);
+    quickDispatch.mutate(clean);
+  };
+
+  const copyPairCode = () => {
+    if (!pairCode) return;
+    void navigator.clipboard
+      .writeText(pairCode.code)
+      .then(() => {
+        setPairCopied(true);
+        window.setTimeout(() => setPairCopied(false), 1800);
+      })
+      .catch(() => undefined);
+  };
+
   return (
     <main className="tray-panel" aria-label={t("trayPanel.title")}>
+      {/* 顶栏：品牌 + 在线摘要 | 刷新 / 打开主窗口 / 设置 */}
       <header className="tray-header">
-        <div className="tray-brand">
+        <div className="tray-brand min-w-0">
           <img
             src={phiLogoLight}
             alt=""
@@ -404,8 +690,14 @@ export function TrayPanel() {
             className="hidden dark:block"
           />
           <span>PHI</span>
+          {onlineIds.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-1.5 py-0.5 text-[10px] font-medium tracking-normal text-fg-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-success-text" />
+              {onlineIds.length} 在线
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <Button
             variant="ghost"
             size="icon-compact"
@@ -431,19 +723,6 @@ export function TrayPanel() {
           <Button
             variant="ghost"
             size="icon-compact"
-            aria-label={t("trayPanel.lightweightMode", {
-              defaultValue: "轻量模式",
-            })}
-            title={t("trayPanel.lightweightMode", {
-              defaultValue: "轻量模式",
-            })}
-            onClick={() => act("lightweight_mode")}
-          >
-            <Power data-icon="inline-start" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-compact"
             aria-label={t("trayPanel.settings")}
             title={t("trayPanel.settings")}
             onClick={() => act("nav:settings:general")}
@@ -452,27 +731,102 @@ export function TrayPanel() {
           </Button>
         </div>
       </header>
+
+      {/* 一句话快指令 */}
+      <form
+        className="tray-quick-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submitQuick();
+        }}
+      >
+        <input
+          type="text"
+          value={quickPrompt}
+          onChange={(e) => setQuickPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === "Enter" &&
+              !e.nativeEvent.isComposing &&
+              (e.metaKey || e.ctrlKey)
+            ) {
+              e.preventDefault();
+              submitQuick();
+            }
+          }}
+          placeholder="问 Lead 或丢一条任务…"
+          aria-label="一句话快指令"
+          disabled={quickDispatch.isPending}
+          className="tray-quick-input"
+        />
+        <button
+          type="submit"
+          aria-label="发送快指令"
+          title="发送（Enter / ⌘↩）"
+          disabled={!quickPrompt.trim() || quickDispatch.isPending}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-action text-action-fg transition-opacity disabled:opacity-35"
+        >
+          {quickDispatch.isPending ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.2} />
+          )}
+        </button>
+      </form>
+      {quickNotice && (
+        <div
+          role="status"
+          className={cn(
+            "mx-3 -mt-1 mb-2 flex items-center justify-between gap-2 px-1 text-[11px]",
+            quickNotice.tone === "err" ? "text-danger-text" : "text-fg-2",
+          )}
+        >
+          <span className="truncate">{quickNotice.text}</span>
+          {quickNotice.tone === "ok" && (
+            <button
+              type="button"
+              onClick={() => act("show_main")}
+              className="shrink-0 text-action hover:underline"
+            >
+              打开
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 三段式 Tabs：待办 / 设备 / 网关 */}
       <Tabs
         value={tab}
-        onValueChange={setTab}
+        onValueChange={(v) => setTab(v as TrayTab)}
         className="flex min-h-0 flex-1 flex-col"
       >
         <TabsList className="tray-segmented mx-3 grid grid-cols-3">
-          {(["agents", "usage", "routes"] as const).map((id) => (
-            <TabsTrigger
-              key={id}
-              value={id}
-              className="tray-segmented-trigger min-w-0"
-            >
-              {t(`trayPanel.${id}`)}
-              {id === "agents" && data && (
-                <span className="ml-1 text-[11px] text-fg-3">
-                  {data.agents.length}
-                </span>
-              )}
-            </TabsTrigger>
-          ))}
+          <TabsTrigger value="inbox" className="tray-segmented-trigger min-w-0">
+            待办
+            {attentionRows.length > 0 && (
+              <span className="ml-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#f97316]/15 px-1 text-[10px] font-semibold tabular-nums text-[#f97316]">
+                {attentionRows.length}
+              </span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="devices" className="tray-segmented-trigger min-w-0">
+            设备
+            {devices.length > 0 && (
+              <span className="ml-1 text-[10.5px] tabular-nums text-fg-3">
+                {onlineIds.length}/{devices.length}
+              </span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="gateway" className="tray-segmented-trigger min-w-0">
+            网关
+            {data && (
+              <span className="ml-1 text-[10.5px] tabular-nums text-fg-3">
+                {connectedCount}
+              </span>
+            )}
+          </TabsTrigger>
         </TabsList>
+
         <div className="tray-scroll">
           {error && (
             <Notice tone="danger" title={message(error)}>
@@ -500,10 +854,294 @@ export function TrayPanel() {
               {data.feedback}
             </p>
           )}
-          {snapshot.isPending && (
-            <Skeleton className="h-40 w-full rounded-xl" />
-          )}
-          <TabsContent value="agents" className="mt-0 flex flex-col gap-2">
+
+          {/* Tab 1: 待办（跨机任务收件箱摘要） */}
+          <TabsContent value="inbox" className="mt-0 flex flex-col gap-2.5">
+            {inboxQuery.isPending ? (
+              <Skeleton className="h-32 w-full rounded-xl" />
+            ) : inboxRows.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border py-10 text-center">
+                <p className="text-[12.5px] font-medium text-fg-1">
+                  没有等你拍板的任务
+                </p>
+                <p className="text-[11px] text-fg-3">
+                  可在上方输入框直接向 Lead 派单
+                </p>
+              </div>
+            ) : (
+              <>
+                {attentionRows.length > 0 && (
+                  <section className="space-y-1.5">
+                    <h3 className="px-1 text-[11px] font-medium text-fg-3">
+                      待我确认 / 审阅（{attentionRows.length}）
+                    </h3>
+                    <div className="tray-list-group">
+                      {attentionRows.slice(0, 4).map((row) => (
+                        <button
+                          key={row.key}
+                          type="button"
+                          onClick={() => act("nav:page:inbox")}
+                          className="tray-list-row flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-subtle"
+                        >
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#f97316]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12.5px] font-medium text-fg-1">
+                              {row.title}
+                            </span>
+                            <span className="block truncate text-[10.5px] text-fg-3">
+                              {row.workspaceName}
+                              {row.machineLabel ? ` · ${row.machineLabel}` : ""}
+                            </span>
+                          </span>
+                          <span className="shrink-0 rounded-full bg-[#f97316]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#f97316]">
+                            {row.stateLabel}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {runningRows.length > 0 && (
+                  <section className="space-y-1.5">
+                    <h3 className="px-1 text-[11px] font-medium text-fg-3">
+                      执行中（{runningRows.length}）
+                    </h3>
+                    <div className="tray-list-group">
+                      {runningRows.slice(0, 4).map((row) => (
+                        <button
+                          key={row.key}
+                          type="button"
+                          onClick={() => act("nav:page:inbox")}
+                          className="tray-list-row flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-subtle"
+                        >
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-3" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12px] text-fg-1">
+                              {row.title}
+                            </span>
+                            <span className="block truncate text-[10.5px] text-fg-3">
+                              {row.workspaceName}
+                              {row.machineLabel ? ` · ${row.machineLabel}` : ""}
+                            </span>
+                          </span>
+                          {row.elapsedLabel && (
+                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-fg-3">
+                              {row.elapsedLabel}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => act("nav:page:inbox")}
+              className="mt-0.5 flex w-full items-center justify-center gap-1 rounded-lg py-1.5 text-[11.5px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              查看全部收件箱
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </TabsContent>
+
+          {/* Tab 2: 设备（在线状态 + 一键 6 位配对码） */}
+          <TabsContent value="devices" className="mt-0 flex flex-col gap-2.5">
+            <div className="rounded-xl border border-border bg-surface/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[12.5px] font-medium text-fg-1">
+                    手机 / 电脑配对
+                  </div>
+                  <div className="text-[11px] text-fg-3">
+                    端到端加密直连，60 秒有效
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={pairCreate.isPending}
+                  onClick={() => pairCreate.mutate()}
+                  className="h-7 shrink-0 rounded-full px-2.5 text-[11.5px]"
+                >
+                  {pairCreate.isPending ? (
+                    <Loader2 className="me-1 h-3 w-3 animate-spin" />
+                  ) : (
+                    <Plus className="me-1 h-3 w-3" />
+                  )}
+                  {pairCode ? "刷新" : "配对码"}
+                </Button>
+              </div>
+              {pairCode && (
+                <div className="mt-2.5 flex items-center justify-between rounded-lg border border-border bg-subtle px-3 py-2">
+                  <span className="font-mono text-[20px] font-semibold tracking-[0.14em] tabular-nums text-fg-1">
+                    {formatPairCode(pairCode.code)}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] tabular-nums text-fg-3">
+                      {pairSecondsLeft}s
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-compact"
+                      aria-label="复制配对码"
+                      onClick={copyPairCode}
+                    >
+                      {pairCopied ? (
+                        <Check className="h-3.5 w-3.5 text-success-text" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {pairStatusText && (
+                <p role="status" className="mt-1.5 text-[11px] text-fg-3">
+                  {pairStatusText}
+                </p>
+              )}
+            </div>
+
+            {nodesQuery.isPending ? (
+              <Skeleton className="h-24 w-full rounded-xl" />
+            ) : devices.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border py-7 text-center text-[12px] text-fg-3">
+                暂无已配对设备，点上方生成配对码
+              </div>
+            ) : (
+              <div className="tray-list-group">
+                {devices.map((node) => {
+                  const online = onlineSet.has(node.nodeId);
+                  const isPhone = isMobilePlatform(node.platform);
+                  return (
+                    <button
+                      key={node.nodeId}
+                      type="button"
+                      onClick={() => act("nav:page:devices")}
+                      className="tray-list-row flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-subtle"
+                    >
+                      {isPhone ? (
+                        <Smartphone className="h-4 w-4 shrink-0 text-fg-2" />
+                      ) : (
+                        <Laptop className="h-4 w-4 shrink-0 text-fg-2" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-medium text-fg-1">
+                          {shortMachineName(node.displayName)}
+                        </span>
+                        <span className="block text-[10.5px] text-fg-3">
+                          {online
+                            ? node.lastRttMs
+                              ? `在线 · ${node.lastRttMs}ms`
+                              : "在线"
+                            : "离线"}
+                        </span>
+                      </span>
+                      <span
+                        className={cn(
+                          "h-2 w-2 shrink-0 rounded-full",
+                          online ? "bg-success-text" : "bg-fg-3/40",
+                        )}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between px-1 pt-0.5 text-[11.5px]">
+              <button
+                type="button"
+                onClick={() => act("nav:page:devices")}
+                className="text-fg-2 hover:text-fg-1"
+              >
+                多端中心 →
+              </button>
+              <button
+                type="button"
+                onClick={() => act("nav:settings:devices")}
+                className="text-fg-3 hover:text-fg-1"
+              >
+                设备设置
+              </button>
+            </div>
+          </TabsContent>
+
+          {/* Tab 3: 网关（原 应用 / 用量 / 路由状态 合并收口） */}
+          <TabsContent value="gateway" className="mt-0 flex flex-col gap-2.5">
+            {load.data &&
+              (load.data.cpuPercent >= 90 ||
+                load.data.memoryUsedBytes * 100 >=
+                  load.data.memoryTotalBytes * 90) && (
+                <Notice tone="warning" title={t("trayPanel.loadWarning")} />
+              )}
+
+            <dl className="tray-metric-strip">
+              <div>
+                <dt>{t("trayPanel.requests")}</dt>
+                <dd>{usage.data ? num(usage.data.totalRequests) : "—"}</dd>
+              </div>
+              <div>
+                <dt>{t("trayPanel.cost")}</dt>
+                <dd>
+                  {usage.data
+                    ? `$${Number(usage.data.totalCost).toFixed(2)}`
+                    : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt>救回</dt>
+                <dd
+                  className={
+                    routes.data && routes.data.summary.failovers > 0
+                      ? "text-success-text"
+                      : undefined
+                  }
+                >
+                  {routes.data ? num(routes.data.summary.failovers) : "—"}
+                </dd>
+              </div>
+              <div>
+                <dt>可靠性</dt>
+                <dd>
+                  {routes.data && routes.data.summary.requests > 0
+                    ? `${Math.round((routes.data.summary.completed / routes.data.summary.requests) * 100)}%`
+                    : usage.data && usage.data.totalRequests > 0
+                      ? `${Math.round(usage.data.successRate)}%`
+                      : "—"}
+                </dd>
+              </div>
+            </dl>
+
+            {(load.data || usage.data || routes.data) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 text-[11px] tabular-nums text-fg-3">
+                <span>
+                  {load.data ? `${t("trayPanel.cpu")} ${num(load.data.cpuPercent)}%` : ""}
+                  {usage.data && usage.data.totalRequests > 0
+                    ? `${load.data ? " · " : ""}缓存 ${(usage.data.cacheHitRate * 100).toFixed(0)}%`
+                    : ""}
+                  {routes.data && routes.data.summary.p50LatencyMs > 0
+                    ? ` · P50 ${(routes.data.summary.p50LatencyMs / 1000).toFixed(1)}s`
+                    : ""}
+                </span>
+                <span>
+                  {load.data
+                    ? `${t("trayPanel.memory")} ${num(load.data.memoryUsedBytes / 1024 ** 3)} / ${num(load.data.memoryTotalBytes / 1024 ** 3)} GB`
+                    : data
+                      ? `${connectedCount}/${data.agents.length} 接入`
+                      : ""}
+                </span>
+              </div>
+            )}
+
+            {snapshot.isPending && (
+              <Skeleton className="h-32 w-full rounded-xl" />
+            )}
             {data && data.agents.length > 0 && (
               <div className="tray-agent-group">
                 {data.agents.map((agent) => (
@@ -552,151 +1190,78 @@ export function TrayPanel() {
                 ))}
               </div>
             )}
-          </TabsContent>
-          <TabsContent value="usage" className="mt-0 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <strong>{t("trayPanel.today")}</strong>
-              <Button
-                variant="ghost"
-                size="sm"
+
+            {routes.data && routes.data.traces.length > 0 && (
+              <section className="space-y-1">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-medium text-fg-3">
+                    {t("trayPanel.last24h")} · {routes.data.summary.requests} 次
+                    {routes.data.summary.failovers > 0
+                      ? ` · ${routes.data.summary.failovers} 切换`
+                      : ""}
+                  </span>
+                </div>
+                <div className="tray-list-group">
+                  {routes.data.traces.slice(0, 3).map((trace) => (
+                    <div
+                      key={trace.id}
+                      className="tray-list-row px-3 py-2 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="truncate font-medium text-fg-1">
+                          {trace.policy.name}
+                        </strong>
+                        <span className="shrink-0 text-fg-3">
+                          {t(`gateway.trace.outcomes.${trace.outcome}`, {
+                            defaultValue: trace.outcome,
+                          })}
+                        </span>
+                      </div>
+                      <p className="truncate text-fg-3">
+                        {getAppLabel(trace.appId)} →{" "}
+                        {trace.events
+                          .map(
+                            (e) =>
+                              `${e.supplierName || e.supplierId} / ${e.model}`,
+                          )
+                          .join(" → ") || trace.requestModel}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <div className="flex items-center justify-between px-1 pt-0.5 text-[11.5px]">
+              <button
+                type="button"
                 onClick={() => act("nav:page:usage")}
+                className="text-fg-2 hover:text-fg-1"
               >
-                {t("trayPanel.details")}
-                <ExternalLink data-icon="inline-end" />
-              </Button>
-            </div>
-            {load.data &&
-              (load.data.cpuPercent >= 90 ||
-                load.data.memoryUsedBytes * 100 >=
-                  load.data.memoryTotalBytes * 90) && (
-                <Notice tone="warning" title={t("trayPanel.loadWarning")} />
-              )}
-            {usage.isPending ? (
-              <Skeleton className="h-32 w-full" />
-            ) : usage.error ? (
-              <Notice tone="danger" title={message(usage.error)} />
-            ) : (
-              usage.data && (
-                <Stats
-                  items={[
-                    [t("trayPanel.requests"), num(usage.data.totalRequests)],
-                    ["Tokens", num(usage.data.realTotalTokens)],
-                    [
-                      t("trayPanel.cost"),
-                      `$${Number(usage.data.totalCost).toFixed(4)}`,
-                    ],
-                    [
-                      t("trayPanel.success"),
-                      usage.data.totalRequests
-                        ? `${num(usage.data.successRate)}%`
-                        : "—",
-                    ],
-                  ]}
-                />
-              )
-            )}
-            {load.data && (
-              <Stats
-                items={[
-                  [t("trayPanel.cpu"), `${num(load.data.cpuPercent)}%`],
-                  [
-                    t("trayPanel.memory"),
-                    `${num(load.data.memoryUsedBytes / 1024 ** 3)} / ${num(
-                      load.data.memoryTotalBytes / 1024 ** 3,
-                    )} GB`,
-                  ],
-                ]}
-              />
-            )}
-            <p className="text-xs text-fg-3">{t("trayPanel.usageHint")}</p>
-          </TabsContent>
-          <TabsContent value="routes" className="mt-0 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <strong>{t("trayPanel.last24h")}</strong>
-              <Button
-                variant="ghost"
-                size="sm"
+                {t("trayPanel.details")} →
+              </button>
+              <button
+                type="button"
                 onClick={() => act("nav:page:routingOverview")}
+                className="text-fg-3 hover:text-fg-1"
               >
                 {t("trayPanel.manageRoutes")}
-                <ExternalLink data-icon="inline-end" />
-              </Button>
+              </button>
             </div>
-            {routes.isPending ? (
-              <Skeleton className="h-28 w-full" />
-            ) : routes.error ? (
-              <Notice tone="danger" title={message(routes.error)} />
-            ) : (
-              routes.data && (
-                <>
-                  <Stats
-                    items={[
-                      [t("trayPanel.active"), num(routes.data.active.length)],
-                      [
-                        t("trayPanel.requests"),
-                        num(routes.data.summary.requests),
-                      ],
-                      [
-                        t("trayPanel.failovers"),
-                        num(routes.data.summary.failovers),
-                      ],
-                      [
-                        "P95",
-                        routes.data.summary.requests
-                          ? `${num(routes.data.summary.p95LatencyMs)} ms`
-                          : "—",
-                      ],
-                    ]}
-                  />
-                  {!routes.data.traces.length && (
-                    <p className="text-xs text-fg-3">
-                      {t("trayPanel.noTraces")}
-                    </p>
-                  )}
-                  {routes.data.traces.slice(0, 5).map((trace) => (
-                    <Card key={trace.id}>
-                      <CardHeader className="px-3 py-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <strong className="truncate">
-                            {trace.policy.name}
-                          </strong>
-                          <span className="text-xs text-fg-3">
-                            {t(`gateway.trace.outcomes.${trace.outcome}`, {
-                              defaultValue: trace.outcome,
-                            })}
-                          </span>
-                        </div>
-                      </CardHeader>
-                      <CardContent className="px-3 pb-3">
-                        <p className="break-words text-xs text-fg-2">
-                          {getAppLabel(trace.appId)} →{" "}
-                          {trace.events
-                            .map(
-                              (e) =>
-                                `${e.supplierName || e.supplierId} / ${e.model}`,
-                            )
-                            .join(" → ") || trace.requestModel}
-                        </p>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </>
-              )
-            )}
           </TabsContent>
         </div>
       </Tabs>
+
       <Separator className="opacity-60" />
       <footer className="tray-footer">
-        <span className="pl-2 text-[11px] tabular-nums text-fg-3">
-          {data
-            ? t("trayPanel.connectedSummary", {
-                connected: connectedCount,
-                total: data.agents.length,
-                defaultValue: `${connectedCount} / ${data.agents.length} 已接入`,
-              })
-            : ""}
-        </span>
+        <button
+          type="button"
+          onClick={() => setTab("gateway")}
+          className="rounded px-2 py-1 text-[11px] tabular-nums text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+        >
+          {data ? `${connectedCount}/${data.agents.length} 已接入` : "网关"}
+          {costText ? ` · 今日 ${costText}` : ""}
+        </button>
         {confirmingQuit ? (
           <div className="flex items-center gap-1.5">
             <Button

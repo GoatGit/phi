@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ComponentType } from 
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { MonitorSmartphone, Search } from "lucide-react";
+import { MonitorSmartphone, Search } from "@/components/icons/phiIconSet";
 import {
   ChevronDown,
   ChevronRight,
@@ -172,6 +172,7 @@ export function Sidebar(props: SidebarProps) {
   return (
     <nav
       ref={navRef}
+      data-tui-sidebar
       data-sidebar-collapsed={collapsed && isMac()}
       aria-label={t("nav.mainLabel")}
       className={cn(
@@ -973,8 +974,8 @@ function MainDirectory({
               icon={MonitorSmartphone}
               label={
                 onlineDeviceCount > 0
-                  ? `设备 · ${onlineDeviceCount} 台在线`
-                  : "设备"
+                  ? `多端中心 · ${onlineDeviceCount} 台在线`
+                  : "多端中心"
               }
               dot={onlineDeviceCount > 0}
               dotTone="success"
@@ -1022,11 +1023,11 @@ function MainDirectory({
             <DockButton
               selected={view === "devices"}
               icon={MonitorSmartphone}
-              label="设备"
+              label="多端中心"
               title={
                 onlineDeviceCount > 0
-                  ? `设备 · ${onlineDeviceCount} 台在线`
-                  : "设备"
+                  ? `多端中心 · ${onlineDeviceCount} 台在线`
+                  : "多端中心"
               }
               dot={onlineDeviceCount > 0}
               dotTone="success"

@@ -6,7 +6,7 @@
 
 **一人成军，各司其职。**
 
-不用再同时开着聊天框、终端、代码对比、待办清单和账单页来回切。PHI 把它们收进一个桌面窗口：**现在装在电脑上就能用，下一步支持多台电脑一起干活。**
+PHI 是你的多 Bots 工作台，一个人指挥上百个 AI Bots 干活。拉群分工、赛马接力。代码各自在独立副本里改，没问题再合并；内置模型网关，断线自动换。多端协作，时时在线。
 
 [![CI](https://github.com/GoatGit/phi/actions/workflows/ci.yml/badge.svg)](https://github.com/GoatGit/phi/actions/workflows/ci.yml)
 [![Download](https://img.shields.io/badge/download-Releases-f97316)](https://github.com/GoatGit/phi/releases/latest)
@@ -23,13 +23,11 @@
 
 ## PHI 能帮你省什么事
 
-- **拉个群，让不同 AI 分工干活**：内置总管和不同特长的 AI 伙伴（25 套重绘卡通头像）。你可以点名找某一位单独聊，也可以让几位**同时给方案挑最好的**，或者让它们**一棒接一棒自动接力**，中间随时叫停改方向。
-- **记住你的习惯，不用每次从头讲**：每个项目和助手都有独立的**话题**和**记忆**。聊过的重要规矩记下来，下次换个话题它依然记得。
-- **一个项目，全装在一起**：打开文件夹就能用 **聊天 / 任务 / 检查 / 终端 / 历史**。不用在好几个软件之间来回找。
-- **不怕它把你的代码改乱**：派出去的任务都会在**单独副本**里修改，不影响你手头正在做的工作。做完可以逐行留评论打回重改，满意了点一下直接合并或提 PR。
-- **顺手连上你常用的软件**：授权一次 GitHub、Gmail、Notion、Discord 等服务，AI 就能在对话里直接帮你查信息、看进度，不用手动复制粘贴。
-- **模型随便换，花了多少钱一目了然**：不管你用的是哪家的模型或订阅，都能统一接进来；一家报错自动切到下一家，每天花了多少 Token 和钱自动记账。
-- **明天更进一步（规划中）**：现在默认把数据留在你自己的电脑上、不需要注册账号；下一步会支持**多机联网**，让家里的电脑、公司笔记本和服务器连成一张网一起干活。
+- **不断线 + 可记账的本地 AI 流量网关**：覆盖 Anthropic Messages / OpenAI Chat / OpenAI Responses（含 WebSocket）/ Gemini 原生四协议透传与转换，内置熔断、自动故障切换（Failover 救回）、Prompt Cache 注入、Thinking 整流与本地成本账本。支持 `phi gateway` 独立无头模式，一条命令让任意外部 IDE / CLI / SDK 接入。
+- **无云 P2P 多机 Mesh + 双端手机端**：基于 `iroh` 端到端加密直连（无 PHI 云账号、无需公网 IP），把家里电脑、公司笔记本、服务器和手机连成私有网络，直接访问远端工作区、Bot/群组、收件箱、审阅合并与终端；同时提供 `phi daemon start --with-gateway` 独立无头守护进程。
+- **拉个群，让不同 AI 分工干活**：内置总管和不同特长的 AI 伙伴（25 套重绘卡通头像）。你可以点名找某一位单独聊，也可以让几位**同题竞跑**（Arena）或**自动接力**（Relay），中间随时叫停改方向；每个项目和助手都有独立的**话题**和**双层记忆**。
+- **零迁移原生工作台 + 纯 TUI 主题**：打开文件夹即用 **对话 / 看板 / 审阅 / 文件 / 终端 / 历史**，任务在独立 Git worktree 里修改、逐行评审后一键合并或提 PR；设置里可一键切换为纯黑曜石等宽 + `h/l/j/k/gg/G/?` 键盘导航的 **TUI 主题**。
+- **顺手连上你常用的软件**：授权一次 GitHub、Gmail、Notion、Discord 等服务，AI 就能在对话里直接查信息、看进度，也能配合入站 Webhook 自动响应事件。
 
 ## 一眼分清：话题 vs 会话
 
@@ -46,7 +44,7 @@
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/GoatGit/phi/releases/latest) 选择对应系统：
+前往 [GitHub Releases](https://github.com/GoatGit/phi/releases/latest) 选择对应系统（手机端 Android 最新安装包：[mobile-v0.1.4 APK](https://github.com/GoatGit/phi/releases/download/mobile-v0.1.4/PHI-0.1.4-arm64-v8a.apk)，iOS 审核中）：
 
 | 系统 | 芯片 | 说明 |
 | --- | --- | --- |
@@ -55,6 +53,27 @@
 | Linux | x64 / ARM64 | 提供 `.AppImage`、`.deb` 或 `.rpm` |
 
 Windows 安装包目前未购买代码签名，系统可能提示「未知发布者」；各平台测试情况见[已知限制](docs/known-limitations.md)。
+
+## 独立本地网关与无头守护进程
+
+不想开桌面窗口，或想把其他 CLI / IDE / SDK 直接挂到 PHI 的故障切换、缓存与成本账本上：
+
+```sh
+# macOS 可先配别名
+alias phi='/Applications/PHI.app/Contents/MacOS/phi'
+
+# 1. 前台启动独立网关（仅监听回环地址）
+phi gateway start --port 15821
+
+# 2. 在其他终端一键注入环境变量
+eval "$(phi gateway env)"
+# 或只给单个工具注入：eval "$(phi gateway env --app claude)"
+
+# 3. 后台无头常驻（适合 Mac mini / 服务器）
+phi daemon start --with-gateway
+phi daemon status
+phi daemon stop
+```
 
 ## 三步上手
 
@@ -70,7 +89,9 @@ Windows 安装包目前未购买代码签名，系统可能提示「未知发布
 
 **Windows / Linux 也能派任务吗？** 可以。三个系统都能聊天、派任务、看结果、记账；macOS 额外内置了原生终端窗口。
 
-**多机联网什么时候上？** 正在路线图中，当前版本先把单机体验打磨稳定。
+**可以独立作为本地网关给其他工具用吗？** 可以。运行 `phi gateway` 即可在回环地址启动完整本地网关，再执行 `eval "$(phi gateway env)"` 即可把 Claude Code / Codex / Gemini CLI 或其他兼容客户端零侵入接入 PHI 的故障切换、缓存与账本；无头环境可用 `phi daemon start --with-gateway`。
+
+**多机联网现在能用了吗？** 已经可用。打开侧栏底部的「**多端中心**」，通过 6 位一次性配对码与另一台电脑或 iOS / Android 手机建立端到端加密 P2P 直连（无 PHI 账号与云端消息存储）。
 
 **为什么源码里还能看到 CC Switch？** PHI 基于 [CC Switch](https://github.com/farion1231/cc-switch) 早期快照（v4.0.8）独立发展而来，此后不再合并上游更新。详见 [Fork 基线](FORK-BASELINE.md)。
 

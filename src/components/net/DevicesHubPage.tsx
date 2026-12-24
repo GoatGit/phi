@@ -1,4 +1,4 @@
-import { FolderGit2, MonitorSmartphone, Users } from "lucide-react";
+import { FolderGit2, MonitorSmartphone, Users } from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { DevicesSection } from "@/components/settings/DevicesSection";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -35,7 +35,7 @@ export function DevicesHubPage({
         title={
           <span className="flex items-center gap-2">
             <MonitorSmartphone className="h-5 w-5 text-fg-2" />
-            <span>设备</span>
+            <span>多端中心</span>
             {onlineNodeIds.length > 0 && (
               <span className="inline-flex h-[20px] items-center gap-1.5 rounded-full bg-success-soft px-2 text-[11px] font-normal text-success">
                 <span className="h-1.5 w-1.5 rounded-full bg-success" />

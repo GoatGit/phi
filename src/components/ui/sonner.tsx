@@ -6,7 +6,8 @@ export function Toaster() {
 
   // 将应用主题映射到 Sonner 的主题
   // 如果是 "system"，Sonner 会自己处理
-  const sonnerTheme = theme === "system" ? "system" : theme;
+  const sonnerTheme =
+    theme === "system" ? "system" : theme === "tui" ? "dark" : theme;
 
   return (
     <SonnerToaster

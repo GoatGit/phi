@@ -12,7 +12,7 @@ import {
   RefreshCw,
   RotateCw,
   Trash2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {

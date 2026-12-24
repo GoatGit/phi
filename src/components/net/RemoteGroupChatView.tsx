@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   Check,
   Copy,
+  Folder,
   History,
   Loader2,
   Play,
+  RefreshCw,
   RotateCcw,
   Square,
   SquarePen,
   Users,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
@@ -18,9 +20,19 @@ import { BotMarkdown } from "@/components/bots/BotMarkdown";
 import { VoiceInputButton } from "@/components/bots/VoiceInputButton";
 import { Button } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  formatRemotePeerError,
   netApi,
   type RemoteBotItem,
   type RemoteGroupItem,
+  type RemoteWorkspaceItem,
 } from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { cn } from "@/lib/utils";
@@ -60,21 +72,51 @@ const MODE_LABELS: Array<{ id: "mention" | "arena" | "relay"; label: string }> =
 export function RemoteGroupChatView({
   group,
   remoteBots,
+  remoteWorkspaces,
   preferredThreadId = null,
   onConsumedPreferredThread,
 }: {
   group: RemoteGroupItem;
   remoteBots: RemoteBotItem[];
+  remoteWorkspaces?: RemoteWorkspaceItem[];
   preferredThreadId?: string | null;
   onConsumedPreferredThread?: () => void;
 }) {
   const storeKey = `${group.nodeId}:${group.id}`;
-  const { messages, threadId, awaitingUser, sending, activeRequestId } =
-    useRemoteGroupState(storeKey);
+  const {
+    messages,
+    threadId,
+    workspaceRoot,
+    awaitingUser,
+    sending,
+    activeRequestId,
+  } = useRemoteGroupState(storeKey);
+  const mountedRoot = workspaceRoot ?? null;
+  const setMountedRoot = useCallback(
+    (nextRoot: string | null) => {
+      patchGroupState(storeKey, (prev) => ({
+        ...prev,
+        workspaceRoot: nextRoot,
+      }));
+    },
+    [storeKey],
+  );
   const [threadsOpen, setThreadsOpen] = useState(false);
   const [remoteThreads, setRemoteThreads] = useState<
-    Array<{ id: string; title: string; updatedAt: number }>
+    Array<{
+      id: string;
+      title: string;
+      workspaceRoot?: string | null;
+      updatedAt: number;
+    }>
   >([]);
+  const remoteThreadsRef = useRef(remoteThreads);
+  remoteThreadsRef.current = remoteThreads;
+  const [fetchedWorkspaces, setFetchedWorkspaces] = useState<
+    RemoteWorkspaceItem[] | null
+  >(null);
+  const [wsLoading, setWsLoading] = useState(false);
+  const [wsError, setWsError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -89,6 +131,44 @@ export function RemoteGroupChatView({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const threadReqRef = useRef(0);
+  const wsReqRef = useRef(0);
+  const mountActionSeqRef = useRef(0);
+
+  const fallbackWorkspaces = useMemo(
+    () =>
+      (remoteWorkspaces ?? []).filter((ws) => ws.nodeId === group.nodeId),
+    [group.nodeId, remoteWorkspaces],
+  );
+  const workspaces = useMemo(
+    () =>
+      fetchedWorkspaces && fetchedWorkspaces.length > 0
+        ? fetchedWorkspaces
+        : fetchedWorkspaces !== null && fallbackWorkspaces.length === 0
+          ? fetchedWorkspaces
+          : fallbackWorkspaces,
+    [fallbackWorkspaces, fetchedWorkspaces],
+  );
+
+  const loadWorkspaces = useCallback(async () => {
+    const seq = ++wsReqRef.current;
+    setWsLoading(true);
+    setWsError(null);
+    try {
+      const res = await netApi.remoteWorkspaces(group.nodeId);
+      if (seq !== wsReqRef.current) return;
+      if (res.ok) {
+        setFetchedWorkspaces(res.workspaces);
+        setWsError(null);
+      } else {
+        setWsError(formatRemotePeerError(res.error, "获取远端工作区失败"));
+      }
+    } catch (err) {
+      if (seq !== wsReqRef.current) return;
+      setWsError(formatRemotePeerError(err, "获取远端工作区失败"));
+    } finally {
+      if (seq === wsReqRef.current) setWsLoading(false);
+    }
+  }, [group.nodeId]);
 
   const members = useMemo(
     () =>
@@ -101,15 +181,38 @@ export function RemoteGroupChatView({
   );
 
   useEffect(() => {
+    let cancelled = false;
     threadReqRef.current += 1;
+    wsReqRef.current += 1;
+    const mountSeqAtStart = mountActionSeqRef.current;
     setThreadsOpen(false);
     setRemoteThreads([]);
+    setFetchedWorkspaces(null);
+    setWsError(null);
     setDraft("");
     setCopiedId(null);
     setMode(
       group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
     );
-  }, [group.mode, storeKey]);
+    void loadWorkspaces();
+    const targetTid = preferredThreadId || getGroupState(storeKey).threadId;
+    if (targetTid) {
+      void netApi
+        .remoteThreadList(group.nodeId, "group", group.id)
+        .then((list) => {
+          if (cancelled || !Array.isArray(list)) return;
+          setRemoteThreads(list);
+          if (mountActionSeqRef.current !== mountSeqAtStart) return;
+          const matched = list.find((t) => t.id === targetTid);
+          if (matched) setMountedRoot(matched.workspaceRoot ?? null);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [group.id, group.mode, group.nodeId, storeKey]);
 
   useEffect(() => {
     if (!preferredThreadId) return;
@@ -186,7 +289,10 @@ export function RemoteGroupChatView({
     }
   };
 
-  const handleLoadThread = async (tid: string) => {
+  const handleLoadThread = async (
+    tid: string,
+    explicitWorkspaceRoot?: string | null,
+  ) => {
     const seq = ++threadReqRef.current;
     try {
       const rows = await netApi.remoteThreadMessages(group.nodeId, tid);
@@ -206,9 +312,18 @@ export function RemoteGroupChatView({
           durationMs: r.durationMs,
         }),
       );
-      patchGroupState(storeKey, () => ({
+      const matched = remoteThreadsRef.current.find((t) => t.id === tid);
+      const nextWsRoot =
+        explicitWorkspaceRoot !== undefined
+          ? explicitWorkspaceRoot
+          : matched
+            ? (matched.workspaceRoot ?? null)
+            : undefined;
+      patchGroupState(storeKey, (prev) => ({
         messages: turns,
         threadId: tid,
+        workspaceRoot:
+          nextWsRoot !== undefined ? nextWsRoot : (prev.workspaceRoot ?? null),
         awaitingUser: false,
         sending: false,
         activeRequestId: null,
@@ -216,7 +331,48 @@ export function RemoteGroupChatView({
       setThreadsOpen(false);
     } catch (err) {
       if (seq !== threadReqRef.current) return;
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(formatRemotePeerError(err, "加载远端话题失败"));
+    }
+  };
+
+  const handleMountWorkspace = async (root: string | null) => {
+    const prev = getGroupState(storeKey).workspaceRoot ?? null;
+    const actionSeq = ++mountActionSeqRef.current;
+    setMountedRoot(root);
+    const activeTid = getGroupState(storeKey).threadId;
+    if (!activeTid) return;
+    try {
+      await netApi.peerCall(group.nodeId, "thread.mount_workspace", {
+        threadId: activeTid,
+        workspaceRoot: root,
+      });
+      if (actionSeq !== mountActionSeqRef.current) return;
+      const list = await netApi.remoteThreadList(
+        group.nodeId,
+        "group",
+        group.id,
+      );
+      if (Array.isArray(list)) setRemoteThreads(list);
+    } catch (err) {
+      if (actionSeq !== mountActionSeqRef.current) return;
+      const raw = err instanceof Error ? err.message : String(err ?? "");
+      if (raw.includes("thread-not-found")) {
+        patchGroupState(storeKey, (cur) => ({
+          ...cur,
+          threadId: null,
+          workspaceRoot: root,
+        }));
+        toast.info("原远端话题已不存在，后续消息将在新话题中使用该工作区");
+        return;
+      }
+      setMountedRoot(prev);
+      if (raw.includes("unsupported-op:")) {
+        toast.error(
+          "对端 PHI 版本过旧，暂不支持在历史话题上切换工作区；请升级对端，或先点「新话题」再选择工作区",
+        );
+        return;
+      }
+      toast.error(formatRemotePeerError(err, "挂载工作区失败"));
     }
   };
 
@@ -276,6 +432,7 @@ export function RemoteGroupChatView({
         nodeId: group.nodeId,
         groupId: group.id,
         threadId: getGroupState(storeKey).threadId,
+        workspaceRoot: getGroupState(storeKey).workspaceRoot ?? null,
         content: isContinue ? null : clean,
         mode: effectiveMode,
         maxHops: group.maxHops,
@@ -356,6 +513,7 @@ export function RemoteGroupChatView({
           targetKind: "group",
           targetId: group.id,
           participantBotIds: res.participantBotIds,
+          workspaceRoot: mountedRoot,
           threadPolicy: res.threadPolicy,
           maxHops: res.maxHops,
           scheduleExpr: res.scheduleExpr,
@@ -407,6 +565,10 @@ export function RemoteGroupChatView({
   const avatarFor = (botId?: string | null) =>
     botId ? members.find((m) => m.id === botId)?.avatar : undefined;
 
+  const activeWsName =
+    workspaces.find((w) => w.root === mountedRoot)?.name ??
+    (mountedRoot ? mountedRoot.split("/").pop() : null);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <AppPageHeader
@@ -441,6 +603,95 @@ export function RemoteGroupChatView({
         }
         actions={
           <div className="flex items-center gap-1">
+            {/* 挂载工作区 */}
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open && (workspaces.length === 0 || wsError)) {
+                  void loadWorkspaces();
+                }
+              }}
+            >
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-[11.5px] text-fg-2"
+                >
+                  <Folder className="me-1 h-3.5 w-3.5 text-fg-3" />
+                  <span className="max-w-[120px] truncate">
+                    {activeWsName ?? "挂载工作区"}
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuLabel className="text-[11px] text-fg-3">
+                  远端工作区（{machineLabel}）
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {mountedRoot && (
+                  <DropdownMenuItem
+                    onSelect={() => void handleMountWorkspace(null)}
+                  >
+                    解除挂载
+                  </DropdownMenuItem>
+                )}
+                {wsLoading && workspaces.length === 0 ? (
+                  <DropdownMenuItem disabled>
+                    <Loader2 className="me-2 h-3.5 w-3.5 animate-spin" />
+                    加载工作区中…
+                  </DropdownMenuItem>
+                ) : workspaces.length === 0 ? (
+                  <>
+                    <DropdownMenuItem disabled>
+                      <span className="truncate">
+                        {wsError ? wsError : "暂无可选工作区"}
+                      </span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={(e) => {
+                        e.preventDefault();
+                        void loadWorkspaces();
+                      }}
+                    >
+                      <RefreshCw className="me-2 h-3.5 w-3.5 text-fg-3" />
+                      重新加载工作区
+                    </DropdownMenuItem>
+                  </>
+                ) : (
+                  <>
+                    {workspaces.map((ws) => (
+                      <DropdownMenuItem
+                        key={ws.root}
+                        onSelect={() => void handleMountWorkspace(ws.root)}
+                      >
+                        <Folder className="me-2 h-3.5 w-3.5 text-fg-3" />
+                        <span className="truncate">{ws.name}</span>
+                        {mountedRoot === ws.root && (
+                          <Check className="ms-auto h-3.5 w-3.5 text-action" />
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={(e) => {
+                        e.preventDefault();
+                        void loadWorkspaces();
+                      }}
+                    >
+                      <RefreshCw
+                        className={cn(
+                          "me-2 h-3.5 w-3.5 text-fg-3",
+                          wsLoading && "animate-spin",
+                        )}
+                      />
+                      刷新工作区列表
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
             <Button
               type="button"
               size="sm"
@@ -479,7 +730,9 @@ export function RemoteGroupChatView({
                 <button
                   key={th.id}
                   type="button"
-                  onClick={() => void handleLoadThread(th.id)}
+                  onClick={() =>
+                    void handleLoadThread(th.id, th.workspaceRoot ?? null)
+                  }
                   className={cn(
                     "max-w-[220px] truncate rounded-full border px-2.5 py-1 text-[11.5px] transition-colors",
                     threadId === th.id
@@ -496,7 +749,10 @@ export function RemoteGroupChatView({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4">
+        <div
+          data-tui-stream
+          className="mx-auto flex max-w-3xl flex-col gap-4"
+        >
           {messages.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-20 text-center">
               {members.length > 0 ? (
@@ -527,13 +783,24 @@ export function RemoteGroupChatView({
           ) : (
             messages.map((m) =>
               m.role === "user" ? (
-                <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs">
+                <div
+                  key={m.id}
+                  data-tui-user-row
+                  className="flex justify-end"
+                >
+                  <div
+                    data-tui-user-msg
+                    className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
+                  >
                     {m.content}
                   </div>
                 </div>
               ) : (
-                <div key={m.id} className="group flex items-start gap-2.5">
+                <div
+                  key={m.id}
+                  data-tui-bot-row={m.role === "assistant" ? "" : undefined}
+                  className="group flex items-start gap-2.5"
+                >
                   <AgentAvatar
                     agentId={m.senderBotId || m.senderName}
                     avatar={avatarFor(m.senderBotId)}
@@ -541,7 +808,10 @@ export function RemoteGroupChatView({
                     className="mt-0.5 shrink-0 rounded-[24%]"
                   />
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 text-[11px] text-fg-3">
+                    <div
+                      data-tui-bot-header={m.role === "assistant" ? "" : undefined}
+                      className="flex items-center gap-2 text-[11px] text-fg-3"
+                    >
                       <span className="font-medium text-fg-2">
                         {m.senderName}
                       </span>
@@ -597,7 +867,10 @@ export function RemoteGroupChatView({
                         )}
                       </div>
                     ) : (
-                      <div className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1">
+                      <div
+                        data-tui-bot-body
+                        className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1"
+                      >
                         <BotMarkdown content={m.content} />
                       </div>
                     )}
@@ -632,8 +905,11 @@ export function RemoteGroupChatView({
         </div>
       </div>
 
-      <div className="shrink-0 px-6 pb-5 pt-2">
-        <div className="mx-auto max-w-3xl rounded-2xl border border-border bg-surface p-3 shadow-v7-xs">
+      <div data-tui-dock className="shrink-0 px-6 pb-5 pt-2">
+        <div
+          data-tui-dock-inner
+          className="mx-auto max-w-3xl rounded-2xl border border-border bg-surface p-3 shadow-v7-xs"
+        >
           {slashMenuQuery !== null && (
             <SlashCommandMenu
               query={slashMenuQuery}
@@ -683,8 +959,12 @@ export function RemoteGroupChatView({
               ))}
             </div>
           )}
-          <textarea
-            ref={inputRef}
+          <div data-tui-input-row className="flex items-start">
+            <span data-tui-prompt aria-hidden className="hidden">
+              &gt;
+            </span>
+            <textarea
+              ref={inputRef}
             rows={2}
             value={draft}
             disabled={sending}
@@ -737,21 +1017,32 @@ export function RemoteGroupChatView({
                 handleSend();
               }
             }}
+            aria-label={`在 ${group.name} 中发消息`}
             placeholder={`在 ${group.name} 中发消息…（输入 / 创建任务）`}
             className="w-full resize-none bg-transparent text-[13.5px] text-fg-1 placeholder:text-fg-3 focus:outline-none"
           />
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+          </div>
+          <div
+            data-tui-composer-bar
+            className="mt-2 flex flex-wrap items-center justify-between gap-2"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <ComposerPlusMenu
                 nodeId={group.nodeId}
                 disabled={sending}
                 onAdd={(items) => setAttachments((prev) => [...prev, ...items])}
               />
-              <div className="flex items-center gap-1 rounded-full border border-border bg-subtle p-0.5">
+              <div
+                role="radiogroup"
+                aria-label="群组协作模式"
+                className="flex flex-wrap items-center gap-1 rounded-full border border-border bg-subtle p-0.5"
+              >
                 {MODE_LABELS.map((item) => (
                   <button
                     key={item.id}
                     type="button"
+                    role="radio"
+                    aria-checked={mode === item.id}
                     onClick={() => {
                       setMode(item.id);
                       setDraft((prev) =>

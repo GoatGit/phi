@@ -2338,7 +2338,10 @@ export function BotChatPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {embedded ? (
-        <div className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-border/60 px-6">
+        <div
+          data-tui-topbar
+          className="flex h-[46px] shrink-0 items-center justify-between gap-2 border-b border-border/60 px-6"
+        >
           <div className="flex min-w-0 items-center gap-2 overflow-hidden">
             {toolbarLeading}
             {modeBadge}
@@ -2411,7 +2414,10 @@ export function BotChatPage({
           }}
           className="h-full overflow-y-auto px-6 py-5"
         >
-          <div className="mx-auto flex max-w-3xl flex-col gap-4">
+          <div
+            data-tui-stream
+            className="mx-auto flex max-w-3xl flex-col gap-4"
+          >
             {loadingThread ? (
               <div className="flex items-center justify-center gap-2 py-16 text-caption text-fg-3">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -2681,12 +2687,20 @@ export function BotChatPage({
                       </div>
 
                       {stepsDrawerOpen && threadSteps.length > 0 && (
-                        <div className="space-y-1 rounded-card border border-border/80 bg-subtle px-3 py-2 text-[11.5px]">
+                        <div
+                          data-tui-steps
+                          className="space-y-1 rounded-card border border-border/80 bg-subtle px-3 py-2 text-[11.5px]"
+                        >
                           {threadSteps.map((step) => {
                             const done = step.state === "DONE";
                             const expanded = expandedStepIdx === step.stepIndex;
                             return (
-                              <div key={step.stepIndex} className="space-y-1">
+                              <div
+                                key={step.stepIndex}
+                                data-tui-step-row
+                                data-state={done ? "done" : "active"}
+                                className="space-y-1"
+                              >
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2754,8 +2768,12 @@ export function BotChatPage({
       </div>
 
       {/* 底部悬浮液态玻璃输入坞（支持 @点名直选、同题竞跑选人与按次切换协作模式） */}
-      <div className="shrink-0 px-5 pb-5 pt-2">
-        <div ref={composerDockRef} className="relative mx-auto max-w-3xl">
+      <div data-tui-dock className="shrink-0 px-5 pb-5 pt-2">
+        <div
+          ref={composerDockRef}
+          data-tui-dock-inner
+          className="relative mx-auto max-w-3xl"
+        >
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div
               role="listbox"
@@ -3206,70 +3224,78 @@ export function BotChatPage({
                 已就绪可用工具：{suggestedMcpNames.join("、")}
               </div>
             )}
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={draft}
-              disabled={sending || !activeThread}
-              onChange={(e) => handleDraftChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onPaste={(e) => {
-                const items = Array.from(e.clipboardData?.items ?? []);
-                const imageItem = items.find((item) =>
-                  item.type.startsWith("image/"),
-                );
-                if (!imageItem) return;
-                const file = imageItem.getAsFile();
-                if (!file) return;
-                e.preventDefault();
-                const ext =
-                  file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
-                const filename = uniqueAttachmentFilename("paste", ext);
-                const reader = new FileReader();
-                reader.onload = () => {
-                  const dataUrl =
-                    typeof reader.result === "string" ? reader.result : "";
-                  const commaIdx = dataUrl.indexOf(",");
-                  if (commaIdx === -1) return;
-                  const base64Data = dataUrl.slice(commaIdx + 1);
-                  void botsApi
-                    .saveTempAttachment(filename, base64Data)
-                    .then((savedPath) => {
-                      setAttachments((prev) => [
-                        ...prev,
-                        {
-                          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                          kind: "image",
-                          name: filename,
-                          value: savedPath,
-                        },
-                      ]);
-                    })
-                    .catch((err) => {
-                      toast.error(
-                        err instanceof Error ? err.message : "图片粘贴保存失败",
-                      );
-                    });
-                };
-                reader.readAsDataURL(file);
-              }}
-              placeholder={
-                targetKind === "group" && composerMode === "mention"
-                  ? t("bots.composerPlaceholderMention")
-                  : targetKind === "group" && composerMode === "arena"
-                    ? isCustomArenaSelection
-                      ? t("bots.composerPlaceholderArenaSelected", {
-                          count: activeArenaContenders.length,
-                        })
-                      : t("bots.composerPlaceholderArena")
-                    : targetKind === "group" && composerMode === "relay"
-                      ? t("bots.composerPlaceholderRelay")
-                      : t("bots.composerPlaceholderBot", { name: pageTitle })
-              }
-              className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[14px] leading-relaxed text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60"
-            />
+            <div data-tui-input-row className="flex items-start">
+              <span data-tui-prompt aria-hidden className="hidden">
+                &gt;
+              </span>
+              <textarea
+                ref={textareaRef}
+                rows={2}
+                value={draft}
+                disabled={sending || !activeThread}
+                onChange={(e) => handleDraftChange(e.target.value)}
+                onKeyDown={handleKeyDown}
+                onPaste={(e) => {
+                  const items = Array.from(e.clipboardData?.items ?? []);
+                  const imageItem = items.find((item) =>
+                    item.type.startsWith("image/"),
+                  );
+                  if (!imageItem) return;
+                  const file = imageItem.getAsFile();
+                  if (!file) return;
+                  e.preventDefault();
+                  const ext =
+                    file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+                  const filename = uniqueAttachmentFilename("paste", ext);
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const dataUrl =
+                      typeof reader.result === "string" ? reader.result : "";
+                    const commaIdx = dataUrl.indexOf(",");
+                    if (commaIdx === -1) return;
+                    const base64Data = dataUrl.slice(commaIdx + 1);
+                    void botsApi
+                      .saveTempAttachment(filename, base64Data)
+                      .then((savedPath) => {
+                        setAttachments((prev) => [
+                          ...prev,
+                          {
+                            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            kind: "image",
+                            name: filename,
+                            value: savedPath,
+                          },
+                        ]);
+                      })
+                      .catch((err) => {
+                        toast.error(
+                          err instanceof Error ? err.message : "图片粘贴保存失败",
+                        );
+                      });
+                  };
+                  reader.readAsDataURL(file);
+                }}
+                placeholder={
+                  targetKind === "group" && composerMode === "mention"
+                    ? t("bots.composerPlaceholderMention")
+                    : targetKind === "group" && composerMode === "arena"
+                      ? isCustomArenaSelection
+                        ? t("bots.composerPlaceholderArenaSelected", {
+                            count: activeArenaContenders.length,
+                          })
+                        : t("bots.composerPlaceholderArena")
+                      : targetKind === "group" && composerMode === "relay"
+                        ? t("bots.composerPlaceholderRelay")
+                        : t("bots.composerPlaceholderBot", { name: pageTitle })
+                }
+                className="max-h-48 min-h-[52px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[14px] leading-relaxed text-fg-1 placeholder:text-fg-3 focus:outline-none disabled:opacity-60"
+              />
+            </div>
 
-            <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+            <div
+              data-tui-composer-bar
+              className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1"
+            >
               {/* 左侧：+ 菜单（文件/文件夹/技能/图片）+ 群聊模式切换胶囊 + 模型选择器 */}
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                 <ComposerPlusMenu
@@ -3810,9 +3836,10 @@ function MessageBubble({
 
   if (message.senderKind === "user") {
     return (
-      <div className="flex justify-end">
+      <div data-tui-user-row className="flex justify-end">
         <div
           data-message-body
+          data-tui-user-msg
           className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
         >
           {message.content}
@@ -3879,7 +3906,7 @@ function MessageBubble({
   };
 
   return (
-    <div className="group/msg flex items-start gap-2.5">
+    <div data-tui-bot-row className="group/msg flex items-start gap-2.5">
       {bot ? (
         <AgentAvatar
           agentId={bot.id}
@@ -3894,7 +3921,10 @@ function MessageBubble({
       )}
 
       <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex flex-wrap items-center gap-2 text-caption">
+        <div
+          data-tui-bot-header
+          className="flex flex-wrap items-center gap-2 text-caption"
+        >
           <span className="font-semibold text-fg-1">
             {message.senderName || bot?.name || "Bot"}
           </span>
@@ -3990,6 +4020,7 @@ function MessageBubble({
         ) : (
           <div
             data-message-body
+            data-tui-bot-body
             className="phi-glass-card rounded-card px-3.5 py-2.5"
           >
             <BotMarkdown content={message.content} />

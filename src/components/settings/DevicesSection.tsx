@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { Copy, Laptop, Plus, RefreshCw, Smartphone, Trash2, Wifi } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Copy, Laptop, Plus, Power, RefreshCw, Smartphone, Trash2, Wifi } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
+import { encode as encodeQr } from "uqr";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -33,6 +34,7 @@ export function DevicesSection({
   const [nodes, setNodes] = useState<TrustedNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
 
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<number>(0);
@@ -125,6 +127,15 @@ export function DevicesSection({
       })()
     : null;
 
+  const pairingQr = useMemo(() => {
+    if (!pairingUri) return null;
+    try {
+      return encodeQr(pairingUri, { ecc: "M", border: 2 });
+    } catch {
+      return null;
+    }
+  }, [pairingUri]);
+
   const handleCopyPairingUri = async () => {
     if (!pairingUri) return;
     try {
@@ -145,6 +156,19 @@ export function DevicesSection({
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setStarting(false);
+    }
+  };
+
+  const handleStop = async () => {
+    setStopping(true);
+    try {
+      const next = await netApi.stop();
+      setStatus(next);
+      toast.success("已暂停直连");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStopping(false);
     }
   };
 
@@ -292,7 +316,18 @@ export function DevicesSection({
           </div>
 
           <div className="flex items-center gap-2">
-            {!status?.running && (
+            {status?.running ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={stopping || loading}
+                onClick={() => void handleStop()}
+              >
+                <Power className="me-1.5 h-3.5 w-3.5" />
+                {stopping ? "暂停中…" : "暂停直连"}
+              </Button>
+            ) : (
               <Button
                 type="button"
                 size="sm"
@@ -348,6 +383,32 @@ export function DevicesSection({
                   刷新
                 </Button>
               </div>
+              {pairingQr && (
+                <div className="flex items-center justify-center rounded-lg border border-border bg-white p-2.5">
+                  <svg
+                    role="img"
+                    aria-label="手机扫码配对二维码"
+                    viewBox={`0 0 ${pairingQr.size} ${pairingQr.size}`}
+                    className="h-32 w-32"
+                    shapeRendering="crispEdges"
+                  >
+                    {pairingQr.data.map((row, y) =>
+                      row.map((dark, x) =>
+                        dark ? (
+                          <rect
+                            key={`${x}-${y}`}
+                            x={x}
+                            y={y}
+                            width={1}
+                            height={1}
+                            fill="#111111"
+                          />
+                        ) : null,
+                      ),
+                    )}
+                  </svg>
+                </div>
+              )}
               {pairingUri && (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-2.5 py-1.5">
                   <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-2">
@@ -389,6 +450,7 @@ export function DevicesSection({
           <div className="flex items-center gap-2">
             <Input
               value={inputCode}
+              aria-label="输入 6 位配对码"
               onChange={(e) =>
                 setInputCode(e.target.value.replace(/\D/g, "").slice(0, 6))
               }
@@ -416,7 +478,11 @@ export function DevicesSection({
           </span>
         </div>
 
-        {nodes.length === 0 ? (
+        {loading && nodes.length === 0 ? (
+          <div className="rounded-panel border border-border bg-surface px-4 py-8 text-center text-[12.5px] text-fg-3">
+            正在加载已配对设备…
+          </div>
+        ) : nodes.length === 0 ? (
           <div className="rounded-panel border border-dashed border-border bg-surface px-4 py-8 text-center text-[12.5px] text-fg-3">
             还没有其他设备。在另一台电脑打开 PHI，用 6 位配对码即可直连。
           </div>

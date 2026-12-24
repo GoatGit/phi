@@ -6,7 +6,7 @@
 
 **One person, a full team. Each in their role.**
 
-Direct a team of bots with layered memory, structured handoffs, and connected tools—from chat, planning, and isolated coding to inline review and PR delivery—**local-first today, built to expand into multi-machine networking next.**
+PHI is your multi-bot workbench—one person directing a hundred AI bots. Form groups to divide work, race ideas, and hand off tasks. Code changes stay in isolated copies until you merge. A built-in model gateway switches on failure automatically. Multi-device sync keeps you always connected.
 
 [![CI](https://github.com/GoatGit/phi/actions/workflows/ci.yml/badge.svg)](https://github.com/GoatGit/phi/actions/workflows/ci.yml)
 [![Download](https://img.shields.io/badge/download-Releases-f97316)](https://github.com/GoatGit/phi/releases/latest)
@@ -27,12 +27,11 @@ Modern AI development fragments your focus across chat tabs, terminals, Git bran
 
 PHI started as a config manager and local gateway for AI coding CLIs. Today it is a complete **AI team collaboration workbench**:
 
-- **Bots & Group Collaboration**: Ships with a built-in **Lead** host and customizable specialist bots (25 custom-illustrated cartoon avatars). Supports **@mentions**, **Arena mode** (side-by-side multi-model competition), and **Relay mode** (multi-hop collaboration with human steering). Each bot/group has dedicated **Topics** (empty-topic reuse, inline rename, workspace badges, two-step delete confirmation) and **dual-layer memory** (global + workspace overlay).
-- **5-Tab Workspace Workbench**: Organize every repository into **Chat / Board / Review / Terminal / Sessions** in one window. Includes embedded native Ghostty terminals and Zellij persistence on macOS plus a cross-platform headless worker (`ProcessWorker`). Dispatch isolates edits in **Git worktrees** with `.phi/worktree.yml` hooks.
-- **Inline Review & PR Delivery**: Read full file context alongside diffs, leave line-level notes to send back for rework, and ship directly with **Merge / Squash** or **push & create PR** (dirty main-worktree guards and automatic conflict rollback).
-- **Connectors, MCP & Inbound Webhooks**: Unified connector catalog (GitHub, Gmail, Notion, Discord, Slack, and more) supporting OAuth, API keys, and custom credentials. Authorized HTTP MCP tools mount directly into the bot chat loop; inbound webhooks normalize **GitHub / GitLab / Linear / Sentry** payloads with HMAC-SHA256 verification.
-- **Multi-Protocol Gateway & Cost Ledger**: Pass through or translate across OpenAI Chat, OpenAI Responses, Anthropic Messages, and Gemini Native with direct or route-group policies, failover, circuit breaking, tracing, and a local cost ledger.
-- **Signature Craft & i18n**: Built with **Tauri 2 + Rust + React + TypeScript**, warm-paper light and charcoal dark liquid-glass themes, the bespoke **Phi Caliper icon system** (`PhiIcons` with selective amber LED accents), and 4 languages (zh-CN, zh-TW, en, ja).
+- **Multi-Protocol AI Traffic Gateway & Cost Ledger**: Pass through or translate across Anthropic Messages, OpenAI Chat, OpenAI Responses (including WebSocket), and Gemini Native with circuit breaking, automatic **failover rescues**, prompt cache injection, thinking rectification, and a local cost ledger. Run standalone via `phi gateway` (or `phi daemon start --with-gateway`) so any external IDE, CLI, or SDK gets resilient routing with zero migration.
+- **Cloud-Free P2P Multi-Machine Mesh & Mobile Apps**: Direct end-to-end encrypted QUIC/TLS networking (`iroh`) across your desktops, laptops, servers, and iOS/Android companion apps using ephemeral 6-digit pairing codes—no PHI account or cloud message storage. Access remote workspaces, bots/groups, task inbox, review/merge, and terminals from anywhere.
+- **Bots & Group Collaboration**: Ships with a built-in **Lead** host and customizable specialist bots (25 custom-illustrated avatars). Supports **@mentions**, **Arena mode** (side-by-side multi-model competition), and **Relay mode** (multi-hop collaboration with human steering), with dedicated **Topics** and **dual-layer memory** (global + workspace overlay).
+- **Zero-Migration Workbench & Pure TUI Mode**: Organize every repository into **Chat / Board / Review / Files / Terminal / Sessions** in one window with isolated **Git worktrees**, inline diff review, and one-click Merge/PR. Switch to the built-in **TUI theme** for flat obsidian monospace styling and vim-like pane navigation (`h/l/j/k/gg/G/?`).
+- **Connectors, MCP & Inbound Webhooks**: Unified connector catalog (GitHub, Gmail, Notion, Discord, Slack, and more) with HTTP MCP tool injection and HMAC-SHA256 verified inbound webhooks.
 
 ## Architecture Layers
 
@@ -42,7 +41,7 @@ PHI started as a config manager and local gateway for AI coding CLIs. Today it i
 | **Execution** | 5-tab workspace workbench (Chat / Board / Review / Terminal / Sessions), Super Agent scheduler, Git worktree isolation & hooks, Ghostty / Zellij / ProcessWorker |
 | **Connectivity** | Unified connector catalog & Composio MCP bridge, HTTP MCP tool injection into chat loops, multi-source webhook normalization & HMAC control plane |
 | **Gateway** | 4-protocol pass-through & translation (Chat / Responses / Messages / Gemini), direct & route groups, failover, circuit breaker, cost ledger & trace |
-| **Roadmap** | **Multi-machine networking & cross-device node collaboration (planned)**: extend the workbench across multiple machines |
+| **Mesh & Mobile** | `iroh` E2E encrypted P2P pairing, remote workspaces/bots/groups/inbox/review, iOS & Android companion apps, `phi daemon start --with-gateway` |
 
 ## Local-First & Security Boundaries
 
@@ -56,7 +55,7 @@ PHI runs **local-first today**: configs, topics, dual-layer memory, agent defini
 
 ## Download
 
-Grab the installer for your OS and architecture from [GitHub Releases](https://github.com/GoatGit/phi/releases/latest).
+Grab the installer for your OS and architecture from [GitHub Releases](https://github.com/GoatGit/phi/releases/latest) (Android companion APK: [mobile-v0.1.4](https://github.com/GoatGit/phi/releases/download/mobile-v0.1.4/PHI-0.1.4-arm64-v8a.apk); iOS in App Store review).
 
 | OS | Architecture | Package |
 | --- | --- | --- |
@@ -65,6 +64,27 @@ Grab the installer for your OS and architecture from [GitHub Releases](https://g
 | Linux | x64 / ARM64 | `.AppImage`, `.deb`, or `.rpm` |
 
 Windows installers are currently unsigned and may trigger SmartScreen warnings. See [known limitations](docs/known-limitations.md).
+
+## Standalone Gateway & Headless Daemon
+
+Run PHI's traffic gateway without a GUI window, or attach any external CLI, IDE, or SDK to its failover, caching, and cost ledger:
+
+```sh
+# macOS convenience alias
+alias phi='/Applications/PHI.app/Contents/MacOS/phi'
+
+# 1. Foreground local gateway (loopback-only)
+phi gateway start --port 15821
+
+# 2. Point any CLI/IDE/SDK at the gateway in another shell
+eval "$(phi gateway env)"
+# Or scope to one app: eval "$(phi gateway env --app claude)"
+
+# 3. Headless background daemon (ideal for a Mac mini or server)
+phi daemon start --with-gateway
+phi daemon status
+phi daemon stop
+```
 
 ## Quick Start
 
@@ -100,7 +120,9 @@ Set `PHI_TEST_HOME` to isolate dev data; run `pnpm build:local` to build an ad-h
 
 **Do Windows and Linux support agent dispatch?** Yes, via the built-in cross-platform headless worker (`ProcessWorker`).
 
-**When is multi-machine networking coming?** Multi-machine networking and cross-device node collaboration are on the roadmap; current releases focus on rock-solid local-first execution.
+**Can I use PHI as a standalone local gateway for other tools?** Yes. Run `phi gateway` (or `phi daemon start --with-gateway` in headless environments), then `eval "$(phi gateway env)"` to point Claude Code, Codex, Gemini CLI, or any compatible SDK at PHI's failover, caching, and cost ledger.
+
+**Is multi-machine networking available now?** Yes. Desktop and iOS/Android apps pair directly via ephemeral 6-digit codes over end-to-end encrypted P2P tunnels—no PHI account or cloud message storage required.
 
 ## License & Credits
 

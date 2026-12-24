@@ -490,12 +490,13 @@ export const PhiZap = createPhiIcon(
   </>,
 );
 
-/** 星火 / AI */
+/** 能力 / 新特性 / 技能（φ 切环 + 信号点，替代通用四角星） */
 export const PhiSparkles = createPhiIcon(
   "Sparkles",
   <>
-    <path d="M11 4.5 12.6 9l4.4 1.6-4.4 1.6L11 16.5l-1.6-4.3L5 10.6 9.4 9Z" />
-    {dot(18.5, 5.5, 2)}
+    <path d="M11.5 6.6a5.5 5.5 0 1 0 4.3 4" />
+    <path d="M10.5 3.8v16.4" />
+    {dot(17.4, 5.9, 2.15)}
   </>,
 );
 
@@ -631,5 +632,93 @@ export const PhiInfo = createPhiIcon(
     <circle cx="12" cy="12" r="8.5" />
     <path d="M12 11.5v5" />
     {dot(12, 8, 1.35)}
+  </>,
+);
+
+/** 多端互联设备（桌面屏 + 移动端框 + 信号点） */
+export const PhiMonitorSmartphone = createPhiIcon(
+  "MonitorSmartphone",
+  <>
+    <path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8" />
+    <path d="M10 19v-3.96 3.15" />
+    <path d="M7 19h5" />
+    <rect x="16" y="12" width="6" height="9" rx="1.6" />
+    {dot(19, 17.8, 1.1)}
+  </>,
+);
+
+/** 笔记本设备 */
+export const PhiLaptop = createPhiIcon(
+  "Laptop",
+  <>
+    <path d="M4 16.5V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9.5" />
+    <path d="M2.5 16.5h19l-1.2 2.5H3.7Z" />
+    {dot(12, 10.8, 1.5)}
+  </>,
+);
+
+/** 手机设备 */
+export const PhiSmartphone = createPhiIcon(
+  "Smartphone",
+  <>
+    <rect x="6.5" y="3" width="11" height="18" rx="2.6" />
+    <path d="M10.5 6.5h3" />
+    {dot(12, 17.5, 1.35)}
+  </>,
+);
+
+/** 语音麦克风 */
+export const PhiMic = createPhiIcon(
+  "Mic",
+  <>
+    <rect x="9" y="3.5" width="6" height="10" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" />
+    <path d="M12 18v2.5M9 20.5h6" />
+    {dot(12, 7.5, 1.25)}
+  </>,
+);
+
+/** 电源 / 断开 */
+export const PhiPower = createPhiIcon(
+  "Power",
+  <>
+    <path d="M17.6 6.8a7.8 7.8 0 1 1-11.2 0" />
+    <path d="M12 3.5v6.5" />
+    {dot(12, 13.5, 1.35)}
+  </>,
+);
+
+/** 在线连接信号 */
+export const PhiWifi = createPhiIcon(
+  "Wifi",
+  <>
+    <path d="M4 9.2a11.8 11.8 0 0 1 16 0" />
+    <path d="M7.3 12.8a7.2 7.2 0 0 1 9.4 0" />
+    <path d="M10.4 16.2a2.6 2.6 0 0 1 3.2 0" />
+    {dot(12, 19, 1.5)}
+  </>,
+);
+
+/** 待办规则列表 */
+export const PhiListTodo = createPhiIcon(
+  "ListTodo",
+  <>
+    <rect x="3.5" y="5" width="5" height="5" rx="1.4" />
+    <path d="M12 7.5h8.5" />
+    <path d="m3.8 16.2 1.6 1.6 3.1-3.1" />
+    <path d="M12 16.5h8.5" />
+    {dot(6, 7.5, 1.1)}
+  </>,
+);
+
+/** 信号触发 */
+export const PhiRadio = createPhiIcon(
+  "Radio",
+  <>
+    <path d="M5.6 18.4a9 9 0 0 1 0-12.8" />
+    <path d="M18.4 5.6a9 9 0 0 1 0 12.8" />
+    <path d="M8.5 15.5a5 5 0 0 1 0-7" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+    {dot(12, 12, 2.0)}
   </>,
 );
