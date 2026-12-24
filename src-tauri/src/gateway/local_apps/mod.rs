@@ -32,7 +32,7 @@ pub struct LocalApp {
 }
 
 /// 全部路由专用应用。顺序与前端流程图一致。
-pub const LOCAL_APPS: [LocalApp; 6] = [
+pub const LOCAL_APPS: [LocalApp; 10] = [
     LocalApp {
         id: "commandcode",
         label: "Command Code",
@@ -67,6 +67,30 @@ pub const LOCAL_APPS: [LocalApp; 6] = [
         id: "omo",
         label: "OmO",
         ingress: "/omo",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "cursorcli",
+        label: "Cursor CLI",
+        ingress: "/cursorcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "cline",
+        label: "Cline",
+        ingress: "/cline",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "copilotcli",
+        label: "GitHub Copilot CLI",
+        ingress: "/copilotcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "customcli",
+        label: "Custom CLI",
+        ingress: "/customcli",
         direct_protocol: "openai_chat",
     },
 ];
@@ -193,6 +217,10 @@ pub fn plan_in(
         "kimi" => kimi_plan(home, &provider, base_url, api_key, models),
         "atomcode" => atomcode_plan(home, &provider, base_url, api_key, models),
         "omo" => omo_plan(home, &provider, base_url, api_key, models),
+        "cursorcli" => cursorcli_plan(home, &provider, base_url, api_key, models),
+        "cline" => cline_plan(home, &provider, base_url, api_key, models),
+        "copilotcli" => copilotcli_plan(home, &provider, base_url, api_key, models),
+        "customcli" => customcli_plan(home, &provider, base_url, api_key, models),
         _ => unreachable!("registry and planners match"),
     })
 }
@@ -576,6 +604,223 @@ fn omo_plan(
             format: Format::Json,
             ops: vec![Op::Delete {
                 path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// Cursor CLI：写入 `~/.cursor/phi-provider.json` 供应商块（不影响原生 Cursor 登录态）。
+fn cursorcli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".cursor");
+    let path = dir.join("phi-provider.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "name": "PHI",
+                    "baseUrl": base_url,
+                    "apiKey": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["activeModel".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// Cline：写入 `~/.cline/data/globalState.json` 与 `secrets.json`，使用 OpenAI 兼容模式。
+fn cline_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".cline").join("data");
+    let state_path = dir.join("globalState.json");
+    let secrets_path = dir.join("secrets.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![
+            FilePlan {
+                path: state_path.clone(),
+                format: Format::Json,
+                ops: vec![Op::Set {
+                    path: vec!["phiProviders".into(), provider.into()],
+                    value: json!({
+                        "baseUrl": base_url,
+                        "models": models,
+                    }),
+                }],
+            },
+            FilePlan {
+                path: secrets_path.clone(),
+                format: Format::Json,
+                ops: vec![Op::Set {
+                    path: vec!["openAiApiKey".into()],
+                    value: json!(api_key),
+                }],
+            },
+        ],
+        activate: vec![FilePlan {
+            path: state_path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["apiProvider".into()],
+                    value: json!("openai"),
+                },
+                Op::Set {
+                    path: vec!["openAiBaseUrl".into()],
+                    value: json!(base_url),
+                },
+                Op::Set {
+                    path: vec!["openAiModelId".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![
+            FilePlan {
+                path: state_path,
+                format: Format::Json,
+                ops: vec![Op::Delete {
+                    path: vec!["phiProviders".into(), provider.into()],
+                }],
+            },
+            FilePlan {
+                path: secrets_path,
+                format: Format::Json,
+                ops: vec![Op::Delete {
+                    path: vec!["openAiApiKey".into()],
+                }],
+            },
+        ],
+    }
+}
+
+/// GitHub Copilot CLI：写入 `~/.copilot/config.json` BYOK OpenAI 兼容供应商配置。
+fn copilotcli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".copilot");
+    let path = dir.join("config.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "type": "openai",
+                    "name": "PHI",
+                    "base_url": base_url,
+                    "api_key": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["provider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["model".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// 通用自定义 CLI（环境变量接入）：写入 `~/.phi/custom-cli.json`，方便 Aider / Goose /
+/// Kiro / Kilocode / Amp / Auggie / Junie 等任意 OpenAI/Anthropic 兼容 CLI 复用本地网关。
+fn customcli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".phi");
+    let path = dir.join("custom-cli.json");
+    let model = first_model(models);
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["env".into(), provider.into()],
+                value: json!({
+                    "OPENAI_BASE_URL": base_url,
+                    "OPENAI_API_KEY": api_key,
+                    "OPENAI_MODEL": model,
+                    "ANTHROPIC_BASE_URL": base_url.trim_end_matches("/v1"),
+                    "ANTHROPIC_API_KEY": api_key,
+                    "models": models,
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["active".into()],
+                value: json!(provider),
+            }],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["env".into(), provider.into()],
             }],
         }],
     }

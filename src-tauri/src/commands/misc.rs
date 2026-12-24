@@ -133,7 +133,7 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 16] = [
+const VALID_TOOLS: [&str; 19] = [
     "claude",
     "codex",
     "gemini",
@@ -151,6 +151,9 @@ const VALID_TOOLS: [&str; 16] = [
     "kimi",
     "atomcode",
     "omo",
+    "cursor-agent",
+    "cline",
+    "copilot",
     // Antigravity CLI 的二进制名是 `agy`（不是应用 id `antigravity`）：这一列的值
     // 直接当命令名用（`agy --version` / `agy update`），所以只能填二进制名。
     "agy",
@@ -544,6 +547,9 @@ fn tool_display_name(tool: &str) -> &'static str {
         "kimi" => "Kimi Code",
         "atomcode" => "AtomCode",
         "omo" => "OmO",
+        "cursor-agent" => "Cursor CLI",
+        "cline" => "Cline",
+        "copilot" => "GitHub Copilot CLI",
         "agy" => "Antigravity CLI",
         _ => "Unknown",
     }
@@ -768,6 +774,8 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
         "kimi" => Some("npm i -g @moonshot-ai/kimi-code@latest"),
         "atomcode" => Some("npm i -g @atomgit.com/atomcode@latest"),
         "omo" => Some("npm i -g omo-ai@latest"),
+        "cline" => Some("npm i -g cline@latest"),
+        "copilot" => Some("npm i -g @github/copilot@latest"),
         _ => None,
     }
 }
@@ -1173,6 +1181,8 @@ async fn get_single_tool_version_impl(
             fetch_npm_latest_for_tool(&client, "@atomgit.com/atomcode", tool, local).await
         }
         "omo" => fetch_npm_latest_for_tool(&client, "omo-ai", tool, local).await,
+        "cline" => fetch_npm_latest_for_tool(&client, "cline", tool, local).await,
+        "copilot" => fetch_npm_latest_for_tool(&client, "@github/copilot", tool, local).await,
         "agy" => fetch_antigravity_latest_version(&client, local).await,
         _ => None,
     };
@@ -3063,6 +3073,8 @@ fn npm_package_for(tool: &str) -> Option<&'static str> {
         "kimi" => Some("@moonshot-ai/kimi-code"),
         "atomcode" => Some("@atomgit.com/atomcode"),
         "omo" => Some("omo-ai"),
+        "cline" => Some("cline"),
+        "copilot" => Some("@github/copilot"),
         _ => None,
     }
 }
@@ -6201,6 +6213,13 @@ mod tests {
                 "npm i -g @atomgit.com/atomcode@latest",
             ),
             ("omo", "OmO", "omo-ai", "npm i -g omo-ai@latest"),
+            ("cline", "Cline", "cline", "npm i -g cline@latest"),
+            (
+                "copilot",
+                "GitHub Copilot CLI",
+                "@github/copilot",
+                "npm i -g @github/copilot@latest",
+            ),
         ] {
             assert!(VALID_TOOLS.contains(&tool), "{tool} must be accepted");
             assert_eq!(tool_display_name(tool), display);

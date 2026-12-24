@@ -91,7 +91,11 @@ export type LocalRoutableAppId =
   | "droid"
   | "kimi"
   | "atomcode"
-  | "omo";
+  | "omo"
+  | "cursorcli"
+  | "cline"
+  | "copilotcli"
+  | "customcli";
 
 export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "commandcode",
@@ -100,6 +104,10 @@ export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "kimi",
   "atomcode",
   "omo",
+  "cursorcli",
+  "cline",
+  "copilotcli",
+  "customcli",
 ];
 
 export function isLocalRoutableAppId(
@@ -148,6 +156,10 @@ export const LOCAL_ROUTABLE_APP_LABELS: Record<string, string> = {
   kimi: "Kimi Code",
   atomcode: "AtomCode",
   omo: "OmO",
+  cursorcli: "Cursor CLI",
+  cline: "Cline",
+  copilotcli: "GitHub Copilot CLI",
+  customcli: "Custom CLI",
   typesafe: "System One",
 };
 
@@ -159,6 +171,10 @@ export const LOCAL_ROUTABLE_APP_ICONS: Record<LocalRoutableAppId, string> = {
   kimi: "kimi",
   atomcode: "atomcode",
   omo: "omo",
+  cursorcli: "cursor",
+  cline: "cline",
+  copilotcli: "github",
+  customcli: "terminal",
 };
 
 export function isRoutableAppId(appId: string): appId is RoutableAppId {

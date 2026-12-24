@@ -51,6 +51,9 @@ export const TOOL_NAMES = [
   "kimi",
   "atomcode",
   "omo",
+  "cursor-agent",
+  "cline",
+  "copilot",
   // Antigravity CLI。这里的值必须等于二进制名（后端直接拿它当命令名跑
   // `agy --version` / `agy update`），所以是 `agy` 而不是应用 id `antigravity`。
   "agy",
@@ -163,6 +166,12 @@ npm i -g @moonshot-ai/kimi-code@latest
 npm i -g @atomgit.com/atomcode@latest
 # OmO
 npm i -g omo-ai@latest
+# Cline
+npm i -g cline@latest
+# GitHub Copilot CLI
+npm i -g @github/copilot@latest
+# Cursor CLI
+# 请通过官方脚本安装：curl https://cursor.com/install -fsS | bash
 # Antigravity CLI
 # 官方只提供原生安装包（无 npm 包、无 install.sh），请到 https://antigravity.google 安装；
 # 装好后的升级由 phi 代跑 agy update。`;
@@ -197,6 +206,12 @@ npm i -g @moonshot-ai/kimi-code@latest
 npm i -g @atomgit.com/atomcode@latest
 # OmO
 npm i -g omo-ai@latest
+# Cline
+npm i -g cline@latest
+# GitHub Copilot CLI
+npm i -g @github/copilot@latest
+# Cursor CLI
+# 请通过官方脚本安装：curl https://cursor.com/install -fsS | bash
 # Antigravity CLI
 # 官方只提供原生安装包（无 npm 包、无安装脚本），请到 https://antigravity.google 安装；
 # 装好后的升级由 phi 代跑 agy update。`;
@@ -221,6 +236,9 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   kimi: "Kimi Code",
   atomcode: "AtomCode",
   omo: "OmO",
+  "cursor-agent": "Cursor CLI",
+  cline: "Cline",
+  copilot: "GitHub Copilot CLI",
   agy: "Antigravity CLI",
 };
 
@@ -251,6 +269,7 @@ export const TOOL_APP_IDS: Partial<Record<ToolName, AppId>> = {
  */
 export const TOOLS_WITHOUT_AUTO_INSTALL: ReadonlySet<ToolName> = new Set([
   "agy",
+  "cursor-agent",
 ]);
 
 /** 路由专用应用的 CLI → 侧栏 AppId。它们没有完整应用页，不出现在 visibleApps 里。 */
@@ -262,6 +281,9 @@ export const ROUTE_TOOL_APP_IDS: Partial<Record<ToolName, LocalRoutableAppId>> =
     kimi: "kimi",
     atomcode: "atomcode",
     omo: "omo",
+    "cursor-agent": "cursorcli",
+    cline: "cline",
+    copilot: "copilotcli",
   };
 
 /** 应用 ID → CLI 工具名（无 CLI 的应用返回 undefined，如 Claude Desktop / ZCode） */

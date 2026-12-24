@@ -332,7 +332,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     const { AppsPage } = await import("@/components/apps/AppsPage");
     const view = mountApps(AppsPage);
     await waitFor(() =>
-      expect(mocks.getToolVersions).toHaveBeenCalledTimes(16),
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(19),
     );
     view.unmount();
     const remounted = await renderApps();
@@ -909,7 +909,17 @@ describe("AppsPage route-only apps", () => {
     expect(
       row.queryByRole("switch", { name: /appsPage\.showInSidebar/ }),
     ).not.toBeInTheDocument();
-    for (const name of ["Crush", "Droid", "Kimi Code", "AtomCode", "OmO"]) {
+    for (const name of [
+      "Crush",
+      "Droid",
+      "Kimi Code",
+      "AtomCode",
+      "OmO",
+      "Cursor CLI",
+      "Cline",
+      "GitHub Copilot CLI",
+      "Custom CLI",
+    ]) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
   });

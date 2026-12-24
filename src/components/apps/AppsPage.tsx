@@ -81,6 +81,7 @@ const SOURCE_LABEL: Record<string, string> = {
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "route-tool"; tool: ToolName; app: LocalRoutableAppId }
+  | { kind: "custom-cli"; app: "customcli" }
   | { kind: "desktop" }
   | { kind: "observability"; app: "zcode" };
 
@@ -101,6 +102,7 @@ const ROWS: Row[] = [
       app: ROUTE_TOOL_APP_IDS[tool]!,
     }),
   ),
+  { kind: "custom-cli", app: "customcli" },
 ];
 
 function formatCheckedAt(timestamp: number, locale: string): string {
@@ -319,6 +321,28 @@ export function AppsPage({
               visibility={visibilitySwitch("claude-desktop")}
               trailing={
                 hideVisibility ? openButton("claude-desktop", false) : null
+              }
+            />
+          ) : row.kind === "custom-cli" ? (
+            <AppRow
+              key="customcli"
+              app="customcli"
+              name={
+                <span className="flex items-center gap-1.5">
+                  {getAppDisplayName("customcli")}
+                  <span className="rounded bg-bg-3 px-1.5 py-0.5 text-[10px] font-medium text-fg-2">
+                    {t("appsPage.routeOnly")}
+                  </span>
+                </span>
+              }
+              version={
+                <span className="text-caption text-fg-2">
+                  ~/.phi/custom-cli.json
+                </span>
+              }
+              visibility={visibilitySwitch("customcli")}
+              trailing={
+                hideVisibility ? openButton("customcli", true) : null
               }
             />
           ) : row.kind === "route-tool" ? (
