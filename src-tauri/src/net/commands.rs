@@ -20,17 +20,7 @@ use tauri::{AppHandle, State};
 fn broker_origin(input: Option<String>) -> String {
     input
         .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| {
-            if let Ok(url) = reqwest::Url::parse(s) {
-                match url.scheme() {
-                    "https" => true,
-                    "http" => matches!(url.host_str(), Some("localhost") | Some("127.0.0.1")),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        })
+        .filter(|s| crate::net::protocol::is_allowed_broker_origin(s))
         .unwrap_or_else(|| DEFAULT_NET_BROKER_ORIGIN.to_string())
 }
 
@@ -1092,6 +1082,11 @@ pub async fn net_remote_terminal_stream(
         },
     )
     .await?;
+    if !exit.ok {
+        return Err(exit
+            .error
+            .unwrap_or_else(|| "远端终端流执行失败".to_string()));
+    }
     Ok(exit.payload)
 }
 

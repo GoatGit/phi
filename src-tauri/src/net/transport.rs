@@ -685,6 +685,7 @@ async fn handle_terminal_stream(
                         } else {
                             let s = String::from_utf8_lossy(&line_buf).to_string();
                             line_buf.clear();
+                            line_buf.push(b);
                             if tx.send((kind, s)).await.is_err() {
                                 return;
                             }

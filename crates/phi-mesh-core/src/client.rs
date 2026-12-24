@@ -62,8 +62,12 @@ impl MeshClient {
     pub async fn ensure_started(&self, config_root: &Path) -> Result<String, String> {
         let _guard = self.startup_lock.lock().await;
         if let Some(id) = self.node_id.lock().await.clone() {
-            if self.endpoint.lock().await.is_some() {
-                return Ok(id);
+            let mut ep_guard = self.endpoint.lock().await;
+            if let Some(ep) = ep_guard.as_ref() {
+                if !ep.is_closed() {
+                    return Ok(id);
+                }
+                *ep_guard = None;
             }
         }
         let secret = load_or_create_secret_key_in(config_root)?;
@@ -211,27 +215,47 @@ impl MeshClient {
         trust: &Arc<dyn TrustStore>,
         target_node_id: &str,
     ) -> PingResult {
+        let clean = target_node_id.trim();
+        if !trust.is_trusted(clean) {
+            return PingResult {
+                node_id: target_node_id.to_string(),
+                ok: false,
+                rtt_ms: None,
+                path: "unknown".into(),
+                error: Some("目标设备不在已配对列表中".into()),
+            };
+        }
+        if let Err(err) = self.ensure_started(config_root).await {
+            return PingResult {
+                node_id: target_node_id.to_string(),
+                ok: false,
+                rtt_ms: None,
+                path: "unknown".into(),
+                error: Some(err),
+            };
+        }
+        let conn = match self.get_connection(clean).await {
+            Ok((c, _)) => c,
+            Err(err) => {
+                return PingResult {
+                    node_id: target_node_id.to_string(),
+                    ok: false,
+                    rtt_ms: None,
+                    path: "unknown".into(),
+                    error: Some(err),
+                };
+            }
+        };
+        let req = MeshRequest {
+            id: uuid::Uuid::new_v4().to_string(),
+            op: crate::protocol::ops::NODE_PING.to_string(),
+            payload: json!({}),
+        };
         let started = Instant::now();
-        match self
-            .call_peer(
-                config_root,
-                trust,
-                target_node_id,
-                crate::protocol::ops::NODE_PING,
-                json!({}),
-                Duration::from_secs(12),
-            )
-            .await
-        {
+        match Self::send_rpc_on_conn(&conn, &req, Duration::from_secs(12)).await {
             Ok(resp) if resp.ok => {
                 let rtt = started.elapsed().as_millis() as u64;
-                let path = self
-                    .pool
-                    .lock()
-                    .await
-                    .get(target_node_id.trim())
-                    .map(detect_connection_path)
-                    .unwrap_or_else(|| "unknown".into());
+                let path = detect_connection_path(&conn);
                 let _ = trust.record_ping(target_node_id, rtt, &path);
                 PingResult {
                     node_id: target_node_id.to_string(),
@@ -248,8 +272,8 @@ impl MeshClient {
                 path: "unknown".into(),
                 error: resp.error.or_else(|| Some("对端拒绝 ping".into())),
             },
-            Err(err) => {
-                self.evict_peer(target_node_id).await;
+            Err((_, err)) => {
+                self.evict_if_same(clean, &conn).await;
                 PingResult {
                     node_id: target_node_id.to_string(),
                     ok: false,

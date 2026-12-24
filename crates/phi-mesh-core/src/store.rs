@@ -35,11 +35,27 @@ impl JsonFileTrustStore {
         }
     }
 
-    fn read_unlocked(&self) -> Vec<TrustedNode> {
-        let Ok(raw) = fs::read_to_string(&self.path) else {
-            return Vec::new();
+    fn read_unlocked_checked(&self) -> Result<Vec<TrustedNode>, String> {
+        let raw = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(format!("读取受信任设备列表失败：{err}")),
         };
-        serde_json::from_str::<Vec<TrustedNode>>(&raw).unwrap_or_default()
+        if raw.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        serde_json::from_str::<Vec<TrustedNode>>(&raw)
+            .map_err(|err| format!("解析受信任设备列表失败：{err}"))
+    }
+
+    fn read_unlocked(&self) -> Vec<TrustedNode> {
+        match self.read_unlocked_checked() {
+            Ok(nodes) => nodes,
+            Err(err) => {
+                eprintln!("[phi-mesh] {err}");
+                Vec::new()
+            }
+        }
     }
 
     fn write_unlocked(&self, nodes: &[TrustedNode]) -> Result<(), String> {
@@ -63,7 +79,7 @@ impl TrustStore for JsonFileTrustStore {
 
     fn upsert(&self, node: TrustedNode) -> Result<TrustedNode, String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut nodes = self.read_unlocked();
+        let mut nodes = self.read_unlocked_checked()?;
         if let Some(existing) = nodes.iter_mut().find(|n| n.node_id == node.node_id) {
             existing.display_name = node.display_name.clone();
             existing.platform = node.platform.clone();
@@ -85,7 +101,7 @@ impl TrustStore for JsonFileTrustStore {
             return Err("设备名称不能为空".into());
         }
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut nodes = self.read_unlocked();
+        let mut nodes = self.read_unlocked_checked()?;
         let target = nodes
             .iter_mut()
             .find(|n| n.node_id == node_id.trim())
@@ -102,7 +118,7 @@ impl TrustStore for JsonFileTrustStore {
         permissions: NodePermissions,
     ) -> Result<TrustedNode, String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut nodes = self.read_unlocked();
+        let mut nodes = self.read_unlocked_checked()?;
         let target = nodes
             .iter_mut()
             .find(|n| n.node_id == node_id.trim())
@@ -115,7 +131,7 @@ impl TrustStore for JsonFileTrustStore {
 
     fn record_ping(&self, node_id: &str, rtt_ms: u64, path: &str) -> Result<(), String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut nodes = self.read_unlocked();
+        let mut nodes = self.read_unlocked_checked()?;
         if let Some(target) = nodes.iter_mut().find(|n| n.node_id == node_id.trim()) {
             target.last_seen_ms = Some(chrono::Utc::now().timestamp_millis());
             target.last_rtt_ms = Some(rtt_ms);
@@ -127,7 +143,7 @@ impl TrustStore for JsonFileTrustStore {
 
     fn revoke(&self, node_id: &str) -> Result<bool, String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut nodes = self.read_unlocked();
+        let mut nodes = self.read_unlocked_checked()?;
         let before = nodes.len();
         nodes.retain(|n| n.node_id != node_id.trim());
         if nodes.len() == before {
