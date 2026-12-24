@@ -1,0 +1,33 @@
+{
+  "version": "2.0.4",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增多款 CLI 路由应用与自定义 CLI 接入，终端支持粘贴剪贴板图片",
+      "zh-TW": "新增多款 CLI 路由應用與自訂 CLI 接入，終端支援貼上剪貼簿圖片",
+      "en": "Added more CLI route apps, custom CLI support, and terminal image paste",
+      "ja": "複数の CLI ルートアプリとカスタム CLI、端末への画像貼付に対応"
+    },
+    {
+      "type": "new",
+      "zh": "移动端新增终端页签与相机/相册压缩上传，并补齐实时声纹动效",
+      "zh-TW": "行動端新增終端頁籤與相機/相簿壓縮上傳，並補齊即時聲紋動效",
+      "en": "Added mobile terminal, photo upload, and live voice waveform animations",
+      "ja": "モバイルに端末タブ・画像アップロード・リアルタイム音声波形を追加"
+    },
+    {
+      "type": "improve",
+      "zh": "审阅队列自动收下无改动的已完成任务，任务详情弹窗支持点击空白关闭",
+      "zh-TW": "審閱佇列自動收下無改動的已完成任務，任務詳情彈窗支援點擊空白關閉",
+      "en": "Auto-accept clean done tasks in review and dismiss task sheet on outside click",
+      "ja": "差分なしの完了タスクを自動承認し、詳細シートの外側クリック閉鎖に対応"
+    },
+    {
+      "type": "fix",
+      "zh": "修复远端工作区话题无法点开、错误提示被吞与远端全局记忆保存异常",
+      "zh-TW": "修復遠端工作區話題無法點開、錯誤提示被吞與遠端全域記憶儲存異常",
+      "en": "Fixed opening remote workspace threads, peer errors, and remote memory guard",
+      "ja": "遠隔ワークスペースの会話遷移・エラー表示・記憶の読取専用制御を修正"
+    }
+  ]
+}
