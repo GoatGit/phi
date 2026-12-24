@@ -251,6 +251,40 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
   BOOL handled = ghostty_surface_key(_surface, key);
   TRACE(@"sendKey textLength=%lu handled=%d", (unsigned long)text.length, handled);
 }
+- (BOOL)tryPasteClipboardImage {
+  if (!_surface) return NO;
+  NSPasteboard *pb = NSPasteboard.generalPasteboard;
+  NSString *existingText = [pb stringForType:NSPasteboardTypeString];
+  if (existingText.length > 0) return NO;
+  NSData *pngData = [pb dataForType:NSPasteboardTypePNG];
+  if (!pngData.length) {
+    NSData *tiffData = [pb dataForType:NSPasteboardTypeTIFF];
+    if (tiffData.length) {
+      NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiffData];
+      if (rep) pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    }
+  }
+  const NSUInteger maxBytes = 10 * 1024 * 1024;
+  if (!pngData.length || pngData.length > maxBytes) return NO;
+  NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"phi-attachments"];
+  NSError *dirErr = nil;
+  if (![[NSFileManager defaultManager] createDirectoryAtPath:dir
+                               withIntermediateDirectories:YES
+                                                attributes:nil
+                                                     error:&dirErr]) {
+    return NO;
+  }
+  unsigned long long ms = (unsigned long long)([NSDate.date timeIntervalSince1970] * 1000.0);
+  NSString *suffix = [[NSUUID UUID].UUIDString substringToIndex:8].lowercaseString;
+  NSString *filename = [NSString stringWithFormat:@"paste-%llu-%@.png", ms, suffix];
+  NSString *path = [dir stringByAppendingPathComponent:filename];
+  if (![pngData writeToFile:path options:NSDataWritingAtomic error:nil]) return NO;
+  NSString *escaped = [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"];
+  NSString *quoted = [NSString stringWithFormat:@"'%@' ", escaped];
+  const char *utf8 = quoted.UTF8String;
+  if (utf8) ghostty_surface_text(_surface, utf8, strlen(utf8));
+  return YES;
+}
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
   if (self.window.firstResponder != self) return NO;
   if (!(event.modifierFlags & NSEventModifierFlagCommand)) return NO;
@@ -274,7 +308,12 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
     report(self, event.keyCode == 33 ? "pane-previous" : "pane-next"); return YES;
   }
   if ([key isEqual:@"c"]) { if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17); return YES; }
-  if ([key isEqual:@"v"]) { if (_surface) ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20); return YES; }
+  if ([key isEqual:@"v"]) {
+    if (![self tryPasteClipboardImage] && _surface) {
+      ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20);
+    }
+    return YES;
+  }
   if ([key isEqual:@"a"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "select_all", 10); return YES; }
   if ([key isEqual:@"k"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "clear_screen", 12); return YES; }
   if (([key isEqual:@"="] || [key isEqual:@"+"]) && !alt) { if (_surface) ghostty_surface_binding_action(_surface, "increase_font_size:1", 20); return YES; }
@@ -283,7 +322,12 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
   [self keyDown:event]; return YES;
 }
 - (void)ctxCopy:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17); }
-- (void)ctxPaste:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20); }
+- (void)ctxPaste:(id)sender {
+  (void)sender;
+  if (![self tryPasteClipboardImage] && _surface) {
+    ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20);
+  }
+}
 - (void)ctxSelectAll:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "select_all", 10); }
 - (void)ctxClear:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "clear_screen", 12); }
 - (void)ctxSplitRight:(id)sender { (void)sender; report(self, "split:right"); }

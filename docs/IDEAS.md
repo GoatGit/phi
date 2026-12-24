@@ -151,7 +151,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 已落地桌面端聊天输入框 `onPaste`（`bot_save_temp_attachment` 限 10MB）与移动端聊天输入框 `onPaste`（`ops::ATTACHMENT_SAVE` + 客户端压缩限 2.5MB + 唯一命名）；原生内置终端（`terminal.m`）图片粘贴待补。 |
+| `I-051` | `shipped` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 全链路已落地：①桌面端聊天 `onPaste`（`bot_save_temp_attachment` 限 10MB + 文件名净化）；②移动端聊天 `onPaste`（`ops::ATTACHMENT_SAVE` + 客户端压缩限 2.5MB + 唯一命名）；③macOS 原生内置终端 `terminal.m` `tryPasteClipboardImage`（`Cmd+V` / 右键 Paste 无文本且含 PNG/TIFF 时保存临时 PNG 并安全单引号转义路径注入终端）。 |
 | `I-052` | `shipped` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 核实工作区 `FilePreviewPane.tsx` 本地图片通过 `binaryBase64` `dataUrl` 直读（天然无 HTTP 旧缓存）；桌面 `BotMarkdown.tsx` 与移动端 `SimpleMarkdown.tsx` 均已支持严格 `http/https` 白名单的 `![alt](url)` 安全内联图片渲染（`loading="lazy"` + 自适应宽度）。 |
 | `I-053` | `shipped` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 已落地目标记录原语 `recordLatestNotificationTarget()` / `getLatestNotificationTarget()`（`src/lib/agentPresets.ts`），并在 `BotChatPage.tsx` 回复完成时记录目标、在 `App.tsx` 绑定 `Cmd+Option+Enter` / `Ctrl+Alt+Enter` 一键直达。 |
 | `I-054` | `shipped` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 已落地 `src/lib/notifyChime.ts`（默认全静音，`needsYou` / `done` / `error` 独立配置 `off`/`soft`/`ping`/`alert` 音效与 Web Audio 合成，含单测），并接入 `GeneralSection.tsx`「事件提示音」设置卡片与 `BotChatPage.tsx` 完成提醒触发。 |
@@ -219,9 +219,8 @@
 ## 四、当前进度快照（2026-12-24）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（60 项，85.7%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（61 项，87.1%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（9 项，诚实保留，未虚假标完成）**：
-  - 阶段性落地（1）：`I-051`
+- **`planned`（8 项，诚实保留，未虚假标完成）**：
   - 需跨端阻塞式 CLI 审批协议（1）：`I-062`
   - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`
