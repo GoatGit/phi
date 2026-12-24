@@ -140,8 +140,8 @@ export function TasksTab({
   )
     .slice()
     .sort((a, b) => {
-      const aNeeds = a.status === "In Review" ? 0 : 1;
-      const bNeeds = b.status === "In Review" ? 0 : 1;
+      const aNeeds = normalizeTaskStatus(a.status) === "In Review" ? 0 : 1;
+      const bNeeds = normalizeTaskStatus(b.status) === "In Review" ? 0 : 1;
       return aNeeds - bNeeds;
     });
 

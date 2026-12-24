@@ -68,6 +68,7 @@ impl MeshClient {
                     return Ok(id);
                 }
                 *ep_guard = None;
+                self.pool.lock().await.clear();
             }
         }
         let secret = load_or_create_secret_key_in(config_root)?;
@@ -234,8 +235,8 @@ impl MeshClient {
                 error: Some(err),
             };
         }
-        let conn = match self.get_connection(clean).await {
-            Ok((c, _)) => c,
+        let (conn, reused_cached) = match self.get_connection(clean).await {
+            Ok(pair) => pair,
             Err(err) => {
                 return PingResult {
                     node_id: target_node_id.to_string(),
@@ -252,10 +253,30 @@ impl MeshClient {
             payload: json!({}),
         };
         let started = Instant::now();
-        match Self::send_rpc_on_conn(&conn, &req, Duration::from_secs(12)).await {
+        let (final_conn, outcome) = match Self::send_rpc_on_conn(&conn, &req, Duration::from_secs(12)).await {
+            Ok(resp) => (conn, Ok(resp)),
+            Err((request_sent, err)) => {
+                self.evict_if_same(clean, &conn).await;
+                if reused_cached && !request_sent {
+                    match self.get_connection(clean).await {
+                        Ok((fresh_conn, _)) => {
+                            let retry = Self::send_rpc_on_conn(&fresh_conn, &req, Duration::from_secs(12)).await;
+                            if retry.is_err() {
+                                self.evict_if_same(clean, &fresh_conn).await;
+                            }
+                            (fresh_conn, retry.map_err(|(_, e)| e))
+                        }
+                        Err(e) => (conn, Err(e)),
+                    }
+                } else {
+                    (conn, Err(err))
+                }
+            }
+        };
+        match outcome {
             Ok(resp) if resp.ok => {
                 let rtt = started.elapsed().as_millis() as u64;
-                let path = detect_connection_path(&conn);
+                let path = detect_connection_path(&final_conn);
                 let _ = trust.record_ping(target_node_id, rtt, &path);
                 PingResult {
                     node_id: target_node_id.to_string(),
@@ -272,16 +293,13 @@ impl MeshClient {
                 path: "unknown".into(),
                 error: resp.error.or_else(|| Some("对端拒绝 ping".into())),
             },
-            Err((_, err)) => {
-                self.evict_if_same(clean, &conn).await;
-                PingResult {
-                    node_id: target_node_id.to_string(),
-                    ok: false,
-                    rtt_ms: None,
-                    path: "unknown".into(),
-                    error: Some(err),
-                }
-            }
+            Err(err) => PingResult {
+                node_id: target_node_id.to_string(),
+                ok: false,
+                rtt_ms: None,
+                path: "unknown".into(),
+                error: Some(err),
+            },
         }
     }
 }

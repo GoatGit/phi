@@ -126,9 +126,11 @@ export function TerminalTab({
     }
   };
 
+  const canTerminal = Boolean(node.permissions.terminal);
+
   const runCommand = async (raw?: string) => {
     const cmd = (raw ?? command).trim();
-    if (!cmd || running) return;
+    if (!canTerminal || !cmd || running) return;
     setRunning(true);
     setHistoryIdx(-1);
     if (!raw) setCommand("");
@@ -170,8 +172,6 @@ export function TerminalTab({
     setCommand(nextIdx === -1 ? "" : history[nextIdx] ?? "");
     inputRef.current?.focus();
   };
-
-  const canTerminal = Boolean(node.permissions.terminal);
 
   return (
     <div
@@ -326,7 +326,7 @@ export function TerminalTab({
                 key={item.cmd}
                 type="button"
                 className="pm-btn pm-btn-sm"
-                disabled={running}
+                disabled={!canTerminal || running}
                 onClick={() => void runCommand(item.cmd)}
                 style={{ fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
               >
