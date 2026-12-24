@@ -38,8 +38,9 @@ describe("RSI Cut V5-R1: Android voice permission, keyboard viewport, voice life
     expect(chat).toMatch(/import\s*\{[\s\S]*?\bMic\b[\s\S]*?\}\s*from\s*["']\.\/icons\/phiIconSet["']/);
 
     // Abort in-flight transcription and clear voiceError on target change
+    const wave = read("mobile/src/components/VoiceWaveformBar.tsx");
     expect(chat).toMatch(/transcribeAbortRef/);
-    expect(chat).toContain("取消录音");
+    expect(chat + wave).toContain("取消录音");
 
     // Preserve user's explicit ChatGPT-style Mic-only composer
     expect(chat).toContain('enterKeyHint="send"');

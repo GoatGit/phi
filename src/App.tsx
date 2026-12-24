@@ -351,6 +351,9 @@ function App() {
   const [preferredBotThreadId, setPreferredBotThreadId] = useState<
     string | null
   >(null);
+  const [preferredRemoteThreadId, setPreferredRemoteThreadId] = useState<
+    string | null
+  >(null);
 
   // 全局 Cmd+K / Ctrl+K 快捷命令面板（防长按抖动、修饰键误触与叠加其他弹窗）
   useEffect(() => {
@@ -2725,14 +2728,50 @@ function App() {
             className="flex min-h-0 flex-1 flex-col"
           >
             {selectedRemote?.kind === "bot" ? (
-              <RemoteBotChatView bot={selectedRemote.bot} />
+              <RemoteBotChatView
+                bot={selectedRemote.bot}
+                preferredThreadId={preferredRemoteThreadId}
+                onConsumedPreferredThread={() =>
+                  setPreferredRemoteThreadId(null)
+                }
+              />
             ) : selectedRemote?.kind === "group" ? (
               <RemoteGroupChatView
                 group={selectedRemote.group}
                 remoteBots={remoteNodes.bots}
+                preferredThreadId={preferredRemoteThreadId}
+                onConsumedPreferredThread={() =>
+                  setPreferredRemoteThreadId(null)
+                }
               />
             ) : selectedRemote?.kind === "workspace" ? (
-              <RemoteWorkspaceView workspace={selectedRemote.workspace} />
+              <RemoteWorkspaceView
+                workspace={selectedRemote.workspace}
+                onOpenThread={(th) => {
+                  const nodeId = selectedRemote.workspace.nodeId;
+                  if (th.targetKind === "group") {
+                    const grp = remoteNodes.groups.find(
+                      (g) => g.nodeId === nodeId && g.id === th.targetId,
+                    );
+                    if (!grp) {
+                      toast.error("未找到对应的远端群组");
+                      return;
+                    }
+                    setPreferredRemoteThreadId(th.id);
+                    setSelectedRemote({ kind: "group", group: grp });
+                    return;
+                  }
+                  const bot = remoteNodes.bots.find(
+                    (b) => b.nodeId === nodeId && b.id === th.targetId,
+                  );
+                  if (!bot) {
+                    toast.error("未找到对应的远端 Bot");
+                    return;
+                  }
+                  setPreferredRemoteThreadId(th.id);
+                  setSelectedRemote({ kind: "bot", bot });
+                }}
+              />
             ) : (
               renderContent()
             )}

@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ChevronLeft,
+  ChevronRight,
   Circle,
   Copy,
   FileText,
@@ -26,7 +27,11 @@ import { toast } from "sonner";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { netApi, type RemoteWorkspaceItem } from "@/lib/api/net";
+import {
+  formatRemotePeerError,
+  netApi,
+  type RemoteWorkspaceItem,
+} from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { cn } from "@/lib/utils";
 import { RemotePtyPanel } from "./RemotePtyPanel";
@@ -71,8 +76,14 @@ type WsTab = "chat" | "tasks" | "files" | "diff" | "terminal";
 
 export function RemoteWorkspaceView({
   workspace,
+  onOpenThread,
 }: {
   workspace: RemoteWorkspaceItem;
+  onOpenThread?: (thread: {
+    id: string;
+    targetKind: string;
+    targetId: string;
+  }) => void;
 }) {
   const machineLabel = shortMachineName(workspace.nodeName);
   const wsKey = `${workspace.nodeId}:${workspace.root}`;
@@ -327,7 +338,7 @@ export function RemoteWorkspaceView({
     } catch (e) {
       if (seq !== threadsReqRef.current) return;
       setWsThreads([]);
-      toast.error(e instanceof Error ? e.message : "加载工作区话题失败");
+      toast.error(formatRemotePeerError(e, "加载工作区话题失败"));
     } finally {
       if (seq === threadsReqRef.current) setThreadsLoading(false);
     }
@@ -363,7 +374,7 @@ export function RemoteWorkspaceView({
     } catch (e) {
       if (seq !== deliverReqRef.current) return;
       setDeliverTasks([]);
-      toast.error(e instanceof Error ? e.message : "加载待合并分支失败");
+      toast.error(formatRemotePeerError(e, "加载待合并分支失败"));
     }
   }, [workspace.nodeId, workspace.root]);
 
@@ -576,7 +587,7 @@ export function RemoteWorkspaceView({
     void netApi
       .remoteRunCancel(workspace.nodeId, runningStreamId)
       .catch((err) =>
-        toast.error(err instanceof Error ? err.message : "停止命令失败"),
+        toast.error(formatRemotePeerError(err, "停止命令失败")),
       );
   };
 
@@ -704,9 +715,11 @@ export function RemoteWorkspaceView({
               ) : (
                 <div className="space-y-1.5">
                   {wsThreads.map((th) => (
-                    <div
+                    <button
                       key={th.id}
-                      className="flex items-center justify-between gap-3 rounded-panel border border-border bg-surface px-4 py-3"
+                      type="button"
+                      onClick={() => onOpenThread?.(th)}
+                      className="flex w-full items-center justify-between gap-3 rounded-panel border border-border bg-surface px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-subtle"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <MessageSquare className="h-4 w-4 shrink-0 text-fg-3" />
@@ -717,10 +730,15 @@ export function RemoteWorkspaceView({
                           {th.targetKind === "group" ? "群组" : "Bot"}
                         </span>
                       </div>
-                      <span className="shrink-0 text-[11px] text-fg-3">
-                        {new Date(th.updatedAt).toLocaleString()}
+                      <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-fg-3">
+                        <span className="tabular-nums">
+                          {new Date(th.updatedAt).toLocaleString()}
+                        </span>
+                        {onOpenThread && (
+                          <ChevronRight className="h-3.5 w-3.5 text-fg-3" />
+                        )}
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -1063,9 +1081,7 @@ export function RemoteWorkspaceView({
                                       .catch((err) => {
                                         if (wsKeyRef.current !== targetWsKey) return;
                                         toast.error(
-                                          err instanceof Error
-                                            ? err.message
-                                            : "保存失败",
+                                          formatRemotePeerError(err, "保存失败"),
                                         );
                                       })
                                       .finally(() => {
@@ -1224,9 +1240,7 @@ export function RemoteWorkspaceView({
                                       })
                                       .catch((err) =>
                                         toast.error(
-                                          err instanceof Error
-                                            ? err.message
-                                            : "合并失败",
+                                          formatRemotePeerError(err, "合并失败"),
                                         ),
                                       )
                                       .finally(() => setDeliveringId(null));

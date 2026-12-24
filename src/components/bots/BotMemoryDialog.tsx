@@ -14,7 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { botsApi, type BotDualMemory } from "@/lib/api/bots";
-import { netApi } from "@/lib/api/net";
+import { formatRemotePeerError, netApi } from "@/lib/api/net";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_INJECT_LIMIT = 4000;
@@ -98,7 +98,7 @@ export function BotMemoryDialog({
       })
       .catch((err) => {
         if (sessionSeqRef.current !== seq) return;
-        const msg = String(err);
+        const msg = formatRemotePeerError(err, "加载记忆失败");
         setLoadError(msg);
         toast.error(msg);
       })
@@ -110,7 +110,9 @@ export function BotMemoryDialog({
     };
   }, [open, botId, workspaceRoot, nodeId]);
 
+  const isRemoteGlobal = Boolean(nodeId) && scope === "global";
   const globalDirty =
+    !nodeId &&
     data !== null &&
     (globalPersona !== data.globalPersona ||
       globalMemory !== data.globalMemory);
@@ -136,7 +138,8 @@ export function BotMemoryDialog({
     const seq = sessionSeqRef.current;
     setSaving(true);
     try {
-      const saveGlobal = globalDirty || (!workspaceDirty && scope === "global");
+      const saveGlobal =
+        !nodeId && (globalDirty || (!workspaceDirty && scope === "global"));
       const saveWorkspace =
         Boolean(workspaceRoot) &&
         (workspaceDirty || (!globalDirty && scope === "workspace"));
@@ -297,7 +300,9 @@ export function BotMemoryDialog({
 
         <p className="text-[11.5px] leading-relaxed text-fg-3">
           {scope === "global"
-            ? t("bots.memory.globalScopeHint")
+            ? nodeId
+              ? "远端全局记忆为只读，仅工作区记忆支持远程微调。"
+              : t("bots.memory.globalScopeHint")
             : workspaceRoot
               ? t("bots.memory.workspaceScopeHint")
               : t("bots.memory.workspaceNotMounted")}
@@ -336,9 +341,11 @@ export function BotMemoryDialog({
               <Textarea
                 id="bot-memory-textarea"
                 rows={7}
+                readOnly={isRemoteGlobal}
                 value={activeMemory}
                 placeholder={t("bots.memory.memoryPlaceholder")}
                 onChange={(e) => {
+                  if (isRemoteGlobal) return;
                   const val = e.target.value;
                   if (scope === "global") setGlobalMemory(val);
                   else setWorkspaceMemory(val);
@@ -382,9 +389,11 @@ export function BotMemoryDialog({
                   <Textarea
                     id="bot-persona-textarea"
                     rows={3}
+                    readOnly={isRemoteGlobal}
                     value={activePersona}
                     placeholder={t("bots.memory.personaPlaceholder")}
                     onChange={(e) => {
+                      if (isRemoteGlobal) return;
                       const val = e.target.value;
                       if (scope === "global") setGlobalPersona(val);
                       else setWorkspacePersona(val);

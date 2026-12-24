@@ -338,8 +338,9 @@ html, body, #root {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 6px 14px calc(18px + var(--safe-bottom));
+  background: var(--drawer-bg);
 }
-.pm-body-chat { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.pm-body-chat { display: flex; flex-direction: column; overflow: hidden; padding: 0; background: var(--bg); }
 
 /* 对话全屏画布 + 底部悬浮胶囊输入栏 */
 .pm-chat-canvas {
@@ -423,6 +424,93 @@ html, body, #root {
 }
 .pm-pill-icon:disabled { opacity: 0.35; cursor: not-allowed; }
 .pm-pill-rec { color: var(--danger-text); }
+.pm-voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 2px;
+  animation: pm-voice-bar-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.pm-voice-wave-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.pm-voice-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.pm-voice-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.pm-voice-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: none;
+  background: var(--subtle);
+  color: var(--fg-1);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.pm-voice-action:active { transform: scale(0.93); background: var(--selected); }
+.pm-voice-action:disabled { opacity: 0.4; cursor: not-allowed; }
+.pm-voice-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.pm-voice-send:active { transform: scale(0.93); filter: brightness(0.92); }
+.pm-voice-send:disabled { opacity: 0.4; cursor: not-allowed; }
+@keyframes pm-voice-bar-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+.pm-voice-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.pm-voice-dots span {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fg-3);
+  animation: pm-voice-dot-pulse 1s ease-in-out infinite;
+}
+.pm-voice-dots span:nth-child(2) { animation-delay: 0.16s; }
+.pm-voice-dots span:nth-child(3) { animation-delay: 0.32s; }
+@keyframes pm-voice-dot-pulse {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pm-voice-bar, .pm-voice-dots span { animation: none; }
+}
 .pm-voice-status { text-align: center; font-size: 12.5px; line-height: 1.4; padding: 0 8px; }
 .pm-voice-rec-label { color: var(--danger-text); font-weight: 550; font-variant-numeric: tabular-nums; }
 .pm-voice-err { color: var(--danger-text); }
@@ -522,9 +610,16 @@ html, body, #root {
 }
 .pm-input:focus, .pm-select:focus { border-color: var(--accent); box-shadow: var(--ring); }
 
-.pm-segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 10px; background: var(--subtle); border: 1px solid var(--border); }
-.pm-seg-btn { height: 38px; border: none; border-radius: 8px; background: transparent; color: var(--fg-2); font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
-.pm-seg-btn-active { background: var(--bg); color: var(--fg-1); }
+.pm-segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border-radius: 10px; background: var(--subtle); border: 1px solid var(--border); }
+.pm-segmented-inline { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.pm-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 10px; border: none; border-radius: 7px; background: transparent; color: var(--fg-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease; }
+.pm-seg-btn-active { background: var(--bg); color: var(--fg-1); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.pm-theme-row { flex-wrap: nowrap; }
+.pm-row-label { font-size: 15px; font-weight: 500; color: var(--fg-1); white-space: nowrap; flex-shrink: 0; }
+.pm-switch { position: relative; display: inline-flex; align-items: center; width: 46px; height: 28px; padding: 3px; border: none; border-radius: 999px; background: var(--border-strong); cursor: pointer; flex-shrink: 0; transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.pm-switch-on { background: var(--accent); }
+.pm-switch-thumb { width: 22px; height: 22px; border-radius: 999px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24); transform: translateX(0); transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.pm-switch-on .pm-switch-thumb { transform: translateX(18px); }
 
 /* 6 格 9 宫格数字配对码（避开 WKWebView opacity:0 bug） */
 .pm-otp-wrap { position: relative; cursor: text; }
@@ -586,8 +681,12 @@ html, body, #root {
 .pm-sheet-section { margin-top: 14px; }
 .pm-sheet-empty { padding: 24px 8px; text-align: center; color: var(--fg-3); font-size: 13px; }
 .pm-section-label { font-size: 12px; font-weight: 550; color: var(--fg-3); padding: 0 4px 6px; }
-.pm-group { border-radius: 14px; background: var(--surface); overflow: hidden; }
-.pm-sheet-panel .pm-group { background: var(--bg); }
+.pm-group { border-radius: 14px; background: var(--bg); border: 1px solid var(--border); box-shadow: var(--shadow-card); overflow: hidden; }
+.pm-sheet-panel .pm-group { background: var(--bg); box-shadow: none; }
+:root[data-theme="dark"] .pm-group { background: var(--surface); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pm-group { background: var(--surface); }
+}
 .pm-group-pad { padding: 12px 14px; }
 .pm-group-pad-sm { padding: 8px 10px; }
 .pm-group-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 50px; padding: 10px 14px; color: var(--fg-1); font-size: 15px; }

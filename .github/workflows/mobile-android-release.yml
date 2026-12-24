@@ -146,6 +146,8 @@ jobs:
         with:
           tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
           name: "PHI Android ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}"
+          # 避免移动端发版抢占桌面端 releases/latest，否则桌面更新器 latest.json 会 404
+          make_latest: "false"
           files: dist-android/*
           generate_release_notes: true
 

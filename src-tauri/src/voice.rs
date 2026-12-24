@@ -1,9 +1,11 @@
 use base64::Engine as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tauri::Emitter;
 
 const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
 const TARGET_SAMPLE_RATE: u32 = 16_000;
@@ -130,13 +132,13 @@ fn merge_voice_settings_for_save(
 /// 原生 Rust 麦克风录音（绕过 macOS WKWebView `getUserMedia` 限制，稳定触发系统权限弹窗）。
 /// 放到 `spawn_blocking` 中执行，避免权限弹窗或驱动初始化阻塞 Tauri 主线程。
 #[tauri::command]
-pub async fn voice_start_recording() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(voice_start_recording_blocking)
+pub async fn voice_start_recording(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || voice_start_recording_blocking(app))
         .await
         .map_err(|e| format!("录音任务执行失败：{e}"))?
 }
 
-fn voice_start_recording_blocking() -> Result<(), String> {
+fn voice_start_recording_blocking(app: tauri::AppHandle) -> Result<(), String> {
     let mut slot = recorder_slot()
         .lock()
         .map_err(|_| "recorder_lock_poisoned".to_string())?;
@@ -148,6 +150,8 @@ fn voice_start_recording_blocking() -> Result<(), String> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let samples = Arc::new(Mutex::new(Vec::<f32>::new()));
     let samples_bg = Arc::clone(&samples);
+    let level_bits = Arc::new(AtomicU32::new(0));
+    let level_bits_bg = Arc::clone(&level_bits);
 
     let join = std::thread::spawn(move || {
         let host = cpal::default_host();
@@ -177,14 +181,26 @@ fn voice_start_recording_blocking() -> Result<(), String> {
         let stream_res = match supported.sample_format() {
             cpal::SampleFormat::F32 => {
                 let buf = Arc::clone(&samples_bg);
+                let lvl = Arc::clone(&level_bits_bg);
                 device.build_input_stream(
                     &supported.into(),
                     move |data: &[f32], _| {
+                        let mut sum_sq = 0.0_f32;
+                        let mut count = 0usize;
                         if let Ok(mut out) = buf.lock() {
                             for frame in data.chunks(channels.max(1)) {
                                 let mono = frame.iter().copied().sum::<f32>()
                                     / (frame.len().max(1) as f32);
+                                sum_sq += mono * mono;
+                                count += 1;
                                 out.push(mono);
+                            }
+                        }
+                        if count > 0 {
+                            let rms = (sum_sq / count as f32).sqrt();
+                            let prev = f32::from_bits(lvl.load(Ordering::Relaxed));
+                            if rms > prev {
+                                lvl.store(rms.to_bits(), Ordering::Relaxed);
                             }
                         }
                     },
@@ -194,9 +210,12 @@ fn voice_start_recording_blocking() -> Result<(), String> {
             }
             cpal::SampleFormat::I16 => {
                 let buf = Arc::clone(&samples_bg);
+                let lvl = Arc::clone(&level_bits_bg);
                 device.build_input_stream(
                     &supported.into(),
                     move |data: &[i16], _| {
+                        let mut sum_sq = 0.0_f32;
+                        let mut count = 0usize;
                         if let Ok(mut out) = buf.lock() {
                             for frame in data.chunks(channels.max(1)) {
                                 let mono = frame
@@ -204,7 +223,16 @@ fn voice_start_recording_blocking() -> Result<(), String> {
                                     .map(|&s| (s as f32) / 32768.0)
                                     .sum::<f32>()
                                     / (frame.len().max(1) as f32);
+                                sum_sq += mono * mono;
+                                count += 1;
                                 out.push(mono);
+                            }
+                        }
+                        if count > 0 {
+                            let rms = (sum_sq / count as f32).sqrt();
+                            let prev = f32::from_bits(lvl.load(Ordering::Relaxed));
+                            if rms > prev {
+                                lvl.store(rms.to_bits(), Ordering::Relaxed);
                             }
                         }
                     },
@@ -214,9 +242,12 @@ fn voice_start_recording_blocking() -> Result<(), String> {
             }
             cpal::SampleFormat::U16 => {
                 let buf = Arc::clone(&samples_bg);
+                let lvl = Arc::clone(&level_bits_bg);
                 device.build_input_stream(
                     &supported.into(),
                     move |data: &[u16], _| {
+                        let mut sum_sq = 0.0_f32;
+                        let mut count = 0usize;
                         if let Ok(mut out) = buf.lock() {
                             for frame in data.chunks(channels.max(1)) {
                                 let mono = frame
@@ -224,7 +255,16 @@ fn voice_start_recording_blocking() -> Result<(), String> {
                                     .map(|&s| ((s as f32) - 32768.0) / 32768.0)
                                     .sum::<f32>()
                                     / (frame.len().max(1) as f32);
+                                sum_sq += mono * mono;
+                                count += 1;
                                 out.push(mono);
+                            }
+                        }
+                        if count > 0 {
+                            let rms = (sum_sq / count as f32).sqrt();
+                            let prev = f32::from_bits(lvl.load(Ordering::Relaxed));
+                            if rms > prev {
+                                lvl.store(rms.to_bits(), Ordering::Relaxed);
                             }
                         }
                     },
@@ -250,7 +290,16 @@ fn voice_start_recording_blocking() -> Result<(), String> {
             return;
         }
         let _ = ready_tx.send(Ok(sample_rate));
-        let _ = stop_rx.recv();
+        loop {
+            match stop_rx.recv_timeout(Duration::from_millis(45)) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let rms = f32::from_bits(level_bits.swap(0, Ordering::Relaxed));
+                    let level = ((rms - 0.008) * 10.0).clamp(0.0, 1.0);
+                    let _ = app.emit("voice:level", level);
+                }
+            }
+        }
         drop(stream);
     });
 

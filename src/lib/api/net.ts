@@ -433,3 +433,25 @@ export const netApi = {
     });
   },
 };
+
+/**
+ * 将 Tauri `invoke` 抛出的字符串或 Error 转为对用户可读的远端错误提示，
+ * 避免 `err instanceof Error` 吞掉 `unsupported-op:...` / `permission-denied:...` 等原始原因。
+ */
+export function formatRemotePeerError(err: unknown, fallback: string): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : String(err ?? "");
+  const clean = raw.trim();
+  if (!clean) return fallback;
+  if (clean.includes("unsupported-op:")) {
+    return "对端 PHI 版本过旧（暂不支持此功能），请升级对端至 v2.0.3+";
+  }
+  if (clean.includes("permission-denied:")) {
+    return `${fallback}：对端未开启对应权限`;
+  }
+  return clean;
+}

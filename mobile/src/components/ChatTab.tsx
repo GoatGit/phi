@@ -39,6 +39,7 @@ import {
   useVoiceRecorder,
   type RecordedAudio,
 } from "../lib/useVoiceRecorder";
+import { VoiceWaveformBar } from "./VoiceWaveformBar";
 
 export interface ChatTarget {
   kind: "bot" | "group";
@@ -243,7 +244,7 @@ export function ChatTab({
     [],
   );
 
-  const runVoiceTranscribe = async (audio: RecordedAudio) => {
+  const runVoiceTranscribe = async (audio: RecordedAudio, autoSend = false) => {
     const reqKey = voiceTargetKeyRef.current;
     transcribeAbortRef.current?.abort();
     const controller = new AbortController();
@@ -254,7 +255,16 @@ export function ChatTab({
       const text = await transcribeMobileAudio(audio, node.nodeId, controller.signal);
       if (controller.signal.aborted || voiceTargetKeyRef.current !== reqKey) return;
       if (text) {
-        setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text));
+        if (autoSend) {
+          const prev = draftRef.current.trim();
+          const combined = prev ? `${prev} ${text}` : text;
+          const sent = await handleSend(combined, false, () => setDraft(""));
+          if (!sent) {
+            setDraft((cur) => (cur.trim() ? `${cur} ${text}` : text));
+          }
+        } else {
+          setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text));
+        }
       } else {
         setVoiceError("未识别到清晰语音");
       }
@@ -281,11 +291,16 @@ export function ChatTab({
     }
   };
 
+  const stopVoiceWithAction = async (autoSend: boolean) => {
+    setVoiceError(null);
+    const audio = voiceRecorder.stop();
+    if (audio) await runVoiceTranscribe(audio, autoSend);
+  };
+
   const toggleVoiceInput = async () => {
     setVoiceError(null);
     if (voiceRecorder.recording) {
-      const audio = voiceRecorder.stop();
-      if (audio) await runVoiceTranscribe(audio);
+      await stopVoiceWithAction(false);
       return;
     }
     try {
@@ -619,10 +634,15 @@ export function ChatTab({
     [node.nodeId],
   );
 
-  const handleSend = async (overrideText?: string, continueRelay = false) => {
-    if (!selected || sending) return;
+  const handleSend = async (
+    overrideText?: string,
+    continueRelay = false,
+    onAccepted?: () => void,
+  ): Promise<boolean> => {
+    if (!selected || sending) return false;
     const bodyText = (overrideText ?? draft).trim();
-    if (!bodyText && attachments.length === 0 && !continueRelay) return;
+    if (!bodyText && attachments.length === 0 && !continueRelay) return false;
+    onAccepted?.();
     const sentAttachments = !overrideText ? [...attachments] : [];
     const prefix =
       sentAttachments.length > 0
@@ -667,7 +687,7 @@ export function ChatTab({
           workspaceRoot,
           requestId,
         });
-        if (activeRequestIdRef.current !== requestId || targetKeyRef.current !== reqTargetKey) return;
+        if (activeRequestIdRef.current !== requestId || targetKeyRef.current !== reqTargetKey) return true;
         if (res.threadId) setThreadId(res.threadId);
         setMessages((prev) => [
           ...prev,
@@ -685,7 +705,7 @@ export function ChatTab({
           continueRelay,
           requestId,
         });
-        if (activeRequestIdRef.current !== requestId || targetKeyRef.current !== reqTargetKey) return;
+        if (activeRequestIdRef.current !== requestId || targetKeyRef.current !== reqTargetKey) return true;
         setThreadId(res.threadId);
         setMessages((prev) => [
           ...prev,
@@ -697,14 +717,16 @@ export function ChatTab({
           })),
         ]);
       }
+      return true;
     } catch (e) {
-      if (activeRequestIdRef.current !== requestId) return;
+      if (activeRequestIdRef.current !== requestId) return true;
       if (targetKeyRef.current === reqTargetKey) {
         setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
-        if (!overrideText && bodyText) setDraft(bodyText);
+        if ((!overrideText || onAccepted) && bodyText) setDraft(bodyText);
         if (!overrideText && sentAttachments.length > 0) setAttachments(sentAttachments);
         setError(formatMobileError(e));
       }
+      return true;
     } finally {
       if (activeRequestIdRef.current === requestId) {
         activeRequestIdRef.current = null;
@@ -936,17 +958,16 @@ export function ChatTab({
           </div>
         )}
 
-        {voiceRecorder.recording && (
-          <div className="pm-voice-status" role="status">
-            <span className="pm-voice-rec-label">
-              录音中 {String(Math.floor(voiceRecorder.elapsedSeconds / 60)).padStart(2, "0")}:
-              {String(voiceRecorder.elapsedSeconds % 60).padStart(2, "0")}
-            </span>
-          </div>
-        )}
         {!voiceRecorder.recording && transcribing && (
           <div className="pm-voice-status" role="status">
-            <span className="pm-muted">正在识别语音…</span>
+            <span className="pm-muted">
+              正在识别语音
+              <span className="pm-voice-dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+            </span>
           </div>
         )}
         {!voiceRecorder.recording && !transcribing && (
@@ -1361,9 +1382,20 @@ export function ChatTab({
         )}
 
         <div className="pm-pill-composer">
-          <button
-            type="button"
-            className="pm-pill-icon"
+          {voiceRecorder.recording ? (
+            <VoiceWaveformBar
+              levelsRef={voiceRecorder.levelsRef}
+              elapsedSeconds={voiceRecorder.elapsedSeconds}
+              disabled={!selected || transcribing}
+              onCancel={() => voiceRecorder.cancel()}
+              onStopToDraft={() => void stopVoiceWithAction(false)}
+              onStopAndSend={() => void stopVoiceWithAction(true)}
+            />
+          ) : (
+            <>
+              <button
+                type="button"
+                className="pm-pill-icon"
             aria-label="添加工作区、文件或技能"
             onClick={() => {
               textareaRef.current?.blur();
@@ -1442,31 +1474,18 @@ export function ChatTab({
             </button>
           ) : (
             <>
-              {voiceRecorder.recording && (
-                <button
-                  type="button"
-                  className="pm-pill-icon pm-pill-icon-sub"
-                  aria-label="取消录音"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => voiceRecorder.cancel()}
-                >
-                  <X size={18} strokeWidth={2} />
-                </button>
-              )}
               <button
                 type="button"
-                className={`pm-pill-icon pm-pill-icon-sub ${voiceRecorder.recording ? "pm-pill-rec" : ""}`}
-                aria-label={voiceRecorder.recording ? "停止录音" : transcribing ? "正在转写语音" : "语音输入"}
+                className="pm-pill-icon pm-pill-icon-sub"
+                aria-label={transcribing ? "正在转写语音" : "语音输入"}
                 disabled={!selected || transcribing}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void toggleVoiceInput()}
               >
-                {voiceRecorder.recording ? (
-                  <Square size={15} fill="currentColor" />
-                ) : (
-                  <Mic size={22} strokeWidth={1.95} />
-                )}
+                <Mic size={22} strokeWidth={1.95} />
               </button>
+            </>
+          )}
             </>
           )}
         </div>

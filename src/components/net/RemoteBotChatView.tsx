@@ -38,6 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  formatRemotePeerError,
   netApi,
   type RemoteBotItem,
   type RemoteEngineEntry,
@@ -77,7 +78,15 @@ interface RemoteThreadSummary {
   updatedAt: number;
 }
 
-export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
+export function RemoteBotChatView({
+  bot,
+  preferredThreadId = null,
+  onConsumedPreferredThread,
+}: {
+  bot: RemoteBotItem;
+  preferredThreadId?: string | null;
+  onConsumedPreferredThread?: () => void;
+}) {
   const storeKey = `${bot.nodeId}:${bot.id}`;
   const { messages, threadId, sending, activeRequestId } =
     useRemoteBotState(storeKey);
@@ -130,6 +139,8 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
   botKeyRef.current = storeKey;
   const threadLoadSeqRef = useRef(0);
   const msgLoadSeqRef = useRef(0);
+  const preferredThreadIdRef = useRef<string | null>(preferredThreadId);
+  preferredThreadIdRef.current = preferredThreadId;
   const machineLabel = shortMachineName(bot.nodeName);
 
   const loadThreads = useCallback(async () => {
@@ -180,7 +191,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
         if (seq !== msgLoadSeqRef.current || botKeyRef.current !== keyAtStart) {
           return;
         }
-        toast.error(err instanceof Error ? err.message : "加载远端话题失败");
+        toast.error(formatRemotePeerError(err, "加载远端话题失败"));
       }
     },
     [bot.nodeId, storeKey],
@@ -208,11 +219,16 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     const existingThreadId = getBotState(storeKey).threadId;
     void loadThreads().then((list) => {
       if (cancelled) return;
-      if (!existingThreadId && list.length > 0) {
+      const targetPreferred = preferredThreadIdRef.current;
+      const currentThreadId = getBotState(storeKey).threadId;
+      if (targetPreferred) {
+        const matched = list.find((t) => t.id === targetPreferred);
+        if (matched) setMountedRoot(matched.workspaceRoot ?? null);
+      } else if (!existingThreadId && !currentThreadId && list.length > 0) {
         setMountedRoot(list[0].workspaceRoot ?? null);
         void loadThreadMessages(list[0].id);
-      } else if (existingThreadId) {
-        const matched = list.find((t) => t.id === existingThreadId);
+      } else if (currentThreadId) {
+        const matched = list.find((t) => t.id === currentThreadId);
         if (matched) setMountedRoot(matched.workspaceRoot ?? null);
       }
     });
@@ -233,6 +249,18 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id, bot.nodeId, storeKey]);
+
+  useEffect(() => {
+    if (!preferredThreadId) return;
+    let cancelled = false;
+    void loadThreadMessages(preferredThreadId).finally(() => {
+      if (!cancelled) onConsumedPreferredThread?.();
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferredThreadId, storeKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -340,7 +368,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
         }
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "删除话题失败");
+      toast.error(formatRemotePeerError(err, "删除话题失败"));
     }
   };
 
@@ -356,7 +384,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
       void loadThreads();
     } catch (err) {
       setMountedRoot(prev);
-      toast.error(err instanceof Error ? err.message : "挂载工作区失败");
+      toast.error(formatRemotePeerError(err, "挂载工作区失败"));
     }
   };
 
@@ -365,7 +393,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
     void netApi
       .remoteRunCancel(bot.nodeId, activeRequestId)
       .catch((err) =>
-        toast.error(err instanceof Error ? err.message : "停止失败"),
+        toast.error(formatRemotePeerError(err, "停止失败")),
       );
   };
 
@@ -570,7 +598,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
             : `已在 ${machineLabel} 创建 ${res.detail.task.id}`,
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "建卡失败");
+      toast.error(formatRemotePeerError(err, "建卡失败"));
     } finally {
       setDistillSubmitting(false);
     }
@@ -603,7 +631,7 @@ export function RemoteBotChatView({ bot }: { bot: RemoteBotItem }) {
       toast.success(`已在 ${machineLabel} 创建任务「${result.title}」`);
       setPendingTaskDraft(null);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "创建任务失败");
+      toast.error(formatRemotePeerError(err, "创建任务失败"));
     } finally {
       setTaskSubmitting(false);
     }

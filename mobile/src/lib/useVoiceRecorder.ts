@@ -8,6 +8,7 @@ export interface RecordedAudio {
 
 const TARGET_SAMPLE_RATE = 16_000;
 const MAX_DURATION_SECONDS = 120;
+const WAVEFORM_BAR_COUNT = 56;
 
 function downsampleTo16k(
   input: Float32Array,
@@ -160,6 +161,7 @@ export async function transcribeMobileAudio(
 export function useVoiceRecorder() {
   const [recording, setRecording] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const levelsRef = useRef<number[]>(new Array(WAVEFORM_BAR_COUNT).fill(0));
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const procRef = useRef<ScriptProcessorNode | null>(null);
@@ -211,12 +213,14 @@ export function useVoiceRecorder() {
       setElapsedSeconds(0);
     }
     chunksRef.current = [];
+    levelsRef.current.fill(0);
     if (!chunks.length) return null;
     return encodeWavBase64(chunks, rate);
   }, [cleanup]);
 
   const cancel = useCallback(() => {
     chunksRef.current = [];
+    levelsRef.current.fill(0);
     cleanup();
     if (mountedRef.current) {
       setRecording(false);
@@ -255,12 +259,24 @@ export function useVoiceRecorder() {
         }
         sampleRateRef.current = ctx.sampleRate || TARGET_SAMPLE_RATE;
         const source = ctx.createMediaStreamSource(stream);
-        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        const processor = ctx.createScriptProcessor(2048, 1, 1);
         chunksRef.current = [];
+        levelsRef.current.fill(0);
         processor.onaudioprocess = (event) => {
-          chunksRef.current.push(
-            new Float32Array(event.inputBuffer.getChannelData(0)),
-          );
+          const data = event.inputBuffer.getChannelData(0);
+          chunksRef.current.push(new Float32Array(data));
+          let sumSq = 0;
+          for (let i = 0; i < data.length; i += 2) {
+            const s = data[i];
+            sumSq += s * s;
+          }
+          const rms = Math.sqrt(sumSq / Math.max(1, data.length / 2));
+          const level = Math.min(1, Math.max(0, (rms - 0.008) * 10));
+          const buf = levelsRef.current;
+          const prev = buf[buf.length - 1] ?? 0;
+          const smoothed = level > prev ? prev * 0.25 + level * 0.75 : prev * 0.55 + level * 0.45;
+          buf.shift();
+          buf.push(smoothed);
         };
         source.connect(processor);
         processor.connect(ctx.destination);
@@ -294,5 +310,5 @@ export function useVoiceRecorder() {
     [cleanup, stop],
   );
 
-  return { recording, elapsedSeconds, start, stop, cancel };
+  return { recording, elapsedSeconds, levelsRef, start, stop, cancel };
 }

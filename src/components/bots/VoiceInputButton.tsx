@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Loader2, Mic, Square, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import { isMac } from "@/lib/platform";
 import {
   detectVoiceRegionHint,
@@ -27,11 +27,130 @@ interface VoiceTranscribeResult {
 }
 
 const MAX_DURATION_SECONDS = 120;
+const WAVEFORM_BAR_COUNT = 40;
 
 function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function DesktopVoiceWaveform({
+  levelsRef,
+}: {
+  levelsRef: React.MutableRefObject<number[]>;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+    let rafId = 0;
+    let activeColor = "#18181b";
+    let idleColor = "rgba(101, 101, 110, 0.32)";
+
+    const syncColors = () => {
+      const rootStyle = window.getComputedStyle(document.documentElement);
+      const isDark = document.documentElement.classList.contains("dark");
+      const fg1 = rootStyle.getPropertyValue("--fg-1").trim();
+      if (fg1) {
+        activeColor = fg1.includes(" ") ? `hsl(${fg1})` : fg1;
+      } else {
+        activeColor = isDark ? "#f4f4f5" : "#18181b";
+      }
+      idleColor = isDark
+        ? "rgba(161, 161, 170, 0.34)"
+        : "rgba(101, 101, 110, 0.30)";
+    };
+    syncColors();
+
+    const observer = new MutationObserver(syncColors);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-theme"],
+    });
+
+    const draw = () => {
+      const rect = canvas.getBoundingClientRect();
+      const width = Math.max(1, Math.floor(rect.width));
+      const height = Math.max(1, Math.floor(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const dotSize = 2.4;
+      const gap = 4.6;
+      const maxSlots = Math.max(10, Math.floor((width - 2) / gap));
+      const levels = levelsRef.current;
+      const startOffset = Math.max(0, levels.length - maxSlots);
+      const centerY = height / 2;
+      const maxBarHalf = Math.max(5, centerY - 3);
+      const rightEdge = width - 1;
+
+      for (let slot = 0; slot < maxSlots; slot++) {
+        const sampleIdx = startOffset + slot;
+        const level =
+          sampleIdx >= 0 && sampleIdx < levels.length
+            ? (levels[sampleIdx] ?? 0)
+            : 0;
+        const x = rightEdge - (maxSlots - 1 - slot) * gap;
+
+        if (level < 0.045) {
+          ctx.fillStyle = idleColor;
+          ctx.beginPath();
+          ctx.arc(x, centerY, dotSize / 2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const eased = Math.pow(level, 0.78);
+          const halfH = Math.max(dotSize / 2 + 1, eased * maxBarHalf);
+          const barW = 2.2;
+          ctx.save();
+          ctx.globalAlpha = 0.45 + Math.min(0.55, eased * 0.65);
+          ctx.fillStyle = activeColor;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(x - barW / 2, centerY - halfH, barW, halfH * 2, barW / 2);
+          } else {
+            ctx.rect(x - barW / 2, centerY - halfH, barW, halfH * 2);
+          }
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      if (!reducedMotion) {
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    draw();
+    const timerId = reducedMotion ? window.setInterval(draw, 180) : null;
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (timerId !== null) window.clearInterval(timerId);
+      observer.disconnect();
+    };
+  }, [levelsRef]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="h-6 w-[112px] shrink-0"
+    />
+  );
 }
 
 /**
@@ -57,7 +176,32 @@ export function VoiceInputButton({
     null,
   );
   const timerRef = useRef<number | null>(null);
+  const levelsRef = useRef<number[]>(new Array(WAVEFORM_BAR_COUNT).fill(0));
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    if (!recording || !isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<number>("voice:level", (ev) => {
+      if (disposed) return;
+      const raw = typeof ev.payload === "number" ? ev.payload : 0;
+      const level = Math.min(1, Math.max(0, raw));
+      const buf = levelsRef.current;
+      const prev = buf[buf.length - 1] ?? 0;
+      const smoothed =
+        level > prev ? prev * 0.25 + level * 0.75 : prev * 0.55 + level * 0.45;
+      buf.shift();
+      buf.push(smoothed);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [recording]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -152,6 +296,7 @@ export function VoiceInputButton({
 
   const handleStopAndTranscribe = useCallback(async () => {
     clearTimer();
+    levelsRef.current.fill(0);
     setRecording(false);
     setElapsedSeconds(0);
     try {
@@ -167,6 +312,7 @@ export function VoiceInputButton({
 
   const handleCancel = useCallback(() => {
     clearTimer();
+    levelsRef.current.fill(0);
     setRecording(false);
     setElapsedSeconds(0);
     void invoke("voice_cancel_recording").catch(() => undefined);
@@ -181,6 +327,7 @@ export function VoiceInputButton({
       return;
     }
     try {
+      levelsRef.current.fill(0);
       await invoke("voice_start_recording");
       setRecording(true);
       setElapsedSeconds(0);
@@ -245,48 +392,56 @@ export function VoiceInputButton({
 
   return (
     <>
-      {recording && (
-        <div className="me-1 inline-flex h-8 items-center gap-1.5 rounded-full border border-danger bg-danger-soft px-2.5 text-[11.5px] font-medium text-danger-text">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-danger" />
-          <span className="font-mono tabular-nums">
-            {formatTimer(elapsedSeconds)}
-          </span>
+      {recording ? (
+        <div
+          role="group"
+          aria-label={`录音中 ${formatTimer(elapsedSeconds)}`}
+          className="me-1.5 inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-surface px-1 shadow-v7-xs transition-all duration-150"
+        >
           <button
             type="button"
             aria-label="取消录音"
+            title="取消录音（Esc）"
             onClick={handleCancel}
-            className="ms-0.5 flex h-4 w-4 items-center justify-center rounded-full hover:bg-danger-soft"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-2 transition-colors hover:bg-selected hover:text-fg-1"
           >
-            <X className="h-3 w-3" />
+            <X className="h-3.5 w-3.5" />
+          </button>
+
+          <DesktopVoiceWaveform levelsRef={levelsRef} />
+
+          <span className="shrink-0 font-mono text-[11px] tabular-nums text-fg-3">
+            {formatTimer(elapsedSeconds)}
+          </span>
+
+          <button
+            type="button"
+            aria-label="停止录音并转写"
+            title={`停止并转写（${shortcutLabel} · Esc 取消）`}
+            onClick={() => void handleStopAndTranscribe()}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-action text-action-fg transition-transform hover:brightness-95 active:scale-95"
+          >
+            <Square className="h-2.5 w-2.5 fill-current" />
           </button>
         </div>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled || transcribing}
+          aria-label={transcribing ? "正在识别语音" : "语音输入"}
+          title={
+            transcribing ? "正在识别语音…" : `语音输入（${shortcutLabel}）`
+          }
+          onClick={() => void handleToggle()}
+          className="me-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-subtle text-fg-2 transition-colors hover:border-border-strong hover:text-fg-1 disabled:opacity-50"
+        >
+          {transcribing ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Mic className="h-3.5 w-3.5" />
+          )}
+        </button>
       )}
-
-      <button
-        type="button"
-        disabled={disabled || transcribing}
-        aria-label={recording ? "停止录音并转写" : "语音输入"}
-        title={
-          recording
-            ? `点击停止并转写（${shortcutLabel} · Esc 取消）`
-            : `语音输入（${shortcutLabel}）`
-        }
-        onClick={() => void handleToggle()}
-        className={cn(
-          "me-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors disabled:opacity-50",
-          recording
-            ? "border-danger bg-danger text-white hover:brightness-95"
-            : "border-border bg-subtle text-fg-2 hover:border-border-strong hover:text-fg-1",
-        )}
-      >
-        {transcribing ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : recording ? (
-          <Square className="h-3 w-3 fill-current" />
-        ) : (
-          <Mic className="h-3.5 w-3.5" />
-        )}
-      </button>
 
       <Dialog open={quotaDialogOpen} onOpenChange={setQuotaDialogOpen}>
         <DialogContent className="max-w-md overflow-hidden">

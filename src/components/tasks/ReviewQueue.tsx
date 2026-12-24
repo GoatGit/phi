@@ -782,35 +782,6 @@ export function ReviewQueue({
             )}
           </section>
 
-          {current.acceptance.length > 0 ? (
-            <section aria-label={t("tasks.acceptance")} className="space-y-1">
-              <h3 className="m-0 text-body font-medium text-fg-1">
-                {t("tasks.acceptance")}
-              </h3>
-              <ul className="m-0 flex list-none flex-col gap-1 p-0 text-caption">
-                {current.acceptance.map((item, index) => (
-                  <li
-                    key={`${item.text}-${index}`}
-                    className="flex items-start gap-2"
-                  >
-                    <Check
-                      data-icon
-                      aria-hidden
-                      className={cn(
-                        "mt-0.5 h-3.5 w-3.5 shrink-0",
-                        item.done ? "text-success-text" : "text-fg-3",
-                      )}
-                      strokeWidth={1.5}
-                    />
-                    <span className={item.done ? "text-fg-2" : "text-fg-1"}>
-                      {item.text}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
           {current.branch ? (
             <RunDiffSection
               root={current.root}
@@ -873,6 +844,35 @@ export function ReviewQueue({
                 }
               }}
             />
+          ) : null}
+
+          {current.acceptance.length > 0 ? (
+            <section aria-label={t("tasks.acceptance")} className="space-y-1">
+              <h3 className="m-0 text-body font-medium text-fg-1">
+                {t("tasks.acceptance")}
+              </h3>
+              <ul className="m-0 flex list-none flex-col gap-1 p-0 text-caption">
+                {current.acceptance.map((item, index) => (
+                  <li
+                    key={`${item.text}-${index}`}
+                    className="flex items-start gap-2"
+                  >
+                    <Check
+                      data-icon
+                      aria-hidden
+                      className={cn(
+                        "mt-0.5 h-3.5 w-3.5 shrink-0",
+                        item.done ? "text-success-text" : "text-fg-3",
+                      )}
+                      strokeWidth={1.5}
+                    />
+                    <span className={item.done ? "text-fg-2" : "text-fg-1"}>
+                      {item.text}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ) : null}
         </div>
       ) : null}

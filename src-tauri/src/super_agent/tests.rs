@@ -2118,6 +2118,65 @@ async fn parking_a_run_pauses_it_and_empties_the_queue() {
         .is_empty());
 }
 
+/// 无代码改动 / 无 worktree 且 exit 0 的已完成任务自动收下，不进入审阅队列；
+/// 失败（Failed）与待决（NeedsYou）任务仍保留在审阅队列中。
+#[tokio::test]
+async fn review_queue_skips_clean_done_exit_zero_and_keeps_failed_and_needs_you() {
+    let workspace = workspace(1, "Done");
+    let now = crate::super_agent::store::now_ms();
+    awaiting_review(&workspace, "3f2504e0-4f89-11d3-9a0c-0305e82c3504");
+    assert_eq!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .len(),
+        1,
+        "needs-you run should stay in review queue"
+    );
+
+    workspace
+        .db
+        .set_router_state(
+            &workspace.root,
+            "TASK-1",
+            RunState::Done,
+            Some("worker 退出码 0，任务已移到 Done"),
+            now,
+        )
+        .unwrap();
+    workspace
+        .db
+        .finish_router_run(&workspace.root, "TASK-1", Some(0), None, now)
+        .unwrap();
+    assert!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .is_empty(),
+        "no-worktree done exit 0 should be auto-accepted"
+    );
+
+    workspace
+        .db
+        .set_router_state(
+            &workspace.root,
+            "TASK-1",
+            RunState::Failed,
+            Some("worker 退出码 1"),
+            now + 1,
+        )
+        .unwrap();
+    workspace
+        .db
+        .finish_router_run(&workspace.root, "TASK-1", Some(1), None, now + 1)
+        .unwrap();
+    assert_eq!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .len(),
+        1,
+        "failed run should enter review queue"
+    );
+}
+
 /// 改过的批注退回「未发」：否则发出去的是旧文本（R-RV-3）。
 #[tokio::test]
 async fn editing_a_note_makes_it_unsent_again() {

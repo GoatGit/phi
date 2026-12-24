@@ -329,11 +329,14 @@ pub fn router_review_file(
     )
 }
 
-/// 审阅队列：等着人决定「收还是退」的运行。
+/// 审阅队列：只收需要人工介入或合并代码的运行。
 ///
-/// 收进来的只有两种运行态：`needs-you`（跑完了但不能自动认定完成）与 `done`
-/// （已完成、等工作树合并）。`failed` 不进队列——它要么会自己重试，要么已经
-/// 在卡片上写着原因，排进审阅队列只会把队列淤成长列表。
+/// 收进来的运行态：
+/// - `needs-you`：待决 / 需要人拍板；
+/// - `failed`：执行失败，等人工确认重派或收尾；
+/// - `done`：仅当存在待合并代码改动（有效工作树分支且 `diff` 非空）、未发送批注、
+///   或退出码非 0 时保留；「无代码改动 / 无 worktree / 非 Git 目录」且 `exit 0`
+///   的任务视为自动收下，不堆积在审阅队列里。
 #[tauri::command]
 pub fn router_review_queue(state: State<'_, AppState>) -> Result<Vec<ReviewItem>, String> {
     review_queue(&state.db)
@@ -345,7 +348,10 @@ pub(crate) fn review_queue(db: &crate::Database) -> Result<Vec<ReviewItem>, Stri
     let runs = db.router_runs().map_err(|e| e.to_string())?;
     let mut items = Vec::new();
     for run in runs {
-        if !matches!(run.state, RunState::NeedsYou | RunState::Done) {
+        if !matches!(
+            run.state,
+            RunState::NeedsYou | RunState::Done | RunState::Failed
+        ) {
             continue;
         }
         let Ok(workspace) = crate::tasks::document::open(std::path::Path::new(&run.root)) else {
@@ -361,6 +367,26 @@ pub(crate) fn review_queue(db: &crate::Database) -> Result<Vec<ReviewItem>, Stri
         );
         let notes = db.review_notes(&run.root, &run.task_id).unwrap_or_default();
         let unsent = notes.iter().filter(|note| !note.sent).count();
+        let branch = detail
+            .task
+            .worktree
+            .as_deref()
+            .filter(|p| std::path::Path::new(p).is_dir())
+            .and(detail.task.branch.clone());
+        // 「无代码改动 / 无 worktree / 非 Git 目录」且已经 exit 0 的已完成任务自动收下；
+        // 若 diff 计算本身失败（git-failed），仍保留在审阅队列避免静默吞错。
+        let diff_clean = diff.files.is_empty()
+            && !diff
+                .note
+                .as_deref()
+                .is_some_and(|n| n.starts_with("git-failed:"));
+        if run.state == RunState::Done
+            && run.exit_code == Some(0)
+            && unsent == 0
+            && (branch.is_none() || diff_clean)
+        {
+            continue;
+        }
         items.push(ReviewItem {
             root: run.root.clone(),
             task_id: run.task_id.clone(),
@@ -388,12 +414,7 @@ pub(crate) fn review_queue(db: &crate::Database) -> Result<Vec<ReviewItem>, Stri
             diff_note: diff.note.clone(),
             notes: notes.len(),
             unsent_notes: unsent,
-            branch: detail
-                .task
-                .worktree
-                .as_deref()
-                .filter(|p| std::path::Path::new(p).is_dir())
-                .and(detail.task.branch.clone()),
+            branch,
         });
     }
     // 新的排前面：审阅是一件「趁热」的事。

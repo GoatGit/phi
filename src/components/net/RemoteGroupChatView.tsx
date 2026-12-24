@@ -60,9 +60,13 @@ const MODE_LABELS: Array<{ id: "mention" | "arena" | "relay"; label: string }> =
 export function RemoteGroupChatView({
   group,
   remoteBots,
+  preferredThreadId = null,
+  onConsumedPreferredThread,
 }: {
   group: RemoteGroupItem;
   remoteBots: RemoteBotItem[];
+  preferredThreadId?: string | null;
+  onConsumedPreferredThread?: () => void;
 }) {
   const storeKey = `${group.nodeId}:${group.id}`;
   const { messages, threadId, awaitingUser, sending, activeRequestId } =
@@ -106,6 +110,18 @@ export function RemoteGroupChatView({
       group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
     );
   }, [group.mode, storeKey]);
+
+  useEffect(() => {
+    if (!preferredThreadId) return;
+    let cancelled = false;
+    void handleLoadThread(preferredThreadId).finally(() => {
+      if (!cancelled) onConsumedPreferredThread?.();
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferredThreadId, storeKey]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });

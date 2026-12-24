@@ -223,7 +223,11 @@ export function TaskDetailSheet({
 
   return (
     <Sheet open={Boolean(detail)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent width={880} closeLabel={t("common.close")}>
+      <SheetContent
+        width={880}
+        closeLabel={t("common.close")}
+        dismissOnOutsideClick
+      >
         {task && detail ? (
           <>
             <SheetHeader>
