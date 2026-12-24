@@ -221,3 +221,32 @@ export function shortNodeId(id: string): string {
   if (!id || id.length <= 12) return id;
   return `${id.slice(0, 6)}…${id.slice(-4)}`;
 }
+
+export type CanonicalTaskStatus = "To Do" | "In Progress" | "In Review" | "Done";
+
+/** 将桌面端小写 slug（backlog/todo/in_progress/review/done）与移动端 Title Case 统一归一。 */
+export function normalizeTaskStatus(raw?: string): CanonicalTaskStatus {
+  const key = (raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  switch (key) {
+    case "in_progress":
+    case "doing":
+    case "active":
+    case "running":
+      return "In Progress";
+    case "in_review":
+    case "review":
+      return "In Review";
+    case "done":
+    case "completed":
+      return "Done";
+    case "todo":
+    case "to_do":
+    case "backlog":
+    case "blocked":
+    default:
+      return "To Do";
+  }
+}

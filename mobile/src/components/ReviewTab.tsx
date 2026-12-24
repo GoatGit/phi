@@ -9,7 +9,7 @@ import {
   type RemoteWorkspace,
   type TrustedNode,
 } from "../lib/api";
-import { formatMobileError, parseGitStatusFiles, parseUnifiedDiff } from "../lib/pairing";
+import { formatMobileError, normalizeTaskStatus, parseGitStatusFiles, parseUnifiedDiff } from "../lib/pairing";
 
 export function ReviewTab({
   node,
@@ -71,7 +71,7 @@ export function ReviewTab({
       setStatusRaw(dRes.status ?? "");
       setRawDiff(dRes.diff ?? "");
       setReviewTasks(
-        (tRes.tasks ?? []).filter((t) => t.status === "In Review"),
+        (tRes.tasks ?? []).filter((t) => normalizeTaskStatus(t.status) === "In Review"),
       );
       onConnected?.();
     } catch (e) {

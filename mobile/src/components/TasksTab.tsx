@@ -11,7 +11,7 @@ import {
   type TrustedNode,
 } from "../lib/api";
 
-import { formatMobileError } from "../lib/pairing";
+import { formatMobileError, normalizeTaskStatus } from "../lib/pairing";
 
 const STATUS_OPTIONS = ["To Do", "In Progress", "In Review", "Done"] as const;
 const STATUS_LABELS: Record<string, string> = {
@@ -136,7 +136,7 @@ export function TasksTab({
   const visibleTasks = (
     statusFilter === "all"
       ? tasks
-      : tasks.filter((t) => t.status === statusFilter)
+      : tasks.filter((t) => normalizeTaskStatus(t.status) === statusFilter)
   )
     .slice()
     .sort((a, b) => {
@@ -211,6 +211,7 @@ export function TasksTab({
             key={s}
             type="button"
             className={`pm-chip ${statusFilter === s ? "pm-chip-active" : ""}`}
+            aria-pressed={statusFilter === s}
             onClick={() => setStatusFilter(s)}
           >
             {s === "all" ? `全部 ${tasks.length}` : STATUS_LABELS[s] ?? s}
@@ -237,7 +238,7 @@ export function TasksTab({
                 disabled={Boolean(busyIds[task.id])}
                 onClick={() => setStatusTask(task)}
               >
-                <span>{STATUS_LABELS[task.status] ?? task.status}</span>
+                <span>{STATUS_LABELS[normalizeTaskStatus(task.status)] ?? task.status}</span>
                 <ChevronDown size={14} className="pm-row-icon" />
               </button>
             </div>

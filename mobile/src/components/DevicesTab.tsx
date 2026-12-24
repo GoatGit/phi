@@ -44,6 +44,8 @@ export function DevicesTab({
   const [pairFocused, setPairFocused] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [pingingId, setPingingId] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [pushSaving, setPushSaving] = useState(false);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const otpRef = useRef<HTMLInputElement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -107,6 +109,8 @@ export function DevicesTab({
   };
 
   const handleRevoke = async (nodeId: string) => {
+    if (revokingId) return;
+    setRevokingId(nodeId);
     try {
       await mobileApi.revokeNode(nodeId);
       setConfirmRevokeId(null);
@@ -114,6 +118,8 @@ export function DevicesTab({
       await onRefresh();
     } catch (e) {
       setError(formatMobileError(e));
+    } finally {
+      setRevokingId(null);
     }
   };
 
@@ -135,12 +141,14 @@ export function DevicesTab({
   };
 
   const handleSavePush = async (nextEnabled: boolean) => {
+    if (pushSaving) return;
     if (nextEnabled && !pushToken.trim()) {
       setShowPushToken(true);
       setError("请先在下方填入设备推送令牌后再开启唤醒通知");
       return;
     }
     const prev = pushEnabled;
+    setPushSaving(true);
     setPushEnabled(nextEnabled);
     setError(null);
     setNotice(null);
@@ -157,6 +165,8 @@ export function DevicesTab({
           ? `关闭失败（云端注销失败），请联网后重试：${formatMobileError(e)}`
           : formatMobileError(e),
       );
+    } finally {
+      setPushSaving(false);
     }
   };
 
@@ -290,6 +300,7 @@ export function DevicesTab({
             <div className="pm-row">
               <input
                 type="url"
+                aria-label="配对链接"
                 className="pm-input pm-mono"
                 placeholder="phi://pair?code=..."
                 value={pairInput}
@@ -338,7 +349,12 @@ export function DevicesTab({
                         <span className="pm-task-title pm-truncate">{node.displayName}</span>
                         {node.lastRttMs != null && (
                           <span className="pm-task-meta">
-                            {node.lastPath === "direct" ? "直连" : "中继"} {node.lastRttMs}ms
+                            {node.lastPath === "direct"
+                              ? "直连"
+                              : node.lastPath === "relay"
+                                ? "中继"
+                                : "未知"}{" "}
+                            {node.lastRttMs}ms
                           </span>
                         )}
                       </div>
@@ -359,8 +375,13 @@ export function DevicesTab({
                     </button>
                     {confirmRevokeId === node.nodeId ? (
                       <>
-                        <button type="button" className="pm-btn pm-btn-sm pm-btn-danger" onClick={() => void handleRevoke(node.nodeId)}>
-                          确认
+                        <button
+                          type="button"
+                          className="pm-btn pm-btn-sm pm-btn-danger"
+                          disabled={revokingId === node.nodeId}
+                          onClick={() => void handleRevoke(node.nodeId)}
+                        >
+                          {revokingId === node.nodeId ? "移除中…" : "确认"}
                         </button>
                         <button type="button" className="pm-link-btn" onClick={() => setConfirmRevokeId(null)}>
                           取消
@@ -459,6 +480,7 @@ export function DevicesTab({
               role="switch"
               aria-checked={pushEnabled}
               aria-label="唤醒通知"
+              disabled={pushSaving}
               className={`pm-switch ${pushEnabled ? "pm-switch-on" : ""}`}
               onClick={() => void handleSavePush(!pushEnabled)}
             >

@@ -171,6 +171,8 @@ export function TerminalTab({
     inputRef.current?.focus();
   };
 
+  const canTerminal = Boolean(node.permissions.terminal);
+
   return (
     <div
       style={{
@@ -181,12 +183,18 @@ export function TerminalTab({
         minHeight: 0,
       }}
     >
+      {!canTerminal && (
+        <div className="pm-banner pm-banner-err" role="alert">
+          当前设备未授予远程终端权限，请在桌面端设备权限中开启 terminal 后再试。
+        </div>
+      )}
       <div className="pm-card" style={{ padding: "8px 10px" }}>
         <div className="pm-row" style={{ gap: 8 }}>
           <Terminal size={15} className="pm-row-icon" />
           <input
             type="text"
             value={cwd}
+            disabled={!canTerminal}
             onChange={(e) => setCwd(e.target.value)}
             placeholder="工作目录（留空使用远程默认）"
             aria-label="远程工作目录"
@@ -196,7 +204,7 @@ export function TerminalTab({
               background: "transparent",
               border: "none",
               color: "var(--fg-1)",
-              fontSize: 12,
+              fontSize: 16,
               fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
               outline: "none",
             }}
@@ -224,7 +232,7 @@ export function TerminalTab({
           touchAction: "pan-y",
           WebkitOverflowScrolling: "touch",
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-          fontSize: 12,
+          fontSize: 14,
           lineHeight: 1.45,
           padding: 10,
           display: "flex",
@@ -233,7 +241,7 @@ export function TerminalTab({
         }}
       >
         {entries.length === 0 ? (
-          <div className="pm-muted" style={{ fontSize: 12 }}>
+          <div className="pm-muted" style={{ fontSize: 14 }}>
             在下方输入命令，或在快捷栏一键执行（需 PC 端授予 terminal 权限）。
           </div>
         ) : (
@@ -278,7 +286,7 @@ export function TerminalTab({
             className="pm-btn pm-btn-sm"
             aria-expanded={quickBarOpen}
             onClick={() => setQuickBarOpen((prev) => !prev)}
-            style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 14 }}
           >
             {quickBarOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
             <span>{quickBarOpen ? "收起快捷栏" : "展开快捷栏"}</span>
@@ -361,21 +369,22 @@ export function TerminalTab({
           className="pm-pill-input"
           value={command}
           onChange={(e) => setCommand(e.target.value)}
-          placeholder="输入远程 shell 命令…"
+          placeholder={canTerminal ? "输入远程 shell 命令…" : "未授予终端权限"}
+          disabled={!canTerminal}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="go"
           style={{
             fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            fontSize: 13,
+            fontSize: 16,
           }}
         />
         <button
           type="submit"
           className="pm-pill-send"
           aria-label="执行命令"
-          disabled={running || !command.trim()}
+          disabled={!canTerminal || running || !command.trim()}
         >
           <Play size={15} fill="currentColor" />
         </button>

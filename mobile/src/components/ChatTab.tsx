@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
+  ArrowUp,
   AtSign,
   Camera,
   ChevronRight,
@@ -184,16 +185,25 @@ export function ChatTab({
     ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}`
     : null;
 
-  // I-065：切换目标时恢复草稿，并在 localStorage 写入失败时保留脏标记自动重试
+  // I-065：切换目标时恢复草稿，无保存草稿时清空旧草稿，避免跨 Bot/群组残留
   useEffect(() => {
-    if (!draftCacheKey) return;
+    if (!draftCacheKey) {
+      setDraft("");
+      return;
+    }
     try {
       const saved = localStorage.getItem(draftCacheKey);
-      if (saved) setDraft(saved);
+      setDraft(saved ?? "");
     } catch {
-      // 读取失败不阻断输入
+      setDraft("");
     }
   }, [draftCacheKey]);
+
+  // 切换 PC 节点时重置远端引擎列表与引擎覆盖，防止跨节点提交旧引擎 ID
+  useEffect(() => {
+    setRemoteEngines([]);
+    setEngineOverride("");
+  }, [node.nodeId]);
 
   useEffect(() => {
     if (!draftCacheKey) return;
@@ -1239,10 +1249,9 @@ export function ChatTab({
                         )}
                         <span className="pm-option-label pm-truncate">{entry.name}</span>
                       </span>
+                      {entry.isDir && <ChevronRight size={18} className="pm-row-icon" />}
                     </button>
-                    {entry.isDir ? (
-                      <ChevronRight size={18} className="pm-row-icon" />
-                    ) : (
+                    {entry.isDir ? null : (
                       <button
                         type="button"
                         aria-label={`下载 ${entry.name}`}
@@ -1471,6 +1480,17 @@ export function ChatTab({
               }}
             >
               <Square size={15} fill="currentColor" />
+            </button>
+          ) : draft.trim() || attachments.length > 0 ? (
+            <button
+              type="button"
+              className="pm-pill-send"
+              aria-label="发送消息"
+              disabled={!selected}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void handleSend()}
+            >
+              <ArrowUp size={18} strokeWidth={2.2} />
             </button>
           ) : (
             <>

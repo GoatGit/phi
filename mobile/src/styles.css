@@ -477,7 +477,7 @@ html, body, #root {
   border-radius: 999px;
   border: none;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-fg, #ffffff);
   flex-shrink: 0;
   cursor: pointer;
   transition: transform 120ms ease, filter 120ms ease;
@@ -546,7 +546,7 @@ html, body, #root {
   cursor: pointer;
 }
 .pm-pill-send:disabled { opacity: 0.3; cursor: not-allowed; }
-.pm-pill-stop { background: #dc2626; color: #ffffff; }
+.pm-pill-stop { background: var(--danger, #dc2626); color: #ffffff; }
 
 /* 通用卡片、按钮、OTP 数字框与列表 */
 .pm-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px; box-shadow: var(--shadow-card); }
