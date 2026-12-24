@@ -32,7 +32,7 @@ pub struct LocalApp {
 }
 
 /// 全部路由专用应用。顺序与前端流程图一致。
-pub const LOCAL_APPS: [LocalApp; 10] = [
+pub const LOCAL_APPS: [LocalApp; 13] = [
     LocalApp {
         id: "commandcode",
         label: "Command Code",
@@ -85,6 +85,24 @@ pub const LOCAL_APPS: [LocalApp; 10] = [
         id: "copilotcli",
         label: "GitHub Copilot CLI",
         ingress: "/copilotcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "kirocli",
+        label: "Kiro CLI",
+        ingress: "/kirocli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "goose",
+        label: "Goose",
+        ingress: "/goose",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "aider",
+        label: "Aider",
+        ingress: "/aider",
         direct_protocol: "openai_chat",
     },
     LocalApp {
@@ -220,6 +238,9 @@ pub fn plan_in(
         "cursorcli" => cursorcli_plan(home, &provider, base_url, api_key, models),
         "cline" => cline_plan(home, &provider, base_url, api_key, models),
         "copilotcli" => copilotcli_plan(home, &provider, base_url, api_key, models),
+        "kirocli" => kirocli_plan(home, &provider, base_url, api_key, models),
+        "goose" => goose_plan(home, &provider, base_url, api_key, models),
+        "aider" => aider_plan(home, &provider, base_url, api_key, models),
         "customcli" => customcli_plan(home, &provider, base_url, api_key, models),
         _ => unreachable!("registry and planners match"),
     })
@@ -766,6 +787,170 @@ fn copilotcli_plan(
                 Op::Set {
                     path: vec!["model".into()],
                     value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// Kiro CLI：写入 `~/.kiro/settings/cli.json` 供应商块。
+fn kirocli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".kiro").join("settings");
+    let path = dir.join("cli.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "name": "PHI",
+                    "baseUrl": base_url,
+                    "apiKey": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["chat.defaultModel".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// Goose：按 Goose 原生 custom_providers JSON 规范写入 `~/.config/goose/custom_providers/<provider>.json`。
+fn goose_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let path = config_root(home)
+        .join("goose")
+        .join("custom_providers")
+        .join(format!("{provider}.json"));
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["name".into()],
+                value: json!(provider),
+            },
+            Op::Set {
+                path: vec!["engine".into()],
+                value: json!("openai"),
+            },
+            Op::Set {
+                path: vec!["display_name".into()],
+                value: json!("PHI"),
+            },
+            Op::Set {
+                path: vec!["api_key_env".into()],
+                value: json!("OPENAI_API_KEY"),
+            },
+            Op::Set {
+                path: vec!["base_url".into()],
+                value: json!(base_url),
+            },
+            Op::Set {
+                path: vec!["api_key".into()],
+                value: json!(api_key),
+            },
+            Op::Set {
+                path: vec!["models".into()],
+                value: json!(model_list(models)),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["default_model".into()],
+                value: json!(first_model(models)),
+            }],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["base_url".into()],
+            },
+            Op::Delete {
+                path: vec!["api_key".into()],
+            }],
+        }],
+    }
+}
+
+/// Aider：写入 `~/.aider/phi-provider.json`（保留用户现有 `~/.aider.conf.yml`）。
+fn aider_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".aider");
+    let path = dir.join("phi-provider.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "openai_api_base": base_url,
+                    "openai_api_key": api_key,
+                    "models": models,
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["model".into()],
+                    value: json!(format!("openai/{}", first_model(models))),
                 },
             ],
         }],

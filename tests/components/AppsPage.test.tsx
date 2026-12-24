@@ -332,7 +332,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     const { AppsPage } = await import("@/components/apps/AppsPage");
     const view = mountApps(AppsPage);
     await waitFor(() =>
-      expect(mocks.getToolVersions).toHaveBeenCalledTimes(19),
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(22),
     );
     view.unmount();
     const remounted = await renderApps();
@@ -918,6 +918,9 @@ describe("AppsPage route-only apps", () => {
       "Cursor CLI",
       "Cline",
       "GitHub Copilot CLI",
+      "Kiro CLI",
+      "Goose",
+      "Aider",
       "Custom CLI",
     ]) {
       expect(screen.getByText(name)).toBeInTheDocument();

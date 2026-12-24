@@ -95,6 +95,9 @@ export type LocalRoutableAppId =
   | "cursorcli"
   | "cline"
   | "copilotcli"
+  | "kirocli"
+  | "goose"
+  | "aider"
   | "customcli";
 
 export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
@@ -107,6 +110,9 @@ export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "cursorcli",
   "cline",
   "copilotcli",
+  "kirocli",
+  "goose",
+  "aider",
   "customcli",
 ];
 
@@ -159,6 +165,9 @@ export const LOCAL_ROUTABLE_APP_LABELS: Record<string, string> = {
   cursorcli: "Cursor CLI",
   cline: "Cline",
   copilotcli: "GitHub Copilot CLI",
+  kirocli: "Kiro CLI",
+  goose: "Goose",
+  aider: "Aider",
   customcli: "Custom CLI",
   typesafe: "System One",
 };
@@ -174,6 +183,9 @@ export const LOCAL_ROUTABLE_APP_ICONS: Record<LocalRoutableAppId, string> = {
   cursorcli: "cursor",
   cline: "cline",
   copilotcli: "github",
+  kirocli: "kiro",
+  goose: "goose",
+  aider: "aider",
   customcli: "terminal",
 };
 

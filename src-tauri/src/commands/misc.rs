@@ -133,7 +133,7 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 19] = [
+const VALID_TOOLS: [&str; 22] = [
     "claude",
     "codex",
     "gemini",
@@ -154,6 +154,9 @@ const VALID_TOOLS: [&str; 19] = [
     "cursor-agent",
     "cline",
     "copilot",
+    "kiro-cli",
+    "goose",
+    "aider",
     // Antigravity CLI 的二进制名是 `agy`（不是应用 id `antigravity`）：这一列的值
     // 直接当命令名用（`agy --version` / `agy update`），所以只能填二进制名。
     "agy",
@@ -550,6 +553,9 @@ fn tool_display_name(tool: &str) -> &'static str {
         "cursor-agent" => "Cursor CLI",
         "cline" => "Cline",
         "copilot" => "GitHub Copilot CLI",
+        "kiro-cli" => "Kiro CLI",
+        "goose" => "Goose",
+        "aider" => "Aider",
         "agy" => "Antigravity CLI",
         _ => "Unknown",
     }
