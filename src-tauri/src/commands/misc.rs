@@ -593,6 +593,14 @@ const HERMES_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const HERMES_UPDATE_UNIX: &str =
     "hermes update || bash -c 'tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const CURSOR_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://cursor.com/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const KIRO_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://cli.kiro.dev/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const GOOSE_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const AIDER_INSTALL_UNIX: &str =
+    "bash -c 'if command -v uv >/dev/null 2>&1; then uv tool install --force aider-chat; elif command -v pipx >/dev/null 2>&1; then pipx install --force aider-chat; else python3 -m pip install -U aider-install && aider-install; fi'";
 
 #[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
@@ -886,6 +894,16 @@ fn tool_action_shell_command_for_shell(
             }
             .to_string(),
         );
+    }
+
+    if matches!(shell, LifecycleCommandShell::Posix) {
+        match tool {
+            "cursor-agent" => return Some(CURSOR_INSTALL_UNIX.to_string()),
+            "kiro-cli" => return Some(KIRO_INSTALL_UNIX.to_string()),
+            "goose" => return Some(GOOSE_INSTALL_UNIX.to_string()),
+            "aider" => return Some(AIDER_INSTALL_UNIX.to_string()),
+            _ => {}
+        }
     }
 
     // Antigravity CLI：没有 npm 包，上游也没有可丢名执行的安装脚本
@@ -4423,6 +4441,10 @@ fn posix_install_command_for(tool: &str) -> String {
         "opencode" => installer_with_npm_fallback(OPENCODE_INSTALL_UNIX, tool),
         "mcode" => installer_with_npm_fallback(MCODE_INSTALL_UNIX, tool),
         "hermes" => HERMES_INSTALL_UNIX.to_string(),
+        "cursor-agent" => CURSOR_INSTALL_UNIX.to_string(),
+        "kiro-cli" => KIRO_INSTALL_UNIX.to_string(),
+        "goose" => GOOSE_INSTALL_UNIX.to_string(),
+        "aider" => AIDER_INSTALL_UNIX.to_string(),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }
 }

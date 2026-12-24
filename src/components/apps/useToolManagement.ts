@@ -174,7 +174,13 @@ npm i -g cline@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
 # Cursor CLI
-# 请通过官方脚本安装：curl https://cursor.com/install -fsS | bash
+${posixScriptInstallCommand("https://cursor.com/install")}
+# Kiro CLI
+${posixScriptInstallCommand("https://cli.kiro.dev/install")}
+# Goose
+${posixScriptInstallCommand("https://github.com/block/goose/releases/download/stable/download_cli.sh")}
+# Aider
+python3 -m pip install -U aider-install && aider-install
 # Antigravity CLI
 # 官方只提供原生安装包（无 npm 包、无 install.sh），请到 https://antigravity.google 安装；
 # 装好后的升级由 phi 代跑 agy update。`;
@@ -214,7 +220,13 @@ npm i -g cline@latest
 # GitHub Copilot CLI
 npm i -g @github/copilot@latest
 # Cursor CLI
-# 请通过官方脚本安装：curl https://cursor.com/install -fsS | bash
+${posixScriptInstallCommand("https://cursor.com/install")}
+# Kiro CLI
+${posixScriptInstallCommand("https://cli.kiro.dev/install")}
+# Goose
+${posixScriptInstallCommand("https://github.com/block/goose/releases/download/stable/download_cli.sh")}
+# Aider
+python3 -m pip install -U aider-install && aider-install
 # Antigravity CLI
 # 官方只提供原生安装包（无 npm 包、无安装脚本），请到 https://antigravity.google 安装；
 # 装好后的升级由 phi 代跑 agy update。`;
@@ -275,10 +287,6 @@ export const TOOL_APP_IDS: Partial<Record<ToolName, AppId>> = {
  */
 export const TOOLS_WITHOUT_AUTO_INSTALL: ReadonlySet<ToolName> = new Set([
   "agy",
-  "cursor-agent",
-  "kiro-cli",
-  "goose",
-  "aider",
 ]);
 
 /** 路由专用应用的 CLI → 侧栏 AppId。它们没有完整应用页，不出现在 visibleApps 里。 */

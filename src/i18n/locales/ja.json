@@ -4718,6 +4718,12 @@
       "kimi": "npm でインストール（Node.js 22.19 以降）",
       "atomcode": "npm でインストール",
       "omo": "npm でインストール",
+      "cursor-agent": "公式インストールスクリプトを実行",
+      "cline": "npm でインストール",
+      "copilot": "npm でインストール",
+      "kiro-cli": "公式インストールスクリプトを実行",
+      "goose": "公式インストールスクリプトを実行",
+      "aider": "uv / pipx / pip でインストール",
       "agy": "antigravity.google の公式手順でインストールしてください（phi はインストーラーを実行しません）"
     }
   },

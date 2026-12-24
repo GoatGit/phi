@@ -4718,6 +4718,12 @@
       "kimi": "透過 npm 安裝（需要 Node.js 22.19+）",
       "atomcode": "透過 npm 安裝",
       "omo": "透過 npm 安裝",
+      "cursor-agent": "安裝時執行官方安裝腳本",
+      "cline": "透過 npm 安裝",
+      "copilot": "透過 npm 安裝",
+      "kiro-cli": "安裝時執行官方安裝腳本",
+      "goose": "安裝時執行官方安裝腳本",
+      "aider": "透過 uv / pipx / pip 安裝",
       "agy": "需到 antigravity.google 按官方步驟安裝（phi 不代跑安裝腳本）"
     }
   },
