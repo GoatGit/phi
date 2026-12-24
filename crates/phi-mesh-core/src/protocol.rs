@@ -38,6 +38,7 @@ pub mod ops {
     pub const TASKSPEC_RUN: &str = "taskspec.run";
     pub const FS_LIST: &str = "fs.list";
     pub const FS_READ: &str = "fs.read";
+    pub const ATTACHMENT_SAVE: &str = "attachment.save";
     pub const GIT_DIFF: &str = "git.diff";
     pub const TERMINAL_EXEC: &str = "terminal.exec";
     pub const TERMINAL_STREAM: &str = "terminal.stream";

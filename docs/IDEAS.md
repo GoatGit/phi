@@ -151,7 +151,7 @@
 
 | ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
 | --- | --- | --- | --- | --- |
-| `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 已落地桌面端聊天输入框 `onPaste` 剪贴板图片保存链路（`bot_save_temp_attachment` 限 10MB + 文件名净化 + `uniqueAttachmentFilename` 唯一命名）；内置终端与移动端图片粘贴待补。 |
+| `I-051` | `planned` | 剪贴板图片粘贴全链路支持（聊天、终端、移动端） | 桌面与移动端 `Cmd+V` 若只读纯文本会直接丢弃截图，导致 CLI Agent 收不到图片；宿主休眠时粘图也会被静默吞掉。 | 已落地桌面端聊天输入框 `onPaste`（`bot_save_temp_attachment` 限 10MB）与移动端聊天输入框 `onPaste`（`ops::ATTACHMENT_SAVE` + 客户端压缩限 2.5MB + 唯一命名）；原生内置终端（`terminal.m`）图片粘贴待补。 |
 | `I-052` | `shipped` | Markdown 预览图片热刷新 & 相对路径内联渲染（含移动端） | 本地图片被覆盖后预览仍显示旧缓存（重开标签也不刷新）；聊天视图偶发丢弃 Agent 截图，移动端把工作区相对路径图片渲染成坏链或纯文本链接。 | 核实工作区 `FilePreviewPane.tsx` 本地图片通过 `binaryBase64` `dataUrl` 直读（天然无 HTTP 旧缓存）；桌面 `BotMarkdown.tsx` 与移动端 `SimpleMarkdown.tsx` 均已支持严格 `http/https` 白名单的 `![alt](url)` 安全内联图片渲染（`loading="lazy"` + 自适应宽度）。 |
 | `I-053` | `shipped` | 一键快捷键直达最新通知（如 `Cmd+Option+Enter`） | 并行跑多个 Agent 时通知一闪而过，用户切回应用还得翻列表定位是哪个工作区完成或卡住。 | 已落地目标记录原语 `recordLatestNotificationTarget()` / `getLatestNotificationTarget()`（`src/lib/agentPresets.ts`），并在 `BotChatPage.tsx` 回复完成时记录目标、在 `App.tsx` 绑定 `Cmd+Option+Enter` / `Ctrl+Alt+Enter` 一键直达。 |
 | `I-054` | `shipped` | 按事件类型自定义提示音 | 所有通知共用同一种声音，用户无法只凭听觉区分「等待人工输入」与「任务已完成」。 | 已落地 `src/lib/notifyChime.ts`（默认全静音，`needsYou` / `done` / `error` 独立配置 `off`/`soft`/`ping`/`alert` 音效与 Web Audio 合成，含单测），并接入 `GeneralSection.tsx`「事件提示音」设置卡片与 `BotChatPage.tsx` 完成提醒触发。 |
@@ -190,7 +190,7 @@
 | `I-066` | `shipped` | 聊天消息发送后防跳动/闪烁 & 同步滚动偏好 | 发送后消息列表来回跳动约 1 秒（滚底与保持可视位置冲突）；输入时无视桌面端「输入时不强制滚底」配置。 | 已在移动端 `ChatTab.tsx` 统一采用瞬时 `auto` 锚定避免 WebView `smooth` 动画回弹跳动，并在输入草稿或离底阅读期间跳过自动滚底。 |
 | `I-067` | `planned` | Android 终端行高防重叠 & 分屏/折叠屏不重启 | 部分 Android 机型终端 WebView 字符大小错位、行高重叠；进入分屏或折叠屏切换时进程重启或布局挤压。 | 显式锁死 Android 终端等宽字体度量与行高，正确处理分屏/折叠屏窗口变更。 |
 | `I-068` | `shipped` | 移动端大 Diff 准确性、尾换行可见与 Unicode 文件名归一化 | 大提交 Diff 在手机端将未改区块误标增删甚至漏改动；隐藏尾换行修改；分解式重音/韩文文件名在文件搜索与 Diff 审阅中被漏掉。 | 已在桌面 `RepoFilesBrowser.tsx` 与移动端 `mobile/src/lib/pairing.ts`（`decodeGitQuotedToken`）落地 Unicode NFC 归一化；并在桌面 `SessionDiff.tsx` 与移动端 `parseUnifiedDiff()` 恢复显示 `\ No newline at end of file` 尾换行标记。 |
-| `I-069` | `planned` | 移动端聊天/终端一键拍照直传 | 排查线下设备、报错屏幕或白板时，缺少直接调相机拍照发送的入口。 | 在聊天附件与终端输入栏增加「拍照」选项（压缩后直传，命名唯一化见 `I-059`）。 |
+| `I-069` | `shipped` | 移动端聊天/终端一键拍照直传 | 排查线下设备、报错屏幕或白板时，缺少直接调相机拍照发送的入口。 | 已落地 `ops::ATTACHMENT_SAVE`（`peer_can_chat` 权限 + `2.5 MiB` 限额 + `spawn_blocking` 落盘）、`mobile_save_temp_attachment` 及移动端 `ChatTab.tsx` 加号面板「拍照直传（`capture="environment"`）/ 选择图片」入口（客户端 ≤1600px JPEG 压缩、唯一命名、`[引用图片: ...]` 气泡徽章）；移动端当前无独立终端页。 |
 
 #### P2 / 细节打磨
 
@@ -216,12 +216,12 @@
 
 ---
 
-## 四、当前进度快照（2026-12-23）
+## 四、当前进度快照（2026-12-24）
 
 - **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（58 项，82.9%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
+- **`shipped`（59 项，84.3%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
 - **`wontfix`（1 项）**：`I-050`
-- **`planned`（11 项，诚实保留，未虚假标完成）**：
+- **`planned`（10 项，诚实保留，未虚假标完成）**：
   - 阶段性落地（1）：`I-051`
-  - 需新移动端视图或跨端协议（3）：`I-062`、`I-069`、`I-070`
+  - 需新移动端视图或跨端协议（2）：`I-062`、`I-070`
   - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（7）：`I-011`、`I-026`、`I-057`、`I-060`、`I-061`、`I-063`、`I-067`

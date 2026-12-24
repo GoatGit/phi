@@ -626,6 +626,23 @@ async fn mobile_remote_fs_read(
 }
 
 #[tauri::command]
+async fn mobile_save_temp_attachment(
+    state: State<'_, MobileState>,
+    node_id: String,
+    filename: String,
+    base64_data: String,
+) -> Result<Value, String> {
+    state
+        .call_pc(
+            &node_id,
+            ops::ATTACHMENT_SAVE,
+            json!({ "filename": filename, "base64Data": base64_data }),
+            CALL_TIMEOUT_FAST,
+        )
+        .await
+}
+
+#[tauri::command]
 async fn mobile_remote_engines(
     state: State<'_, MobileState>,
     node_id: String,
@@ -763,6 +780,7 @@ pub fn run() {
             mobile_remote_git_diff,
             mobile_remote_fs_list,
             mobile_remote_fs_read,
+            mobile_save_temp_attachment,
             mobile_remote_engines,
             mobile_remote_terminal_exec,
             mobile_get_prefs,

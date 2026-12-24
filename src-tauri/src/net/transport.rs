@@ -2600,6 +2600,64 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 },
             }
         }
+        ops::ATTACHMENT_SAVE => {
+            if !peer_can_chat(db, remote_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:chat".into()),
+                };
+            }
+            let filename = req
+                .payload
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let base64_data = req
+                .payload
+                .get("base64Data")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if filename.is_empty() || base64_data.is_empty() {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("missing-attachment".into()),
+                };
+            }
+            // Mesh 单帧上限 4 MiB；base64 约膨胀 4/3，因此单张图片解码上限控制在 2.5 MiB。
+            const MAX_MESH_ATTACHMENT_BYTES: usize = 2_500_000;
+            let res = tokio::task::spawn_blocking(move || {
+                crate::bots::commands::save_temp_attachment_sync(
+                    &filename,
+                    &base64_data,
+                    MAX_MESH_ATTACHMENT_BYTES,
+                )
+            })
+            .await
+            .map_err(|e| format!("attachment-task-failed: {e}"))
+            .and_then(|r| r);
+            match res {
+                Ok((path, name)) => MeshResponse {
+                    id: req.id,
+                    ok: true,
+                    payload: json!({ "path": path, "name": name }),
+                    error: None,
+                },
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
+            }
+        }
         ops::GIT_DIFF => {
             if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {

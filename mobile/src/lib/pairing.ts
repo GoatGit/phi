@@ -153,11 +153,11 @@ export function resolveBotMentions(
 }
 
 export interface UserMessageAttachment {
-  kind: "file" | "skill";
+  kind: "file" | "skill" | "image";
   label: string;
 }
 
-/** 从用户消息开头拆出 `[引用文件: ...]` / `[引用技能: ...]` 标签，便于渲染为精简气泡徽章。 */
+/** 从用户消息开头拆出 `[引用文件: ...]` / `[引用图片: ...]` / `[引用技能: ...]` 标签，便于渲染为精简气泡徽章。 */
 export function splitUserMessageAttachments(text: string): {
   attachments: UserMessageAttachment[];
   body: string;
@@ -166,9 +166,14 @@ export function splitUserMessageAttachments(text: string): {
   const attachments: UserMessageAttachment[] = [];
   let i = 0;
   while (i < lines.length) {
-    const m = lines[i].match(/^\[(引用文件|引用技能):\s*(.*?)\s*\]\s*$/);
+    const m = lines[i].match(/^\[(引用文件|引用图片|引用技能):\s*(.*?)\s*\]\s*$/);
     if (!m || !m[2].trim()) break;
-    attachments.push({ kind: m[1] === "引用文件" ? "file" : "skill", label: m[2].trim() });
+    const rawLabel = m[2].trim();
+    const kind: UserMessageAttachment["kind"] =
+      m[1] === "引用文件" ? "file" : m[1] === "引用图片" ? "image" : "skill";
+    const label =
+      kind === "image" ? rawLabel.split(/[\\/]/).pop() || rawLabel : rawLabel;
+    attachments.push({ kind, label });
     i++;
   }
   if (attachments.length === 0) return { attachments: [], body: text };

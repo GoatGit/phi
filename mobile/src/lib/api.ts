@@ -266,6 +266,12 @@ export const mobileApi = {
       root,
       path,
     }),
+  saveTempAttachment: (nodeId: string, filename: string, base64Data: string) =>
+    invoke<{ path: string; name: string }>("mobile_save_temp_attachment", {
+      nodeId,
+      filename,
+      base64Data,
+    }),
   remoteEngines: (nodeId: string) =>
     invoke<{
       engines?: Array<{

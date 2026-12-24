@@ -727,28 +727,41 @@ fn sanitize_temp_attachment_name(raw: &str) -> Result<String, String> {
     Ok(clean)
 }
 
-/// 将剪贴板粘贴的图片写入系统临时附件目录，返回绝对路径供聊天附件引用（`I-051` / `I-059`）。
-#[tauri::command]
-pub async fn bot_save_temp_attachment(
-    filename: String,
-    base64_data: String,
-) -> Result<String, String> {
+pub(crate) fn save_temp_attachment_sync(
+    filename: &str,
+    base64_data: &str,
+    max_bytes: usize,
+) -> Result<(String, String), String> {
     use base64::Engine as _;
-    let clean_name = sanitize_temp_attachment_name(&filename)?;
+    let clean_name = sanitize_temp_attachment_name(filename)?;
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(base64_data.trim())
         .map_err(|_| "invalid-attachment-base64".to_string())?;
     if decoded.is_empty() {
         return Err("empty-attachment".into());
     }
-    if decoded.len() > MAX_TEMP_ATTACHMENT_BYTES {
+    if decoded.len() > max_bytes {
         return Err("attachment-too-large".into());
     }
     let dir = std::env::temp_dir().join("phi-attachments");
     std::fs::create_dir_all(&dir).map_err(|e| format!("attachment-dir-failed: {e}"))?;
     let target = dir.join(&clean_name);
     std::fs::write(&target, decoded).map_err(|e| format!("attachment-write-failed: {e}"))?;
-    Ok(target.to_string_lossy().into_owned())
+    Ok((target.to_string_lossy().into_owned(), clean_name))
+}
+
+/// 将剪贴板粘贴的图片写入系统临时附件目录，返回绝对路径供聊天附件引用（`I-051` / `I-059`）。
+#[tauri::command]
+pub async fn bot_save_temp_attachment(
+    filename: String,
+    base64_data: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        save_temp_attachment_sync(&filename, &base64_data, MAX_TEMP_ATTACHMENT_BYTES)
+            .map(|(path, _)| path)
+    })
+    .await
+    .map_err(|e| format!("attachment-task-failed: {e}"))?
 }
 
 #[cfg(test)]

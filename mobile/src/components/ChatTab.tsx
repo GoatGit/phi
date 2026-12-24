@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   AtSign,
+  Camera,
   ChevronRight,
   FileText,
   Folder,
+  Image as ImageIcon,
   Mic,
   Plus,
   Sparkles,
@@ -50,9 +52,80 @@ export interface ChatTarget {
 
 interface AttachmentChip {
   id: string;
-  kind: "file" | "skill";
+  kind: "file" | "skill" | "image";
   name: string;
   value: string;
+}
+
+const MAX_MOBILE_IMAGE_BYTES = 2_500_000;
+const MAX_MOBILE_IMAGE_DIM = 1600;
+
+function uniqueImageFilename(prefix: string, ext: string): string {
+  const safeExt = ext.replace(/[^a-z0-9]/gi, "").toLowerCase() || "jpg";
+  const rand = Math.random().toString(16).slice(2, 8);
+  return `${prefix}-${Date.now()}-${rand}.${safeExt}`;
+}
+
+function readBlobAsBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = dataUrl.indexOf(",");
+      if (commaIdx === -1) {
+        reject(new Error("图片读取失败"));
+        return;
+      }
+      resolve(dataUrl.slice(commaIdx + 1));
+    };
+    reader.onerror = () => reject(new Error("图片读取失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function encodeImageForMesh(file: File, prefix: string): Promise<{ filename: string; base64Data: string }> {
+  const rawExt = file.type.split("/")[1] || "jpg";
+  if (file.size <= 600_000 && (file.type === "image/png" || file.type === "image/webp" || file.type === "image/gif")) {
+    const base64Data = await readBlobAsBase64(file);
+    return { filename: uniqueImageFilename(prefix, rawExt), base64Data };
+  }
+  try {
+    const bitmapUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("decode-failed"));
+        el.src = bitmapUrl;
+      });
+      const scale = Math.min(1, MAX_MOBILE_IMAGE_DIM / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("canvas-unavailable");
+      ctx.drawImage(img, 0, 0, w, h);
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode-failed"))), "image/jpeg", 0.82),
+      );
+      if (blob.size > MAX_MOBILE_IMAGE_BYTES) {
+        throw new Error("图片压缩后仍超过 2.5MB 上限");
+      }
+      const base64Data = await readBlobAsBase64(blob);
+      return { filename: uniqueImageFilename(prefix, "jpg"), base64Data };
+    } finally {
+      URL.revokeObjectURL(bitmapUrl);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("2.5MB")) throw err;
+    if (file.size > MAX_MOBILE_IMAGE_BYTES) {
+      throw new Error("图片超过 2.5MB 上限，请缩小后重试");
+    }
+    const base64Data = await readBlobAsBase64(file);
+    return { filename: uniqueImageFilename(prefix, rawExt), base64Data };
+  }
 }
 
 const GROUP_MODE_OPTIONS = [
@@ -233,6 +306,9 @@ export function ChatTab({
   const [groupMode, setGroupMode] = useState<"mention" | "arena" | "relay">("mention");
   const [maxHops, setMaxHops] = useState(2);
   const [attachments, setAttachments] = useState<AttachmentChip[]>([]);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -513,6 +589,36 @@ export function ChatTab({
     return ids.size > 0 ? bots.filter((b) => ids.has(b.id)) : bots;
   }, [selected, bots]);
 
+  const handleImageFile = useCallback(
+    async (file: File, prefix: "camera" | "photo" | "paste") => {
+      if (!file.type.startsWith("image/")) {
+        setError("仅支持上传图片文件");
+        return;
+      }
+      setUploadingImage(true);
+      setError(null);
+      try {
+        const { filename, base64Data } = await encodeImageForMesh(file, prefix);
+        const saved = await mobileApi.saveTempAttachment(node.nodeId, filename, base64Data);
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            kind: "image",
+            name: saved.name || filename,
+            value: saved.path,
+          },
+        ]);
+        setPanel("none");
+      } catch (err) {
+        setError(formatMobileError(err));
+      } finally {
+        setUploadingImage(false);
+      }
+    },
+    [node.nodeId],
+  );
+
   const handleSend = async (overrideText?: string, continueRelay = false) => {
     if (!selected || sending) return;
     const bodyText = (overrideText ?? draft).trim();
@@ -521,7 +627,13 @@ export function ChatTab({
     const prefix =
       sentAttachments.length > 0
         ? sentAttachments
-            .map((a) => (a.kind === "file" ? `[引用文件: ${a.value}]` : `[引用技能: ${a.name}]`))
+            .map((a) =>
+              a.kind === "file"
+                ? `[引用文件: ${a.value}]`
+                : a.kind === "image"
+                  ? `[引用图片: ${a.value}]`
+                  : `[引用技能: ${a.name}]`,
+            )
             .join("\n") + (bodyText ? "\n\n" : "")
         : "";
     const text = `${prefix}${bodyText}`.trim();
@@ -680,7 +792,13 @@ export function ChatTab({
                       <div className="pm-user-atts">
                         {msgAtts.map((a, idx) => (
                           <span key={idx} className="pm-user-att-pill">
-                            {a.kind === "file" ? <FileText size={13} /> : <Sparkles size={13} />}
+                            {a.kind === "file" ? (
+                              <FileText size={13} />
+                            ) : a.kind === "image" ? (
+                              <ImageIcon size={13} />
+                            ) : (
+                              <Sparkles size={13} />
+                            )}
                             <span>{a.label}</span>
                           </span>
                         ))}
@@ -888,7 +1006,54 @@ export function ChatTab({
               </span>
               <ChevronRight size={18} className="pm-row-icon" />
             </button>
+            <button
+              type="button"
+              className="pm-group-row pm-group-btn"
+              disabled={uploadingImage}
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              <span className="pm-row">
+                <Camera size={19} className="pm-row-icon" />
+                <span>{uploadingImage ? "正在上传图片…" : "拍照直传"}</span>
+              </span>
+              <ChevronRight size={18} className="pm-row-icon" />
+            </button>
+            <button
+              type="button"
+              className="pm-group-row pm-group-btn"
+              disabled={uploadingImage}
+              onClick={() => photoInputRef.current?.click()}
+            >
+              <span className="pm-row">
+                <ImageIcon size={19} className="pm-row-icon" />
+                <span>选择图片</span>
+              </span>
+              <ChevronRight size={18} className="pm-row-icon" />
+            </button>
           </div>
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void handleImageFile(file, "camera");
+            }}
+          />
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void handleImageFile(file, "photo");
+            }}
+          />
 
           {selected?.kind === "group" && (
             <div className="pm-sheet-section">
@@ -1175,7 +1340,13 @@ export function ChatTab({
             )}
             {attachments.map((att) => (
               <span key={att.id} className="pm-attach-chip">
-                {att.kind === "file" ? <FileText size={13} /> : <Sparkles size={13} />}
+                {att.kind === "file" ? (
+                  <FileText size={13} />
+                ) : att.kind === "image" ? (
+                  <ImageIcon size={13} />
+                ) : (
+                  <Sparkles size={13} />
+                )}
                 <span>{att.name}</span>
                 <button
                   type="button"
@@ -1232,6 +1403,15 @@ export function ChatTab({
               }
             }}
             enterKeyHint="send"
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items ?? []);
+              const imageItem = items.find((item) => item.type.startsWith("image/"));
+              if (!imageItem) return;
+              const file = imageItem.getAsFile();
+              if (!file) return;
+              e.preventDefault();
+              void handleImageFile(file, "paste");
+            }}
             onKeyDown={(e) => {
               if (
                 e.key === "Enter" &&
