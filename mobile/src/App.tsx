@@ -10,6 +10,7 @@ import {
   SquareKanban,
   SquarePen,
   Sun,
+  Terminal,
   Users,
   X,
 } from "./components/icons/phiIconSet";
@@ -27,12 +28,13 @@ import {
 import { ChatTab, type ChatTarget } from "./components/ChatTab";
 import { TasksTab } from "./components/TasksTab";
 import { ReviewTab } from "./components/ReviewTab";
+import { TerminalTab } from "./components/TerminalTab";
 import { DevicesTab } from "./components/DevicesTab";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import phiLogoLight from "./assets/phi/phi-logo-light.png";
 import phiLogoDark from "./assets/phi/phi-logo-dark.png";
 
-type TabId = "chat" | "tasks" | "review" | "devices";
+type TabId = "chat" | "tasks" | "review" | "terminal" | "devices";
 export type ThemeMode = "system" | "light" | "dark";
 const THEME_KEY = "phi-mobile-theme";
 const ONBOARDED_KEY = "phi-mobile-onboarded";
@@ -59,6 +61,7 @@ const PAGE_TITLES: Record<TabId, string> = {
   chat: "对话",
   tasks: "任务",
   review: "审阅",
+  terminal: "终端",
   devices: "设备",
 };
 
@@ -323,6 +326,14 @@ export function App() {
             </button>
             <button
               type="button"
+              className={`pm-drawer-item ${effectiveTab === "terminal" ? "pm-drawer-item-active" : ""}`}
+              onClick={() => handleOpenTab("terminal")}
+            >
+              <Terminal size={22} strokeWidth={1.9} />
+              <span>终端</span>
+            </button>
+            <button
+              type="button"
               className={`pm-drawer-item ${effectiveTab === "devices" ? "pm-drawer-item-active" : ""}`}
               onClick={() => handleOpenTab("devices")}
             >
@@ -506,6 +517,8 @@ export function App() {
             <ChatTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} selectedTarget={selectedTarget} onSelectTarget={setSelectedTarget} onTargetsLoaded={handleTargetsLoaded} newChatToken={newChatToken} />
           ) : effectiveTab === "tasks" ? (
             <TasksTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} />
+          ) : effectiveTab === "terminal" ? (
+            <TerminalTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} />
           ) : (
             <ReviewTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} />
           )}

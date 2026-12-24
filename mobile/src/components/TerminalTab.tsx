@@ -1,0 +1,385 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Play,
+  Terminal,
+  Trash2,
+} from "./icons/phiIconSet";
+import {
+  mobileApi,
+  type RemoteTerminalResult,
+  type TrustedNode,
+} from "../lib/api";
+import { formatMobileError } from "../lib/pairing";
+
+const QUICK_BAR_OPEN_KEY = "phi-mobile-term-quickbar-open";
+const HISTORY_KEY_PREFIX = "phi-mobile-term-history:";
+const CWD_KEY_PREFIX = "phi-mobile-term-cwd:";
+const MAX_HISTORY = 30;
+const MAX_ENTRIES = 50;
+
+const QUICK_SNIPPETS = [
+  { label: "git status", cmd: "git status -sb" },
+  { label: "git diff", cmd: "git diff --stat" },
+  { label: "ls -la", cmd: "ls -la" },
+  { label: "pwd", cmd: "pwd" },
+] as const;
+
+interface TermEntry {
+  id: string;
+  command: string;
+  cwd: string;
+  result?: RemoteTerminalResult;
+  error?: string;
+  ts: number;
+}
+
+function readQuickBarOpen(): boolean {
+  try {
+    const raw = localStorage.getItem(QUICK_BAR_OPEN_KEY);
+    return raw === null ? true : raw === "1";
+  } catch {
+    return true;
+  }
+}
+
+function readHistory(nodeId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${HISTORY_KEY_PREFIX}${nodeId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_HISTORY)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function readCwd(nodeId: string): string {
+  try {
+    return localStorage.getItem(`${CWD_KEY_PREFIX}${nodeId}`) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function TerminalTab({
+  node,
+  onConnected,
+}: {
+  node: TrustedNode;
+  onConnected?: () => void;
+}) {
+  const [command, setCommand] = useState("");
+  const [cwd, setCwd] = useState(() => readCwd(node.nodeId));
+  const [running, setRunning] = useState(false);
+  const [entries, setEntries] = useState<TermEntry[]>([]);
+  const [history, setHistory] = useState<string[]>(() => readHistory(node.nodeId));
+  const [historyIdx, setHistoryIdx] = useState<number>(-1);
+  const [quickBarOpen, setQuickBarOpen] = useState<boolean>(readQuickBarOpen);
+  const outputRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setCwd(readCwd(node.nodeId));
+    setHistory(readHistory(node.nodeId));
+    setEntries([]);
+    setHistoryIdx(-1);
+  }, [node.nodeId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(QUICK_BAR_OPEN_KEY, quickBarOpen ? "1" : "0");
+    } catch {
+      // 忽略隐私模式存储异常
+    }
+  }, [quickBarOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`${CWD_KEY_PREFIX}${node.nodeId}`, cwd);
+    } catch {
+      // 忽略隐私模式存储异常
+    }
+  }, [node.nodeId, cwd]);
+
+  const scrollToBottom = useCallback(() => {
+    const el = outputRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [entries.length, running, scrollToBottom]);
+
+  const persistHistory = (next: string[]) => {
+    setHistory(next);
+    try {
+      localStorage.setItem(
+        `${HISTORY_KEY_PREFIX}${node.nodeId}`,
+        JSON.stringify(next.slice(0, MAX_HISTORY)),
+      );
+    } catch {
+      // 忽略隐私模式存储异常
+    }
+  };
+
+  const runCommand = async (raw?: string) => {
+    const cmd = (raw ?? command).trim();
+    if (!cmd || running) return;
+    setRunning(true);
+    setHistoryIdx(-1);
+    if (!raw) setCommand("");
+    const nextHistory = [cmd, ...history.filter((h) => h !== cmd)].slice(0, MAX_HISTORY);
+    persistHistory(nextHistory);
+    const id = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const usedCwd = cwd.trim();
+    try {
+      const result = await mobileApi.remoteTerminalExec(
+        node.nodeId,
+        cmd,
+        usedCwd || undefined,
+      );
+      onConnected?.();
+      setEntries((prev) =>
+        [...prev, { id, command: cmd, cwd: usedCwd, result, ts: Date.now() }].slice(
+          -MAX_ENTRIES,
+        ),
+      );
+    } catch (err) {
+      setEntries((prev) =>
+        [
+          ...prev,
+          { id, command: cmd, cwd: usedCwd, error: formatMobileError(err), ts: Date.now() },
+        ].slice(-MAX_ENTRIES),
+      );
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const stepHistory = (dir: -1 | 1) => {
+    if (history.length === 0) return;
+    const nextIdx =
+      dir === 1
+        ? Math.min(history.length - 1, historyIdx + 1)
+        : Math.max(-1, historyIdx - 1);
+    setHistoryIdx(nextIdx);
+    setCommand(nextIdx === -1 ? "" : history[nextIdx] ?? "");
+    inputRef.current?.focus();
+  };
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        gap: 8,
+        minHeight: 0,
+      }}
+    >
+      <div className="pm-card" style={{ padding: "8px 10px" }}>
+        <div className="pm-row" style={{ gap: 8 }}>
+          <Terminal size={15} className="pm-row-icon" />
+          <input
+            type="text"
+            value={cwd}
+            onChange={(e) => setCwd(e.target.value)}
+            placeholder="工作目录（留空使用远程默认）"
+            aria-label="远程工作目录"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              background: "transparent",
+              border: "none",
+              color: "var(--fg-1)",
+              fontSize: 12,
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              outline: "none",
+            }}
+          />
+          {entries.length > 0 && (
+            <button
+              type="button"
+              className="pm-icon-btn"
+              aria-label="清空输出"
+              onClick={() => setEntries([])}
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div
+        ref={outputRef}
+        className="pm-card"
+        style={{
+          flex: 1,
+          minHeight: 160,
+          overflowY: "auto",
+          touchAction: "pan-y",
+          WebkitOverflowScrolling: "touch",
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+          fontSize: 12,
+          lineHeight: 1.45,
+          padding: 10,
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+        }}
+      >
+        {entries.length === 0 ? (
+          <div className="pm-muted" style={{ fontSize: 12 }}>
+            在下方输入命令，或在快捷栏一键执行（需 PC 端授予 terminal 权限）。
+          </div>
+        ) : (
+          entries.map((entry) => (
+            <div key={entry.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ color: "var(--accent)", wordBreak: "break-all" }}>
+                $ {entry.command}
+                {entry.cwd ? `  (${entry.cwd})` : ""}
+              </div>
+              {entry.error ? (
+                <div style={{ color: "var(--danger, #e5484d)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                  {entry.error}
+                </div>
+              ) : (
+                <>
+                  {entry.result?.stdout && (
+                    <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--fg-1)" }}>
+                      {entry.result.stdout}
+                    </pre>
+                  )}
+                  {entry.result?.stderr && (
+                    <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", color: "var(--warning-text, #d97706)" }}>
+                      {entry.result.stderr}
+                    </pre>
+                  )}
+                  <div className="pm-muted" style={{ fontSize: 11 }}>
+                    exit {entry.result?.exitCode ?? "?"}
+                    {entry.result?.truncated ? " · 输出已截断" : ""}
+                  </div>
+                </>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* 可折叠且状态持久化的终端快捷栏（I-070） */}
+      <div className="pm-card" style={{ padding: "6px 8px", display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <button
+            type="button"
+            className="pm-btn pm-btn-sm"
+            aria-expanded={quickBarOpen}
+            onClick={() => setQuickBarOpen((prev) => !prev)}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}
+          >
+            {quickBarOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+            <span>{quickBarOpen ? "收起快捷栏" : "展开快捷栏"}</span>
+          </button>
+          <div style={{ display: "flex", gap: 4 }}>
+            <button
+              type="button"
+              className="pm-btn pm-btn-sm"
+              aria-label="上一条命令"
+              disabled={history.length === 0}
+              onClick={() => stepHistory(1)}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="pm-btn pm-btn-sm"
+              aria-label="下一条命令"
+              disabled={historyIdx < 0}
+              onClick={() => stepHistory(-1)}
+            >
+              ↓
+            </button>
+          </div>
+        </div>
+
+        {quickBarOpen && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 6,
+            }}
+          >
+            {QUICK_SNIPPETS.map((item) => (
+              <button
+                key={item.cmd}
+                type="button"
+                className="pm-btn pm-btn-sm"
+                disabled={running}
+                onClick={() => void runCommand(item.cmd)}
+                style={{ fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+              >
+                {item.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="pm-btn pm-btn-sm"
+              onClick={() => {
+                setCommand((prev) => `${prev}\t`);
+                inputRef.current?.focus();
+              }}
+              style={{ fontSize: 11 }}
+            >
+              Tab
+            </button>
+            <button
+              type="button"
+              className="pm-btn pm-btn-sm"
+              onClick={() => setCommand("")}
+              style={{ fontSize: 11 }}
+            >
+              Esc
+            </button>
+          </div>
+        )}
+      </div>
+
+      <form
+        className="pm-pill-composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void runCommand();
+        }}
+      >
+        <input
+          ref={inputRef}
+          type="text"
+          className="pm-pill-input"
+          value={command}
+          onChange={(e) => setCommand(e.target.value)}
+          placeholder="输入远程 shell 命令…"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          style={{
+            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+            fontSize: 13,
+          }}
+        />
+        <button
+          type="submit"
+          className="pm-pill-send"
+          aria-label="执行命令"
+          disabled={running || !command.trim()}
+        >
+          <Play size={15} fill="currentColor" />
+        </button>
+      </form>
+    </div>
+  );
+}
