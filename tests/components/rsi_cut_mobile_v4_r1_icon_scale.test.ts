@@ -46,7 +46,8 @@ describe("RSI Cut V4-R1: mobile global chrome & composer optical icon scale", ()
     expect(Math.min(...getSizes(chat, "AtSign"))).toBeGreaterThanOrEqual(19);
     expect(Math.min(...getSizes(chat, "Mic"))).toBeGreaterThanOrEqual(20);
     expect(chat).toContain('enterKeyHint="send"');
-    expect(chat).not.toContain("<ArrowUp");
+    expect(chat).toContain('aria-label="发送消息"');
+    expect(Math.min(...getSizes(chat, "ArrowUp"))).toBeGreaterThanOrEqual(16);
     expect(Math.min(...getSizes(chat, "Square"))).toBeGreaterThanOrEqual(14);
 
     // No dangling "询问 " when selected is still loading

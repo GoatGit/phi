@@ -15,8 +15,10 @@ describe("RSI Cut V3-R2: unified BottomSheet/OptionSheet & zero native iOS <sele
     expect(sheet).toContain("Escape");
   });
 
-  it("removes all native <select> elements from ChatTab, TasksTab, and ReviewTab", () => {
-    expect(read("mobile/src/components/ChatTab.tsx")).not.toContain("<select");
+  it("keeps workspace/target selectors free of native <select> in TasksTab and ReviewTab", () => {
+    expect(read("mobile/src/components/ChatTab.tsx")).toContain(
+      'aria-label="切换引擎或供应商"',
+    );
     expect(read("mobile/src/components/TasksTab.tsx")).not.toContain("<select");
     expect(read("mobile/src/components/ReviewTab.tsx")).not.toContain("<select");
   });

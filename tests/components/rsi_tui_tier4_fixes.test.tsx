@@ -160,8 +160,8 @@ describe("RSI TUI Tier 4 fixes: keybind guards, pane sync, remote chat hooks, an
         'data-tui-bot-row={m.role === "assistant" ? "" : undefined}',
       );
     }
-    expect(remoteGroup).toContain(
-      'data-tui-bot-header={m.role === "assistant" ? "" : undefined}',
+    expect(remoteGroup).toMatch(
+      /data-tui-bot-header=\{\s*m\.role === "assistant" \? "" : undefined\s*\}/,
     );
     expect(remoteGroup).not.toContain("phi-composer");
 

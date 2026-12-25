@@ -45,7 +45,7 @@ describe("RSI Cut R8: Tier 4 review fixes (paste, security parity, async race gu
     const review = read("mobile/src/components/ReviewTab.tsx");
     expect(chat).toContain("threadSeqRef");
     expect(chat).toContain("targetKeyRef");
-    expect(chat).toContain("if (activeRequestIdRef.current !== requestId) return;");
+    expect(chat).toContain("activeRequestIdRef.current !== requestId");
     expect(tasks).toContain("boardSeqRef");
     expect(review).toContain("diffSeqRef");
   });

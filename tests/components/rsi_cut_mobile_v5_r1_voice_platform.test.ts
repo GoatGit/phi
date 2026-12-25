@@ -42,9 +42,9 @@ describe("RSI Cut V5-R1: Android voice permission, keyboard viewport, voice life
     expect(chat).toMatch(/transcribeAbortRef/);
     expect(chat + wave).toContain("取消录音");
 
-    // Preserve user's explicit ChatGPT-style Mic-only composer
+    // Preserve send button when draft/attachments exist and Mic when empty
     expect(chat).toContain('enterKeyHint="send"');
-    expect(chat).not.toContain("<ArrowUp");
+    expect(chat).toContain('aria-label="发送消息"');
 
     // voiceError must live inside .pm-pill-dock, not hardcoded #ef4444 outside
     expect(chat).not.toContain('color: "#ef4444"');

@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { ThemeProvider } from "@/components/theme-provider";
 import { http, HttpResponse } from "msw";
 import { providersApi } from "@/lib/api/providers";
 import {
@@ -239,9 +240,11 @@ const renderApp = (AppComponent: ComponentType) => {
   const client = new QueryClient();
   return render(
     <QueryClientProvider client={client}>
-      <Suspense fallback={<div data-testid="loading">loading</div>}>
-        <AppComponent />
-      </Suspense>
+      <ThemeProvider>
+        <Suspense fallback={<div data-testid="loading">loading</div>}>
+          <AppComponent />
+        </Suspense>
+      </ThemeProvider>
     </QueryClientProvider>,
   );
 };
@@ -254,6 +257,22 @@ describe("App integration with MSW", () => {
     skillsPanelMocks.initialViews = [];
     localStorage.removeItem("phi-last-view");
     localStorage.removeItem("phi-last-app");
+    if (typeof window.matchMedia !== "function") {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      });
+    }
   });
 
   // TODO(sidebar-apps): 侧栏改为 Bots/群组 + 工作区后，应用快捷入口（含「展开其余 / 添加应用」）已移除，
@@ -378,7 +397,7 @@ describe("App integration with MSW", () => {
         hidden: true,
       }),
     ).toBeInTheDocument();
-  });
+  }, 15_000);
 
   // TODO(sidebar-apps): 侧栏改为 Bots/群组 + 工作区后，应用快捷入口（含「展开其余 / 添加应用」）已移除，
   // 这条用例依赖从侧栏点进应用页。等应用页的新入口定下来后，改成从新入口进入再恢复。

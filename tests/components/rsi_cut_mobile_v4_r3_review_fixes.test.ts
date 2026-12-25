@@ -122,7 +122,7 @@ describe("RSI Cut V4-R3: Tier 4 review blockers & strict icon assertions", () =>
     expectMinSize(chat, "AtSign", 19, "Chat AtSign");
     expectMinSize(chat, "Mic", 20, "Chat Mic");
     expect(chat).toContain('enterKeyHint="send"');
-    expect(chat).not.toContain("<ArrowUp");
+    expectMinSize(chat, "ArrowUp", 16, "Chat ArrowUp");
     expectMinSize(chat, "Square", 14, "Chat Square");
     expectMinSize(chat, "ChevronRight", 18, "Chat ChevronRight");
     expectMinSize(chat, "Folder", 13, "Chat Folder");

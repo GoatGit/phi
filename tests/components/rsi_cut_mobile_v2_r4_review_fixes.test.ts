@@ -38,7 +38,9 @@ describe("RSI Cut V2-R4: Tier 4 review fixes (permissions, attachments, races, g
   it("enforces peer_can_tasks and runs resolve_requested_workspace before idempotency without swallowing errors", () => {
     const transport = read("src-tauri/src/net/transport.rs");
     expect(transport).toContain("if !peer_can_tasks(db, remote_id)");
-    expect(transport).toContain('"-c", "core.quotePath=false", "status", "--short", "--branch"');
+    expect(transport.replace(/\s+/g, " ")).toContain(
+      '"-c", "core.quotePath=false", "status", "--short", "--branch"',
+    );
     const botIdx = transport.indexOf("ops::BOT_INVOKE =>");
     const wsIdx = transport.indexOf("ops::WORKSPACE_LIST =>");
     const botBody = transport.slice(botIdx, wsIdx);
