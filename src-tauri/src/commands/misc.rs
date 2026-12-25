@@ -148,7 +148,7 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 22] = [
+const VALID_TOOLS: [&str; 29] = [
     "claude",
     "codex",
     "gemini",
@@ -172,6 +172,13 @@ const VALID_TOOLS: [&str; 22] = [
     "kiro-cli",
     "goose",
     "aider",
+    "qoder",
+    "codebuddy",
+    "qwen",
+    "deepseek",
+    "kilocode",
+    "amp",
+    "auggie",
     // Antigravity CLI 的二进制名是 `agy`（不是应用 id `antigravity`）：这一列的值
     // 直接当命令名用（`agy --version` / `agy update`），所以只能填二进制名。
     "agy",
@@ -571,6 +578,13 @@ fn tool_display_name(tool: &str) -> &'static str {
         "kiro-cli" => "Kiro CLI",
         "goose" => "Goose",
         "aider" => "Aider",
+        "qoder" => "Qoder CLI",
+        "codebuddy" => "WorkBuddy / CodeBuddy",
+        "qwen" => "Qwen Code",
+        "deepseek" => "DeepSeek Harness",
+        "kilocode" => "Kilocode",
+        "amp" => "Amp",
+        "auggie" => "Auggie",
         "agy" => "Antigravity CLI",
         _ => "Unknown",
     }
@@ -805,6 +819,11 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
         "omo" => Some("npm i -g omo-ai@latest"),
         "cline" => Some("npm i -g cline@latest"),
         "copilot" => Some("npm i -g @github/copilot@latest"),
+        "codebuddy" => Some("npm i -g @tencent-ai/codebuddy-code@latest"),
+        "qwen" => Some("npm i -g @qwen-code/qwen-code@latest"),
+        "kilocode" => Some("npm i -g @kilocode/cli@latest"),
+        "amp" => Some("npm i -g @sourcegraph/amp@latest"),
+        "auggie" => Some("npm i -g @augmentcode/auggie@latest"),
         _ => None,
     }
 }
@@ -1222,6 +1241,13 @@ async fn get_single_tool_version_impl(
         "omo" => fetch_npm_latest_for_tool(&client, "omo-ai", tool, local).await,
         "cline" => fetch_npm_latest_for_tool(&client, "cline", tool, local).await,
         "copilot" => fetch_npm_latest_for_tool(&client, "@github/copilot", tool, local).await,
+        "codebuddy" => {
+            fetch_npm_latest_for_tool(&client, "@tencent-ai/codebuddy-code", tool, local).await
+        }
+        "qwen" => fetch_npm_latest_for_tool(&client, "@qwen-code/qwen-code", tool, local).await,
+        "kilocode" => fetch_npm_latest_for_tool(&client, "@kilocode/cli", tool, local).await,
+        "amp" => fetch_npm_latest_for_tool(&client, "@sourcegraph/amp", tool, local).await,
+        "auggie" => fetch_npm_latest_for_tool(&client, "@augmentcode/auggie", tool, local).await,
         "agy" => fetch_antigravity_latest_version(&client, local).await,
         _ => None,
     };
@@ -3114,6 +3140,11 @@ fn npm_package_for(tool: &str) -> Option<&'static str> {
         "omo" => Some("omo-ai"),
         "cline" => Some("cline"),
         "copilot" => Some("@github/copilot"),
+        "codebuddy" => Some("@tencent-ai/codebuddy-code"),
+        "qwen" => Some("@qwen-code/qwen-code"),
+        "kilocode" => Some("@kilocode/cli"),
+        "amp" => Some("@sourcegraph/amp"),
+        "auggie" => Some("@augmentcode/auggie"),
         _ => None,
     }
 }
@@ -6262,6 +6293,31 @@ mod tests {
                 "GitHub Copilot CLI",
                 "@github/copilot",
                 "npm i -g @github/copilot@latest",
+            ),
+            (
+                "codebuddy",
+                "WorkBuddy / CodeBuddy",
+                "@tencent-ai/codebuddy-code",
+                "npm i -g @tencent-ai/codebuddy-code@latest",
+            ),
+            (
+                "qwen",
+                "Qwen Code",
+                "@qwen-code/qwen-code",
+                "npm i -g @qwen-code/qwen-code@latest",
+            ),
+            (
+                "kilocode",
+                "Kilocode",
+                "@kilocode/cli",
+                "npm i -g @kilocode/cli@latest",
+            ),
+            ("amp", "Amp", "@sourcegraph/amp", "npm i -g @sourcegraph/amp@latest"),
+            (
+                "auggie",
+                "Auggie",
+                "@augmentcode/auggie",
+                "npm i -g @augmentcode/auggie@latest",
             ),
         ] {
             assert!(VALID_TOOLS.contains(&tool), "{tool} must be accepted");

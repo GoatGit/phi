@@ -4727,6 +4727,13 @@
       "kiro-cli": "公式インストールスクリプトを実行",
       "goose": "公式インストールスクリプトを実行",
       "aider": "uv / pipx / pip でインストール",
+      "qoder": "qoder.com からインストールしてください（phi はインストーラーを実行しません）",
+      "codebuddy": "npm でインストール",
+      "qwen": "npm でインストール",
+      "deepseek": "公式ドキュメントに従ってインストールしてください（phi はインストーラーを実行しません）",
+      "kilocode": "npm でインストール",
+      "amp": "npm でインストール",
+      "auggie": "npm でインストール",
       "agy": "antigravity.google の公式手順でインストールしてください（phi はインストーラーを実行しません）"
     }
   },

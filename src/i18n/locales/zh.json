@@ -4727,6 +4727,13 @@
       "kiro-cli": "安装时运行官方安装脚本",
       "goose": "安装时运行官方安装脚本",
       "aider": "通过 uv / pipx / pip 安装",
+      "qoder": "请到 qoder.com 下载安装（phi 不代跑安装脚本）",
+      "codebuddy": "通过 npm 安装",
+      "qwen": "通过 npm 安装",
+      "deepseek": "请按官方文档手动安装（phi 不代跑安装脚本）",
+      "kilocode": "通过 npm 安装",
+      "amp": "通过 npm 安装",
+      "auggie": "通过 npm 安装",
       "agy": "需到 antigravity.google 按官方步骤安装（phi 不代跑安装脚本）"
     }
   },

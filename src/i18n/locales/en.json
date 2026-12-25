@@ -4727,6 +4727,13 @@
       "kiro-cli": "Runs the official install script",
       "goose": "Runs the official install script",
       "aider": "Installs with uv / pipx / pip",
+      "qoder": "Install from qoder.com (phi does not run an installer)",
+      "codebuddy": "Installs with npm",
+      "qwen": "Installs with npm",
+      "deepseek": "Install following the official docs (phi does not run an installer)",
+      "kilocode": "Installs with npm",
+      "amp": "Installs with npm",
+      "auggie": "Installs with npm",
       "agy": "Install it yourself from antigravity.google (phi cannot run an installer)"
     }
   },

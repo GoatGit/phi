@@ -11,7 +11,7 @@ use crate::bots::commands::{ensure_lead_bot, normalize_group_with_lead_host};
 use crate::bots::domain::{local_node_identity, resolve_workspace_ref, LocalNodeIdentity};
 use crate::bots::model::{
     ArenaCandidateReply, BotAttachment, BotGroup, BotMessage, GroupMode, MessageSenderKind,
-    MessageStatus, SendMessageResult, ThreadTargetKind, MAX_ARENA_MEMBERS, MAX_GROUP_MEMBERS,
+    MessageStatus, SendMessageResult, ThreadTargetKind, MAX_ARENA_MEMBERS,
     MAX_MESSAGE_CHARS,
 };
 use crate::bots::store::compose_dual_memory_prompt;
@@ -85,15 +85,18 @@ pub fn parse_mentions(
     let lower = content.to_lowercase();
 
     // 检查 @all（独立 token，避免误命中 email 如 foo@all.com）
+    // 编制上限与直接并发扇出上限分离：大群最多并发唤醒前 MAX_DIRECT_FANOUT 位。
     if contains_at_token(&lower, "all") {
-        let all_ids: Vec<String> = members
-            .iter()
-            .take(MAX_GROUP_MEMBERS)
-            .map(|m| m.id.clone())
-            .collect();
+        let cap = crate::bots::model::MAX_DIRECT_FANOUT;
+        let all_ids: Vec<String> = members.iter().take(cap).map(|m| m.id.clone()).collect();
+        let note = if members.len() > cap {
+            format!("已 @all，为防扇出失控仅并发派发前 {cap} 位成员（共 {} 位）", members.len())
+        } else {
+            "已 @all，派发给群内全部成员".into()
+        };
         return MentionRouting {
             target_bot_ids: all_ids,
-            routing_note: Some("已 @all，派发给群内全部成员".into()),
+            routing_note: Some(note),
             mentioned_all: true,
         };
     }
@@ -382,6 +385,53 @@ where
                         break;
                     }
                     RelayDirective::AwaitUser { note } => {
+                        // 硬策略拦截：禁止直接打断用户的底层 Bot 在存在 Lead 且跳数未耗尽时，
+                        // 自动转交 Lead Bot 汇总裁决，避免百人团队同时弹 Needs You 轰炸用户。
+                        let lead_target = if !bot.can_escalate_to_user && hop < budget {
+                            members
+                                .iter()
+                                .find(|m| m.id != bot.id && m.id == crate::bots::model::LEAD_BOT_ID)
+                        } else {
+                            None
+                        };
+                        if let Some(lead) = lead_target {
+                            let escal_note = if note.is_empty() {
+                                format!("{} 受限不能直接上报用户，请 Lead 汇总裁决", bot.name)
+                            } else {
+                                format!("{} 上报 Lead 汇总：{note}", bot.name)
+                            };
+                            let outcome = RelayStepOutcome {
+                                bot_id: bot.id.clone(),
+                                bot_name: bot.name.clone(),
+                                engine_id: bot.app_id.clone(),
+                                model,
+                                content: if cleaned.is_empty() {
+                                    escal_note.clone()
+                                } else {
+                                    cleaned
+                                },
+                                status: MessageStatus::Done,
+                                hop_index: hop,
+                                duration_ms,
+                                handoff: Some(BotAttachment::RelayHandoff {
+                                    from_bot_id: bot.id.clone(),
+                                    to_bot_id: Some(lead.id.clone()),
+                                    hop,
+                                    max_hops: budget,
+                                    note: escal_note.clone(),
+                                    awaiting_user: false,
+                                }),
+                            };
+                            on_step(&outcome);
+                            steps.push(outcome.clone());
+                            current_id = lead.id.clone();
+                            hop_prompt = if outcome.content == escal_note {
+                                escal_note
+                            } else {
+                                format!("{}\n\n{escal_note}", outcome.content)
+                            };
+                            continue;
+                        }
                         awaiting_user = true;
                         let outcome = RelayStepOutcome {
                             bot_id: bot.id.clone(),
@@ -991,9 +1041,25 @@ fn build_agy_write_allow_settings(
     }
     let canonical = std::fs::canonicalize(path).ok()?;
     let canon_str = canonical.to_string_lossy().into_owned();
-    let mut allow = vec![format!("write_file({canon_str})")];
+    const AGY_WORKSPACE_EDIT_TOOLS: [&str; 9] = [
+        "write_file",
+        "edit_file",
+        "Write",
+        "Edit",
+        "write_to_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "sed_file",
+        "notebook_edit",
+    ];
+    let mut allow = Vec::with_capacity(AGY_WORKSPACE_EDIT_TOOLS.len() * 2);
+    for tool in AGY_WORKSPACE_EDIT_TOOLS {
+        allow.push(format!("{tool}({canon_str})"));
+    }
     if raw != canon_str {
-        allow.push(format!("write_file({raw})"));
+        for tool in AGY_WORKSPACE_EDIT_TOOLS {
+            allow.push(format!("{tool}({raw})"));
+        }
     }
     let settings = serde_json::json!({
         "permissions": {
@@ -1186,6 +1252,7 @@ async fn invoke_antigravity_cli(
     system: &str,
     prompt: &str,
     workspace_root: Option<&str>,
+    allow_writes: bool,
     stream_ctx: Option<(&tauri::AppHandle, &str, &RouterAgent)>,
 ) -> Result<(String, i64, String), String> {
     use tauri::Emitter;
@@ -1213,9 +1280,16 @@ async fn invoke_antigravity_cli(
         .arg("stream-json")
         .arg("--model")
         .arg(&normalized_model);
-    if let Some((canonical_ws, settings_json)) = build_agy_write_allow_settings(workspace_root) {
-        cmd.current_dir(&canonical_ws);
-        cmd.arg("--settings").arg(settings_json);
+    if allow_writes {
+        if let Some((canonical_ws, settings_json)) = build_agy_write_allow_settings(workspace_root) {
+            cmd.current_dir(&canonical_ws);
+            cmd.arg("--mode").arg("accept-edits");
+            cmd.arg("--settings").arg(settings_json);
+        }
+    } else if let Some(raw) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(canonical_ws) = std::fs::canonicalize(raw) {
+            cmd.current_dir(&canonical_ws);
+        }
     }
     if let Some(effort) = effort_arg.as_deref() {
         if !agy_model_has_effort_suffix(&normalized_model) {
@@ -1370,7 +1444,36 @@ async fn invoke_antigravity_cli(
             detail.chars().take(400).collect::<String>()
         ));
     }
+    let allow_retry_on_empty = !prompt.contains("[PHI_AGY_EMPTY_RETRY]");
     if final_text.is_empty() {
+        if allow_retry_on_empty
+            && result_error.is_none()
+            && (!denied_actions.is_empty()
+                || tool_steps_seen > 0
+                || result_status
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("SUCCESS")))
+        {
+            let reason = if !denied_actions.is_empty() {
+                format!("未授权 {} 工具", denied_actions.join("、"))
+            } else if tool_steps_seen > 0 {
+                format!("执行 {tool_steps_seen} 步工具后未返回正文")
+            } else {
+                "返回了空正文".to_string()
+            };
+            let retry_prompt = format!(
+                "{prompt}\n\n[PHI_AGY_EMPTY_RETRY]\n系统提示：上一轮因非交互模式{reason}而未输出回复。请勿再次调用需要写盘或交互确认的工具，直接用文字给出完整答复、分析结果或可直接落地的方案草稿。"
+            );
+            return Box::pin(invoke_antigravity_cli(
+                model,
+                system,
+                &retry_prompt,
+                workspace_root,
+                false,
+                stream_ctx,
+            ))
+            .await;
+        }
         if let Some(err) = result_error.as_deref() {
             return Err(format!(
                 "agy-failed: {}",
@@ -1463,7 +1566,7 @@ pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
         .unwrap_or(false);
     if is_antigravity && !routable_in_gateway {
         let ctx = thread_id.map(|tid| (app, tid, bot));
-        return invoke_antigravity_cli(&model, system, prompt, workspace_root, ctx).await;
+        return invoke_antigravity_cli(&model, system, prompt, workspace_root, true, ctx).await;
     }
     let mcp_servers = resolve_authorized_mcp_servers(app, bot);
     let sidecar = SidecarEpisode::bundled(app)
@@ -1582,6 +1685,18 @@ pub async fn send_message(
         runs.entry(thread_key.clone())
             .or_default()
             .push((run_id, cancel_tx));
+    }
+    {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "bot:status-changed",
+            serde_json::json!({
+                "threadId": thread.id,
+                "targetKind": thread.target_kind.as_str(),
+                "targetId": thread.target_id,
+                "state": "running",
+            }),
+        );
     }
     struct ActiveBotRunGuard {
         thread_key: String,
@@ -2059,9 +2174,67 @@ pub async fn send_message(
         }
     }
     let Some(work_res) = work_outcome else {
+        use tauri::Emitter;
+        let payload = serde_json::json!({
+            "threadId": thread.id,
+            "targetKind": thread.target_kind.as_str(),
+            "targetId": thread.target_id,
+            "state": "cancelled",
+        });
+        let _ = app.emit("bot:status-changed", payload.clone());
+        let _ = app.emit("bot:thread-updated", payload);
         return Err(AppError::InvalidInput("cancelled".into()));
     };
-    let (replies, awaiting_user) = work_res?;
+    let (replies, awaiting_user) = match work_res {
+        Ok(val) => val,
+        Err(err) => {
+            use tauri::Emitter;
+            let payload = serde_json::json!({
+                "threadId": thread.id,
+                "targetKind": thread.target_kind.as_str(),
+                "targetId": thread.target_id,
+                "state": "error",
+            });
+            let _ = app.emit("bot:status-changed", payload.clone());
+            let _ = app.emit("bot:thread-updated", payload);
+            return Err(err);
+        }
+    };
+    {
+        use tauri::Emitter;
+        let has_error = replies.iter().any(|r| r.status == MessageStatus::Error);
+        let final_state = if has_error {
+            "error"
+        } else if awaiting_user {
+            "awaiting_user"
+        } else {
+            "done"
+        };
+        let payload = serde_json::json!({
+            "threadId": thread.id,
+            "targetKind": thread.target_kind.as_str(),
+            "targetId": thread.target_id,
+            "state": final_state,
+        });
+        let _ = app.emit("bot:status-changed", payload.clone());
+        let _ = app.emit("bot:thread-updated", payload);
+        // 末跳如果是禁止直连用户的受限 Bot，不直接推 AwaitUser 手机唤醒。
+        let final_bot_restricted = awaiting_user
+            && replies
+                .iter()
+                .rev()
+                .find(|r| r.status == MessageStatus::AwaitingUser)
+                .and_then(|r| r.sender_bot_id.as_deref())
+                .and_then(|aid| db.router_settings().ok().and_then(|s| s.agent(aid)))
+                .is_some_and(|a| !a.can_escalate_to_user);
+        if awaiting_user && !final_bot_restricted {
+            crate::super_agent::runtime::emit_wake_debounced(
+                app,
+                db,
+                crate::net::protocol::WakeEventKind::AwaitUser,
+            );
+        }
+    }
 
     let updated_thread = db.get_bot_thread(thread_id)?.unwrap_or(thread);
     Ok(SendMessageResult {
@@ -2546,6 +2719,24 @@ mod tests {
             .expect("allow array");
         assert!(!allow.is_empty());
         assert!(allow[0].as_str().unwrap().starts_with("write_file("));
+        for expected in [
+            "write_file(",
+            "edit_file(",
+            "Write(",
+            "Edit(",
+            "write_to_file(",
+            "replace_file_content(",
+            "multi_replace_file_content(",
+            "sed_file(",
+            "notebook_edit(",
+        ] {
+            assert!(
+                allow
+                    .iter()
+                    .any(|v| v.as_str().is_some_and(|s| s.starts_with(expected))),
+                "missing agy allow rule for {expected}"
+            );
+        }
     }
 
     #[test]

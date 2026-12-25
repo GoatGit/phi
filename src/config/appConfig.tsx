@@ -98,6 +98,13 @@ export type LocalRoutableAppId =
   | "kirocli"
   | "goose"
   | "aider"
+  | "qodercli"
+  | "workbuddy"
+  | "qwencode"
+  | "deepseekcli"
+  | "kilocode"
+  | "ampcli"
+  | "auggie"
   | "customcli";
 
 export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
@@ -113,6 +120,13 @@ export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "kirocli",
   "goose",
   "aider",
+  "qodercli",
+  "workbuddy",
+  "qwencode",
+  "deepseekcli",
+  "kilocode",
+  "ampcli",
+  "auggie",
   "customcli",
 ];
 
@@ -168,6 +182,13 @@ export const LOCAL_ROUTABLE_APP_LABELS: Record<string, string> = {
   kirocli: "Kiro CLI",
   goose: "Goose",
   aider: "Aider",
+  qodercli: "Qoder CLI",
+  workbuddy: "WorkBuddy / CodeBuddy",
+  qwencode: "Qwen Code",
+  deepseekcli: "DeepSeek Harness",
+  kilocode: "Kilocode",
+  ampcli: "Amp",
+  auggie: "Auggie",
   customcli: "Custom CLI",
   typesafe: "System One",
 };
@@ -186,6 +207,13 @@ export const LOCAL_ROUTABLE_APP_ICONS: Record<LocalRoutableAppId, string> = {
   kirocli: "kiro",
   goose: "goose",
   aider: "aider",
+  qodercli: "qoder",
+  workbuddy: "workbuddy",
+  qwencode: "qwen",
+  deepseekcli: "deepseek",
+  kilocode: "kilocode",
+  ampcli: "amp",
+  auggie: "auggie",
   customcli: "terminal",
 };
 

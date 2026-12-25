@@ -57,6 +57,13 @@ export const TOOL_NAMES = [
   "kiro-cli",
   "goose",
   "aider",
+  "qoder",
+  "codebuddy",
+  "qwen",
+  "deepseek",
+  "kilocode",
+  "amp",
+  "auggie",
   // Antigravity CLI。这里的值必须等于二进制名（后端直接拿它当命令名跑
   // `agy --version` / `agy update`），所以是 `agy` 而不是应用 id `antigravity`。
   "agy",
@@ -257,6 +264,13 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   "kiro-cli": "Kiro CLI",
   goose: "Goose",
   aider: "Aider",
+  qoder: "Qoder CLI",
+  codebuddy: "WorkBuddy / CodeBuddy",
+  qwen: "Qwen Code",
+  deepseek: "DeepSeek Harness",
+  kilocode: "Kilocode",
+  amp: "Amp",
+  auggie: "Auggie",
   agy: "Antigravity CLI",
 };
 
@@ -287,6 +301,8 @@ export const TOOL_APP_IDS: Partial<Record<ToolName, AppId>> = {
  */
 export const TOOLS_WITHOUT_AUTO_INSTALL: ReadonlySet<ToolName> = new Set([
   "agy",
+  "qoder",
+  "deepseek",
 ]);
 
 /** 路由专用应用的 CLI → 侧栏 AppId。它们没有完整应用页，不出现在 visibleApps 里。 */
@@ -304,6 +320,13 @@ export const ROUTE_TOOL_APP_IDS: Partial<Record<ToolName, LocalRoutableAppId>> =
     "kiro-cli": "kirocli",
     goose: "goose",
     aider: "aider",
+    qoder: "qodercli",
+    codebuddy: "workbuddy",
+    qwen: "qwencode",
+    deepseek: "deepseekcli",
+    kilocode: "kilocode",
+    amp: "ampcli",
+    auggie: "auggie",
   };
 
 /** 应用 ID → CLI 工具名（无 CLI 的应用返回 undefined，如 Claude Desktop / ZCode） */

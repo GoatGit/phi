@@ -32,7 +32,7 @@ pub struct LocalApp {
 }
 
 /// 全部路由专用应用。顺序与前端流程图一致。
-pub const LOCAL_APPS: [LocalApp; 13] = [
+pub const LOCAL_APPS: [LocalApp; 20] = [
     LocalApp {
         id: "commandcode",
         label: "Command Code",
@@ -103,6 +103,48 @@ pub const LOCAL_APPS: [LocalApp; 13] = [
         id: "aider",
         label: "Aider",
         ingress: "/aider",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "qodercli",
+        label: "Qoder CLI",
+        ingress: "/qodercli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "workbuddy",
+        label: "WorkBuddy / CodeBuddy",
+        ingress: "/workbuddy",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "qwencode",
+        label: "Qwen Code",
+        ingress: "/qwencode",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "deepseekcli",
+        label: "DeepSeek Harness",
+        ingress: "/deepseekcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "kilocode",
+        label: "Kilocode",
+        ingress: "/kilocode",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "ampcli",
+        label: "Amp",
+        ingress: "/ampcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "auggie",
+        label: "Auggie",
+        ingress: "/auggie",
         direct_protocol: "openai_chat",
     },
     LocalApp {
@@ -241,6 +283,13 @@ pub fn plan_in(
         "kirocli" => kirocli_plan(home, &provider, base_url, api_key, models),
         "goose" => goose_plan(home, &provider, base_url, api_key, models),
         "aider" => aider_plan(home, &provider, base_url, api_key, models),
+        "qodercli" => json_provider_plan(home.join(".qoder").join("phi-provider.json"), &provider, base_url, api_key, models),
+        "workbuddy" => json_provider_plan(home.join(".codebuddy").join("settings.json"), &provider, base_url, api_key, models),
+        "qwencode" => json_provider_plan(home.join(".qwen").join("settings.json"), &provider, base_url, api_key, models),
+        "deepseekcli" => json_provider_plan(home.join(".deepseek").join("config.json"), &provider, base_url, api_key, models),
+        "kilocode" => json_provider_plan(home.join(".kilocode").join("phi-provider.json"), &provider, base_url, api_key, models),
+        "ampcli" => json_provider_plan(config_root(home).join("amp").join("settings.json"), &provider, base_url, api_key, models),
+        "auggie" => json_provider_plan(home.join(".augment").join("settings.json"), &provider, base_url, api_key, models),
         "customcli" => customcli_plan(home, &provider, base_url, api_key, models),
         _ => unreachable!("registry and planners match"),
     })
@@ -955,6 +1004,54 @@ fn aider_plan(
                 Op::Set {
                     path: vec!["model".into()],
                     value: json!(format!("openai/{}", first_model(models))),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// 通用 JSON 供应商配置写入器（保留用户已有配置，仅写 `providers.<id>` 与激活键）。
+fn json_provider_plan(
+    path: PathBuf,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "name": "PHI",
+                    "type": "openai",
+                    "base_url": base_url,
+                    "api_key": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["model".into()],
+                    value: json!(first_model(models)),
                 },
             ],
         }],
