@@ -122,9 +122,12 @@ function baseNameOfPath(rawPath: string): string {
   return idx >= 0 ? clean.slice(idx + 1) || clean : clean;
 }
 
-function isEntityOriginTag(tag: string | null | undefined): boolean {
-  if (!tag) return false;
-  return /^(github|linear|jira|sentry):.+/.test(tag.trim());
+function normalizeEntityOriginTag(
+  tag: string | null | undefined,
+): string | null {
+  if (!tag) return null;
+  const trimmed = tag.trim();
+  return /^(github|linear|jira|sentry):\S+$/.test(trimmed) ? trimmed : null;
 }
 
 function formatLinkedStatus(raw: string): string {
@@ -661,8 +664,7 @@ export function GoldenFingerModal({
     const seq = ++botsSeqRef.current;
     const targetNodeId = selectedWs?.nodeId ?? null;
     const targetRoot = selectedWs?.root ?? null;
-    const rawOriginTag = envelope?.originTag ?? null;
-    const originTag = isEntityOriginTag(rawOriginTag) ? rawOriginTag : null;
+    const originTag = normalizeEntityOriginTag(envelope?.originTag);
     setLinkedTask(null);
 
     const syncNodeContext = async () => {
@@ -708,10 +710,15 @@ export function GoldenFingerModal({
             pickPreferredBotId(envelope?.preferredBotId ?? prev, nextBots),
           );
           setBatchItems((prev) =>
-            prev.map((row) => ({
-              ...row,
-              assigneeBotId: pickPreferredBotId(row.assigneeBotId, nextBots),
-            })),
+            prev.length === 0
+              ? prev
+              : prev.map((row) => ({
+                  ...row,
+                  assigneeBotId: pickPreferredBotId(
+                    row.assigneeBotId,
+                    nextBots,
+                  ),
+                })),
           );
 
           if (originTag && tasksRes?.tasks) {
@@ -728,7 +735,7 @@ export function GoldenFingerModal({
               ? Promise.resolve(localBots)
               : botsApi.listBots(),
             superAgentApi.settings().catch(() => null),
-            rawOriginTag && targetRoot && !selectedWs?.autoRegister
+            originTag && targetRoot && !selectedWs?.autoRegister
               ? tasksApi.board(targetRoot).catch(() => null)
               : Promise.resolve(null),
           ]);
@@ -749,10 +756,15 @@ export function GoldenFingerModal({
             pickPreferredBotId(envelope?.preferredBotId ?? prev, nextBots),
           );
           setBatchItems((prev) =>
-            prev.map((row) => ({
-              ...row,
-              assigneeBotId: pickPreferredBotId(row.assigneeBotId, nextBots),
-            })),
+            prev.length === 0
+              ? prev
+              : prev.map((row) => ({
+                  ...row,
+                  assigneeBotId: pickPreferredBotId(
+                    row.assigneeBotId,
+                    nextBots,
+                  ),
+                })),
           );
 
           if (originTag && board?.columns) {
@@ -1679,9 +1691,16 @@ export function GoldenFingerModal({
                               rowNumberByKey.set(row.key, i + 1);
                             }
                           });
-                          const validDepNums = (it.dependsOnKeys ?? [])
-                            .map((k) => rowNumberByKey.get(k))
-                            .filter((n): n is number => typeof n === "number");
+                          const validDepNums = Array.from(
+                            new Set(
+                              (it.dependsOnKeys ?? [])
+                                .filter((k) => k !== it.key)
+                                .map((k) => rowNumberByKey.get(k))
+                                .filter(
+                                  (n): n is number => typeof n === "number",
+                                ),
+                            ),
+                          );
                           const isParallel =
                             batchDepMode === "parallel" ||
                             !it.enabled ||

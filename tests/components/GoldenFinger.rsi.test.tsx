@@ -143,7 +143,14 @@ describe("GoldenFinger RSI Round 2 adversarial cuts", () => {
       }),
     );
     await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith("task_board", expect.anything()),
+      expect(invokeMock).toHaveBeenCalledWith(
+        "bot_distill_task",
+        expect.anything(),
+      ),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "task_board",
+      expect.anything(),
     );
     expect(screen.queryByText(/已关联 TASK-9/)).not.toBeInTheDocument();
 

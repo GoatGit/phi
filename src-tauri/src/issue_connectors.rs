@@ -166,10 +166,15 @@ fn read_config_file(path: &Path) -> Result<IssueConnectorsFile, String> {
     }
 }
 
-struct TempFileGuard(PathBuf);
+struct TempFileGuard {
+    path: PathBuf,
+    committed: bool,
+}
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if !self.committed {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -179,7 +184,10 @@ fn write_config_file(path: &Path, cfg: &IssueConnectorsFile) -> Result<(), Strin
     }
     let body = serde_json::to_string_pretty(cfg).map_err(|e| format!("serialize-failed:{e}"))?;
     let tmp_path = path.with_extension(format!("json.tmp.{}", uuid::Uuid::new_v4().simple()));
-    let guard = TempFileGuard(tmp_path.clone());
+    let mut guard = TempFileGuard {
+        path: tmp_path.clone(),
+        committed: false,
+    };
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -202,12 +210,18 @@ fn write_config_file(path: &Path, cfg: &IssueConnectorsFile) -> Result<(), Strin
             .map_err(|e| format!("write-config-failed:{e}"))?;
     }
     std::fs::rename(&tmp_path, path).map_err(|e| format!("rename-config-failed:{e}"))?;
-    std::mem::forget(guard);
+    guard.committed = true;
     Ok(())
 }
 
 fn is_forbidden_metadata_ip(host: &str) -> bool {
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let bare = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    if matches!(
+        bare.as_str(),
+        "metadata.google.internal" | "metadata.goog" | "100.100.100.200" | "fd00:ec2::254"
+    ) {
+        return true;
+    }
     if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
         match ip {
             std::net::IpAddr::V4(v4) => v4.is_link_local(),

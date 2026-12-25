@@ -1233,6 +1233,7 @@ export function RemoteWorkspaceView({
                         {editingFile ? (
                           <textarea
                             data-gf-source="code"
+                            data-gf-trusted="false"
                             data-gf-root={workspace.root}
                             data-gf-node-id={workspace.nodeId}
                             data-gf-file-path={previewFile.path}
@@ -1244,6 +1245,7 @@ export function RemoteWorkspaceView({
                         ) : (
                           <pre
                             data-gf-source="code"
+                            data-gf-trusted="false"
                             data-gf-root={workspace.root}
                             data-gf-node-id={workspace.nodeId}
                             data-gf-file-path={previewFile.path}
@@ -1319,6 +1321,7 @@ export function RemoteWorkspaceView({
                     ) : (
                       <pre
                         data-gf-source="git-diff"
+                        data-gf-trusted="false"
                         data-gf-root={workspace.root}
                         data-gf-node-id={workspace.nodeId}
                         data-gf-label={`${workspace.name} · 工作区 Diff`}

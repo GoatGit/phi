@@ -308,8 +308,10 @@ pub fn parse_git_remote_url(raw: &str) -> Option<(String, String)> {
         .or_else(|| trimmed.strip_prefix("ssh://"))
         .or_else(|| trimmed.strip_prefix("git://"))
     {
-        let without_user = rest.rsplit_once('@').map(|(_, r)| r).unwrap_or(rest);
-        let (host_port, path) = without_user.split_once('/')?;
+        // 先按首个 `/` 分离 authority 与 path，仅在 authority 内解析 userinfo `@`，
+        // 防止 `https://gitlab.com/@github.com/owner/repo.git` 伪造 host。
+        let (authority, path) = rest.split_once('/')?;
+        let host_port = authority.rsplit_once('@').map(|(_, r)| r).unwrap_or(authority);
         let host = host_port.split(':').next().unwrap_or(host_port);
         (host.to_ascii_lowercase(), path)
     } else if let Some((left, right)) = trimmed.split_once(':') {
@@ -333,13 +335,17 @@ pub fn parse_git_remote_url(raw: &str) -> Option<(String, String)> {
     let repo = segs.next()?;
     let valid_host = !host.is_empty()
         && !host.starts_with('-')
-        && !host.chars().any(|c| c.is_whitespace() || c.is_control());
+        && !host
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | ';' | '@'));
     let valid_seg = |s: &str| {
         !s.is_empty()
             && !s.starts_with('-')
             && s != "."
             && s != ".."
-            && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+            && !s
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '?' | '#' | ';'))
     };
     if segs.next().is_some() || !valid_host || !valid_seg(owner) || !valid_seg(repo) {
         return None;

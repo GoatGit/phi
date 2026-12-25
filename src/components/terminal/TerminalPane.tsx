@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { terminalApi, type TerminalSession } from "@/lib/api/terminal";
 import { superAgentApi, type WorkerSnapshot } from "@/lib/api/superAgent";
 import { dispatchGoldenFinger } from "@/lib/goldenFinger";
+import { isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useTerminalTheme } from "./TerminalThemeMenu";
 import { viewerStatusLabel } from "./viewerStatus";
@@ -298,7 +299,7 @@ export function TerminalPane({
               originTag: "from-terminal",
             })
           }
-          title={`在终端内选中文本右键点「金手指」，或点此粘贴报错一键转任务 (${navigator.platform.toLowerCase().includes("mac") ? "⌘⇧T" : "Ctrl+Shift+T"})`}
+          title={`在终端内选中文本右键点「金手指」，或点此粘贴报错一键转任务 (${isMac() ? "⌘⇧T" : "Ctrl+Shift+T"})`}
           className={cn(
             "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
             session.phase === "exited"

@@ -330,7 +330,11 @@ fn truncate_preserving_untrusted_close(raw: &str, max_chars: usize) -> String {
     clipped
 }
 
-/// 若文本含 `<untrusted_external` 标记，先剥离单层合法外框（若存在），
+fn has_untrusted_external_marker(raw: &str) -> bool {
+    crate::super_agent::agents::neutralize_untrusted_external_tags(raw) != raw
+}
+
+/// 若文本含 `<untrusted_external` 标记（含空白/仅闭合变体），先剥离单层合法外框（若存在），
 /// 再强制中和内部所有开闭标签并重新用唯一外层 `<untrusted_external>` 包裹，防止伪造闭合标签或未闭合逃逸。
 fn rewrap_untrusted_external_block(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -341,9 +345,8 @@ fn rewrap_untrusted_external_block(raw: &str) -> String {
         if let Some(gt_idx) = trimmed.find('>') {
             let open_tag = &trimmed[..gt_idx];
             let parsed_src = open_tag
-                .split("source=\"")
-                .nth(1)
-                .and_then(|s| s.split('"').next())
+                .split_whitespace()
+                .find_map(|tok| tok.strip_prefix("source=\"").and_then(|s| s.strip_suffix('"')))
                 .filter(|s| {
                     !s.is_empty()
                         && s.len() <= 32
@@ -421,10 +424,7 @@ pub fn format_structured_description(input: &PromoteTaskInput) -> String {
         && decisions.is_empty()
     {
         let raw_trimmed = input.content.trim();
-        let safe = if raw_trimmed
-            .to_ascii_lowercase()
-            .contains("<untrusted_external")
-        {
+        let safe = if has_untrusted_external_marker(raw_trimmed) {
             rewrap_untrusted_external_block(raw_trimmed)
         } else {
             raw_trimmed.to_string()
@@ -480,11 +480,7 @@ pub fn format_structured_description(input: &PromoteTaskInput) -> String {
         sections.push(format!("### 待决问题\n\n{bullets}"));
     }
     let raw_content = input.content.trim();
-    if !raw_content.is_empty()
-        && raw_content
-            .to_ascii_lowercase()
-            .contains("<untrusted_external")
-    {
+    if !raw_content.is_empty() && has_untrusted_external_marker(raw_content) {
         let safe_raw = rewrap_untrusted_external_block(raw_content);
         sections.push(format!("### 现场原文\n\n{safe_raw}"));
     }
