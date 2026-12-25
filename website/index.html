@@ -23,7 +23,7 @@
   {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PHI", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://usephi.dev/", "inLanguage": "zh-CN", "description": "PHI 是你的多 Bots 工作台，一个人指挥上百个 AI Bots 干活。拉群分工、赛马接力。代码各自在独立副本里改，没问题再合并；内置模型网关，断线自动换。多端协作，时时在线。"}
   </script>
   <link rel="icon" type="image/svg+xml" href="assets/phi-app.svg">
-  <link rel="stylesheet" href="css/style.css?v=glass-15">
+  <link rel="stylesheet" href="css/style.css?v=glass-16">
 </head>
 <body>
   <a class="skip-link" href="#main">跳到正文</a>
@@ -76,6 +76,7 @@
             <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
             <div class="hero-shot-tabs" role="tablist" aria-label="切换真实界面视图">
               <button type="button" class="hero-shot-tab" role="tab" aria-selected="true" data-shot="video">主题轮播</button>
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="golden">金手指</button>
               <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="tui">纯 TUI</button>
               <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="dark">深色</button>
               <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="light">浅色</button>
@@ -85,6 +86,7 @@
           </div>
           <div class="hero-shot-stage">
             <video class="hero-shot-media active" data-shot-panel="video" data-caption="暖纸浅色、炭黑深色与纯 TUI 三套主题流畅切换，一个应用全都有。" src="assets/shots/theme-showcase.mp4" poster="assets/shots/tui-workbench.webp" autoplay muted loop playsinline preload="metadata" aria-label="PHI 暖纸浅色、炭黑深色与纯 TUI 主题切换演示"></video>
+            <img class="hero-shot-media" data-shot-panel="golden" data-caption="按 ⌘⇧T 唤起金手指闪念成卡：无需填表，粘贴报错或说一句话，回车即派后台 Bot 在独立工作树执行。" src="assets/shots/golden-finger.webp" alt="PHI 金手指零表单闪念成卡界面" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="tui" data-caption="黑曜石实色平面、等宽排版、琥珀提示符与 h/l/j/k 键盘导航状态栏。" src="assets/shots/tui-workbench.webp" alt="PHI 纯 TUI 主题工作台界面" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="dark" data-caption="柔和液态玻璃层次与琥珀状态微光，长时间开发阅读同样舒适。" src="assets/shots/dark-workbench.webp" alt="PHI 炭黑深色主题工作台界面" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="light" data-caption="清爽暖纸浅色界面，日间长时间编写与审阅清晰柔和。" src="assets/shots/light-workbench.webp" alt="PHI 暖纸浅色主题工作台界面" loading="lazy">
@@ -110,13 +112,41 @@
     <section class="section reveal" id="features">
       <div class="section-head center">
         <p class="eyebrow">核心能力</p>
-        <h2>一个人带团队，靠这四件事撑起来。</h2>
-        <p>从派活、改代码、防断线到多端协同，每个环节都落在同一个窗口里。</p>
+        <h2>从看见问题到多端交付，<br>一条闭环走到底。</h2>
+        <p>不用在聊天、终端、看板和网页之间反复搬运，五件事全部落在同一个窗口里。</p>
       </div>
 
-      <div class="split">
+      <nav class="flow-strip" aria-label="核心工作流">
+        <a class="flow-step" href="#feat-golden"><b>01</b> 金手指捕获</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-group"><b>02</b> 拉群协作</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-worktree"><b>03</b> 独立副本审阅</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-gateway"><b>04</b> 本地网关兜底</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-devices"><b>05</b> 多端直连</a>
+      </nav>
+
+      <div class="split" id="feat-golden">
         <div class="split-copy">
-          <h3>01 · 拉群协作：分工、赛马、接力</h3>
+          <h3>01 · 金手指：看到哪，直接变任务</h3>
+          <p>在代码、终端、外部历史会话或工单里发现问题，不用重新复制粘贴、也不用填一堆表单。唤起金手指，自动带上现场原文，回车就派给后台 Bot 开跑。</p>
+          <ul>
+            <li>支持代码与 Diff 选行、终端报错、GitHub Issue / PR / 失败 CI、外部 CLI 历史会话一键接棒</li>
+            <li>托盘小窗与手机端支持剪贴板和语音闪念成卡，不切主窗口就能派活</li>
+            <li>默认零表单输入；遇到复杂方案可切到 <code>1→N</code> 自动拆出串行依赖或并行工作树任务卡</li>
+          </ul>
+        </div>
+        <figure class="gf-shot-frame">
+          <img src="assets/shots/golden-finger-batch.webp" alt="PHI 金手指 1→N 批量拆卡界面" loading="lazy">
+          <figcaption>长方案一键拆为多张子任务卡，自动串联前置依赖或并行开跑独立工作树。</figcaption>
+        </figure>
+      </div>
+
+      <div class="split rev" id="feat-group">
+        <div class="split-copy">
+          <h3>02 · 拉群协作：分工、赛马、接力</h3>
           <p>遇到拿不准的方案或 bug，不用开好几个网页来回复制。在群里问一句，不同角色和模型可以同时出方案赛马，也能一棒接一棒自动接力；你定方向，总管拆解分工。</p>
           <ul>
             <li>内置 25 款角色头像，架构师、检查员、写手一眼分清</li>
@@ -136,9 +166,9 @@
         </div>
       </div>
 
-      <div class="split rev">
+      <div class="split" id="feat-worktree">
         <div class="split-copy">
-          <h3>02 · 独立副本：改完审阅，满意再合</h3>
+          <h3>03 · 独立副本：改完审阅，满意再合</h3>
           <p>多个 AI 同时改同一个项目也不会互相覆盖。每个任务都在干净的独立 Git 副本里动手，改完把差异整整齐齐摆在你面前。</p>
           <ul>
             <li>点某一行直接留评语，不满意打回让对应成员接着改</li>
@@ -157,12 +187,12 @@
       </div>
 
       <div class="compare-grid" style="margin-top: 22px;">
-        <article class="bento-card">
-          <h3>03 · 本地网关：断线自动换，花销算清楚</h3>
+        <article class="bento-card" id="feat-gateway">
+          <h3>04 · 本地网关：断线自动换，花销算清楚</h3>
           <p>内置四协议本地流量网关，哪家限流或挂了自动切到备用线路，每笔请求花多少钱、省下多少缓存都实时记账。想给其他工具用，运行 <code>phi gateway</code> 和 <code>eval "$(phi gateway env)"</code> 就能直接挂上来。</p>
         </article>
-        <article class="bento-card">
-          <h3>04 · 多端中心：电脑和手机直接连起来</h3>
+        <article class="bento-card" id="feat-devices">
+          <h3>05 · 多端中心：电脑和手机直接连起来</h3>
           <p>输入 6 位一次性配对码，多台电脑与 iOS / Android 手机就能端到端加密直连。不用上传云端，直接呼叫远端 AI 团队、项目、收件箱、审阅与终端；服务器可用 <code>phi daemon start --with-gateway</code> 无头常驻。</p>
         </article>
       </div>
@@ -178,7 +208,7 @@
           <div><b>1,788</b><span>款内置应用</span></div>
           <div><b>23,306</b><span>个现成操作</span></div>
         </div>
-        <p class="desc">覆盖 GitHub、Gmail、Notion、飞书、Slack、Linear、语雀等常用软件。授权一次，AI 就能在对话里查信息、建待办、发消息，也能配合信号任务自动响应外部变化。</p>
+        <p class="desc">覆盖 GitHub、Gmail、Notion、飞书、Slack、Linear、语雀等常用软件。授权一次，AI 就能在对话里查信息、建待办、发消息，也能配合信号任务自动响应外部变化；Linear、Jira、Sentry 工单还支持纯本地直拉转成金手指任务，零云端中转。</p>
       </div>
     </section>
 
@@ -251,6 +281,7 @@
       </div>
       <div class="faq">
         <details><summary>我已经在用 Claude Code / Codex 了，还需要 PHI 吗？</summary><p>PHI 不是替代它们，而是给它们装上稳压器和团队工作台。你可以继续沿用原有订阅和配置，通过本地多协议网关获得自动故障切换、缓存命中统计与成本账本，并在同一窗口里并行改代码、逐行检查、连接 1,788 款常用软件。</p></details>
+        <details><summary>金手指和普通建任务有什么区别？</summary><p>普通建任务要先切看板、填标题、粘原文、再派人。金手指直接打通代码选行、终端报错、GitHub / Linear / Jira / Sentry 工单、外部历史会话以及托盘/手机语音剪贴板：不填表，自动带上下文，回车即在独立工作树开跑；长方案还能一键拆成 <code>1→N</code> 多张依赖或并行任务卡。</p></details>
         <details><summary>可以不打开桌面窗口，单独把 PHI 当网关或后台节点用吗？</summary><p>可以。运行 <code>phi gateway</code> 即可在回环地址启动完整本地网关，再用 <code>eval "$(phi gateway env)"</code> 让任意兼容 CLI / IDE / SDK 接入故障切换与账本；常驻服务器或 Mac mini 可运行 <code>phi daemon start --with-gateway</code> 无头托管。</p></details>
         <details><summary>让多个 AI 同时改同一个项目，会不会互相覆盖？</summary><p>不会。每个任务都会拉出自己的独立副本进行修改，互不干扰。完成后你可以在检查页逐行查看差异、留评论打回重改，确认没问题再一键合并回主分支。</p></details>
         <details><summary>定时任务和信号任务会不会失控或一直跑？</summary><p>不会。任务只在你设定的时间或指定事件（如邮件、代码提交）发生时触发。多人接力协作时，每一步都可以随时暂停、叫停或人工改方向，并保留完整执行记录。</p></details>
