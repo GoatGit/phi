@@ -450,7 +450,7 @@ pub async fn bot_promote_to_task(
     .map_err(|e| e.to_string())
 }
 
-const DISTILL_SYSTEM_PROMPT: &str = r#"你是 PHI 的任务提炼助手。请将用户的对话内容或选中文本浓缩为一张可直接执行的任务卡。
+pub(crate) const DISTILL_SYSTEM_PROMPT: &str = r#"你是 PHI 的任务提炼助手。请将用户的对话内容或选中文本浓缩为一张可直接执行的任务卡。
 仅输出一个 JSON 对象，不要附加任何解释或 Markdown 围栏外的文字，字段严格如下：
 {
   "title": "不超过24字的动宾标题",
@@ -556,7 +556,7 @@ pub async fn bot_promote_task_structured(
     })
 }
 
-const DISTILL_BATCH_SYSTEM_PROMPT: &str = r#"你是 PHI 的群方案批量拆卡助手。请将用户的多步方案拆解为 2 到 6 张可独立推进的子任务卡，并标注前置依赖关系。
+pub(crate) const DISTILL_BATCH_SYSTEM_PROMPT: &str = r#"你是 PHI 的群方案批量拆卡助手。请将用户的多步方案拆解为 2 到 6 张可独立推进的子任务卡，并标注前置依赖关系。
 仅输出一个 JSON 对象，不要附加任何解释或 Markdown 围栏外的文字，格式严格如下：
 {
   "tasks": [

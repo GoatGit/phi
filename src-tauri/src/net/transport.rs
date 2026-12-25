@@ -3300,7 +3300,7 @@ async fn handle_extended_op(
                 },
             )
         }
-        "bot.distill_task" => {
+        phi_mesh_core::protocol::ops::BOT_DISTILL_TASK => {
             if !peer_can_chat(db, remote_id) && !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
@@ -3346,18 +3346,25 @@ async fn handle_extended_op(
                 crate::bots::engine::invoke_bot_chat(
                     &app_handle,
                     &bot,
-                    "仅输出一个 JSON 对象，字段：title, goal, scope, nonGoals, acceptance[], openQuestions[]。使用中文。",
+                    crate::bots::commands::DISTILL_SYSTEM_PROMPT,
                     &prompt,
                 ),
             )
             .await
             {
                 Ok(Ok((raw, _, _))) => crate::bots::bridge::parse_distill_response(&raw, content),
-                _ => crate::bots::bridge::fallback_distill_draft(content),
+                Ok(Err(err)) => {
+                    log::warn!("remote bot.distill_task LLM failed, using fallback: {err}");
+                    crate::bots::bridge::fallback_distill_draft(content)
+                }
+                Err(_) => {
+                    log::warn!("remote bot.distill_task LLM timed out, using fallback");
+                    crate::bots::bridge::fallback_distill_draft(content)
+                }
             };
             Some(mesh_ok(id, json!({ "draft": draft })))
         }
-        "bot.promote_task" => {
+        phi_mesh_core::protocol::ops::BOT_PROMOTE_TASK => {
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
@@ -3399,7 +3406,7 @@ async fn handle_extended_op(
                 }),
             ))
         }
-        "bot.distill_task_batch" => {
+        phi_mesh_core::protocol::ops::BOT_DISTILL_TASK_BATCH => {
             if !peer_can_chat(db, remote_id) && !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
@@ -3440,7 +3447,7 @@ async fn handle_extended_op(
                 crate::bots::engine::invoke_bot_chat(
                     &app_handle,
                     &bot,
-                    "仅输出 JSON 对象 { \"tasks\": [{ \"key\": \"step-1\", \"title\": \"\", \"goal\": \"\", \"scope\": \"\", \"acceptance\": [], \"dependsOnKeys\": [] }] }。使用中文。",
+                    crate::bots::commands::DISTILL_BATCH_SYSTEM_PROMPT,
                     &prompt,
                 ),
             )
@@ -3449,11 +3456,18 @@ async fn handle_extended_op(
                 Ok(Ok((raw, _, _))) => {
                     crate::bots::bridge::parse_distill_batch_response(&raw, content)
                 }
-                _ => crate::bots::bridge::fallback_distill_batch(content),
+                Ok(Err(err)) => {
+                    log::warn!("remote bot.distill_task_batch LLM failed, using fallback: {err}");
+                    crate::bots::bridge::fallback_distill_batch(content)
+                }
+                Err(_) => {
+                    log::warn!("remote bot.distill_task_batch LLM timed out, using fallback");
+                    crate::bots::bridge::fallback_distill_batch(content)
+                }
             };
             Some(mesh_ok(id, json!({ "draft": draft })))
         }
-        "bot.promote_task_batch" => {
+        phi_mesh_core::protocol::ops::BOT_PROMOTE_TASK_BATCH => {
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }

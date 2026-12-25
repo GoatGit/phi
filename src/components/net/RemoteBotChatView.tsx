@@ -7,7 +7,7 @@ import {
   ChevronDown,
   Copy,
   Folder,
-  ListPlus,
+  GoldenFinger,
   Loader2,
   MessageSquarePlus,
   Quote,
@@ -1021,8 +1021,8 @@ export function RemoteBotChatView({
                           onClick={() => void handleDistill(m.content)}
                           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-fg-2 hover:bg-subtle hover:text-fg-1"
                         >
-                          <ListPlus className="h-3 w-3 text-action" />
-                          <span>提炼为任务</span>
+                          <GoldenFinger className="h-3 w-3 text-action" />
+                          <span>金手指 · 提炼任务</span>
                         </button>
                       </div>
                     </>
@@ -1360,7 +1360,7 @@ export function RemoteBotChatView({
                 void handleDistill(text);
               }}
             >
-              <ListPlus className="h-3.5 w-3.5 text-action" />
+              <GoldenFinger className="h-3.5 w-3.5 text-action" />
               <span>引用提炼任务</span>
             </button>
           </div>,

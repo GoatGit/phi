@@ -115,12 +115,23 @@ static void confirmClipboard(void *userdata, const char *text, void *request,
   if (view.surface) ghostty_surface_complete_clipboard_request(view.surface, allowed ? text : "", request, true);
 }
 static BOOL capturingGoldenFinger = NO;
+static void *capturingGoldenFingerTarget = NULL;
 static NSString *capturedGoldenFingerText = nil;
 
 static void writeClipboard(void *userdata, const char *text, ghostty_clipboard_e location, bool ask) {
-  (void)userdata;
-  if (capturingGoldenFinger) {
-    capturedGoldenFingerText = text ? ([NSString stringWithUTF8String:text] ?: @"") : @"";
+  if (capturingGoldenFinger &&
+      userdata == capturingGoldenFingerTarget &&
+      location == GHOSTTY_CLIPBOARD_STANDARD) {
+    if (text) {
+      NSString *decoded = [NSString stringWithUTF8String:text];
+      if (!decoded) {
+        NSData *raw = [NSData dataWithBytes:text length:strlen(text)];
+        decoded = [[NSString alloc] initWithData:raw encoding:NSISOLatin1StringEncoding] ?: @"";
+      }
+      capturedGoldenFingerText = decoded;
+    } else {
+      capturedGoldenFingerText = @"";
+    }
     return;
   }
   if (location != GHOSTTY_CLIPBOARD_STANDARD) return;
@@ -342,13 +353,20 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
 - (void)ctxSplitDown:(id)sender { (void)sender; report(self, "split:down"); }
 - (void)triggerGoldenFinger {
   capturingGoldenFinger = YES;
+  capturingGoldenFingerTarget = (__bridge void *)self;
   capturedGoldenFingerText = nil;
   if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17);
   capturingGoldenFinger = NO;
+  capturingGoldenFingerTarget = NULL;
   NSString *sel = capturedGoldenFingerText;
   capturedGoldenFingerText = nil;
   if (sel.length > 0) {
-    NSString *clipped = sel.length > 18000 ? [sel substringFromIndex:(sel.length - 18000)] : sel;
+    NSString *clipped = sel;
+    if (sel.length > 18000) {
+      NSUInteger rawStart = sel.length - 18000;
+      NSRange seqRange = [sel rangeOfComposedCharacterSequenceAtIndex:rawStart];
+      clipped = [sel substringFromIndex:seqRange.location];
+    }
     NSString *msg = [NSString stringWithFormat:@"golden-finger:selection:%@", clipped];
     report(self, [msg UTF8String]);
   } else {

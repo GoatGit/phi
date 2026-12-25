@@ -2805,6 +2805,11 @@ html.tui [role="listbox"] {
   border: 1px solid #3a4452 !important;
 }
 
+html.tui [role="dialog"] .rounded,
+html.tui [role="dialog"] [role="tab"] {
+  border-radius: 0 !important;
+}
+
 /* 全站非小圆点 rounded-full 按钮/徽章收敛为直角 */
 html.tui main button[class*="rounded-full"],
 html.tui main a[class*="rounded-full"],

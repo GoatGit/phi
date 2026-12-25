@@ -8,7 +8,6 @@ import {
   GitBranch,
   GitPullRequest,
   GoldenFinger,
-  ListTodo,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -1698,8 +1697,8 @@ export function WorkspaceGithubPanel({
                     }
                     className="h-7 px-2.5 text-[11.5px]"
                   >
-                    <ListTodo className="me-1 h-3.5 w-3.5" />
-                    提炼选中片段
+                    <GoldenFinger className="me-1 h-3.5 w-3.5" />
+                    金手指 · 提炼选中片段
                   </Button>
                 )}
                 <Button
@@ -1707,9 +1706,10 @@ export function WorkspaceGithubPanel({
                   size="sm"
                   disabled={activeDistillState?.distilling || distillSubmitting}
                   onClick={() => void startDistill(detail.distillSource, null)}
+                  title="金手指 · 提炼任务"
                   className="h-7 px-3 text-[12px]"
                 >
-                  <ListTodo className="me-1.5 h-3.5 w-3.5" />
+                  <GoldenFinger className="me-1.5 h-3.5 w-3.5" />
                   提炼为任务
                 </Button>
               </div>
@@ -1997,7 +1997,7 @@ export function WorkspaceGithubPanel({
               }}
               className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
             >
-              <ListTodo className="h-3.5 w-3.5 text-action" />
+              <GoldenFinger className="h-3.5 w-3.5 text-action" />
               引用提炼任务
             </button>
           )}

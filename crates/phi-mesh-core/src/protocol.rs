@@ -16,6 +16,10 @@ pub mod ops {
     pub const ENGINE_LIST: &str = "engine.list";
     pub const BOT_LIST: &str = "bot.list";
     pub const BOT_INVOKE: &str = "bot.invoke";
+    pub const BOT_DISTILL_TASK: &str = "bot.distill_task";
+    pub const BOT_PROMOTE_TASK: &str = "bot.promote_task";
+    pub const BOT_DISTILL_TASK_BATCH: &str = "bot.distill_task_batch";
+    pub const BOT_PROMOTE_TASK_BATCH: &str = "bot.promote_task_batch";
     pub const GROUP_LIST: &str = "group.list";
     pub const GROUP_SEND: &str = "group.send";
     pub const RUN_CANCEL: &str = "run.cancel";

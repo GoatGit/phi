@@ -88,6 +88,9 @@ export type GoldenFingerSourceKind =
   | "github-issue" // GitHub Issue 整贴或评论选区
   | "github-pr" // GitHub PR Review 整贴或行级意见
   | "github-ci" // GitHub Actions 失败运行与失败日志
+  | "linear" // Linear 本地直连工单
+  | "jira" // Jira 本地直连工单
+  | "sentry" // Sentry 本地直连报错
   | "session-history"; // 宿主机外部 CLI 历史会话接棒
 
 export interface TaskCaptureEnvelope {
@@ -128,7 +131,7 @@ export interface TaskCaptureEnvelope {
 
 1. **全局热键与选区自动嗅探**：
    - 监听 `⌘⇧T`（macOS）/ `Ctrl+Shift+T`（Windows/Linux）以及自定义 DOM 事件 `phi:golden-finger`。
-   - 原生 macOS Ghostty 终端聚焦时（`NSView` 为 `firstResponder`），由 `src-tauri/native/terminal.m` 拦截 `⌘⇧T` 与原生右键菜单项 `金手指：提炼为任务`，通过检测 `NSPasteboard.changeCount` 判断是否存在终端选区，向前端派发 `terminal://action`（`golden-finger:selection` / `golden-finger:empty`），无缝唤起同一面板；同时由于面板具有 `role="dialog"`，`terminal/presentation.ts` 自动遮罩并退让原生终端焦点，绝不产生图层穿透。
+   - 原生 macOS Ghostty 终端聚焦时（`NSView` 为 `firstResponder`），由 `src-tauri/native/terminal.m` 拦截 `⌘⇧T` 与原生右键菜单项 `金手指：提炼为任务`，通过内存态 `capturingGoldenFinger` 拦截 `writeClipboard` 回调获取终端选区（不污染系统剪贴板，校验 `GHOSTTY_CLIPBOARD_STANDARD` 与目标视图并按 `rangeOfComposedCharacterSequenceAtIndex` 对齐截断边界），向前端派发 `terminal://action`（`golden-finger:selection:<text>` / `golden-finger:empty`），无缝唤起同一面板；同时由于面板具有 `role="dialog"`，`terminal/presentation.ts` 自动遮罩并退让原生终端焦点，绝不产生图层穿透。
 2. **跨机工作区与已启用 Bot 统一路由**：
    - 面板内置工作区选择器，聚合全部本机已登记工作区与在线远端节点工作区（如果从外部历史会话传入的 `projectDir` 尚未登记为本机工作区，面板明确标注「确认时自动登记此项目目录」并在建卡前自动完成安全登记）。
    - 自动同步所选节点（本机 `router_settings` 或远端 `bot.list` + `router.status`）的 Bot 清单与 `workerApps` 派发白名单，默认优先选中已启用派发的 Bot，对已停用派发的 Bot 显式标注 `（已停用派发）`。
@@ -187,7 +190,7 @@ export interface TaskCaptureEnvelope {
 
 1. **不可信外部输入隔离**：所有来自 `github-issue`、`github-pr`、`github-ci` 及外部剪贴板中可能含恶意指令的文本，均经 `neutralizeUntrustedExternalTags` / `wrap_untrusted_external` 转义大小写及空白变体闭合标签，杜绝提示词越界。
 2. **Git 参数与目录边界校验**：`baseBranch` 与 `baseRemote` 强制经过 `validate_branch_ref` / `validate_remote_name` 校验（拒绝前导 `-`、`..`、`@`、`.lock` 及 YAML flow 特殊字符）；外部会话 `projectDir` 自动登记前走既有目录存在性与规范化校验。
-3. **子进程非交互与硬超时**：新增 `gh run list/view` 沿用 `GH_PROMPT_DISABLED=1`、`GIT_TERMINAL_PROMPT=0`、`Stdio::null()`、`kill_on_drop(true)` 与 18 秒硬超时，绝不挂死后台线程。
+3. **子进程非交互与硬超时**：新增 `gh run list/view` 沿用 `GH_PROMPT_DISABLED=1`、`GIT_TERMINAL_PROMPT=0`、`Stdio::null()`、`kill_on_drop(true)` 与 20 秒硬超时，绝不挂死后台线程。
 4. **键盘与无障碍**：面板具备完整 `DialogTitle`、字段 `aria-label`、`Esc` 关闭并归还焦点、`⌘↵` / `Ctrl+Enter` 快速确认提交；颜色绝不作为唯一状态区分手段。
 
 ---
