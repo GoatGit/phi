@@ -362,6 +362,8 @@ export function TrayPanel() {
   // 一句话快指令状态 & 托盘内金手指闪念成卡状态（不切换主窗口）
   const [quickPrompt, setQuickPrompt] = useState("");
   const [flashOpen, setFlashOpen] = useState(false);
+  const flashOpenRef = useRef(false);
+  flashOpenRef.current = flashOpen;
   const [flashText, setFlashText] = useState("");
   const [flashWsRoot, setFlashWsRoot] = useState("");
   const [flashBusy, setFlashBusy] = useState(false);
@@ -624,8 +626,14 @@ export function TrayPanel() {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented)
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        if (flashOpenRef.current) {
+          event.preventDefault();
+          setFlashOpen(false);
+          return;
+        }
         void trayPanelApi.hide();
+      }
     };
     const focus = () => {
       setVisible(true);

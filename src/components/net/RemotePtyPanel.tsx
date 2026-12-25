@@ -278,7 +278,7 @@ export function RemotePtyPanel({
                   selected ? "（选区）" : fallbackTail ? "（最近输出）" : ""
                 }`,
                 rawContent: captured,
-                trusted: true,
+                trusted: false,
                 workspaceRoot: cwd,
                 nodeId,
                 originTag: "from-terminal",

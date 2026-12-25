@@ -25,12 +25,14 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogBody,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
@@ -118,6 +120,11 @@ function baseNameOfPath(rawPath: string): string {
   const clean = rawPath.replace(/[\\/]+$/, "");
   const idx = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
   return idx >= 0 ? clean.slice(idx + 1) || clean : clean;
+}
+
+function isEntityOriginTag(tag: string | null | undefined): boolean {
+  if (!tag) return false;
+  return /^(github|linear|jira|sentry):.+/.test(tag.trim());
 }
 
 function formatLinkedStatus(raw: string): string {
@@ -590,13 +597,19 @@ export function GoldenFingerModal({
 
   // 打开面板时初始化工作区、字段预填并（在有现场内容时）自动启动提炼
   useEffect(() => {
-    if (!open || !envelope) return;
+    if (!open || !envelope) {
+      distillSeqRef.current++;
+      batchSeqRef.current++;
+      botsSeqRef.current++;
+      return;
+    }
     distillSeqRef.current++;
     batchSeqRef.current++;
     dirtyFieldsRef.current.clear();
     setSubmitError(null);
     setSubmitting(false);
     setShowRawPreview(false);
+    setLinkedTask(null);
     setUserNote("");
     setBatchMode(false);
     setBatchLoading(false);
@@ -611,7 +624,7 @@ export function GoldenFingerModal({
 
     const anchorScope = formatFileAnchorLabel(envelope.fileAnchor);
     const hasCaptured = envelope.rawContent.trim().length > 0;
-    setFlashInput(hasCaptured ? "" : "");
+    setFlashInput("");
     setAutoStartPref(true);
     setEditingDetails(false);
     setQuestions([]);
@@ -648,7 +661,9 @@ export function GoldenFingerModal({
     const seq = ++botsSeqRef.current;
     const targetNodeId = selectedWs?.nodeId ?? null;
     const targetRoot = selectedWs?.root ?? null;
-    const originTag = envelope?.originTag ?? null;
+    const rawOriginTag = envelope?.originTag ?? null;
+    const originTag = isEntityOriginTag(rawOriginTag) ? rawOriginTag : null;
+    setLinkedTask(null);
 
     const syncNodeContext = async () => {
       try {
@@ -692,6 +707,12 @@ export function GoldenFingerModal({
           setAssigneeBotId((prev) =>
             pickPreferredBotId(envelope?.preferredBotId ?? prev, nextBots),
           );
+          setBatchItems((prev) =>
+            prev.map((row) => ({
+              ...row,
+              assigneeBotId: pickPreferredBotId(row.assigneeBotId, nextBots),
+            })),
+          );
 
           if (originTag && tasksRes?.tasks) {
             const hit = tasksRes.tasks.find((t) =>
@@ -707,7 +728,7 @@ export function GoldenFingerModal({
               ? Promise.resolve(localBots)
               : botsApi.listBots(),
             superAgentApi.settings().catch(() => null),
-            originTag && targetRoot && !selectedWs?.autoRegister
+            rawOriginTag && targetRoot && !selectedWs?.autoRegister
               ? tasksApi.board(targetRoot).catch(() => null)
               : Promise.resolve(null),
           ]);
@@ -727,6 +748,12 @@ export function GoldenFingerModal({
           setAssigneeBotId((prev) =>
             pickPreferredBotId(envelope?.preferredBotId ?? prev, nextBots),
           );
+          setBatchItems((prev) =>
+            prev.map((row) => ({
+              ...row,
+              assigneeBotId: pickPreferredBotId(row.assigneeBotId, nextBots),
+            })),
+          );
 
           if (originTag && board?.columns) {
             let found: { id: string; status: string } | null = null;
@@ -745,6 +772,8 @@ export function GoldenFingerModal({
           }
         }
       } catch (err) {
+        if (seq !== botsSeqRef.current) return;
+        setLinkedTask(null);
         reportFrontendError("GoldenFingerModal.syncNodeContext", err);
       }
     };
@@ -768,7 +797,8 @@ export function GoldenFingerModal({
         return;
       }
       setFlashInput(clip);
-      if (!title.trim()) {
+      // 闪念极简态下不提前写入隐藏的 title，防止用户清空/改写输入后仍提交旧剪贴板标题
+      if (hasStructuredDraft && !title.trim()) {
         setTitle(deriveQuickTitle(clip, "剪贴板任务"));
       }
       // 闪念粘贴文本可能来自外部不可信源，不预填进裸 goal，确保提交时走 <untrusted_external> 完整落盘
@@ -897,15 +927,26 @@ export function GoldenFingerModal({
     [batchItems],
   );
 
+  const showDraftCard =
+    !isFlashMode ||
+    batchMode ||
+    distilling ||
+    hasStructuredDraft ||
+    questions.length > 0;
+
   const hasUnanswered = unansweredQuestions.length > 0;
-  const effectiveTitle =
-    title.trim() || (isFlashMode ? deriveQuickTitle(flashInput, "") : "");
+  const effectiveTitle = showDraftCard
+    ? title.trim() || (isFlashMode ? deriveQuickTitle(flashInput, "") : "")
+    : deriveQuickTitle(flashInput, "");
   const canSubmit = batchMode
     ? !submitting &&
       !batchLoading &&
       Boolean(selectedWs?.root) &&
       enabledBatchItems.length > 0
-    : !submitting && Boolean(selectedWs?.root) && effectiveTitle.length > 0;
+    : !submitting &&
+      Boolean(selectedWs?.root) &&
+      effectiveTitle.length > 0 &&
+      (showDraftCard || flashInput.trim().length > 0);
 
   const selectedBot = availableBots.find((b) => b.id === assigneeBotId) ?? null;
 
@@ -1168,17 +1209,19 @@ export function GoldenFingerModal({
   const shortcutLabel = isMac() ? "⌘⇧T" : "Ctrl+Shift+T";
   const submitShortcut = isMac() ? "⌘↵" : "Ctrl+Enter";
 
-  const showDraftCard =
-    !isFlashMode ||
-    batchMode ||
-    distilling ||
-    hasStructuredDraft ||
-    questions.length > 0;
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && submitting) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         className="max-w-[580px] overflow-hidden p-0"
+        onInteractOutside={(e) => {
+          if (submitting) e.preventDefault();
+        }}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           if (isFlashMode) {
@@ -1217,9 +1260,18 @@ export function GoldenFingerModal({
                 </span>
               )}
             </div>
-            <kbd className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
-              {shortcutLabel}
-            </kbd>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <kbd className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-fg-3">
+                {shortcutLabel}
+              </kbd>
+              <DialogClose
+                aria-label="关闭"
+                disabled={submitting}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-surface hover:text-fg-1 disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" />
+              </DialogClose>
+            </div>
           </div>
           <DialogDescription className="mt-1 text-[11.5px] text-fg-3">
             {meta.hint}
@@ -1621,12 +1673,14 @@ export function GoldenFingerModal({
                           ))}
                         </select>
                         {(() => {
-                          const enabledIndexByKey = new Map<string, number>();
-                          enabledBatchItems.forEach((row, i) => {
-                            enabledIndexByKey.set(row.key, i + 1);
+                          const rowNumberByKey = new Map<string, number>();
+                          batchItems.forEach((row, i) => {
+                            if (row.enabled && row.title.trim().length > 0) {
+                              rowNumberByKey.set(row.key, i + 1);
+                            }
                           });
                           const validDepNums = (it.dependsOnKeys ?? [])
-                            .map((k) => enabledIndexByKey.get(k))
+                            .map((k) => rowNumberByKey.get(k))
                             .filter((n): n is number => typeof n === "number");
                           const isParallel =
                             batchDepMode === "parallel" ||

@@ -172,21 +172,28 @@ export function IssueTrackerImportPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, provider]);
 
-  // 首次挂载 loadStatus() 异步返回后，若当前渠道尚未填写草稿则回填服务端 hints
+  const hydratedProvidersRef = useRef<Set<IssueProviderKind>>(new Set());
+
+  // 首次挂载 loadStatus() 异步返回后，仅回填一次服务端 hints，避免用户手动清空后被覆写
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      hydratedProvidersRef.current.clear();
+      return;
+    }
     const st = statusMap[provider];
-    if (!st) return;
+    if (!st || hydratedProvidersRef.current.has(provider)) return;
+    hydratedProvidersRef.current.add(provider);
     setEndpointDraft((prev) => prev || st.endpointHint || "");
     setOrgDraft((prev) => prev || st.orgOrUserHint || "");
   }, [open, provider, statusMap]);
 
   const handleSaveConfig = async () => {
+    const targetProvider = provider;
     setSavingConfig(true);
     setError(null);
     try {
       const res = await issueConnectorsApi.saveConfig({
-        provider,
+        provider: targetProvider,
         endpointOrUrl: endpointDraft.trim() || null,
         emailOrOrg: orgDraft.trim() || null,
         token: tokenDraft.trim() || null,
@@ -200,7 +207,7 @@ export function IssueTrackerImportPanel() {
       setTokenDraft("");
       setShowConfig(false);
       toast.success(`已将 ${activeMeta.label} 连接凭证保存至本机`);
-      await loadItems(provider, searchInput.trim());
+      await loadItems(targetProvider, searchInput.trim());
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {

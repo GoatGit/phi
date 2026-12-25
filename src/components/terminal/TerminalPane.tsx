@@ -293,12 +293,12 @@ export function TerminalPane({
                 session.phase === "exited" ? " · 已退出" : ""
               }`,
               rawContent: "",
-              trusted: true,
+              trusted: false,
               workspaceRoot: session.launchCwd || null,
               originTag: "from-terminal",
             })
           }
-          title="在终端内选中文本右键点「金手指」，或点此粘贴报错一键转任务 (⌘⇧T)"
+          title={`在终端内选中文本右键点「金手指」，或点此粘贴报错一键转任务 (${navigator.platform.toLowerCase().includes("mac") ? "⌘⇧T" : "Ctrl+Shift+T"})`}
           className={cn(
             "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
             session.phase === "exited"

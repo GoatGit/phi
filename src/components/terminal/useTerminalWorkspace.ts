@@ -484,7 +484,7 @@ export function useTerminalWorkspace(
           sourceKind: "terminal",
           sourceLabel: label,
           rawContent: rawSelection,
-          trusted: true,
+          trusted: false,
           workspaceRoot: target?.launchCwd || null,
           originTag: "from-terminal",
         });

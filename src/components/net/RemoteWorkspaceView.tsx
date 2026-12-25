@@ -1232,6 +1232,11 @@ export function RemoteWorkspaceView({
                         </div>
                         {editingFile ? (
                           <textarea
+                            data-gf-source="code"
+                            data-gf-root={workspace.root}
+                            data-gf-node-id={workspace.nodeId}
+                            data-gf-file-path={previewFile.path}
+                            data-gf-label={previewFile.path}
                             value={editContent}
                             onChange={(e) => setEditContent(e.target.value)}
                             className="h-[440px] w-full resize-none bg-transparent p-3 font-mono text-[11.5px] leading-relaxed text-fg-1 outline-none"
@@ -1277,9 +1282,31 @@ export function RemoteWorkspaceView({
                   <div className="overflow-hidden rounded-panel border border-border bg-surface">
                     <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
                       <span>工作区改动</span>
-                      {(gitDiff?.truncated || diffLinesMemo.capped) && (
-                        <span>已截断显示</span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {(gitDiff?.truncated || diffLinesMemo.capped) && (
+                          <span>已截断显示</span>
+                        )}
+                        {gitDiff?.diff && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              dispatchGoldenFinger({
+                                sourceKind: "git-diff",
+                                sourceLabel: `${workspace.name} · 工作区 Diff`,
+                                rawContent: gitDiff.diff.slice(0, 18_000),
+                                trusted: false,
+                                workspaceRoot: workspace.root,
+                                nodeId: workspace.nodeId,
+                                originTag: "from-git-diff",
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-action bg-action-soft px-1.5 py-0.5 text-[10.5px] font-medium text-action hover:opacity-90"
+                          >
+                            <GoldenFinger className="h-3 w-3" />
+                            <span>金手指 · 转任务</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {gitDiff?.isRepo === false ? (
                       <div className="py-10 text-center text-[12.5px] text-fg-3">
@@ -1290,7 +1317,13 @@ export function RemoteWorkspaceView({
                         工作区干净，无未提交 Diff
                       </div>
                     ) : (
-                      <pre className="max-h-[500px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed">
+                      <pre
+                        data-gf-source="git-diff"
+                        data-gf-root={workspace.root}
+                        data-gf-node-id={workspace.nodeId}
+                        data-gf-label={`${workspace.name} · 工作区 Diff`}
+                        className="max-h-[500px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed"
+                      >
                         {diffLinesMemo.lines.map((line, i) => (
                           <div
                             key={i}
