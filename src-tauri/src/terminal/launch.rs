@@ -33,6 +33,7 @@ pub fn quote(value: &str) -> String {
 }
 
 /// 工作区级 Shell 覆盖（I-057 / I-060）：支持 Windows/WSL2/PowerShell/CMD/sh。
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShellOverride {
@@ -44,6 +45,7 @@ pub enum ShellOverride {
     Sh,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceShellSpec {
@@ -54,6 +56,7 @@ pub struct WorkspaceShellSpec {
 }
 
 /// 校验 WSL 发行版名称，避免参数注入。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn validate_wsl_distro(raw: &str) -> Result<String, String> {
     let clean = raw.trim();
     if clean.is_empty() {
@@ -70,6 +73,7 @@ pub fn validate_wsl_distro(raw: &str) -> Result<String, String> {
 }
 
 /// Windows 盘符路径转为 WSL 挂载路径（如 `C:\Users\a b` → `/mnt/c/Users/a b`）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn windows_to_wsl_path(path: &str) -> Option<String> {
     let bytes = path.trim().as_bytes();
     if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
@@ -93,6 +97,7 @@ pub fn windows_to_wsl_path(path: &str) -> Option<String> {
 }
 
 /// WSL 挂载路径转回 Windows 盘符路径（如 `/mnt/c/Users/a b` → `C:\Users\a b`）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn wsl_to_windows_path(path: &str) -> Option<String> {
     let trimmed = path.trim();
     let after = trimmed.strip_prefix("/mnt/")?;
@@ -117,6 +122,7 @@ pub fn wsl_to_windows_path(path: &str) -> Option<String> {
 }
 
 /// 构造跨平台安全的 Shell 启动 argv（用于工作区 Shell 覆盖与 WSL CWD 恢复）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_shell_launch_argv(
     spec: &WorkspaceShellSpec,
     cwd: &str,

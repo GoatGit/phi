@@ -1812,7 +1812,7 @@ pub async fn workspace_git_diff(
                 (String::from_utf8_lossy(&bytes).to_string(), false)
             } else {
                 let mut end = MAX_DIFF_BYTES;
-                while end > 0 && !std::str::from_utf8(&bytes[..end]).is_ok() {
+                while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
                     end -= 1;
                 }
                 (String::from_utf8_lossy(&bytes[..end]).to_string(), true)
@@ -1851,7 +1851,7 @@ pub async fn workspace_git_diff(
                         truncated = false;
                     } else {
                         let mut end = MAX_DIFF_BYTES;
-                        while end > 0 && !std::str::from_utf8(&bytes[..end]).is_ok() {
+                        while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
                             end -= 1;
                         }
                         diff_text = String::from_utf8_lossy(&bytes[..end]).to_string();

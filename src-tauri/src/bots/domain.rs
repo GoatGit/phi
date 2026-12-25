@@ -511,7 +511,8 @@ fn discover_agy_models() -> Vec<String> {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    static CACHE: OnceLock<Mutex<Option<(Instant, Vec<String>)>>> = OnceLock::new();
+    type AgyModelCache = OnceLock<Mutex<Option<(Instant, Vec<String>)>>>;
+    static CACHE: AgyModelCache = OnceLock::new();
     const TTL: Duration = Duration::from_secs(300);
 
     let cache = CACHE.get_or_init(|| Mutex::new(None));
