@@ -2590,199 +2590,199 @@ function App() {
       <div className="phi-glass-shell flex h-screen flex-col overflow-hidden text-fg-1 selection:bg-action-soft">
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <Sidebar
-          view={currentView}
-          bots={botsStore.bots}
-          botGroups={botsStore.groups}
-          remoteBots={remoteNodes.bots}
-          remoteGroups={remoteNodes.groups}
-          remoteWorkspaces={remoteNodes.workspaces}
-          selectedRemoteKey={selectedRemoteKey}
-          onSelectRemoteBot={(rb) =>
-            setSelectedRemote({ kind: "bot", bot: rb })
-          }
-          onSelectRemoteGroup={(rg) =>
-            setSelectedRemote({ kind: "group", group: rg })
-          }
-          onSelectRemoteWorkspace={(rws) =>
-            setSelectedRemote({ kind: "workspace", workspace: rws })
-          }
-          onSelectBot={(id) => {
-            setSelectedRemote(null);
-            setPreferredBotThreadId(null);
-            openPageFromNav(botView(id));
-          }}
-          onSelectGroup={(id) => {
-            setSelectedRemote(null);
-            setPreferredBotThreadId(null);
-            openPageFromNav(groupView(id));
-          }}
-          onCreateBot={() => {
-            setEditingBot(null);
-            setBotEditorOpen(true);
-          }}
-          onEditBot={(b) => {
-            setEditingBot(b);
-            setBotEditorOpen(true);
-          }}
-          onDeleteBot={(id) => {
-            void botsStore
-              .deleteBot(id)
-              .then(() => {
-                if (botIdFromView(currentViewRef.current) === id) {
-                  setCurrentView("routingOverview");
-                }
-                toast.success(t("bots.deleted"));
-              })
-              .catch((err) => toast.error(String(err)));
-          }}
-          onCreateGroup={() => {
-            setEditingGroup(null);
-            setGroupEditorOpen(true);
-          }}
-          onEditGroup={(g) => {
-            setEditingGroup(g);
-            setGroupEditorOpen(true);
-          }}
-          onDeleteGroup={(id) => {
-            void botsStore
-              .deleteGroup(id)
-              .then(() => {
-                if (groupIdFromView(currentViewRef.current) === id) {
-                  setCurrentView("routingOverview");
-                }
-                toast.success(t("bots.groupDeleted"));
-              })
-              .catch((err) => toast.error(String(err)));
-          }}
-          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          workspaces={workspaceStore.workspaces}
-          activeWorkspaceRoot={workspaceStore.activeRoot}
-          workspaceBadges={workspaceStore.badgesByRoot}
-          workspaceActivities={workspaceStore.activitiesByRoot}
-          onSelectWorkspace={selectWorkspace}
-          onSelectWorkspaceActivity={selectWorkspaceActivity}
-          onSelectWorkspaceThread={(root, thread) => {
-            if (managementBusyRef.current) return;
-            setSelectedRemote(null);
-            closeProviderPanels();
-            setActiveRoutingApp(null);
-            setActiveLocalApp(null);
-            setRouteAppRequest(null);
-            workspaceStore.setActiveRoot(root);
-            setPreferredBotThreadId(thread.id);
-            setCurrentView(
-              thread.targetKind === "group"
-                ? groupView(thread.targetId)
-                : botView(thread.targetId),
-            );
-          }}
-          onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
-          onRemoveWorkspace={(root) =>
-            void handleRemoveWorkspaceFromSidebar(root)
-          }
-          onRevealWorkspace={handleRevealWorkspace}
-          onSelectPage={openPageFromNav}
-          onlineDeviceCount={remoteNodes.onlineNodeIds.length}
-          inboxAttentionCount={inboxAttentionCount}
-          pinnedPlugins={pinnedPlugins}
-          appsUpdateAvailable={
-            checkToolUpdatesOnStartup && toolUpdatesAvailable
-          }
-        />
-        <main
-          ref={mainScrollRef}
-          id="content-area"
-          className="phi-glass-canvas relative isolate m-2 ms-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]"
-        >
-          {showEnvBanner && envConflicts.length > 0 && (
-            <EnvWarningBanner
-              conflicts={envConflicts}
-              onDismiss={() => {
-                setShowEnvBanner(false);
-                sessionStorage.setItem("env_banner_dismissed", "true");
-              }}
-              onDeleted={async () => {
-                try {
-                  const allConflicts = await checkAllEnvConflicts();
-                  const flatConflicts = Object.values(allConflicts).flat();
-                  setEnvConflicts(flatConflicts);
-                  if (flatConflicts.length === 0) {
-                    setShowEnvBanner(false);
-                  }
-                } catch (error) {
-                  console.error(
-                    "[App] Failed to re-check conflicts after deletion:",
-                    error,
-                  );
-                }
-              }}
-            />
-          )}
-          <div
-            key={
-              selectedRemoteKey ??
-              (currentView === "settings"
-                ? "settings"
-                : isAppPage(currentView)
-                  ? "app"
-                  : workspaceTabFromView(currentView) !== null
-                    ? "workspace"
-                    : currentView)
+            view={currentView}
+            bots={botsStore.bots}
+            botGroups={botsStore.groups}
+            remoteBots={remoteNodes.bots}
+            remoteGroups={remoteNodes.groups}
+            remoteWorkspaces={remoteNodes.workspaces}
+            selectedRemoteKey={selectedRemoteKey}
+            onSelectRemoteBot={(rb) =>
+              setSelectedRemote({ kind: "bot", bot: rb })
             }
-            className="flex min-h-0 flex-1 flex-col"
+            onSelectRemoteGroup={(rg) =>
+              setSelectedRemote({ kind: "group", group: rg })
+            }
+            onSelectRemoteWorkspace={(rws) =>
+              setSelectedRemote({ kind: "workspace", workspace: rws })
+            }
+            onSelectBot={(id) => {
+              setSelectedRemote(null);
+              setPreferredBotThreadId(null);
+              openPageFromNav(botView(id));
+            }}
+            onSelectGroup={(id) => {
+              setSelectedRemote(null);
+              setPreferredBotThreadId(null);
+              openPageFromNav(groupView(id));
+            }}
+            onCreateBot={() => {
+              setEditingBot(null);
+              setBotEditorOpen(true);
+            }}
+            onEditBot={(b) => {
+              setEditingBot(b);
+              setBotEditorOpen(true);
+            }}
+            onDeleteBot={(id) => {
+              void botsStore
+                .deleteBot(id)
+                .then(() => {
+                  if (botIdFromView(currentViewRef.current) === id) {
+                    setCurrentView("routingOverview");
+                  }
+                  toast.success(t("bots.deleted"));
+                })
+                .catch((err) => toast.error(String(err)));
+            }}
+            onCreateGroup={() => {
+              setEditingGroup(null);
+              setGroupEditorOpen(true);
+            }}
+            onEditGroup={(g) => {
+              setEditingGroup(g);
+              setGroupEditorOpen(true);
+            }}
+            onDeleteGroup={(id) => {
+              void botsStore
+                .deleteGroup(id)
+                .then(() => {
+                  if (groupIdFromView(currentViewRef.current) === id) {
+                    setCurrentView("routingOverview");
+                  }
+                  toast.success(t("bots.groupDeleted"));
+                })
+                .catch((err) => toast.error(String(err)));
+            }}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            workspaces={workspaceStore.workspaces}
+            activeWorkspaceRoot={workspaceStore.activeRoot}
+            workspaceBadges={workspaceStore.badgesByRoot}
+            workspaceActivities={workspaceStore.activitiesByRoot}
+            onSelectWorkspace={selectWorkspace}
+            onSelectWorkspaceActivity={selectWorkspaceActivity}
+            onSelectWorkspaceThread={(root, thread) => {
+              if (managementBusyRef.current) return;
+              setSelectedRemote(null);
+              closeProviderPanels();
+              setActiveRoutingApp(null);
+              setActiveLocalApp(null);
+              setRouteAppRequest(null);
+              workspaceStore.setActiveRoot(root);
+              setPreferredBotThreadId(thread.id);
+              setCurrentView(
+                thread.targetKind === "group"
+                  ? groupView(thread.targetId)
+                  : botView(thread.targetId),
+              );
+            }}
+            onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
+            onRemoveWorkspace={(root) =>
+              void handleRemoveWorkspaceFromSidebar(root)
+            }
+            onRevealWorkspace={handleRevealWorkspace}
+            onSelectPage={openPageFromNav}
+            onlineDeviceCount={remoteNodes.onlineNodeIds.length}
+            inboxAttentionCount={inboxAttentionCount}
+            pinnedPlugins={pinnedPlugins}
+            appsUpdateAvailable={
+              checkToolUpdatesOnStartup && toolUpdatesAvailable
+            }
+          />
+          <main
+            ref={mainScrollRef}
+            id="content-area"
+            className="phi-glass-canvas relative isolate m-2 ms-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]"
           >
-            {selectedRemote?.kind === "bot" ? (
-              <RemoteBotChatView
-                bot={selectedRemote.bot}
-                remoteWorkspaces={remoteNodes.workspaces}
-                preferredThreadId={preferredRemoteThreadId}
-                onConsumedPreferredThread={() =>
-                  setPreferredRemoteThreadId(null)
-                }
-              />
-            ) : selectedRemote?.kind === "group" ? (
-              <RemoteGroupChatView
-                group={selectedRemote.group}
-                remoteBots={remoteNodes.bots}
-                remoteWorkspaces={remoteNodes.workspaces}
-                preferredThreadId={preferredRemoteThreadId}
-                onConsumedPreferredThread={() =>
-                  setPreferredRemoteThreadId(null)
-                }
-              />
-            ) : selectedRemote?.kind === "workspace" ? (
-              <RemoteWorkspaceView
-                workspace={selectedRemote.workspace}
-                onOpenThread={(th) => {
-                  const nodeId = selectedRemote.workspace.nodeId;
-                  if (th.targetKind === "group") {
-                    const grp = remoteNodes.groups.find(
-                      (g) => g.nodeId === nodeId && g.id === th.targetId,
+            {showEnvBanner && envConflicts.length > 0 && (
+              <EnvWarningBanner
+                conflicts={envConflicts}
+                onDismiss={() => {
+                  setShowEnvBanner(false);
+                  sessionStorage.setItem("env_banner_dismissed", "true");
+                }}
+                onDeleted={async () => {
+                  try {
+                    const allConflicts = await checkAllEnvConflicts();
+                    const flatConflicts = Object.values(allConflicts).flat();
+                    setEnvConflicts(flatConflicts);
+                    if (flatConflicts.length === 0) {
+                      setShowEnvBanner(false);
+                    }
+                  } catch (error) {
+                    console.error(
+                      "[App] Failed to re-check conflicts after deletion:",
+                      error,
                     );
-                    if (!grp) {
-                      toast.error("未找到对应的远端群组");
+                  }
+                }}
+              />
+            )}
+            <div
+              key={
+                selectedRemoteKey ??
+                (currentView === "settings"
+                  ? "settings"
+                  : isAppPage(currentView)
+                    ? "app"
+                    : workspaceTabFromView(currentView) !== null
+                      ? "workspace"
+                      : currentView)
+              }
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              {selectedRemote?.kind === "bot" ? (
+                <RemoteBotChatView
+                  bot={selectedRemote.bot}
+                  remoteWorkspaces={remoteNodes.workspaces}
+                  preferredThreadId={preferredRemoteThreadId}
+                  onConsumedPreferredThread={() =>
+                    setPreferredRemoteThreadId(null)
+                  }
+                />
+              ) : selectedRemote?.kind === "group" ? (
+                <RemoteGroupChatView
+                  group={selectedRemote.group}
+                  remoteBots={remoteNodes.bots}
+                  remoteWorkspaces={remoteNodes.workspaces}
+                  preferredThreadId={preferredRemoteThreadId}
+                  onConsumedPreferredThread={() =>
+                    setPreferredRemoteThreadId(null)
+                  }
+                />
+              ) : selectedRemote?.kind === "workspace" ? (
+                <RemoteWorkspaceView
+                  workspace={selectedRemote.workspace}
+                  onOpenThread={(th) => {
+                    const nodeId = selectedRemote.workspace.nodeId;
+                    if (th.targetKind === "group") {
+                      const grp = remoteNodes.groups.find(
+                        (g) => g.nodeId === nodeId && g.id === th.targetId,
+                      );
+                      if (!grp) {
+                        toast.error("未找到对应的远端群组");
+                        return;
+                      }
+                      setPreferredRemoteThreadId(th.id);
+                      setSelectedRemote({ kind: "group", group: grp });
+                      return;
+                    }
+                    const bot = remoteNodes.bots.find(
+                      (b) => b.nodeId === nodeId && b.id === th.targetId,
+                    );
+                    if (!bot) {
+                      toast.error("未找到对应的远端 Bot");
                       return;
                     }
                     setPreferredRemoteThreadId(th.id);
-                    setSelectedRemote({ kind: "group", group: grp });
-                    return;
-                  }
-                  const bot = remoteNodes.bots.find(
-                    (b) => b.nodeId === nodeId && b.id === th.targetId,
-                  );
-                  if (!bot) {
-                    toast.error("未找到对应的远端 Bot");
-                    return;
-                  }
-                  setPreferredRemoteThreadId(th.id);
-                  setSelectedRemote({ kind: "bot", bot });
-                }}
-              />
-            ) : (
-              renderContent()
-            )}
-          </div>
-        </main>
+                    setSelectedRemote({ kind: "bot", bot });
+                  }}
+                />
+              ) : (
+                renderContent()
+              )}
+            </div>
+          </main>
         </div>
         <TuiStatusBar
           currentView={currentView}

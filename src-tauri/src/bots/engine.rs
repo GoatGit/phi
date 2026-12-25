@@ -1385,7 +1385,9 @@ async fn invoke_antigravity_cli(
         }
         if !stderr.is_empty() {
             let tail: String = stderr.chars().take(320).collect();
-            return Err(format!("agy-empty-reply: Antigravity CLI 返回了空内容（{tail}）"));
+            return Err(format!(
+                "agy-empty-reply: Antigravity CLI 返回了空内容（{tail}）"
+            ));
         }
         if tool_steps_seen > 0 {
             let tool_hint = if last_tool_name.is_empty() {
@@ -1626,46 +1628,46 @@ pub async fn send_message(
                     workspace_root,
                 )
                 .await
-                    {
-                        Ok((text, duration_ms, model)) => {
-                            let mut attachments = Vec::new();
-                            if let Some(node) = &node_ident {
-                                attachments.push(BotAttachment::ExecutionMeta {
-                                    node_id: node.node_id.clone(),
-                                    node_name: node.display_name.clone(),
-                                    engine_id: bot.app_id.clone(),
-                                    model,
-                                    workspace_key: workspace_key.clone(),
-                                });
-                            }
-                            BotMessage {
-                                id: String::new(),
-                                thread_id: thread.id.clone(),
-                                sender_kind: MessageSenderKind::Bot,
-                                sender_bot_id: Some(bot.id.clone()),
-                                sender_name: bot.name.clone(),
-                                content: text,
-                                attachments,
-                                status: MessageStatus::Done,
-                                hop_index: 0,
-                                duration_ms: Some(duration_ms),
-                                created_at: now_ms(),
-                            }
+                {
+                    Ok((text, duration_ms, model)) => {
+                        let mut attachments = Vec::new();
+                        if let Some(node) = &node_ident {
+                            attachments.push(BotAttachment::ExecutionMeta {
+                                node_id: node.node_id.clone(),
+                                node_name: node.display_name.clone(),
+                                engine_id: bot.app_id.clone(),
+                                model,
+                                workspace_key: workspace_key.clone(),
+                            });
                         }
-                        Err(err) => BotMessage {
+                        BotMessage {
                             id: String::new(),
                             thread_id: thread.id.clone(),
                             sender_kind: MessageSenderKind::Bot,
                             sender_bot_id: Some(bot.id.clone()),
                             sender_name: bot.name.clone(),
-                            content: err,
-                            attachments: Vec::new(),
-                            status: MessageStatus::Error,
+                            content: text,
+                            attachments,
+                            status: MessageStatus::Done,
                             hop_index: 0,
-                            duration_ms: None,
+                            duration_ms: Some(duration_ms),
                             created_at: now_ms(),
-                        },
-                    };
+                        }
+                    }
+                    Err(err) => BotMessage {
+                        id: String::new(),
+                        thread_id: thread.id.clone(),
+                        sender_kind: MessageSenderKind::Bot,
+                        sender_bot_id: Some(bot.id.clone()),
+                        sender_name: bot.name.clone(),
+                        content: err,
+                        attachments: Vec::new(),
+                        status: MessageStatus::Error,
+                        hop_index: 0,
+                        duration_ms: None,
+                        created_at: now_ms(),
+                    },
+                };
                 let saved = db.insert_bot_message(reply_msg)?;
                 if saved.status == MessageStatus::Done {
                     let bot_turns = history_before
@@ -2116,7 +2118,11 @@ pub(crate) fn parse_memory_consolidation_json(
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| s.chars().take(crate::bots::model::BOT_MEMORY_INJECT_LIMIT).collect())
+            .map(|s| {
+                s.chars()
+                    .take(crate::bots::model::BOT_MEMORY_INJECT_LIMIT)
+                    .collect()
+            })
     };
     let global = normalize("globalMemory");
     let workspace = if has_workspace {
@@ -2147,7 +2153,8 @@ static MEMORY_CONSOLIDATE_LOCKS: std::sync::OnceLock<
 > = std::sync::OnceLock::new();
 
 async fn bot_memory_lock(bot_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-    let map = MEMORY_CONSOLIDATE_LOCKS.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
+    let map = MEMORY_CONSOLIDATE_LOCKS
+        .get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
     let mut guard = map.lock().await;
     guard
         .entry(bot_id.to_string())
@@ -2167,8 +2174,7 @@ async fn consolidate_memory_in_background(
         // 同一 Bot 已有后台合并进行中，跳过本次重复触发避免互相覆盖
         return;
     };
-    let existing =
-        crate::bots::store::read_dual_memory(&bot.id, workspace_root.as_deref());
+    let existing = crate::bots::store::read_dual_memory(&bot.id, workspace_root.as_deref());
     let has_ws = workspace_root.is_some();
     let user_clip: String = user_text.chars().take(2000).collect();
     let reply_clip: String = assistant_text.chars().take(4000).collect();
@@ -2210,7 +2216,10 @@ async fn consolidate_memory_in_background(
                 &latest.global_persona,
                 &mem,
             ) {
-                log::warn!("auto-consolidate global memory failed bot={}: {err}", bot.id);
+                log::warn!(
+                    "auto-consolidate global memory failed bot={}: {err}",
+                    bot.id
+                );
             }
         } else {
             log::debug!("skip stale auto-consolidate global memory bot={}", bot.id);
@@ -2231,7 +2240,10 @@ async fn consolidate_memory_in_background(
                 );
             }
         } else {
-            log::debug!("skip stale auto-consolidate workspace memory bot={}", bot.id);
+            log::debug!(
+                "skip stale auto-consolidate workspace memory bot={}",
+                bot.id
+            );
         }
     }
 }
@@ -2551,7 +2563,10 @@ mod tests {
 
         let (g2, w2) = parse_memory_consolidation_json(raw, false).expect("parsed without ws");
         assert!(g2.is_some());
-        assert!(w2.is_none(), "workspaceMemory must be ignored when unmounted");
+        assert!(
+            w2.is_none(),
+            "workspaceMemory must be ignored when unmounted"
+        );
 
         assert!(parse_memory_consolidation_json(
             r#"{"globalMemory": null, "workspaceMemory": null}"#,

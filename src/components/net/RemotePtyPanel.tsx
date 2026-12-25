@@ -33,9 +33,10 @@ export function RemotePtyPanel({
 }) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
-  const [termSize, setTermSize] = useState<{ cols: number; rows: number } | null>(
-    null,
-  );
+  const [termSize, setTermSize] = useState<{
+    cols: number;
+    rows: number;
+  } | null>(null);
   const activeSidRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -79,7 +80,9 @@ export function RemotePtyPanel({
     } catch {
       // jsdom or hidden container
     }
-    term.writeln("点击「打开交互会话」启动远程全双工终端（支持 ANSI / Ctrl+C / 方向键 / Tab）");
+    term.writeln(
+      "点击「打开交互会话」启动远程全双工终端（支持 ANSI / Ctrl+C / 方向键 / Tab）",
+    );
 
     const dataDispose = term.onData((data) => {
       const sid = activeSidRef.current;

@@ -328,9 +328,7 @@ export const botsApi = {
       botId: botId ?? null,
     });
   },
-  promoteTaskStructured(
-    input: PromoteTaskInput,
-  ): Promise<PromoteTaskResult> {
+  promoteTaskStructured(input: PromoteTaskInput): Promise<PromoteTaskResult> {
     return invoke("bot_promote_task_structured", { input });
   },
   appendMemory(

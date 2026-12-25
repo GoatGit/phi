@@ -771,7 +771,13 @@ mod tests {
         .unwrap();
         assert_eq!(
             wsl,
-            vec!["wsl.exe", "-d", "Ubuntu-24.04", "--cd", "/mnt/c/work/my app"]
+            vec![
+                "wsl.exe",
+                "-d",
+                "Ubuntu-24.04",
+                "--cd",
+                "/mnt/c/work/my app"
+            ]
         );
         assert!(build_shell_launch_argv(
             &WorkspaceShellSpec {

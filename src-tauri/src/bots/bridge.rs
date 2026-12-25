@@ -402,6 +402,7 @@ pub fn create_structured_task(
         ..Default::default()
     };
 
-    let detail = crate::tasks::repository::create(&workspace, &new_task).map_err(AppError::Config)?;
+    let detail =
+        crate::tasks::repository::create(&workspace, &new_task).map_err(AppError::Config)?;
     Ok((detail, held))
 }

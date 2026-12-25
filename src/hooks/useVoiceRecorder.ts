@@ -40,7 +40,10 @@ function downsampleTo16k(
   return out;
 }
 
-function encodeWavBase64(chunks: Float32Array[], sampleRate: number): RecordedAudio {
+function encodeWavBase64(
+  chunks: Float32Array[],
+  sampleRate: number,
+): RecordedAudio {
   const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
   const merged = new Float32Array(totalLen);
   let offset = 0;

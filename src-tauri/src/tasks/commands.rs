@@ -5,7 +5,9 @@
 
 use crate::store::AppState;
 use crate::super_agent::model::RouterSettings;
-use crate::tasks::model::{Board, InboxTaskItem, NewTask, Task, TaskDetail, TaskLink, WorkspaceInfo};
+use crate::tasks::model::{
+    Board, InboxTaskItem, NewTask, Task, TaskDetail, TaskLink, WorkspaceInfo,
+};
 use crate::tasks::{board, document, repository};
 use crate::Database;
 use std::path::{Path, PathBuf};
@@ -308,8 +310,18 @@ mod inbox_tests {
         let db = Database::memory().expect("mem db");
         let ws1 = tempfile::tempdir().expect("ws1");
         let ws2 = tempfile::tempdir().expect("ws2");
-        let ws1_str = ws1.path().canonicalize().unwrap().to_string_lossy().into_owned();
-        let ws2_str = ws2.path().canonicalize().unwrap().to_string_lossy().into_owned();
+        let ws1_str = ws1
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let ws2_str = ws2
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
 
         db.add_task_workspace(&ws1_str).expect("reg ws1");
         db.add_task_workspace(&ws2_str).expect("reg ws2");

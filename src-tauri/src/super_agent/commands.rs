@@ -1806,9 +1806,11 @@ pub async fn router_worktree_behind(
     let validated =
         crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
             .map_err(|e| e.to_string())?;
-    tokio::task::spawn_blocking(move || crate::super_agent::worktree::base_behind_remote(&validated))
-        .await
-        .map_err(|e| format!("worktree-behind-task-failed:{e}"))?
+    tokio::task::spawn_blocking(move || {
+        crate::super_agent::worktree::base_behind_remote(&validated)
+    })
+    .await
+    .map_err(|e| format!("worktree-behind-task-failed:{e}"))?
 }
 
 /// 列出已登记工作区的本地分支（`I-031`）。
@@ -1820,9 +1822,11 @@ pub async fn router_worktree_branches(
     let validated =
         crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
             .map_err(|e| e.to_string())?;
-    tokio::task::spawn_blocking(move || crate::super_agent::worktree::list_local_branches(&validated))
-        .await
-        .map_err(|e| format!("worktree-branches-task-failed:{e}"))?
+    tokio::task::spawn_blocking(move || {
+        crate::super_agent::worktree::list_local_branches(&validated)
+    })
+    .await
+    .map_err(|e| format!("worktree-branches-task-failed:{e}"))?
 }
 
 /// 从已有本地分支在 `<仓库>/.worktrees/` 下新建工作树（`I-031`）。

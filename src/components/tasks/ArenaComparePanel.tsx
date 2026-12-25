@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, ChevronRight, Sparkles } from "@/components/icons/phiIconSet";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Sparkles,
+} from "@/components/icons/phiIconSet";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -25,7 +30,9 @@ export function ArenaComparePanel({
   const [expandedDiffId, setExpandedDiffId] = useState<string | null>(null);
   const [confirmWinnerId, setConfirmWinnerId] = useState<string | null>(null);
   const confirmCandidate = confirmWinnerId
-    ? comparison.candidates.find((c) => c.candidate.candidateId === confirmWinnerId)
+    ? comparison.candidates.find(
+        (c) => c.candidate.candidateId === confirmWinnerId,
+      )
     : undefined;
 
   return (

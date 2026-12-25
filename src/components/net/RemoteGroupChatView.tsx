@@ -135,8 +135,7 @@ export function RemoteGroupChatView({
   const mountActionSeqRef = useRef(0);
 
   const fallbackWorkspaces = useMemo(
-    () =>
-      (remoteWorkspaces ?? []).filter((ws) => ws.nodeId === group.nodeId),
+    () => (remoteWorkspaces ?? []).filter((ws) => ws.nodeId === group.nodeId),
     [group.nodeId, remoteWorkspaces],
   );
   const workspaces = useMemo(
@@ -749,10 +748,7 @@ export function RemoteGroupChatView({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div
-          data-tui-stream
-          className="mx-auto flex max-w-3xl flex-col gap-4"
-        >
+        <div data-tui-stream className="mx-auto flex max-w-3xl flex-col gap-4">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-20 text-center">
               {members.length > 0 ? (
@@ -783,11 +779,7 @@ export function RemoteGroupChatView({
           ) : (
             messages.map((m) =>
               m.role === "user" ? (
-                <div
-                  key={m.id}
-                  data-tui-user-row
-                  className="flex justify-end"
-                >
+                <div key={m.id} data-tui-user-row className="flex justify-end">
                   <div
                     data-tui-user-msg
                     className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
@@ -809,7 +801,9 @@ export function RemoteGroupChatView({
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div
-                      data-tui-bot-header={m.role === "assistant" ? "" : undefined}
+                      data-tui-bot-header={
+                        m.role === "assistant" ? "" : undefined
+                      }
                       className="flex items-center gap-2 text-[11px] text-fg-3"
                     >
                       <span className="font-medium text-fg-2">
@@ -965,62 +959,62 @@ export function RemoteGroupChatView({
             </span>
             <textarea
               ref={inputRef}
-            rows={2}
-            value={draft}
-            disabled={sending}
-            onChange={(e) => {
-              const value = e.target.value;
-              setDraft(value);
-              if (/^\s*\/(arena|relay|task)\s/i.test(value)) {
-                const nextMode = groupModeForSlashCommand(value);
-                if (nextMode) setMode(nextMode);
-              }
-            }}
-            onKeyDown={(e) => {
-              if (slashMenuQuery !== null) {
-                const q = slashMenuQuery.trim().toLowerCase();
-                const matched = SLASH_TASK_COMMANDS.filter((c) =>
-                  c.command.startsWith(q),
-                );
-                if (matched.length > 0) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setSlashIndex((i) => (i + 1) % matched.length);
-                    return;
-                  }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setSlashIndex(
-                      (i) => (i - 1 + matched.length) % matched.length,
-                    );
-                    return;
-                  }
-                  if (
-                    e.key === "Tab" ||
-                    (e.key === "Enter" &&
-                      !e.shiftKey &&
-                      !parseSlashTaskInput(draft))
-                  ) {
-                    e.preventDefault();
-                    const chosen = matched[slashIndex % matched.length];
-                    setDraft(`${chosen.command} `);
-                    setSlashIndex(0);
-                    const nextMode = groupModeForSlashCommand(chosen.command);
-                    if (nextMode) setMode(nextMode);
-                    return;
+              rows={2}
+              value={draft}
+              disabled={sending}
+              onChange={(e) => {
+                const value = e.target.value;
+                setDraft(value);
+                if (/^\s*\/(arena|relay|task)\s/i.test(value)) {
+                  const nextMode = groupModeForSlashCommand(value);
+                  if (nextMode) setMode(nextMode);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (slashMenuQuery !== null) {
+                  const q = slashMenuQuery.trim().toLowerCase();
+                  const matched = SLASH_TASK_COMMANDS.filter((c) =>
+                    c.command.startsWith(q),
+                  );
+                  if (matched.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i + 1) % matched.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashIndex(
+                        (i) => (i - 1 + matched.length) % matched.length,
+                      );
+                      return;
+                    }
+                    if (
+                      e.key === "Tab" ||
+                      (e.key === "Enter" &&
+                        !e.shiftKey &&
+                        !parseSlashTaskInput(draft))
+                    ) {
+                      e.preventDefault();
+                      const chosen = matched[slashIndex % matched.length];
+                      setDraft(`${chosen.command} `);
+                      setSlashIndex(0);
+                      const nextMode = groupModeForSlashCommand(chosen.command);
+                      if (nextMode) setMode(nextMode);
+                      return;
+                    }
                   }
                 }
-              }
-              if (e.key === "Enter" && !e.shiftKey) {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            aria-label={`在 ${group.name} 中发消息`}
-            placeholder={`在 ${group.name} 中发消息…（输入 / 创建任务）`}
-            className="w-full resize-none bg-transparent text-[13.5px] text-fg-1 placeholder:text-fg-3 focus:outline-none"
-          />
+                if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              aria-label={`在 ${group.name} 中发消息`}
+              placeholder={`在 ${group.name} 中发消息…（输入 / 创建任务）`}
+              className="w-full resize-none bg-transparent text-[13.5px] text-fg-1 placeholder:text-fg-3 focus:outline-none"
+            />
           </div>
           <div
             data-tui-composer-bar

@@ -25,8 +25,7 @@ fn search_workspace_text_skips_ignored_dirs_binary_and_symlinks() {
         .expect("write node_modules");
 
     fs::create_dir_all(root.join("target/debug")).expect("mkdir target");
-    fs::write(root.join("target/debug/out.txt"), "MagicToken ignored")
-        .expect("write target");
+    fs::write(root.join("target/debug/out.txt"), "MagicToken ignored").expect("write target");
 
     fs::write(root.join("src/blob.bin"), b"MagicToken\0binary").expect("write binary");
 
@@ -38,7 +37,9 @@ fn search_workspace_text_skips_ignored_dirs_binary_and_symlinks() {
             .expect("symlink");
     }
 
-    assert!(search_workspace_text(root, "", 10).expect("empty").is_empty());
+    assert!(search_workspace_text(root, "", 10)
+        .expect("empty")
+        .is_empty());
 
     let hits = search_workspace_text(root, "magictoken", 10).expect("search");
     assert_eq!(hits.len(), 1);

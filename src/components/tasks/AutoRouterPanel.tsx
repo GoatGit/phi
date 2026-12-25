@@ -140,7 +140,8 @@ function skippedText(t: (key: string) => string, code: string): string {
 function formatWorktreeBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
@@ -178,14 +179,10 @@ function WorktreeCleanupRow({
       const [lists, overlapLists, behindLists, cpList] = await Promise.all([
         Promise.all(roots.map((r) => superAgentApi.worktreeUsage(r))),
         Promise.all(
-          roots.map((r) =>
-            superAgentApi.worktreeOverlaps(r).catch(() => []),
-          ),
+          roots.map((r) => superAgentApi.worktreeOverlaps(r).catch(() => [])),
         ),
         Promise.all(
-          roots.map((r) =>
-            superAgentApi.worktreeBehind(r).catch(() => null),
-          ),
+          roots.map((r) => superAgentApi.worktreeBehind(r).catch(() => null)),
         ),
         roots[0]
           ? superAgentApi.worktreeCheckpoints(roots[0]).catch(() => [])
@@ -225,7 +222,10 @@ function WorktreeCleanupRow({
       );
       const removed = reports.reduce((acc, r) => acc + r.removed.length, 0);
       const reclaimed = reports.reduce((acc, r) => acc + r.reclaimedBytes, 0);
-      const skippedDirty = reports.reduce((acc, r) => acc + r.skippedDirty.length, 0);
+      const skippedDirty = reports.reduce(
+        (acc, r) => acc + r.skippedDirty.length,
+        0,
+      );
       toast.success(
         `已清理 ${removed} 棵工作树（释放 ${formatWorktreeBytes(reclaimed)}）${skippedDirty > 0 ? `，保留 ${skippedDirty} 棵未提交改动` : ""}`,
       );
@@ -240,126 +240,137 @@ function WorktreeCleanupRow({
   return (
     <div className="space-y-2 rounded-lg border border-border bg-subtle px-2.5 py-2">
       <div className="flex items-center justify-between gap-2">
-      <div className="min-w-0">
-        <div className="text-caption font-medium text-fg-2">
-          工作树磁盘占用
-          {sleeping && (
-            <span className="ms-2 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning-text">
-              已休眠 · 暂停自动恢复
-            </span>
+        <div className="min-w-0">
+          <div className="text-caption font-medium text-fg-2">
+            工作树磁盘占用
+            {sleeping && (
+              <span className="ms-2 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning-text">
+                已休眠 · 暂停自动恢复
+              </span>
+            )}
+          </div>
+          <div className="text-[10.5px] text-fg-3">
+            {summary
+              ? `${summary.count} 棵 · ${formatWorktreeBytes(summary.bytes)}${summary.dirty > 0 ? `（${summary.dirty} 棵含改动）` : ""}`
+              : "点击统计，自动跳过活跃与脏树"}
+          </div>
+          <div className="mt-0.5 text-[10px] text-fg-3">
+            提示：node_modules / .venv 建议使用 pnpm store
+            硬链接或共享软链，减少多棵工作树重复占用。
+          </div>
+          {summary && summary.behind > 0 && (
+            <div className="mt-0.5 text-[10.5px] font-medium text-warning">
+              基准分支落后上游 {summary.behind} 个提交，建树前建议先 git pull
+            </div>
+          )}
+          {summary && summary.overlaps.length > 0 && (
+            <div className="mt-0.5 truncate text-[10.5px] font-medium text-warning">
+              {summary.overlaps.length} 个文件存在并行冲突：
+              {summary.overlaps.slice(0, 3).join("、")}
+              {summary.overlaps.length > 3 ? "…" : ""}
+            </div>
           )}
         </div>
-        <div className="text-[10.5px] text-fg-3">
-          {summary
-            ? `${summary.count} 棵 · ${formatWorktreeBytes(summary.bytes)}${summary.dirty > 0 ? `（${summary.dirty} 棵含改动）` : ""}`
-            : "点击统计，自动跳过活跃与脏树"}
-        </div>
-        <div className="mt-0.5 text-[10px] text-fg-3">
-          提示：node_modules / .venv 建议使用 pnpm store 硬链接或共享软链，减少多棵工作树重复占用。
-        </div>
-        {summary && summary.behind > 0 && (
-          <div className="mt-0.5 text-[10.5px] font-medium text-warning">
-            基准分支落后上游 {summary.behind} 个提交，建树前建议先 git pull
-          </div>
-        )}
-        {summary && summary.overlaps.length > 0 && (
-          <div className="mt-0.5 truncate text-[10.5px] font-medium text-warning">
-            {summary.overlaps.length} 个文件存在并行冲突：
-            {summary.overlaps.slice(0, 3).join("、")}
-            {summary.overlaps.length > 3 ? "…" : ""}
-          </div>
-        )}
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="h-6 px-2 text-[11px]"
-          disabled={scanning || cleaning}
-          onClick={() => void scan()}
-        >
-          {scanning ? "统计中…" : "统计"}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-6 px-2 text-[11px]"
-          disabled={cleaning || scanning}
-          onClick={() => void cleanup()}
-        >
-          {cleaning ? "清理中…" : "一键清理"}
-        </Button>
-        {roots.length > 0 && (
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button
             type="button"
             size="sm"
             variant="ghost"
             className="h-6 px-2 text-[11px]"
-            onClick={() => {
-              const nextOpen = !branchPickerOpen;
-              setBranchPickerOpen(nextOpen);
-              if (nextOpen && branches.length === 0) {
+            disabled={scanning || cleaning}
+            onClick={() => void scan()}
+          >
+            {scanning ? "统计中…" : "统计"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 px-2 text-[11px]"
+            disabled={cleaning || scanning}
+            onClick={() => void cleanup()}
+          >
+            {cleaning ? "清理中…" : "一键清理"}
+          </Button>
+          {roots.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px]"
+              onClick={() => {
+                const nextOpen = !branchPickerOpen;
+                setBranchPickerOpen(nextOpen);
+                if (nextOpen && branches.length === 0) {
+                  void superAgentApi
+                    .worktreeBranches(roots[0])
+                    .then((list) => {
+                      setBranches(list);
+                      if (list[0]) setSelectedBranch(list[0]);
+                    })
+                    .catch((err) =>
+                      toast.error(
+                        err instanceof Error ? err.message : String(err),
+                      ),
+                    );
+                }
+              }}
+            >
+              从分支建树
+            </Button>
+          )}
+          {roots.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px]"
+              title="创建非破坏性 Git 检查点引用（refs/phi-checkpoints/）"
+              onClick={() => {
+                const label = `snap-${Date.now()}`;
                 void superAgentApi
-                  .worktreeBranches(roots[0])
-                  .then((list) => {
-                    setBranches(list);
-                    if (list[0]) setSelectedBranch(list[0]);
+                  .worktreeCheckpointCreate(roots[0], label)
+                  .then(async (oid) => {
+                    toast.success(`已保存检查点：${oid.slice(0, 8)}`);
+                    const list = await superAgentApi
+                      .worktreeCheckpoints(roots[0])
+                      .catch(() => []);
+                    setCheckpoints(list);
                   })
                   .catch((err) =>
-                    toast.error(err instanceof Error ? err.message : String(err)),
+                    toast.error(
+                      err instanceof Error ? err.message : String(err),
+                    ),
                   );
+              }}
+            >
+              检查点
+            </Button>
+          )}
+          {roots.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px]"
+              title={
+                sleeping
+                  ? "唤醒工作区，恢复自动调度"
+                  : "手动休眠工作区，硬拦截后台自动恢复"
               }
-            }}
-          >
-            从分支建树
-          </Button>
-        )}
-        {roots.length > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-6 px-2 text-[11px]"
-            title="创建非破坏性 Git 检查点引用（refs/phi-checkpoints/）"
-            onClick={() => {
-              const label = `snap-${Date.now()}`;
-              void superAgentApi
-                .worktreeCheckpointCreate(roots[0], label)
-                .then(async (oid) => {
-                  toast.success(`已保存检查点：${oid.slice(0, 8)}`);
-                  const list = await superAgentApi
-                    .worktreeCheckpoints(roots[0])
-                    .catch(() => []);
-                  setCheckpoints(list);
-                })
-                .catch((err) =>
-                  toast.error(err instanceof Error ? err.message : String(err)),
+              onClick={() => {
+                const next = !sleeping;
+                setWorkspaceSleeping(roots[0], next);
+                setSleeping(next);
+                toast.success(
+                  next ? "工作区已休眠（已拦截自动恢复）" : "工作区已唤醒",
                 );
-            }}
-          >
-            检查点
-          </Button>
-        )}
-        {roots.length > 0 && (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-6 px-2 text-[11px]"
-            title={sleeping ? "唤醒工作区，恢复自动调度" : "手动休眠工作区，硬拦截后台自动恢复"}
-            onClick={() => {
-              const next = !sleeping;
-              setWorkspaceSleeping(roots[0], next);
-              setSleeping(next);
-              toast.success(next ? "工作区已休眠（已拦截自动恢复）" : "工作区已唤醒");
-            }}
-          >
-            {sleeping ? "唤醒" : "休眠"}
-          </Button>
-        )}
-      </div>
+              }}
+            >
+              {sleeping ? "唤醒" : "休眠"}
+            </Button>
+          )}
+        </div>
       </div>
       {branchPickerOpen && (
         <div className="flex items-center gap-1.5 border-t border-border/60 pt-2">
@@ -426,9 +437,13 @@ function WorktreeCleanupRow({
                   if (!ok) return;
                   void superAgentApi
                     .worktreeCheckpointRestore(roots[0], oid)
-                    .then(() => toast.success(`已恢复检查点：${oid.slice(0, 8)}`))
+                    .then(() =>
+                      toast.success(`已恢复检查点：${oid.slice(0, 8)}`),
+                    )
                     .catch((err) =>
-                      toast.error(err instanceof Error ? err.message : String(err)),
+                      toast.error(
+                        err instanceof Error ? err.message : String(err),
+                      ),
                     );
                 }}
                 className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-fg-2 transition-colors hover:border-action hover:text-action"
@@ -452,7 +467,9 @@ function WorktreeCleanupRow({
             onBlur={() => {
               setWorkspaceModelOverride(roots[0], modelOverride);
               if (modelOverride.trim()) {
-                toast.success(`已为当前工作区锁定模型：${modelOverride.trim()}`);
+                toast.success(
+                  `已为当前工作区锁定模型：${modelOverride.trim()}`,
+                );
               }
             }}
             onKeyDown={(e) => {
@@ -788,7 +805,10 @@ export function AutoRouterPanel({
                 ) : null}
 
                 {worktreeEnabled && roots.length > 0 ? (
-                  <WorktreeCleanupRow roots={roots} activeRuns={status?.runs ?? []} />
+                  <WorktreeCleanupRow
+                    roots={roots}
+                    activeRuns={status?.runs ?? []}
+                  />
                 ) : null}
 
                 <RuntimeSettingsSection

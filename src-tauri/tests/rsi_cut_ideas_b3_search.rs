@@ -28,10 +28,20 @@ fn make_msg(id: &str, thread_id: &str, content: &str, created_at: i64) -> BotMes
 fn search_bot_messages_escapes_wildcards_and_ranks_newest_first() {
     let db = Database::memory().expect("in-memory db");
     let t_bot = db
-        .create_bot_thread(ThreadTargetKind::Bot, "bot-a", Some("架构讨论".into()), None)
+        .create_bot_thread(
+            ThreadTargetKind::Bot,
+            "bot-a",
+            Some("架构讨论".into()),
+            None,
+        )
         .expect("create bot thread");
     let t_grp = db
-        .create_bot_thread(ThreadTargetKind::Group, "grp-1", Some("评审群".into()), None)
+        .create_bot_thread(
+            ThreadTargetKind::Group,
+            "grp-1",
+            Some("评审群".into()),
+            None,
+        )
         .expect("create group thread");
 
     db.insert_bot_message(make_msg("m1", &t_bot.id, "早期方案提到 100% 覆盖率", 100))

@@ -341,9 +341,7 @@ export function AppsPage({
                 </span>
               }
               visibility={visibilitySwitch("customcli")}
-              trailing={
-                hideVisibility ? openButton("customcli", true) : null
-              }
+              trailing={hideVisibility ? openButton("customcli", true) : null}
             />
           ) : row.kind === "route-tool" ? (
             <ToolRow

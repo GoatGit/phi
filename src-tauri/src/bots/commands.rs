@@ -714,7 +714,11 @@ const MAX_TEMP_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 
 fn sanitize_temp_attachment_name(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
         return Err("invalid-attachment-name".into());
     }
     let clean: String = trimmed

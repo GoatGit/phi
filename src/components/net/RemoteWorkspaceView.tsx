@@ -134,7 +134,13 @@ export function RemoteWorkspaceView({
   } | null>(null);
   // P1: 工作区关联话题与待合并 worktree
   const [wsThreads, setWsThreads] = useState<
-    Array<{ id: string; title: string; targetKind: string; targetId: string; updatedAt: number }>
+    Array<{
+      id: string;
+      title: string;
+      targetKind: string;
+      targetId: string;
+      updatedAt: number;
+    }>
   >([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [deliverTasks, setDeliverTasks] = useState<
@@ -144,9 +150,11 @@ export function RemoteWorkspaceView({
 
   // P2: 文件搜索与在线编辑保存
   const [fileSearch, setFileSearch] = useState("");
-  const [searchResults, setSearchResults] = useState<
-    Array<{ name: string; path: string; size: number }> | null
-  >(null);
+  const [searchResults, setSearchResults] = useState<Array<{
+    name: string;
+    path: string;
+    size: number;
+  }> | null>(null);
   const [searchingFiles, setSearchingFiles] = useState(false);
   const [editingFile, setEditingFile] = useState(false);
   const [editContent, setEditContent] = useState("");
@@ -586,9 +594,7 @@ export function RemoteWorkspaceView({
     if (!runningStreamId) return;
     void netApi
       .remoteRunCancel(workspace.nodeId, runningStreamId)
-      .catch((err) =>
-        toast.error(formatRemotePeerError(err, "停止命令失败")),
-      );
+      .catch((err) => toast.error(formatRemotePeerError(err, "停止命令失败")));
   };
 
   const handleCopyOutput = async () => {
@@ -758,7 +764,8 @@ export function RemoteWorkspaceView({
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.nativeEvent.isComposing || e.keyCode === 229)
+                        return;
                       if (e.key === "Enter") void handleCreateTask();
                     }}
                     placeholder="新建任务…"
@@ -905,7 +912,8 @@ export function RemoteWorkspaceView({
                       value={fileSearch}
                       onChange={(e) => setFileSearch(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
                         if (e.key === "Enter") {
                           const q = fileSearch.trim();
                           if (!q) {
@@ -1041,9 +1049,12 @@ export function RemoteWorkspaceView({
                           {previewFile.path}
                         </span>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {previewFile.truncated && <span>已截断（256KB）</span>}
-                          {!previewFile.isBinary && !previewFile.truncated && (
-                            editingFile ? (
+                          {previewFile.truncated && (
+                            <span>已截断（256KB）</span>
+                          )}
+                          {!previewFile.isBinary &&
+                            !previewFile.truncated &&
+                            (editingFile ? (
                               <>
                                 <Button
                                   type="button"
@@ -1075,21 +1086,30 @@ export function RemoteWorkspaceView({
                                           wsKeyRef.current !== targetWsKey ||
                                           previewPathRef.current !== targetPath
                                         ) {
-                                          toast.success(`已保存远端文件 ${targetPath}`);
+                                          toast.success(
+                                            `已保存远端文件 ${targetPath}`,
+                                          );
                                           return;
                                         }
                                         setPreviewFile((prev) =>
                                           prev && prev.path === targetPath
-                                            ? { ...prev, content: contentToSave }
+                                            ? {
+                                                ...prev,
+                                                content: contentToSave,
+                                              }
                                             : prev,
                                         );
                                         setEditingFile(false);
                                         toast.success("已保存远端文件");
                                       })
                                       .catch((err) => {
-                                        if (wsKeyRef.current !== targetWsKey) return;
+                                        if (wsKeyRef.current !== targetWsKey)
+                                          return;
                                         toast.error(
-                                          formatRemotePeerError(err, "保存失败"),
+                                          formatRemotePeerError(
+                                            err,
+                                            "保存失败",
+                                          ),
                                         );
                                       })
                                       .finally(() => {
@@ -1117,8 +1137,7 @@ export function RemoteWorkspaceView({
                                 <Pencil className="me-1 h-3 w-3" />
                                 编辑
                               </Button>
-                            )
-                          )}
+                            ))}
                         </div>
                       </div>
                       {editingFile ? (
@@ -1222,7 +1241,9 @@ export function RemoteWorkspaceView({
                                   key={mode}
                                   type="button"
                                   size="sm"
-                                  variant={mode === "merge" ? "default" : "outline"}
+                                  variant={
+                                    mode === "merge" ? "default" : "outline"
+                                  }
                                   disabled={deliveringId === dt.id}
                                   className="h-6 px-2 text-[11px]"
                                   onClick={() => {
@@ -1248,7 +1269,10 @@ export function RemoteWorkspaceView({
                                       })
                                       .catch((err) =>
                                         toast.error(
-                                          formatRemotePeerError(err, "合并失败"),
+                                          formatRemotePeerError(
+                                            err,
+                                            "合并失败",
+                                          ),
                                         ),
                                       )
                                       .finally(() => setDeliveringId(null));
@@ -1356,93 +1380,92 @@ export function RemoteWorkspaceView({
                 ))}
               </div>
               <div className={termMode === "stream" ? "space-y-3" : "hidden"}>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <Terminal className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
-                      <Input
-                        value={cmd}
-                        disabled={Boolean(runningStreamId)}
-                        onChange={(e) => setCmd(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                          if (e.key === "Enter") void handleRunCmd();
-                        }}
-                        placeholder={`在 ${workspace.name} 实时执行命令…`}
-                        className="h-9 ps-8 font-mono text-[12px]"
-                      />
-                    </div>
-                    {runningStreamId ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={handleStopCmd}
-                        className="h-9 px-3.5 text-[12px]"
-                      >
-                        <Square className="me-1 h-3 w-3 fill-current" />
-                        停止
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={!cmd.trim()}
-                        onClick={() => void handleRunCmd()}
-                        className="h-9 px-3.5 text-[12px]"
-                      >
-                        运行
-                      </Button>
-                    )}
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Terminal className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+                    <Input
+                      value={cmd}
+                      disabled={Boolean(runningStreamId)}
+                      onChange={(e) => setCmd(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
+                        if (e.key === "Enter") void handleRunCmd();
+                      }}
+                      placeholder={`在 ${workspace.name} 实时执行命令…`}
+                      className="h-9 ps-8 font-mono text-[12px]"
+                    />
                   </div>
-                  {(streamLines.length > 0 ||
-                    streamMeta ||
-                    runningStreamId) && (
-                    <div className="overflow-hidden rounded-panel border border-border bg-surface">
-                      <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
-                        <span className="tabular-nums">
-                          {runningStreamId
-                            ? "实时输出中…"
-                            : streamMeta?.cancelled
-                              ? "已中止"
-                              : `exit ${streamMeta?.exitCode ?? 0}${
-                                  streamMeta?.elapsedMs != null
-                                    ? ` · ${(streamMeta.elapsedMs / 1000).toFixed(2)}s`
-                                    : ""
-                                }`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyOutput()}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface hover:text-fg-1"
-                        >
-                          {copiedOut ? (
-                            <>
-                              <Check className="h-3 w-3" />
-                              已复制
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3" />
-                              复制
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <pre className="max-h-96 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
-                        {streamLines.map((line, i) => (
-                          <div
-                            key={i}
-                            className={cn(
-                              line.stream === "stderr" && "text-danger-text",
-                            )}
-                          >
-                            {line.data || " "}
-                          </div>
-                        ))}
-                        <div ref={termBottomRef} />
-                      </pre>
-                    </div>
+                  {runningStreamId ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleStopCmd}
+                      className="h-9 px-3.5 text-[12px]"
+                    >
+                      <Square className="me-1 h-3 w-3 fill-current" />
+                      停止
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!cmd.trim()}
+                      onClick={() => void handleRunCmd()}
+                      className="h-9 px-3.5 text-[12px]"
+                    >
+                      运行
+                    </Button>
                   )}
+                </div>
+                {(streamLines.length > 0 || streamMeta || runningStreamId) && (
+                  <div className="overflow-hidden rounded-panel border border-border bg-surface">
+                    <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
+                      <span className="tabular-nums">
+                        {runningStreamId
+                          ? "实时输出中…"
+                          : streamMeta?.cancelled
+                            ? "已中止"
+                            : `exit ${streamMeta?.exitCode ?? 0}${
+                                streamMeta?.elapsedMs != null
+                                  ? ` · ${(streamMeta.elapsedMs / 1000).toFixed(2)}s`
+                                  : ""
+                              }`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyOutput()}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface hover:text-fg-1"
+                      >
+                        {copiedOut ? (
+                          <>
+                            <Check className="h-3 w-3" />
+                            已复制
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            复制
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <pre className="max-h-96 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
+                      {streamLines.map((line, i) => (
+                        <div
+                          key={i}
+                          className={cn(
+                            line.stream === "stderr" && "text-danger-text",
+                          )}
+                        >
+                          {line.data || " "}
+                        </div>
+                      ))}
+                      <div ref={termBottomRef} />
+                    </pre>
+                  </div>
+                )}
               </div>
             </section>
           )}

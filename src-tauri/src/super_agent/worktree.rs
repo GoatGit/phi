@@ -613,7 +613,11 @@ pub fn scan_usage(root: &str) -> Result<Vec<WorktreeUsage>, String> {
             dirty: worktree_is_dirty(&path),
         });
     }
-    usages.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes).then_with(|| a.name.cmp(&b.name)));
+    usages.sort_by(|a, b| {
+        b.size_bytes
+            .cmp(&a.size_bytes)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     Ok(usages)
 }
 
@@ -811,7 +815,10 @@ pub fn create_checkpoint(root: &str, label: &str) -> Result<String, String> {
     if clean_label.is_empty() {
         return Err("invalid-checkpoint-label".into());
     }
-    let oid = match git(repo, &["stash", "create", &format!("phi-checkpoint:{clean_label}")]) {
+    let oid = match git(
+        repo,
+        &["stash", "create", &format!("phi-checkpoint:{clean_label}")],
+    ) {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if text.is_empty() {
@@ -876,9 +883,7 @@ pub fn restore_checkpoint(root: &str, oid: &str) -> Result<(), String> {
         return Err("workspace-not-dir".into());
     }
     let clean_oid = oid.trim();
-    if !(7..=40).contains(&clean_oid.len())
-        || !clean_oid.chars().all(|c| c.is_ascii_hexdigit())
-    {
+    if !(7..=40).contains(&clean_oid.len()) || !clean_oid.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("invalid-checkpoint-oid".into());
     }
     let output = git(repo, &["stash", "apply", clean_oid])?;
@@ -937,7 +942,10 @@ mod base_behind_remote_tests {
     fn returns_none_for_repo_without_upstream() {
         let dir = tempfile::tempdir().expect("tempdir");
         let _ = super::git(dir.path(), &["init"]);
-        assert_eq!(base_behind_remote(&dir.path().to_string_lossy()).unwrap(), None);
+        assert_eq!(
+            base_behind_remote(&dir.path().to_string_lossy()).unwrap(),
+            None
+        );
     }
 
     #[test]

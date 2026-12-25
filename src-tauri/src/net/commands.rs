@@ -1699,16 +1699,20 @@ pub async fn workspace_git_diff(
         crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
             .map_err(|e| e.to_string())?,
     );
-    let target_rel = path
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let target_rel = path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     if let Some(ref rel) = target_rel {
         // 阻止路径穿越；允许已删除文件的相对路径通过语法检查（仅拒绝 .. 与绝对路径）
         let p = std::path::Path::new(rel);
         if p.is_absolute()
             || rel.contains('\0')
-            || p.components()
-                .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
+            || p.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
         {
             return Err("invalid-path".into());
         }
@@ -1746,9 +1750,7 @@ pub async fn workspace_git_diff(
     )
     .await;
     let (is_repo, status_text) = match status_out {
-        Ok(Ok(o)) if o.status.success() => {
-            (true, String::from_utf8_lossy(&o.stdout).to_string())
-        }
+        Ok(Ok(o)) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).to_string()),
         _ => (false, String::new()),
     };
     if !is_repo {
@@ -1788,7 +1790,12 @@ pub async fn workspace_git_diff(
         }));
     }
 
-    let mut diff_args: Vec<String> = vec!["-c".into(), "core.quotePath=false".into(), "diff".into(), "--no-color".into()];
+    let mut diff_args: Vec<String> = vec![
+        "-c".into(),
+        "core.quotePath=false".into(),
+        "diff".into(),
+        "--no-color".into(),
+    ];
     if staged_only {
         diff_args.push("--cached".into());
     }
@@ -1887,7 +1894,9 @@ pub async fn net_peer_call(
     )
     .await?;
     if !resp.ok {
-        return Err(resp.error.unwrap_or_else(|| format!("远端调用失败：{op_trimmed}")));
+        return Err(resp
+            .error
+            .unwrap_or_else(|| format!("远端调用失败：{op_trimmed}")));
     }
     Ok(resp.payload)
 }

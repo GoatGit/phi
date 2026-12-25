@@ -279,7 +279,12 @@ function renderInline(text: string): ReactNode[] {
         }
       }
       if (!noMoreCloseBracket) {
-        const imgLink = parseMarkdownLink(text, i + 1, nextCloseBracket, parenMap);
+        const imgLink = parseMarkdownLink(
+          text,
+          i + 1,
+          nextCloseBracket,
+          parenMap,
+        );
         if (imgLink) {
           const safeSrc = parseSafeHttpUrl(imgLink.href);
           if (safeSrc) {

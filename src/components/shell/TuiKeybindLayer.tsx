@@ -8,7 +8,11 @@ type TuiPane = "sidebar" | "main";
 function isEditableOrTerminal(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target.closest(".xterm")) return true;
-  if (target.closest("[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox']")) {
+  if (
+    target.closest(
+      "[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox']",
+    )
+  ) {
     return true;
   }
   if (
@@ -28,7 +32,9 @@ function getNavigableItems(pane?: TuiPane | null): HTMLElement[] {
       : pane === "main"
         ? "main button:not(:disabled), main [role='tab']:not([disabled])"
         : "main button:not(:disabled), main [role='tab']:not([disabled]), [data-tui-sidebar] button:not(:disabled)";
-  const candidates = Array.from(document.querySelectorAll<HTMLElement>(selector));
+  const candidates = Array.from(
+    document.querySelectorAll<HTMLElement>(selector),
+  );
   return candidates.filter((el) => {
     if (el.closest("[data-tui-statusbar]")) return false;
     if (el.closest("[data-tui-help-overlay]")) return false;

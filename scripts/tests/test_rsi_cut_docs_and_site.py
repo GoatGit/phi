@@ -18,7 +18,7 @@ class TestPhiReadmeAndWebsite(unittest.TestCase):
             "多机联网",
             "话题",
             "记忆",
-            "单独副本",
+            "独立副本",
             "连接器",
             "usephi.dev",
         ]:
@@ -37,7 +37,7 @@ class TestPhiReadmeAndWebsite(unittest.TestCase):
             "MCP",
             "Webhook",
             "ProcessWorker",
-            "PhiIcons",
+            "phi gateway",
         ]:
             self.assertIn(token.lower(), text.lower(), f"README.en.md missing key capability: {token}")
 
@@ -50,9 +50,9 @@ class TestPhiReadmeAndWebsite(unittest.TestCase):
 
     def test_all_three_website_locales_updated_and_assets_valid(self) -> None:
         locales = [
-            ("website/index.html", ["AI 团队", "远程联机", "独立副本", "连接器", "usephi.dev", "glass-5"]),
-            ("website/en/index.html", ["AI team", "remote", "copy", "connector", "usephi.dev", "glass-5"]),
-            ("website/ja/index.html", ["AI チーム", "リモート", "コピー", "コネクタ", "usephi.dev", "glass-5"]),
+            ("website/index.html", ["AI 团队", "多端中心", "独立副本", "连接器", "usephi.dev", "css/style.css?v=glass-"]),
+            ("website/en/index.html", ["AI team", "remote", "copy", "connector", "usephi.dev", "css/style.css?v=glass-"]),
+            ("website/ja/index.html", ["AI チーム", "デバイスハブ", "コピー", "コネクタ", "usephi.dev", "css/style.css?v=glass-"]),
         ]
         stale_phrases = [
             "跨工具上下文与长期记忆仍在规划中",

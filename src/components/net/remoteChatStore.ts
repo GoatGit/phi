@@ -110,7 +110,7 @@ export function patchBotState(
     workspaceRoot:
       rawNext.workspaceRoot !== undefined
         ? rawNext.workspaceRoot
-        : prev.workspaceRoot ?? null,
+        : (prev.workspaceRoot ?? null),
   };
   botStates.set(key, next);
   if (next.messages !== prev.messages) {
@@ -194,7 +194,7 @@ export function patchGroupState(
     workspaceRoot:
       rawNext.workspaceRoot !== undefined
         ? rawNext.workspaceRoot
-        : prev.workspaceRoot ?? null,
+        : (prev.workspaceRoot ?? null),
   };
   groupStates.set(key, next);
   if (

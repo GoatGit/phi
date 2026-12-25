@@ -41,7 +41,6 @@ pub mod mcp_router;
 pub mod mode;
 mod model_capabilities;
 pub mod net;
-pub mod voice;
 mod openclaw_config;
 mod opencode_config;
 mod panic_hook;
@@ -60,6 +59,7 @@ mod settings;
 mod store;
 pub mod super_agent;
 mod tasks;
+pub mod voice;
 
 mod terminal;
 mod tray;
@@ -289,9 +289,8 @@ fn pending_deeplinks() -> &'static std::sync::Mutex<Vec<crate::deeplink::DeepLin
 
 /// 最近一次处理的深链接 URL 与时间戳（防止 macOS `RunEvent::Opened` 与 `on_open_url` 双重触发）。
 fn is_duplicate_deeplink(url_str: &str) -> bool {
-    static LAST: std::sync::OnceLock<
-        std::sync::Mutex<Option<(String, std::time::Instant)>>,
-    > = std::sync::OnceLock::new();
+    static LAST: std::sync::OnceLock<std::sync::Mutex<Option<(String, std::time::Instant)>>> =
+        std::sync::OnceLock::new();
     let lock = LAST.get_or_init(|| std::sync::Mutex::new(None));
     let Ok(mut guard) = lock.lock() else {
         return false;

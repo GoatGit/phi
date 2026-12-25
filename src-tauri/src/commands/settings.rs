@@ -309,8 +309,7 @@ async fn download_update_bytes(
                 };
                 guard.2 = guard.2.saturating_add(chunk_len as u64);
                 let now = Instant::now();
-                let (emit, pct) =
-                    should_emit_progress(guard.0, guard.1, guard.2, content_len, now);
+                let (emit, pct) = should_emit_progress(guard.0, guard.1, guard.2, content_len, now);
                 if emit {
                     guard.0 = Some(now);
                     guard.1 = pct;
@@ -871,7 +870,9 @@ pub async fn download_app_update(
             .notification()
             .builder()
             .title("PHI 更新已就绪")
-            .body(format!("新版本 v{version} 已在后台下载完成，重启即可安装。"))
+            .body(format!(
+                "新版本 v{version} 已在后台下载完成，重启即可安装。"
+            ))
             .show();
     }
     set_and_emit_update_state(

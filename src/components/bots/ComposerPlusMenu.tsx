@@ -138,7 +138,10 @@ export function ComposerPlusMenu({
       </DropdownMenu>
 
       <Dialog open={skillDialogOpen} onOpenChange={setSkillDialogOpen}>
-        <DialogContent className="max-w-md overflow-hidden" aria-describedby={undefined}>
+        <DialogContent
+          className="max-w-md overflow-hidden"
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle className="text-[14px]">
               选择技能{nodeId ? "（远程机器）" : ""}

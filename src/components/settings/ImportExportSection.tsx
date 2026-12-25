@@ -63,7 +63,9 @@ export function ImportExportSection({
             <Button
               type="button"
               className={`w-full h-auto py-3 px-4 bg-action hover:bg-action-hover text-action-fg ${selectedFile && !isImporting ? "flex-col items-start" : "items-center"}`}
-              onClick={!selectedFile ? onSelectFile : () => setConfirmOpen(true)}
+              onClick={
+                !selectedFile ? onSelectFile : () => setConfirmOpen(true)
+              }
               disabled={isImporting}
             >
               <div className="flex items-center gap-2 w-full justify-center">

@@ -391,9 +391,7 @@ export function TrayPanel() {
       }
       try {
         const wsLists = await netApi.allRemoteWorkspaces();
-        const onlineIds = wsLists
-          .filter((g) => g.ok)
-          .map((g) => g.nodeId);
+        const onlineIds = wsLists.filter((g) => g.ok).map((g) => g.nodeId);
         return { nodes, onlineIds };
       } catch {
         return { nodes, onlineIds: [] };
@@ -408,7 +406,9 @@ export function TrayPanel() {
   const inboxQuery = useQuery({
     queryKey: ["tray-inbox", onlineKey],
     queryFn: async (): Promise<TrayInboxRow[]> => {
-      const localItems = await tasksApi.inbox().catch(() => [] as InboxTaskItem[]);
+      const localItems = await tasksApi
+        .inbox()
+        .catch(() => [] as InboxTaskItem[]);
       const rows: TrayInboxRow[] = [];
       for (const item of localItems) {
         const row = classifyInboxItem(item, null);
@@ -529,8 +529,12 @@ export function TrayPanel() {
       setQuickPrompt("");
       setQuickNotice({ tone: "ok", text: `已派给 ${botName}` });
       void client.invalidateQueries({ queryKey: ["tray-inbox"] });
-      if (quickTimerRef.current !== null) window.clearTimeout(quickTimerRef.current);
-      quickTimerRef.current = window.setTimeout(() => setQuickNotice(null), 3200);
+      if (quickTimerRef.current !== null)
+        window.clearTimeout(quickTimerRef.current);
+      quickTimerRef.current = window.setTimeout(
+        () => setQuickNotice(null),
+        3200,
+      );
     },
     onError: (err) => {
       const msg = err instanceof Error ? err.message : String(err);
@@ -549,7 +553,9 @@ export function TrayPanel() {
             : rawExp
           : Date.now() + 60_000;
       setPairCode({ code: res.code, expiresAtMs });
-      setPairSecondsLeft(Math.max(1, Math.ceil((expiresAtMs - Date.now()) / 1000)));
+      setPairSecondsLeft(
+        Math.max(1, Math.ceil((expiresAtMs - Date.now()) / 1000)),
+      );
       setPairCopied(false);
       setPairStatusText("等待手机输入配对码…");
     },
@@ -563,7 +569,10 @@ export function TrayPanel() {
     if (!pairCode) return;
     let cancelled = false;
     const tick = window.setInterval(() => {
-      const left = Math.max(0, Math.ceil((pairCode.expiresAtMs - Date.now()) / 1000));
+      const left = Math.max(
+        0,
+        Math.ceil((pairCode.expiresAtMs - Date.now()) / 1000),
+      );
       setPairSecondsLeft(left);
       if (left === 0) {
         setPairCode(null);
@@ -616,7 +625,8 @@ export function TrayPanel() {
       window.removeEventListener("keydown", key);
       window.removeEventListener("focus", focus);
       window.removeEventListener("blur", blur);
-      if (quickTimerRef.current !== null) window.clearTimeout(quickTimerRef.current);
+      if (quickTimerRef.current !== null)
+        window.clearTimeout(quickTimerRef.current);
       void off.then((f) => f());
     };
   }, [client]);
@@ -652,7 +662,9 @@ export function TrayPanel() {
   const devices = nodesQuery.data?.nodes ?? [];
   const onlineSet = new Set(onlineIds);
   const connectedCount = data?.agents.filter((a) => a.connected).length ?? 0;
-  const costText = usage.data ? `$${Number(usage.data.totalCost).toFixed(2)}` : null;
+  const costText = usage.data
+    ? `$${Number(usage.data.totalCost).toFixed(2)}`
+    : null;
 
   const submitQuick = () => {
     const clean = quickPrompt.trim();
@@ -809,7 +821,10 @@ export function TrayPanel() {
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="devices" className="tray-segmented-trigger min-w-0">
+          <TabsTrigger
+            value="devices"
+            className="tray-segmented-trigger min-w-0"
+          >
             设备
             {devices.length > 0 && (
               <span className="ml-1 text-[10.5px] tabular-nums text-fg-3">
@@ -817,7 +832,10 @@ export function TrayPanel() {
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="gateway" className="tray-segmented-trigger min-w-0">
+          <TabsTrigger
+            value="gateway"
+            className="tray-segmented-trigger min-w-0"
+          >
             网关
             {data && (
               <span className="ml-1 text-[10.5px] tabular-nums text-fg-3">
@@ -1121,7 +1139,9 @@ export function TrayPanel() {
             {(load.data || usage.data || routes.data) && (
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 text-[11px] tabular-nums text-fg-3">
                 <span>
-                  {load.data ? `${t("trayPanel.cpu")} ${num(load.data.cpuPercent)}%` : ""}
+                  {load.data
+                    ? `${t("trayPanel.cpu")} ${num(load.data.cpuPercent)}%`
+                    : ""}
                   {usage.data && usage.data.totalRequests > 0
                     ? `${load.data ? " · " : ""}缓存 ${(usage.data.cacheHitRate * 100).toFixed(0)}%`
                     : ""}

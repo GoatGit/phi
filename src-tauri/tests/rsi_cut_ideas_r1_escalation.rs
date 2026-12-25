@@ -18,7 +18,10 @@ fn default_router_agent_allows_user_escalation() {
     }"#;
     let agent: RouterAgent = serde_json::from_str(raw).expect("deserialize RouterAgent");
     assert!(agent.can_escalate_to_user);
-    assert_eq!(agent.format_escalation_detail("需要确认方案"), "需要确认方案");
+    assert_eq!(
+        agent.format_escalation_detail("需要确认方案"),
+        "需要确认方案"
+    );
 }
 
 #[test]

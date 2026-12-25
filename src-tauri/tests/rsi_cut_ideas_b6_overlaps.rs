@@ -36,8 +36,28 @@ fn detect_overlaps_reports_only_shared_modified_or_untracked_files() {
     fs::create_dir_all(&wt_base).expect("mkdir .worktrees");
     let wt1 = wt_base.join("task-1");
     let wt2 = wt_base.join("task-2");
-    git(&repo, &["worktree", "add", "-b", "phi/task-1", wt1.to_str().unwrap(), "HEAD"]);
-    git(&repo, &["worktree", "add", "-b", "phi/task-2", wt2.to_str().unwrap(), "HEAD"]);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "phi/task-1",
+            wt1.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "phi/task-2",
+            wt2.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
 
     // 共同修改 shared.rs，各自独占 a.rs / b.rs
     fs::write(wt1.join("shared.rs"), "v1\n").expect("wt1 shared");

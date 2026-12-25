@@ -1,4 +1,8 @@
-import { FolderGit2, MonitorSmartphone, Users } from "@/components/icons/phiIconSet";
+import {
+  FolderGit2,
+  MonitorSmartphone,
+  Users,
+} from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { DevicesSection } from "@/components/settings/DevicesSection";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";

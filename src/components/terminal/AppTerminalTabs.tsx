@@ -5,10 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { AppId } from "@/lib/api";
 import type { TerminalWorkspace } from "./useTerminalWorkspace";
-import {
-  pickSmartSplitDirection,
-  type SplitDirection,
-} from "./splitTree";
+import { pickSmartSplitDirection, type SplitDirection } from "./splitTree";
 import {
   Dialog,
   DialogContent,

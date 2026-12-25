@@ -4,12 +4,15 @@
 //! (`await_user` / `task_done` / `task_failed` / `group_reply`)；
 //! 手机端被唤醒后通过 `iroh` P2P 直连 PC 拉取真实内容。
 
-use crate::database::Database;
 use super::protocol::WakeEventKind;
 use super::trust::list_trusted_nodes;
+use crate::database::Database;
 
 pub fn is_mobile_platform(platform: &str) -> bool {
-    matches!(platform.trim().to_ascii_lowercase().as_str(), "ios" | "android")
+    matches!(
+        platform.trim().to_ascii_lowercase().as_str(),
+        "ios" | "android"
+    )
 }
 
 /// 异步通知所有已配对手机设备（静默尽力投递，不影响主业务流程）。

@@ -24,7 +24,11 @@ async fn hydrate_remote_config_url(
     if request.config.is_some() {
         return Ok(request);
     }
-    let Some(raw_url) = request.config_url.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    let Some(raw_url) = request
+        .config_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
     else {
         return Ok(request);
     };
@@ -39,8 +43,7 @@ async fn hydrate_remote_config_url(
     if !allowed {
         return Err("远程 config_url 仅支持 HTTPS 或本机 HTTP".to_string());
     }
-    let parsed = reqwest::Url::parse(raw_url)
-        .map_err(|e| format!("无效的 config_url: {e}"))?;
+    let parsed = reqwest::Url::parse(raw_url).map_err(|e| format!("无效的 config_url: {e}"))?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(REMOTE_CONFIG_TIMEOUT)
@@ -73,8 +76,7 @@ async fn hydrate_remote_config_url(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let _ = std::str::from_utf8(&bytes)
-        .map_err(|e| format!("远程配置不是合法 UTF-8: {e}"))?;
+    let _ = std::str::from_utf8(&bytes).map_err(|e| format!("远程配置不是合法 UTF-8: {e}"))?;
     request.config = Some(base64::engine::general_purpose::STANDARD.encode(&bytes));
     Ok(request)
 }

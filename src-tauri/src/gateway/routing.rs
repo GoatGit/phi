@@ -678,9 +678,11 @@ pub const SUB_DIRECT_GROUP_PREFIX: &str = "phi-subdirect.";
 /// 内部 `phi-subdirect.*` 组只绑定单个订阅直连，不参与组别名判重。
 pub fn validate_aliases(catalog: &Catalog) -> Result<(), AppError> {
     let mut seen: Vec<(&RouteGroup, String)> = Vec::new();
-    for group in catalog.groups.iter().filter(|group| {
-        group.enabled && !group.id.starts_with(SUB_DIRECT_GROUP_PREFIX)
-    }) {
+    for group in catalog
+        .groups
+        .iter()
+        .filter(|group| group.enabled && !group.id.starts_with(SUB_DIRECT_GROUP_PREFIX))
+    {
         if !group
             .app_ids
             .iter()

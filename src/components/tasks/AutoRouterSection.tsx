@@ -90,11 +90,11 @@ export function AutoRouterSection({
     : disabledAgent
       ? `${disabledAgent.name}（已停用）`
       : assignment.unknown
-        ? run?.agentName &&
-          (!run.agentId || run.agentId === assignment.unknown)
+        ? run?.agentName && (!run.agentId || run.agentId === assignment.unknown)
           ? run.agentName
           : t("tasks.router.unknownAssignee", { id: assignment.unknown })
-        : run?.agentName || (run?.workerApp ? getAppDisplayName(run.workerApp) : null);
+        : run?.agentName ||
+          (run?.workerApp ? getAppDisplayName(run.workerApp) : null);
   const isOrphaned =
     Boolean(assignment.unknown) &&
     !disabledAgent &&
@@ -110,10 +110,7 @@ export function AutoRouterSection({
   const choices = agents.filter((agent) => allowedAgents.includes(agent.id));
 
   return (
-    <section
-      aria-label={t("tasks.router.section")}
-      className="space-y-2.5"
-    >
+    <section aria-label={t("tasks.router.section")} className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-body font-medium text-fg-1">
           <span
@@ -130,7 +127,10 @@ export function AutoRouterSection({
       </div>
 
       {/* 只读核心元信息：负责 Bot / 引擎 / 模型 / 耗时 */}
-      {(displayOwner || run?.workerApp || run?.agentModel || (run?.startedAt !== null && run?.endedAt !== null)) ? (
+      {displayOwner ||
+      run?.workerApp ||
+      run?.agentModel ||
+      (run?.startedAt !== null && run?.endedAt !== null) ? (
         <div className="space-y-1 rounded-control border border-border bg-subtle/40 px-2.5 py-2 text-caption">
           {displayOwner ? (
             <div className="flex items-center justify-between gap-2">
@@ -142,7 +142,8 @@ export function AutoRouterSection({
                 )}
               >
                 {displayOwner}
-                {run?.workerApp && !displayOwner.includes(getAppDisplayName(run.workerApp)) ? (
+                {run?.workerApp &&
+                !displayOwner.includes(getAppDisplayName(run.workerApp)) ? (
                   <span className="ml-1 font-normal text-fg-3">
                     ({getAppDisplayName(run.workerApp)})
                   </span>
@@ -182,11 +183,7 @@ export function AutoRouterSection({
           disabled={busy}
           onClick={onOpenWorker}
         >
-          <SquareTerminal
-            data-icon
-            className="h-3.5 w-3.5"
-            strokeWidth={1.5}
-          />
+          <SquareTerminal data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
           {t("tasks.openSession")}
         </Button>
       ) : null}
@@ -272,7 +269,11 @@ export function AutoRouterSection({
               {t("tasks.router.start")}
             </Button>
           )}
-          {onForceEnd && !running && state !== "queued" && state !== "idle" && !finished ? (
+          {onForceEnd &&
+          !running &&
+          state !== "queued" &&
+          state !== "idle" &&
+          !finished ? (
             <Button
               variant="ghost"
               size="compact"
@@ -322,9 +323,7 @@ export function AutoRouterSection({
               >
                 <option value="">{t("tasks.router.assignNone")}</option>
                 {assignment.unknown ? (
-                  <option value={assignment.unknown}>
-                    {displayOwner}
-                  </option>
+                  <option value={assignment.unknown}>{displayOwner}</option>
                 ) : null}
                 {choices.map((agent) => (
                   <option key={agent.id} value={agent.id}>

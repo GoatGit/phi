@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type ComponentType } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
@@ -40,7 +47,12 @@ import {
   workspaceTabFromView,
 } from "@/lib/navigation";
 import type { TaskWorkspace } from "@/lib/api/tasks";
-import { botsApi, isLeadBot, type BotGroup, type BotThread } from "@/lib/api/bots";
+import {
+  botsApi,
+  isLeadBot,
+  type BotGroup,
+  type BotThread,
+} from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import type {

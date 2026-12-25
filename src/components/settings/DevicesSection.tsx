@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy, Laptop, Plus, Power, RefreshCw, Smartphone, Trash2, Wifi } from "@/components/icons/phiIconSet";
+import {
+  Copy,
+  Laptop,
+  Plus,
+  Power,
+  RefreshCw,
+  Smartphone,
+  Trash2,
+  Wifi,
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { encode as encodeQr } from "uqr";
 import { Button } from "@/components/ui/button";

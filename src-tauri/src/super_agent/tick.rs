@@ -192,8 +192,7 @@ pub(crate) async fn run(ctx: TickContext<'_>, trigger: &str) -> Result<TickOutco
     } else {
         false
     };
-    let judge_available =
-        !daily_cost_exhausted && quota.judge_calls < settings.judge_calls_per_day;
+    let judge_available = !daily_cost_exhausted && quota.judge_calls < settings.judge_calls_per_day;
     if !daily_cost_exhausted && !judge_available {
         report.degraded.push("judge-quota-used".into());
     }
@@ -999,7 +998,8 @@ pub(crate) async fn reconcile(
     let Ok(runs) = db.router_runs() else { return };
     for run in runs {
         if run.state == RunState::Failed && run.attempts >= settings.max_attempts {
-            let detail = settings.format_needs_you_for_run(&run, "已达到自动尝试上限，请确认下一步");
+            let detail =
+                settings.format_needs_you_for_run(&run, "已达到自动尝试上限，请确认下一步");
             if let Err(error) = db.set_router_state(
                 &run.root,
                 &run.task_id,

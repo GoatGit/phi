@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, Copy, GitBranch, RefreshCw } from "@/components/icons/phiIconSet";
+import {
+  Check,
+  Copy,
+  GitBranch,
+  RefreshCw,
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -26,11 +31,13 @@ function badgeClass(status: string): string {
 }
 
 function diffLineClass(line: string): string {
-  if (line.startsWith("+++") || line.startsWith("---")) return "text-fg-2 font-semibold";
+  if (line.startsWith("+++") || line.startsWith("---"))
+    return "text-fg-2 font-semibold";
   if (line.startsWith("@@")) return "bg-subtle text-action";
   if (line.startsWith("+")) return "bg-success-soft text-success-text";
   if (line.startsWith("-")) return "bg-danger-soft text-danger-text";
-  if (line.startsWith("diff --git") || line.startsWith("index ")) return "text-fg-3";
+  if (line.startsWith("diff --git") || line.startsWith("index "))
+    return "text-fg-3";
   return "text-fg-1";
 }
 
@@ -157,7 +164,8 @@ export function WorkspaceGitPanel({
                   onClick={() => handleSelectFile(file.path)}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[12px] transition-colors hover:bg-subtle",
-                    selectedPath === file.path && "bg-subtle font-medium text-fg-1",
+                    selectedPath === file.path &&
+                      "bg-subtle font-medium text-fg-1",
                   )}
                 >
                   <span

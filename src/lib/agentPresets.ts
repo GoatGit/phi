@@ -112,13 +112,19 @@ export function clearLatestNotificationTarget(): void {
 }
 
 const MCP_INTENT_KEYWORDS: Array<{ keywords: string[]; match: string[] }> = [
-  { keywords: ["github", "pr", "issue", "仓库", "拉取请求"], match: ["github"] },
+  {
+    keywords: ["github", "pr", "issue", "仓库", "拉取请求"],
+    match: ["github"],
+  },
   { keywords: ["notion", "笔记", "知识库"], match: ["notion"] },
   { keywords: ["gmail", "邮件", "email", "inbox"], match: ["gmail", "email"] },
   { keywords: ["figma", "设计稿"], match: ["figma"] },
   { keywords: ["slack", "discord", "频道"], match: ["slack", "discord"] },
   { keywords: ["linear", "jira"], match: ["linear", "jira"] },
-  { keywords: ["sqlite", "postgres", "数据库", "sql"], match: ["sqlite", "postgres", "mysql", "db"] },
+  {
+    keywords: ["sqlite", "postgres", "数据库", "sql"],
+    match: ["sqlite", "postgres", "mysql", "db"],
+  },
 ];
 
 /** 按草稿关键词轻量推荐已启用的 MCP 服务（I-018，纯本地零模型开销）。 */
@@ -160,7 +166,8 @@ const ALLOWED_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 export function sanitizeBotTemplate(raw: unknown): ZeroTrustBotTemplate | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
-  const name = typeof obj.name === "string" ? obj.name.trim().slice(0, 120) : "";
+  const name =
+    typeof obj.name === "string" ? obj.name.trim().slice(0, 120) : "";
   const prompt =
     typeof obj.prompt === "string" ? obj.prompt.trim().slice(0, 16_000) : "";
   if (!name || !prompt) return null;
@@ -191,10 +198,30 @@ export interface TierRoutingPreset {
 }
 
 export const TIER_ROUTING_PRESETS: TierRoutingPreset[] = [
-  { tier: "light", label: "轻量", reasoningEffort: "low", hint: "格式化、简单检索与小改动" },
-  { tier: "daily", label: "日常", reasoningEffort: "medium", hint: "常规功能开发与单测编写" },
-  { tier: "advanced", label: "进阶", reasoningEffort: "high", hint: "跨模块重构与复杂缺陷排查" },
-  { tier: "frontier", label: "前沿", reasoningEffort: "xhigh", hint: "架构设计、安全审计与疑难根因" },
+  {
+    tier: "light",
+    label: "轻量",
+    reasoningEffort: "low",
+    hint: "格式化、简单检索与小改动",
+  },
+  {
+    tier: "daily",
+    label: "日常",
+    reasoningEffort: "medium",
+    hint: "常规功能开发与单测编写",
+  },
+  {
+    tier: "advanced",
+    label: "进阶",
+    reasoningEffort: "high",
+    hint: "跨模块重构与复杂缺陷排查",
+  },
+  {
+    tier: "frontier",
+    label: "前沿",
+    reasoningEffort: "xhigh",
+    hint: "架构设计、安全审计与疑难根因",
+  },
 ];
 
 export function pickCrossReviewEngine(

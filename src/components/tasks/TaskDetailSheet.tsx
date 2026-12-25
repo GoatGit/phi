@@ -905,139 +905,139 @@ function ScheduleSection({
       </div>
       {expanded ? (
         <>
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          value={mode}
-          onValueChange={(nextMode) => {
-            setMode(nextMode as ScheduleKind);
-            // 切类型时只清掉不属于新类型的部分，避免把刚选的时间丢掉
-            if (nextMode !== "interval") {
-              setAmount(30);
-              setUnit("m");
-            }
-            if (nextMode === "none") setTime("");
-            if (nextMode === "once" && !date) setDate(todayDate());
-          }}
-          disabled={busy}
-        >
-          <SelectTrigger
-            className="w-[132px]"
-            aria-label={t("tasks.schedule.title")}
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SCHEDULE_MODES.map((item) => (
-              <SelectItem key={item} value={item}>
-                {t(`tasks.schedule.mode.${item}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {mode === "none" ? null : (
-          <span className="inline-flex items-center gap-1.5">
-            <span className="text-caption text-fg-3">{fieldLabel}</span>
-            {mode === "interval" ? (
-              <>
-                <Input
-                  type="number"
-                  min={1}
-                  max={MAX_INTERVAL_MINUTES / UNIT_MINUTES[unit]}
-                  step={1}
-                  aria-invalid={!valid}
-                  className="w-[64px] text-center"
-                  value={amount}
-                  aria-label={t("tasks.schedule.intervalAmount")}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setAmount(value === "" ? "" : Number(value));
-                  }}
-                />
-                <Select
-                  value={unit}
-                  onValueChange={(nextUnit) =>
-                    setUnit(nextUnit as IntervalUnit)
-                  }
-                  disabled={busy}
-                >
-                  <SelectTrigger
-                    className="w-[86px]"
-                    aria-label={t("tasks.schedule.intervalUnit")}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {INTERVAL_UNITS.map((item) => (
-                      <SelectItem key={item} value={item}>
-                        {t(`tasks.schedule.unit.${item}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </>
-            ) : (
-              <>
-                {mode === "once" ? (
-                  <Input
-                    type="date"
-                    className="w-[150px]"
-                    value={date}
-                    aria-label={t("tasks.schedule.dateLabel")}
-                    disabled={busy}
-                    onChange={(event) => setDate(event.target.value)}
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={mode}
+              onValueChange={(nextMode) => {
+                setMode(nextMode as ScheduleKind);
+                // 切类型时只清掉不属于新类型的部分，避免把刚选的时间丢掉
+                if (nextMode !== "interval") {
+                  setAmount(30);
+                  setUnit("m");
+                }
+                if (nextMode === "none") setTime("");
+                if (nextMode === "once" && !date) setDate(todayDate());
+              }}
+              disabled={busy}
+            >
+              <SelectTrigger
+                className="w-[132px]"
+                aria-label={t("tasks.schedule.title")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {SCHEDULE_MODES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {t(`tasks.schedule.mode.${item}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {mode === "none" ? null : (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-caption text-fg-3">{fieldLabel}</span>
+                {mode === "interval" ? (
+                  <>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={MAX_INTERVAL_MINUTES / UNIT_MINUTES[unit]}
+                      step={1}
+                      aria-invalid={!valid}
+                      className="w-[64px] text-center"
+                      value={amount}
+                      aria-label={t("tasks.schedule.intervalAmount")}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setAmount(value === "" ? "" : Number(value));
+                      }}
+                    />
+                    <Select
+                      value={unit}
+                      onValueChange={(nextUnit) =>
+                        setUnit(nextUnit as IntervalUnit)
+                      }
+                      disabled={busy}
+                    >
+                      <SelectTrigger
+                        className="w-[86px]"
+                        aria-label={t("tasks.schedule.intervalUnit")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {INTERVAL_UNITS.map((item) => (
+                          <SelectItem key={item} value={item}>
+                            {t(`tasks.schedule.unit.${item}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </>
+                ) : (
+                  <>
+                    {mode === "once" ? (
+                      <Input
+                        type="date"
+                        className="w-[150px]"
+                        value={date}
+                        aria-label={t("tasks.schedule.dateLabel")}
+                        disabled={busy}
+                        onChange={(event) => setDate(event.target.value)}
+                      />
+                    ) : null}
+                    <Input
+                      type="time"
+                      step={60}
+                      className="w-[110px]"
+                      value={time}
+                      aria-label={t("tasks.schedule.timeLabel")}
+                      disabled={busy}
+                      onChange={(event) => setTime(event.target.value)}
+                    />
+                  </>
+                )}
+              </span>
+            )}
+            <Button
+              variant="neutral"
+              size="compact"
+              disabled={busy || !valid}
+              onClick={save}
+            >
+              {t("tasks.schedule.save")}
+            </Button>
+          </div>
+          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-fg-3">
+            {label ? (
+              <span className="inline-flex items-center gap-1 text-fg-2">
+                {current === "interval" ? (
+                  <Repeat
+                    aria-hidden="true"
+                    className="size-3.5"
+                    strokeWidth={1.5}
                   />
-                ) : null}
-                <Input
-                  type="time"
-                  step={60}
-                  className="w-[110px]"
-                  value={time}
-                  aria-label={t("tasks.schedule.timeLabel")}
-                  disabled={busy}
-                  onChange={(event) => setTime(event.target.value)}
-                />
-              </>
-            )}
-          </span>
-        )}
-        <Button
-          variant="neutral"
-          size="compact"
-          disabled={busy || !valid}
-          onClick={save}
-        >
-          {t("tasks.schedule.save")}
-        </Button>
-      </div>
-      <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-fg-3">
-        {label ? (
-          <span className="inline-flex items-center gap-1 text-fg-2">
-            {current === "interval" ? (
-              <Repeat
-                aria-hidden="true"
-                className="size-3.5"
-                strokeWidth={1.5}
-              />
-            ) : (
-              <Clock
-                aria-hidden="true"
-                className="size-3.5"
-                strokeWidth={1.5}
-              />
-            )}
-            {label}
-          </span>
-        ) : null}
-        {next ? <span>{next}</span> : null}
-        {schedule?.lastRunAt ? (
-          <span>
-            {t("tasks.schedule.lastRun", {
-              time: formatStamp(schedule.lastRunAt),
-            })}
-          </span>
-        ) : null}
-      </p>
+                ) : (
+                  <Clock
+                    aria-hidden="true"
+                    className="size-3.5"
+                    strokeWidth={1.5}
+                  />
+                )}
+                {label}
+              </span>
+            ) : null}
+            {next ? <span>{next}</span> : null}
+            {schedule?.lastRunAt ? (
+              <span>
+                {t("tasks.schedule.lastRun", {
+                  time: formatStamp(schedule.lastRunAt),
+                })}
+              </span>
+            ) : null}
+          </p>
         </>
       ) : null}
     </section>

@@ -596,7 +596,9 @@ export function BotChatPage({
   }, [draft]);
 
   useEffect(() => {
-    const restored = activeThreadId ? (draftsByThread.get(activeThreadId) ?? "") : "";
+    const restored = activeThreadId
+      ? (draftsByThread.get(activeThreadId) ?? "")
+      : "";
     setDraft(restored);
   }, [activeThreadId]);
   const appliedPreferredRef = useRef<string | null>(null);
@@ -728,7 +730,9 @@ export function BotChatPage({
           reasoningEffort: next,
         });
         toast.success(
-          next ? `已将推理级别设为 ${next.toUpperCase()}` : "已恢复默认推理级别",
+          next
+            ? `已将推理级别设为 ${next.toUpperCase()}`
+            : "已恢复默认推理级别",
         );
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "设置推理级别失败");
@@ -1453,7 +1457,9 @@ export function BotChatPage({
         ) {
           setDraft((prev) => (prev.trim() ? prev : rawInput));
           if (sentAttachments.length > 0) {
-            setAttachments((prev) => (prev.length > 0 ? prev : sentAttachments));
+            setAttachments((prev) =>
+              prev.length > 0 ? prev : sentAttachments,
+            );
           }
         }
       } finally {
@@ -2153,7 +2159,8 @@ export function BotChatPage({
                       placeholder={t("bots.renameThreadPlaceholder")}
                       onChange={(e) => setEditingThreadTitle(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
                         if (e.key === "Enter") {
                           e.preventDefault();
                           void handleRenameThread(th.id, editingThreadTitle);
@@ -2410,7 +2417,11 @@ export function BotChatPage({
             const menuHeight = 82;
             const x = Math.min(e.clientX, window.innerWidth - menuWidth - 8);
             const y = Math.min(e.clientY, window.innerHeight - menuHeight - 8);
-            setSelectionMenu({ x: Math.max(8, x), y: Math.max(8, y), text: selected });
+            setSelectionMenu({
+              x: Math.max(8, x),
+              y: Math.max(8, y),
+              text: selected,
+            });
           }}
           className="h-full overflow-y-auto px-6 py-5"
         >
@@ -3116,7 +3127,9 @@ export function BotChatPage({
                     name: b.name,
                   }))}
                   defaultAssigneeBotId={distillState.defaultAssigneeBotId}
-                  onConfirm={(payload) => void handleConfirmDistillTask(payload)}
+                  onConfirm={(payload) =>
+                    void handleConfirmDistillTask(payload)
+                  }
                   onCancel={() => {
                     distillSeqRef.current++;
                     setDistillState(null);
@@ -3185,9 +3198,7 @@ export function BotChatPage({
                       setDraft((prev) =>
                         prev ? `${prev}\n> ${excerpt}\n` : `> ${excerpt}\n`,
                       );
-                      requestAnimationFrame(() =>
-                        textareaRef.current?.focus(),
-                      );
+                      requestAnimationFrame(() => textareaRef.current?.focus());
                     }}
                   >
                     <Quote className="h-3.5 w-3.5 text-fg-2" />
@@ -3245,7 +3256,8 @@ export function BotChatPage({
                   if (!file) return;
                   e.preventDefault();
                   const ext =
-                    file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+                    file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") ||
+                    "png";
                   const filename = uniqueAttachmentFilename("paste", ext);
                   const reader = new FileReader();
                   reader.onload = () => {
@@ -3269,7 +3281,9 @@ export function BotChatPage({
                       })
                       .catch((err) => {
                         toast.error(
-                          err instanceof Error ? err.message : "图片粘贴保存失败",
+                          err instanceof Error
+                            ? err.message
+                            : "图片粘贴保存失败",
                         );
                       });
                   };
@@ -3502,7 +3516,8 @@ export function BotChatPage({
                               { value: "xhigh", label: "XHigh" },
                             ] as const
                           ).map((opt) => {
-                            const isActive = activeReasoningEffort === opt.value;
+                            const isActive =
+                              activeReasoningEffort === opt.value;
                             return (
                               <button
                                 key={opt.label}
@@ -3685,7 +3700,9 @@ export function BotChatPage({
                       aria-hidden="true"
                       className={cn(
                         "h-1.5 w-1.5 rounded-full",
-                        readyMcpCount > 0 ? "bg-success-text" : "bg-control-off",
+                        readyMcpCount > 0
+                          ? "bg-success-text"
+                          : "bg-control-off",
                       )}
                     />
                     <span>MCP {readyMcpCount}</span>

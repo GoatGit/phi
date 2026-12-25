@@ -177,7 +177,11 @@ export function UsageHero({
   const { startDate } = resolveUsageRange(range);
   const traceSinceMs = startDate != null ? startDate * 1000 : undefined;
   const routeSummaryQuery = useQuery({
-    queryKey: ["usage-hero-gateway-summary", appType ?? "all", traceSinceMs ?? "all"],
+    queryKey: [
+      "usage-hero-gateway-summary",
+      appType ?? "all",
+      traceSinceMs ?? "all",
+    ],
     queryFn: () =>
       gatewayApi.tracePage({
         appId: appType,
@@ -342,7 +346,10 @@ export function UsageHero({
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span>{t("usage.cacheRead")}</span>
-              <strong className="font-semibold text-fg-1" title={fmtInt(cacheRead, locale)}>
+              <strong
+                className="font-semibold text-fg-1"
+                title={fmtInt(cacheRead, locale)}
+              >
                 {formatTokensCompact(cacheRead, locale)}
               </strong>
             </span>

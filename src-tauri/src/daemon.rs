@@ -428,10 +428,7 @@ pub async fn spawn_health_server_with_gateway(
     let addr = listener
         .local_addr()
         .map_err(|e| format!("daemon-addr-failed:{e}"))?;
-    let app = Router::new().route(
-        "/health",
-        get(move || health_handler(gateway_url.clone())),
-    );
+    let app = Router::new().route("/health", get(move || health_handler(gateway_url.clone())));
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app)
@@ -580,7 +577,10 @@ pub fn run_gateway_foreground(
                 format_gateway_env(&origin, None).map_err(|e| format!("gateway-env:{e}"))?
             );
         } else {
-            eprintln!("Run `eval \"$(phi gateway env --port {})\"` to point any CLI/IDE at this gateway.", info.port);
+            eprintln!(
+                "Run `eval \"$(phi gateway env --port {})\"` to point any CLI/IDE at this gateway.",
+                info.port
+            );
         }
         eprintln!("Press Ctrl+C to stop.");
         let _ = tokio::signal::ctrl_c().await;

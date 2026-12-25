@@ -48,10 +48,7 @@ fn escape_like_pattern(raw: &str) -> String {
 }
 
 fn make_search_snippet(content: &str, needle: &str, max_chars: usize) -> String {
-    let single_line: String = content
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let single_line: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower_content = single_line.to_lowercase();
     let lower_needle = needle.to_lowercase();
     let Some(byte_idx) = lower_content.find(&lower_needle) else {

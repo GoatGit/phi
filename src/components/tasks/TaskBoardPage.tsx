@@ -2037,10 +2037,7 @@ function TaskCardView({
           {run &&
             (run.state === "dispatched" || run.state === "working") &&
             (() => {
-              const stalled = stalledMinutesLabel(
-                run.updatedAt,
-                Date.now(),
-              );
+              const stalled = stalledMinutesLabel(run.updatedAt, Date.now());
               if (!stalled) return null;
               return (
                 <span className="shrink-0 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">

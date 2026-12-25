@@ -357,7 +357,10 @@ pub fn create(workspace: &Workspace, input: &NewTask) -> Result<TaskDetail, Stri
         .filter(|q| !q.is_empty())
     {
         let single_line = question.replace(['\r', '\n'], "；");
-        text.push_str(&format!("phi_discussion_question: {}\n", scalar(&single_line)));
+        text.push_str(&format!(
+            "phi_discussion_question: {}\n",
+            scalar(&single_line)
+        ));
     }
     text.push_str(&format!("id: {id}\n"));
     text.push_str(&format!("title: {}\n", scalar(title)));

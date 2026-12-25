@@ -164,7 +164,8 @@ fn voice_start_recording_blocking(app: tauri::AppHandle) -> Result<(), String> {
             Err(e) => {
                 let raw = e.to_string();
                 let friendly = if raw.contains("coreaudio-rs") || raw.contains("NoDevice") {
-                    "未检测到可用的麦克风输入设备，请先连接麦克风或开启 iPhone 连续互通麦克风".to_string()
+                    "未检测到可用的麦克风输入设备，请先连接麦克风或开启 iPhone 连续互通麦克风"
+                        .to_string()
                 } else {
                     format!("无法读取麦克风配置：{raw}")
                 };
@@ -218,10 +219,7 @@ fn voice_start_recording_blocking(app: tauri::AppHandle) -> Result<(), String> {
                         let mut count = 0usize;
                         if let Ok(mut out) = buf.lock() {
                             for frame in data.chunks(channels.max(1)) {
-                                let mono = frame
-                                    .iter()
-                                    .map(|&s| (s as f32) / 32768.0)
-                                    .sum::<f32>()
+                                let mono = frame.iter().map(|&s| (s as f32) / 32768.0).sum::<f32>()
                                     / (frame.len().max(1) as f32);
                                 sum_sq += mono * mono;
                                 count += 1;
@@ -472,7 +470,10 @@ pub fn voice_save_settings(settings: VoiceSettings) -> Result<(), String> {
     }
     use std::io::Write;
     let mut file = opts.open(&tmp).map_err(|e| e.to_string())?;
-    if let Err(e) = file.write_all(json.as_bytes()).and_then(|()| file.sync_all()) {
+    if let Err(e) = file
+        .write_all(json.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
     }
@@ -577,7 +578,10 @@ pub async fn voice_transcribe(
         {
             builder = builder.bearer_auth(key);
         }
-        let resp = builder.send().await.map_err(|e| format!("network_error:{e}"))?;
+        let resp = builder
+            .send()
+            .await
+            .map_err(|e| format!("network_error:{e}"))?;
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
         if !status.is_success() {
@@ -693,7 +697,10 @@ mod tests {
         };
         let merged = merge_voice_settings_for_save(masked_incoming, &existing);
         assert_eq!(merged.api_key.as_deref(), Some("gsk_real_secret"));
-        assert_eq!(merged.base_url.as_deref(), Some("https://api.openai.com/v1"));
+        assert_eq!(
+            merged.base_url.as_deref(),
+            Some("https://api.openai.com/v1")
+        );
 
         let cleared = merge_voice_settings_for_save(
             VoiceSettings {

@@ -262,7 +262,8 @@ export function CommandPalette({
       kind: "message",
       title: hit.threadTitle || hit.senderName || "对话消息",
       subtitle: hit.snippet,
-      searchText: `${hit.threadTitle} ${hit.senderName} ${hit.snippet}`.toLowerCase(),
+      searchText:
+        `${hit.threadTitle} ${hit.senderName} ${hit.snippet}`.toLowerCase(),
       onExecute: () => onSelectMessageHit(hit),
     }));
     return [...base, ...msgEntries];

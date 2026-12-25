@@ -108,7 +108,9 @@ export function RepoFilesBrowser({
   const [gitChangeCount, setGitChangeCount] = useState<number | null>(null);
   const [cwdRel, setCwdRel] = useState("");
   const [entries, setEntries] = useState<FsEntry[]>([]);
-  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [dirChildren, setDirChildren] = useState<Record<string, FsEntry[]>>({});
   const [loadingDirs, setLoadingDirs] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
@@ -127,9 +129,10 @@ export function RepoFilesBrowser({
 
   const preview =
     activeTabPath !== null
-      ? openTabs.find((tab) => tab.path === activeTabPath) ?? null
+      ? (openTabs.find((tab) => tab.path === activeTabPath) ?? null)
       : null;
-  const isDirty = preview !== null && editDraft !== null && editDraft !== preview.content;
+  const isDirty =
+    preview !== null && editDraft !== null && editDraft !== preview.content;
   const reqRef = useRef(0);
   const readReqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -463,7 +466,7 @@ export function RepoFilesBrowser({
       const Icon = entry.isDir ? Folder : fileIconFor(entry.path);
       const isExpanded = entry.isDir && expandedDirs.has(entry.path);
       const isDirLoading = entry.isDir && loadingDirs.has(entry.path);
-      const children = entry.isDir ? dirChildren[entry.path] ?? [] : [];
+      const children = entry.isDir ? (dirChildren[entry.path] ?? []) : [];
       return (
         <div key={entry.path}>
           <button
@@ -634,7 +637,9 @@ export function RepoFilesBrowser({
                 加载中…
               </div>
             ) : entries.length === 0 ? (
-              <div className="py-8 text-center text-[12px] text-fg-3">空目录</div>
+              <div className="py-8 text-center text-[12px] text-fg-3">
+                空目录
+              </div>
             ) : (
               <div className="space-y-0.5">{renderTree(entries, 0)}</div>
             )}

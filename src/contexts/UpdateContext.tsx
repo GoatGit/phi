@@ -237,7 +237,9 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     try {
       await cancelAppUpdate();
       isDownloadingRef.current = false;
-      setDownloadStatus((prev) => (prev === "downloading" ? "available" : prev));
+      setDownloadStatus((prev) =>
+        prev === "downloading" ? "available" : prev,
+      );
       setDownloadProgress(null);
       setDownloadError(null);
     } catch (err) {

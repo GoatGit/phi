@@ -205,7 +205,10 @@ export function RemoteBotChatView({
         "bot",
         bot.id,
       )) as RemoteThreadSummary[];
-      if (seq !== threadLoadSeqRef.current || botKeyRef.current !== keyAtStart) {
+      if (
+        seq !== threadLoadSeqRef.current ||
+        botKeyRef.current !== keyAtStart
+      ) {
         return [];
       }
       setThreads(list ?? []);
@@ -459,9 +462,7 @@ export function RemoteBotChatView({
     if (!activeRequestId) return;
     void netApi
       .remoteRunCancel(bot.nodeId, activeRequestId)
-      .catch((err) =>
-        toast.error(formatRemotePeerError(err, "停止失败")),
-      );
+      .catch((err) => toast.error(formatRemotePeerError(err, "停止失败")));
   };
 
   const sendPrompt = async (
@@ -760,7 +761,11 @@ export function RemoteBotChatView({
               }}
             >
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11.5px]">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-[11.5px]"
+                >
                   <Folder className="me-1 h-3.5 w-3.5 text-fg-3" />
                   <span className="max-w-[120px] truncate">
                     {activeWsName ?? "挂载工作区"}
@@ -778,7 +783,9 @@ export function RemoteBotChatView({
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {mountedRoot && (
-                  <DropdownMenuItem onSelect={() => void handleMountWorkspace(null)}>
+                  <DropdownMenuItem
+                    onSelect={() => void handleMountWorkspace(null)}
+                  >
                     解除挂载
                   </DropdownMenuItem>
                 )}
@@ -852,7 +859,11 @@ export function RemoteBotChatView({
             {/* 远端历史话题 */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11.5px]">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-[11.5px]"
+                >
                   <MessageSquarePlus className="me-1 h-3.5 w-3.5" />
                   话题
                   {threads.length > 0 && (
@@ -923,13 +934,14 @@ export function RemoteBotChatView({
           e.preventDefault();
           const x = Math.min(e.clientX, window.innerWidth - 156);
           const y = Math.min(e.clientY, window.innerHeight - 116);
-          setSelectionMenu({ x: Math.max(8, x), y: Math.max(8, y), text: selected });
+          setSelectionMenu({
+            x: Math.max(8, x),
+            y: Math.max(8, y),
+            text: selected,
+          });
         }}
       >
-        <div
-          data-tui-stream
-          className="mx-auto flex max-w-3xl flex-col gap-4"
-        >
+        <div data-tui-stream className="mx-auto flex max-w-3xl flex-col gap-4">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-16 text-center">
               <AgentAvatar
@@ -1134,54 +1146,54 @@ export function RemoteBotChatView({
             </span>
             <textarea
               ref={textareaRef}
-            rows={2}
-            value={draft}
-            disabled={sending}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (slashMenuQuery !== null) {
-                const q = slashMenuQuery.trim().toLowerCase();
-                const matched = SLASH_TASK_COMMANDS.filter((c) =>
-                  c.command.startsWith(q),
-                );
-                if (matched.length > 0) {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setSlashIndex((i) => (i + 1) % matched.length);
-                    return;
-                  }
-                  if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setSlashIndex(
-                      (i) => (i - 1 + matched.length) % matched.length,
-                    );
-                    return;
-                  }
-                  if (
-                    e.key === "Tab" ||
-                    (e.key === "Enter" &&
-                      !e.shiftKey &&
-                      !parseSlashTaskInput(draft))
-                  ) {
-                    e.preventDefault();
-                    setDraft(
-                      `${matched[slashIndex % matched.length].command} `,
-                    );
-                    setSlashIndex(0);
-                    return;
+              rows={2}
+              value={draft}
+              disabled={sending}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (slashMenuQuery !== null) {
+                  const q = slashMenuQuery.trim().toLowerCase();
+                  const matched = SLASH_TASK_COMMANDS.filter((c) =>
+                    c.command.startsWith(q),
+                  );
+                  if (matched.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i + 1) % matched.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashIndex(
+                        (i) => (i - 1 + matched.length) % matched.length,
+                      );
+                      return;
+                    }
+                    if (
+                      e.key === "Tab" ||
+                      (e.key === "Enter" &&
+                        !e.shiftKey &&
+                        !parseSlashTaskInput(draft))
+                    ) {
+                      e.preventDefault();
+                      setDraft(
+                        `${matched[slashIndex % matched.length].command} `,
+                      );
+                      setSlashIndex(0);
+                      return;
+                    }
                   }
                 }
-              }
-              if (e.key === "Enter" && !e.shiftKey) {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            aria-label={`给 ${bot.name} 发消息`}
-            placeholder={`给 ${bot.name} 发消息…（输入 / 创建任务）`}
-            className="w-full resize-none bg-transparent text-[13.5px] text-fg-1 placeholder:text-fg-3 focus:outline-none"
-          />
+                if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              aria-label={`给 ${bot.name} 发消息`}
+              placeholder={`给 ${bot.name} 发消息…（输入 / 创建任务）`}
+              className="w-full resize-none bg-transparent text-[13.5px] text-fg-1 placeholder:text-fg-3 focus:outline-none"
+            />
           </div>
           <div
             data-tui-composer-bar

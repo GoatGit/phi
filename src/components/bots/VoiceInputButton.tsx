@@ -120,7 +120,13 @@ function DesktopVoiceWaveform({
           ctx.fillStyle = activeColor;
           ctx.beginPath();
           if (typeof ctx.roundRect === "function") {
-            ctx.roundRect(x - barW / 2, centerY - halfH, barW, halfH * 2, barW / 2);
+            ctx.roundRect(
+              x - barW / 2,
+              centerY - halfH,
+              barW,
+              halfH * 2,
+              barW / 2,
+            );
           } else {
             ctx.rect(x - barW / 2, centerY - halfH, barW, halfH * 2);
           }

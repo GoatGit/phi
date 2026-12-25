@@ -313,7 +313,9 @@ export function DatabaseUpgrade({ payload }: DatabaseUpgradeProps) {
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          {(phase === "upgradable" || phase === "error" || phase === "offline") && (
+          {(phase === "upgradable" ||
+            phase === "error" ||
+            phase === "offline") && (
             <Button
               onClick={phase === "offline" ? retryOfflineCheck : startUpgrade}
               className="gap-2 bg-warning text-white hover:bg-warning"

@@ -44,7 +44,9 @@ fn scan_and_cleanup_protect_active_and_dirty_worktrees() {
     fs::create_dir_all(&repo).expect("mkdir repo");
 
     // 非 git 目录返回空列表且不报错
-    assert!(scan_usage(&repo.to_string_lossy()).expect("plain dir").is_empty());
+    assert!(scan_usage(&repo.to_string_lossy())
+        .expect("plain dir")
+        .is_empty());
 
     git(&repo, &["init", "-b", "main"]);
     git(&repo, &["config", "user.email", "test@example.com"]);
@@ -125,12 +127,8 @@ fn scan_and_cleanup_protect_active_and_dirty_worktrees() {
     assert!(!usages.iter().any(|u| u.name == "plain-folder"));
     assert!(usages.iter().all(|u| u.size_bytes > 0));
 
-    let report = cleanup_stale(
-        &repo.to_string_lossy(),
-        &["active-task".to_string()],
-        false,
-    )
-    .expect("cleanup_stale");
+    let report = cleanup_stale(&repo.to_string_lossy(), &["active-task".to_string()], false)
+        .expect("cleanup_stale");
 
     assert_eq!(report.removed, vec!["stale-task".to_string()]);
     assert_eq!(report.skipped_active, vec!["active-task".to_string()]);

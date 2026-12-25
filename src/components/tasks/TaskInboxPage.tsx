@@ -44,10 +44,7 @@ function classifyItem(item: UnifiedInboxItem): BucketKey {
   ) {
     return "running";
   }
-  if (
-    state === "done" ||
-    item.task.status.trim().toLowerCase() === "done"
-  ) {
+  if (state === "done" || item.task.status.trim().toLowerCase() === "done") {
     return "done";
   }
   return "todo";
@@ -108,7 +105,11 @@ export function TaskInboxPage({
 }: {
   remoteNodes?: Array<{ nodeId: string; displayName: string }>;
   onOpenWorkspace: (root: string, tab?: "board" | "review") => void;
-  onOpenRemoteWorkspace?: (nodeId: string, nodeName: string, root: string) => void;
+  onOpenRemoteWorkspace?: (
+    nodeId: string,
+    nodeName: string,
+    root: string,
+  ) => void;
   onInboxChanged?: (attentionCount: number) => void;
 }) {
   const { t } = useTranslation();
@@ -139,7 +140,10 @@ export function TaskInboxPage({
   const selectedKeyRef = useRef<string | null>(null);
   selectedKeyRef.current = selectedItem ? itemKey(selectedItem) : null;
 
-  const remoteNodeKey = remoteNodes.map((n) => n.nodeId).sort().join(",");
+  const remoteNodeKey = remoteNodes
+    .map((n) => n.nodeId)
+    .sort()
+    .join(",");
 
   const load = useCallback(
     async (silent = false) => {
@@ -156,12 +160,9 @@ export function TaskInboxPage({
               const shortName = shortMachineName(node.displayName);
               const [inboxRes, routerRes] = await Promise.all([
                 netApi
-                  .peerCall<{ items?: InboxTaskItem[] }>(
-                    node.nodeId,
-                    "task.inbox",
-                    {},
-                    12_000,
-                  )
+                  .peerCall<{
+                    items?: InboxTaskItem[];
+                  }>(node.nodeId, "task.inbox", {}, 12_000)
                   .catch(() => {
                     failedNodes.push(shortName);
                     return { items: [] };
@@ -289,10 +290,12 @@ export function TaskInboxPage({
     setSelectedItem(item);
     try {
       const next = await fetchDetail(item);
-      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key) return;
+      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key)
+        return;
       setDetail(next);
     } catch (err) {
-      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key) return;
+      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key)
+        return;
       toast.error(taskErrorMessage(err, t));
       setSelectedItem(null);
       setDetail(null);
@@ -305,10 +308,12 @@ export function TaskInboxPage({
     await load(true);
     try {
       const next = await fetchDetail(item);
-      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key) return;
+      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key)
+        return;
       setDetail(next);
     } catch {
-      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key) return;
+      if (seq !== detailSeqRef.current || selectedKeyRef.current !== key)
+        return;
       setDetail(null);
       setSelectedItem(null);
     }

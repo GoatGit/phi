@@ -489,10 +489,7 @@ pub fn parse_agy_models_output(output: &str) -> Vec<String> {
     let mut out = Vec::new();
     for raw_line in output.lines() {
         let segment = raw_line.rsplit('\r').next().unwrap_or(raw_line).trim();
-        if segment.is_empty()
-            || segment.starts_with("Fetching")
-            || segment.starts_with("Error")
-        {
+        if segment.is_empty() || segment.starts_with("Fetching") || segment.starts_with("Error") {
             continue;
         }
         // `agy models` 行格式：`<slug>   <Display Name>`
@@ -529,10 +526,7 @@ fn discover_agy_models() -> Vec<String> {
     let Some(agy_bin) = crate::bots::engine::find_agy_binary() else {
         return Vec::new();
     };
-    let output = match std::process::Command::new(agy_bin)
-        .arg("models")
-        .output()
-    {
+    let output = match std::process::Command::new(agy_bin).arg("models").output() {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
         _ => return Vec::new(),
     };
@@ -575,7 +569,10 @@ pub fn list_engine_catalog_in(
                 // `agy models` 是官方实时清单；去重合并（兼容 `Gemini 4 Neon` 与 `Gemini Neon`）
                 let mut merged = live;
                 for m in models {
-                    let norm = m.strip_prefix("Gemini 4 ").map(|r| format!("Gemini {r}")).unwrap_or_else(|| m.clone());
+                    let norm = m
+                        .strip_prefix("Gemini 4 ")
+                        .map(|r| format!("Gemini {r}"))
+                        .unwrap_or_else(|| m.clone());
                     if !merged.iter().any(|e| e == &m || e == &norm) {
                         merged.push(m);
                     }

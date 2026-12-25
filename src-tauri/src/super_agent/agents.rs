@@ -163,15 +163,8 @@ impl RouterSettings {
     ///
     /// 必须用 `run.agent_id` / `agent_for_run` 而非 `run.worker_app`：后者存的是 CLI 应用名
     /// （如 `claude`），在自定义受限 Worker 下会失配并悄悄退回默认 `can_escalate_to_user = true`。
-    pub fn format_needs_you_for_run(
-        &self,
-        run: &super::model::TaskRun,
-        detail: &str,
-    ) -> String {
-        let resolved_id = run
-            .agent_id
-            .clone()
-            .or_else(|| self.agent_for_run(run));
+    pub fn format_needs_you_for_run(&self, run: &super::model::TaskRun, detail: &str) -> String {
+        let resolved_id = run.agent_id.clone().or_else(|| self.agent_for_run(run));
         self.format_needs_you_detail(resolved_id.as_deref(), detail)
     }
 }

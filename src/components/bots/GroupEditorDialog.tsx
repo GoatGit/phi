@@ -143,98 +143,98 @@ export function GroupEditorDialog({
         >
           <DialogBody className="space-y-5">
             {/* 1. 群组名称 */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="group-name-input"
-              className="text-caption font-medium text-fg-2"
-            >
-              {t("bots.groupEditor.name")}
-            </label>
-            <Input
-              id="group-name-input"
-              autoFocus
-              value={draft.name}
-              maxLength={120}
-              placeholder={t("bots.groupEditor.namePlaceholder")}
-              onChange={(e) =>
-                setDraft((prev) => ({ ...prev, name: e.target.value }))
-              }
-              className="h-10 rounded-xl border-border/80 bg-subtle px-3.5 text-[14px] focus:border-action"
-            />
-          </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="group-name-input"
+                className="text-caption font-medium text-fg-2"
+              >
+                {t("bots.groupEditor.name")}
+              </label>
+              <Input
+                id="group-name-input"
+                autoFocus
+                value={draft.name}
+                maxLength={120}
+                placeholder={t("bots.groupEditor.namePlaceholder")}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, name: e.target.value }))
+                }
+                className="h-10 rounded-xl border-border/80 bg-subtle px-3.5 text-[14px] focus:border-action"
+              />
+            </div>
 
-          {/* 2. 专家群成员多选（Lead Bot 固定担任群主，压缩为顶部轻量锁定徽章） */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-caption font-medium text-fg-2">
-                  {t("bots.groupEditor.members")}
-                </span>
-                <span
-                  title={t("bots.groupEditor.leadHostFixedHint")}
-                  className="inline-flex items-center gap-1 rounded-full bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action"
-                >
-                  <Crown className="h-3 w-3" />
-                  <span>{leadBot?.name ?? "Lead"}</span>
-                  <span className="opacity-75">· {t("bots.leadBadge")}</span>
+            {/* 2. 专家群成员多选（Lead Bot 固定担任群主，压缩为顶部轻量锁定徽章） */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-caption font-medium text-fg-2">
+                    {t("bots.groupEditor.members")}
+                  </span>
+                  <span
+                    title={t("bots.groupEditor.leadHostFixedHint")}
+                    className="inline-flex items-center gap-1 rounded-full bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action"
+                  >
+                    <Crown className="h-3 w-3" />
+                    <span>{leadBot?.name ?? "Lead"}</span>
+                    <span className="opacity-75">· {t("bots.leadBadge")}</span>
+                  </span>
+                </div>
+                <span className="text-[11px] tabular-nums text-fg-3">
+                  {selectedSpecialistIds.length + 1} / 8
                 </span>
               </div>
-              <span className="text-[11px] tabular-nums text-fg-3">
-                {selectedSpecialistIds.length + 1} / 8
-              </span>
-            </div>
-            {specialistBots.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-border p-4 text-center text-caption text-fg-3">
-                {t("bots.groupEditor.noBotsYet")}
-              </p>
-            ) : (
-              <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto pr-0.5">
-                {specialistBots.map((bot) => {
-                  const selected = selectedSpecialistIds.includes(bot.id);
-                  const atMax = !selected && selectedSpecialistIds.length >= 7;
-                  return (
-                    <button
-                      key={bot.id}
-                      type="button"
-                      aria-pressed={selected}
-                      disabled={atMax}
-                      title={atMax ? "已达群成员上限 (8/8)" : undefined}
-                      onClick={() => toggleSpecialist(bot.id)}
-                      className={cn(
-                        "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-start transition-all disabled:cursor-not-allowed disabled:opacity-50",
-                        selected
-                          ? "border-action bg-subtle text-fg-1 shadow-v7-xs"
-                          : "border-border/70 bg-subtle text-fg-2 hover:border-border-strong hover:text-fg-1",
-                      )}
-                    >
-                      <AgentAvatar
-                        agentId={bot.id}
-                        avatar={bot.avatar}
-                        size={24}
-                        className="shrink-0 rounded-full"
-                      />
-                      <span className="min-w-0 flex-1 truncate text-caption font-medium">
-                        {bot.name}
-                      </span>
-                      <span
+              {specialistBots.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-border p-4 text-center text-caption text-fg-3">
+                  {t("bots.groupEditor.noBotsYet")}
+                </p>
+              ) : (
+                <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto pr-0.5">
+                  {specialistBots.map((bot) => {
+                    const selected = selectedSpecialistIds.includes(bot.id);
+                    const atMax =
+                      !selected && selectedSpecialistIds.length >= 7;
+                    return (
+                      <button
+                        key={bot.id}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={atMax}
+                        title={atMax ? "已达群成员上限 (8/8)" : undefined}
+                        onClick={() => toggleSpecialist(bot.id)}
                         className={cn(
-                          "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                          "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-start transition-all disabled:cursor-not-allowed disabled:opacity-50",
                           selected
-                            ? "border-action bg-action text-action-fg"
-                            : "border-border-strong",
+                            ? "border-action bg-subtle text-fg-1 shadow-v7-xs"
+                            : "border-border/70 bg-subtle text-fg-2 hover:border-border-strong hover:text-fg-1",
                         )}
                       >
-                        {selected && (
-                          <Check className="h-2.5 w-2.5 stroke-[3]" />
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
+                        <AgentAvatar
+                          agentId={bot.id}
+                          avatar={bot.avatar}
+                          size={24}
+                          className="shrink-0 rounded-full"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-caption font-medium">
+                          {bot.name}
+                        </span>
+                        <span
+                          className={cn(
+                            "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                            selected
+                              ? "border-action bg-action text-action-fg"
+                              : "border-border-strong",
+                          )}
+                        >
+                          {selected && (
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </DialogBody>
 
           <DialogFooter className="gap-2 border-t border-border">

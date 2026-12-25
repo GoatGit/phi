@@ -866,34 +866,36 @@ fn goose_plan(
         provider: vec![FilePlan {
             path: path.clone(),
             format: Format::Json,
-            ops: vec![Op::Set {
-                path: vec!["name".into()],
-                value: json!(provider),
-            },
-            Op::Set {
-                path: vec!["engine".into()],
-                value: json!("openai"),
-            },
-            Op::Set {
-                path: vec!["display_name".into()],
-                value: json!("PHI"),
-            },
-            Op::Set {
-                path: vec!["api_key_env".into()],
-                value: json!("OPENAI_API_KEY"),
-            },
-            Op::Set {
-                path: vec!["base_url".into()],
-                value: json!(base_url),
-            },
-            Op::Set {
-                path: vec!["api_key".into()],
-                value: json!(api_key),
-            },
-            Op::Set {
-                path: vec!["models".into()],
-                value: json!(model_list(models)),
-            }],
+            ops: vec![
+                Op::Set {
+                    path: vec!["name".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["engine".into()],
+                    value: json!("openai"),
+                },
+                Op::Set {
+                    path: vec!["display_name".into()],
+                    value: json!("PHI"),
+                },
+                Op::Set {
+                    path: vec!["api_key_env".into()],
+                    value: json!("OPENAI_API_KEY"),
+                },
+                Op::Set {
+                    path: vec!["base_url".into()],
+                    value: json!(base_url),
+                },
+                Op::Set {
+                    path: vec!["api_key".into()],
+                    value: json!(api_key),
+                },
+                Op::Set {
+                    path: vec!["models".into()],
+                    value: json!(model_list(models)),
+                },
+            ],
         }],
         activate: vec![FilePlan {
             path: path.clone(),
@@ -906,12 +908,14 @@ fn goose_plan(
         remove: vec![FilePlan {
             path,
             format: Format::Json,
-            ops: vec![Op::Delete {
-                path: vec!["base_url".into()],
-            },
-            Op::Delete {
-                path: vec!["api_key".into()],
-            }],
+            ops: vec![
+                Op::Delete {
+                    path: vec!["base_url".into()],
+                },
+                Op::Delete {
+                    path: vec!["api_key".into()],
+                },
+            ],
         }],
     }
 }

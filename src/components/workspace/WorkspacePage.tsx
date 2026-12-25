@@ -705,7 +705,9 @@ export function WorkspacePage({
                       setWorkspaceShellOverride(workspace.root, next);
                       setShellCfg(next);
                     } catch (err) {
-                      toast.error(err instanceof Error ? err.message : String(err));
+                      toast.error(
+                        err instanceof Error ? err.message : String(err),
+                      );
                     }
                   }}
                   className="h-7 rounded-control border border-border bg-surface px-1.5 text-caption text-fg-2 focus:border-border-strong focus:outline-none"

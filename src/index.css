@@ -2417,9 +2417,10 @@ html.tui {
   --glass-popover-shadow: none;
   --glass-pill-shadow: none;
 
-  --tui-mono: "JetBrains Mono", "Maple Mono", "Berkeley Mono", "Geist Mono",
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-    "PingFang SC", "Noto Sans SC", monospace;
+  --tui-mono:
+    "JetBrains Mono", "Maple Mono", "Berkeley Mono", "Geist Mono", ui-monospace,
+    SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "PingFang SC",
+    "Noto Sans SC", monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2743,7 +2744,11 @@ html.tui [data-tui-sidebar] [class*="border-t"] {
   border-top-color: #252c36 !important;
 }
 /* 所有计数/标签徽章改为无背景等宽 `[N]` 文本感（跳过小圆点） */
-html.tui [data-tui-sidebar] span[class*="rounded-full"]:not(.h-1\.5):not(.h-2):not(.h-2\.5):not(.h-3\.5):not(.h-8) {
+html.tui
+  [data-tui-sidebar]
+  span[class*="rounded-full"]:not(.h-1\.5):not(.h-2):not(.h-2\.5):not(
+    .h-3\.5
+  ):not(.h-8) {
   border-radius: 0 !important;
   background: transparent !important;
   border: 0 !important;
@@ -2804,7 +2809,9 @@ html.tui [role="listbox"] {
 html.tui main button[class*="rounded-full"],
 html.tui main a[class*="rounded-full"],
 html.tui main [role="tab"],
-html.tui main span[class*="rounded-full"]:not(.h-1\.5):not(.h-2):not(.h-2\.5):not(.h-3) {
+html.tui
+  main
+  span[class*="rounded-full"]:not(.h-1\.5):not(.h-2):not(.h-2\.5):not(.h-3) {
   border-radius: 0 !important;
   box-shadow: none !important;
 }
@@ -2904,8 +2911,10 @@ html.tui .font-sans {
 html.tui [class*="shadow-"] {
   --tw-shadow: 0 0 #0000 !important;
   --tw-shadow-colored: 0 0 #0000 !important;
-  box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000),
-    var(--tw-ring-shadow, 0 0 #0000), 0 0 #0000 !important;
+  box-shadow:
+    var(--tw-ring-offset-shadow, 0 0 #0000),
+    var(--tw-ring-shadow, 0 0 #0000),
+    0 0 #0000 !important;
 }
 html.tui [data-tui-dock-inner] {
   max-width: none !important;
@@ -2922,7 +2931,9 @@ html.tui [data-tui-dock-inner]:has(> [data-tui-input-row]) {
 html.tui [data-tui-dock-inner]:has(> [data-tui-input-row]):focus-within {
   border-top-color: #f59e0b !important;
 }
-html.tui [data-tui-dock-inner]:has(> [data-tui-input-row]) > :not([data-tui-input-row]):not([data-tui-composer-bar]) {
+html.tui
+  [data-tui-dock-inner]:has(> [data-tui-input-row])
+  > :not([data-tui-input-row]):not([data-tui-composer-bar]) {
   padding-inline: 16px;
 }
 html.tui input:not([type="checkbox"]):not([type="radio"]),
@@ -2948,11 +2959,14 @@ html.tui [role="tab"][data-state="active"] .bg-action {
 html.tui [role="tab"][aria-selected="true"] .bg-success {
   box-shadow: 0 0 0 1px #0c0e11 !important;
 }
-html.tui div:not([role="tablist"]):has(> button[role="tab"][aria-selected="true"]) {
+html.tui
+  div:not([role="tablist"]):has(> button[role="tab"][aria-selected="true"]) {
   background: #f59e0b !important;
   border-radius: 0 !important;
 }
-html.tui div:not([role="tablist"]):has(> button[role="tab"][aria-selected="true"]) > button:not([role="tab"]) {
+html.tui
+  div:not([role="tablist"]):has(> button[role="tab"][aria-selected="true"])
+  > button:not([role="tab"]) {
   color: #0c0e11 !important;
 }
 html.tui [role="tab"][aria-selected="true"][data-tui-cursor="true"],

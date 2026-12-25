@@ -10,7 +10,10 @@ use phi_lib::super_agent::model::RouterSettings;
 #[test]
 fn background_model_defaults_off_and_budget_guard_clamps_safely() {
     let mut settings = RouterSettings::default();
-    assert!(settings.episode_model.is_empty(), "周期循环模型默认必须是关的");
+    assert!(
+        settings.episode_model.is_empty(),
+        "周期循环模型默认必须是关的"
+    );
     assert_eq!(settings.effective_episode_steps(8), 8);
 
     settings.episode_max_steps = Some(0);

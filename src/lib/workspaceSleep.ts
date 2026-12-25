@@ -14,7 +14,9 @@ export function listSleepingWorkspaces(): string[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+    return parsed.filter(
+      (v): v is string => typeof v === "string" && v.trim().length > 0,
+    );
   } catch {
     return [];
   }
@@ -26,7 +28,10 @@ export function isWorkspaceSleeping(root: string): boolean {
   return listSleepingWorkspaces().includes(key);
 }
 
-export function setWorkspaceSleeping(root: string, sleeping: boolean): string[] {
+export function setWorkspaceSleeping(
+  root: string,
+  sleeping: boolean,
+): string[] {
   const key = normalizeRoot(root);
   if (!key) return listSleepingWorkspaces();
   const current = new Set(listSleepingWorkspaces());

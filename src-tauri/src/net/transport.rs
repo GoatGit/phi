@@ -500,8 +500,8 @@ fn resolve_requested_workspace(
     if !peer_can_tasks(db, remote_id) {
         return Err("permission-denied:tasks".into());
     }
-    let validated = crate::bots::bridge::validate_registered_workspace(db, clean)
-        .map_err(|e| e.to_string())?;
+    let validated =
+        crate::bots::bridge::validate_registered_workspace(db, clean).map_err(|e| e.to_string())?;
     Ok(Some(validated))
 }
 
@@ -2084,7 +2084,8 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                             if explicit_bot_ws_raw.is_some()
                                 && t.workspace_root.as_deref() != requested_bot_ws.as_deref()
                             {
-                                let _ = db.mount_bot_thread_workspace(tid, requested_bot_ws.clone());
+                                let _ =
+                                    db.mount_bot_thread_workspace(tid, requested_bot_ws.clone());
                             }
                             Some(tid.to_string())
                         }
@@ -2828,7 +2829,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .kill_on_drop(true);
                 async move { tokio::time::timeout(Duration::from_secs(15), cmd.output()).await }
             };
-            let status_out = run_git(&["-c", "core.quotePath=false", "status", "--short", "--branch"]).await;
+            let status_out = run_git(&[
+                "-c",
+                "core.quotePath=false",
+                "status",
+                "--short",
+                "--branch",
+            ])
+            .await;
             let (is_repo, status_text) = match status_out {
                 Ok(Ok(o)) if o.status.success() => {
                     (true, String::from_utf8_lossy(&o.stdout).to_string())
@@ -2977,7 +2985,10 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 };
                 use tokio::io::AsyncReadExt;
                 let mut buf = Vec::new();
-                let _ = reader.take((EXEC_CAP + 1) as u64).read_to_end(&mut buf).await;
+                let _ = reader
+                    .take((EXEC_CAP + 1) as u64)
+                    .read_to_end(&mut buf)
+                    .await;
                 let truncated = buf.len() > EXEC_CAP;
                 if truncated {
                     buf.truncate(EXEC_CAP);
@@ -2990,7 +3001,10 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 };
                 use tokio::io::AsyncReadExt;
                 let mut buf = Vec::new();
-                let _ = reader.take((EXEC_CAP + 1) as u64).read_to_end(&mut buf).await;
+                let _ = reader
+                    .take((EXEC_CAP + 1) as u64)
+                    .read_to_end(&mut buf)
+                    .await;
                 let truncated = buf.len() > EXEC_CAP;
                 if truncated {
                     buf.truncate(EXEC_CAP);
@@ -3097,8 +3111,16 @@ async fn handle_extended_op(
             if target_id.is_empty() {
                 return Some(mesh_err(id, "missing-target-id"));
             }
-            let title = p.get("title").and_then(Value::as_str).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
-            let ws_raw = p.get("workspaceRoot").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty());
+            let title = p
+                .get("title")
+                .and_then(Value::as_str)
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty());
+            let ws_raw = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty());
             let ws_valid = match ws_raw {
                 Some(raw) => match crate::bots::bridge::validate_registered_workspace(db, raw) {
                     Ok(v) => Some(v),
@@ -3106,10 +3128,12 @@ async fn handle_extended_op(
                 },
                 None => None,
             };
-            Some(match db.create_bot_thread(kind, target_id, title, ws_valid) {
-                Ok(thread) => mesh_ok(id, json!({ "thread": thread })),
-                Err(e) => mesh_err(id, e.to_string()),
-            })
+            Some(
+                match db.create_bot_thread(kind, target_id, title, ws_valid) {
+                    Ok(thread) => mesh_ok(id, json!({ "thread": thread })),
+                    Err(e) => mesh_err(id, e.to_string()),
+                },
+            )
         }
         "thread.rename" => {
             if !peer_can_chat(db, remote_id) {
@@ -3146,7 +3170,11 @@ async fn handle_extended_op(
             if thread_id.is_empty() {
                 return Some(mesh_err(id, "missing-thread-id"));
             }
-            let ws_raw = p.get("workspaceRoot").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty());
+            let ws_raw = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty());
             let ws_valid = match ws_raw {
                 Some(raw) => match crate::bots::bridge::validate_registered_workspace(db, raw) {
                     Ok(v) => Some(v),
@@ -3224,7 +3252,8 @@ async fn handle_extended_op(
                 ));
             };
             let clipped: String = content.chars().take(12_000).collect();
-            let prompt = format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
+            let prompt =
+                format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
             let draft = match tokio::time::timeout(
                 Duration::from_secs(60),
                 crate::bots::engine::invoke_bot_chat(
@@ -3494,9 +3523,9 @@ async fn handle_extended_op(
                 .filter(|x| !x.is_empty());
             let start = p.get("start").and_then(Value::as_bool).unwrap_or(false);
             let assignees: Vec<String> = agent_id.map(|a| vec![a.to_string()]).unwrap_or_default();
-            let updated = match crate::tasks::commands::open_in(db, root)
-                .and_then(|ws| crate::tasks::repository::set_assignees(&ws, task_id, &assignees, fp))
-            {
+            let updated = match crate::tasks::commands::open_in(db, root).and_then(|ws| {
+                crate::tasks::repository::set_assignees(&ws, task_id, &assignees, fp)
+            }) {
                 Ok(d) => d,
                 Err(e) => return Some(mesh_err(id, e)),
             };
@@ -3609,8 +3638,10 @@ async fn handle_extended_op(
                 Ok(d) => d,
                 Err(e) => return Some(mesh_err(id, e)),
             };
-            let (Some(wt), Some(br)) = (detail.task.worktree.as_deref(), detail.task.branch.as_deref())
-            else {
+            let (Some(wt), Some(br)) = (
+                detail.task.worktree.as_deref(),
+                detail.task.branch.as_deref(),
+            ) else {
                 return Some(mesh_err(id, "no-worktree"));
             };
             let worktrees_root = match ws.root.join(".worktrees").canonicalize() {
@@ -3627,7 +3658,10 @@ async fn handle_extended_op(
             if br.starts_with('-') || br.contains('\0') {
                 return Some(mesh_err(id, "invalid-branch"));
             }
-            let msg = p.get("commitMessage").and_then(Value::as_str).map(str::to_string);
+            let msg = p
+                .get("commitMessage")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let root_s = ws.root.to_string_lossy().into_owned();
             let wt_s = wt_canon.to_string_lossy().into_owned();
             let br_s = br.to_string();
@@ -4457,7 +4491,10 @@ mod tests {
             );
         }
         assert!(!is_sensitive_write_target(&root, &root.join("src/main.rs")));
-        assert!(is_sensitive_write_target(&root, std::path::Path::new("/etc/passwd")));
+        assert!(is_sensitive_write_target(
+            &root,
+            std::path::Path::new("/etc/passwd")
+        ));
     }
 
     #[tokio::test]
@@ -4500,7 +4537,10 @@ mod tests {
         )
         .await;
         assert!(!resp.ok);
-        assert_eq!(resp.error.as_deref(), Some("permission-denied:global-memory-write"));
+        assert_eq!(
+            resp.error.as_deref(),
+            Some("permission-denied:global-memory-write")
+        );
     }
 
     #[test]
