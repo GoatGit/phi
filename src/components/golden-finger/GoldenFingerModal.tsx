@@ -552,6 +552,7 @@ export function GoldenFingerModal({
             (prev) => prev || (extraNote || targetEnvelope.rawContent).trim(),
           );
         }
+        setHasStructuredDraft(true);
         setDistilling(false);
         return;
       }

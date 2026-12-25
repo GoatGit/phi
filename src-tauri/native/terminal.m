@@ -118,20 +118,49 @@ static BOOL capturingGoldenFinger = NO;
 static void *capturingGoldenFingerTarget = NULL;
 static NSString *capturedGoldenFingerText = nil;
 
+static NSString *decodeUTF8Lossy(const char *text) {
+  if (!text) return @"";
+  NSString *strict = [NSString stringWithUTF8String:text];
+  if (strict) return strict;
+  // 容错解码：仅替换非法 UTF-8 字节序列为 U+FFFD，避免单个坏字节把整段中文选区退化成 Latin-1 乱码。
+  const uint8_t *bytes = (const uint8_t *)text;
+  size_t len = strlen(text);
+  NSMutableData *out = [NSMutableData dataWithCapacity:len + 16];
+  static const uint8_t kReplacement[3] = {0xEF, 0xBF, 0xBD};
+  size_t i = 0;
+  while (i < len) {
+    uint8_t b0 = bytes[i];
+    if (b0 < 0x80) {
+      [out appendBytes:&b0 length:1];
+      i += 1;
+    } else if ((b0 & 0xE0) == 0xC0 && i + 1 < len && (bytes[i + 1] & 0xC0) == 0x80 && b0 >= 0xC2) {
+      [out appendBytes:bytes + i length:2];
+      i += 2;
+    } else if ((b0 & 0xF0) == 0xE0 && i + 2 < len &&
+               (bytes[i + 1] & 0xC0) == 0x80 && (bytes[i + 2] & 0xC0) == 0x80 &&
+               !(b0 == 0xE0 && bytes[i + 1] < 0xA0) &&
+               !(b0 == 0xED && bytes[i + 1] >= 0xA0)) {
+      [out appendBytes:bytes + i length:3];
+      i += 3;
+    } else if ((b0 & 0xF8) == 0xF0 && i + 3 < len &&
+               (bytes[i + 1] & 0xC0) == 0x80 && (bytes[i + 2] & 0xC0) == 0x80 && (bytes[i + 3] & 0xC0) == 0x80 &&
+               !(b0 == 0xF0 && bytes[i + 1] < 0x90) &&
+               !(b0 == 0xF4 && bytes[i + 1] >= 0x90) && b0 <= 0xF4) {
+      [out appendBytes:bytes + i length:4];
+      i += 4;
+    } else {
+      [out appendBytes:kReplacement length:3];
+      i += 1;
+    }
+  }
+  return [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] ?: @"";
+}
+
 static void writeClipboard(void *userdata, const char *text, ghostty_clipboard_e location, bool ask) {
   if (capturingGoldenFinger &&
       userdata == capturingGoldenFingerTarget &&
       location == GHOSTTY_CLIPBOARD_STANDARD) {
-    if (text) {
-      NSString *decoded = [NSString stringWithUTF8String:text];
-      if (!decoded) {
-        NSData *raw = [NSData dataWithBytes:text length:strlen(text)];
-        decoded = [[NSString alloc] initWithData:raw encoding:NSISOLatin1StringEncoding] ?: @"";
-      }
-      capturedGoldenFingerText = decoded;
-    } else {
-      capturedGoldenFingerText = @"";
-    }
+    capturedGoldenFingerText = decodeUTF8Lossy(text);
     return;
   }
   if (location != GHOSTTY_CLIPBOARD_STANDARD) return;

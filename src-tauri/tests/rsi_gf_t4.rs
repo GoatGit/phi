@@ -47,11 +47,16 @@ fn github_remote_parser_blocks_at_host_spoofing_in_path() {
         parse_git_remote_url("https://gitlab.com/@github.com/repo.git"),
         Some(("gitlab.com".into(), "@github.com/repo".into()))
     );
+    assert_eq!(
+        parse_git_remote_url("https://evil.com?@github.com/owner/repo.git"),
+        None
+    );
 }
 
 #[test]
 fn connector_url_blocks_extra_cloud_metadata_hosts() {
     assert!(validate_connector_url("https://metadata.google.internal/computeMetadata").is_err());
+    assert!(validate_connector_url("https://metadata.google.internal./computeMetadata").is_err());
     assert!(validate_connector_url("https://100.100.100.200/latest").is_err());
     assert!(validate_connector_url("https://[fd00:ec2::254]/latest").is_err());
 }

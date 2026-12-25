@@ -308,9 +308,12 @@ pub fn parse_git_remote_url(raw: &str) -> Option<(String, String)> {
         .or_else(|| trimmed.strip_prefix("ssh://"))
         .or_else(|| trimmed.strip_prefix("git://"))
     {
-        // 先按首个 `/` 分离 authority 与 path，仅在 authority 内解析 userinfo `@`，
-        // 防止 `https://gitlab.com/@github.com/owner/repo.git` 伪造 host。
-        let (authority, path) = rest.split_once('/')?;
+        // 先按首个 `/`/`?`/`#` 分离 authority 与 path，仅在 authority 内解析 userinfo `@`，
+        // 防止 `https://gitlab.com/@github.com/owner/repo.git` 或 `https://evil.com?@github.com/o/r` 伪造 host。
+        let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..auth_end];
+        let rest_after_auth = &rest[auth_end..];
+        let path = rest_after_auth.strip_prefix('/')?;
         let host_port = authority.rsplit_once('@').map(|(_, r)| r).unwrap_or(authority);
         let host = host_port.split(':').next().unwrap_or(host_port);
         (host.to_ascii_lowercase(), path)

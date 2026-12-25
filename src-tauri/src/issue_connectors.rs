@@ -215,7 +215,11 @@ fn write_config_file(path: &Path, cfg: &IssueConnectorsFile) -> Result<(), Strin
 }
 
 fn is_forbidden_metadata_ip(host: &str) -> bool {
-    let bare = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let bare = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     if matches!(
         bare.as_str(),
         "metadata.google.internal" | "metadata.goog" | "100.100.100.200" | "fd00:ec2::254"

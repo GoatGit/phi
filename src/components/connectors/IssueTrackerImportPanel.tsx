@@ -173,6 +173,8 @@ export function IssueTrackerImportPanel() {
   }, [open, provider]);
 
   const hydratedProvidersRef = useRef<Set<IssueProviderKind>>(new Set());
+  const activeProviderRef = useRef<IssueProviderKind>(provider);
+  activeProviderRef.current = provider;
 
   // 首次挂载 loadStatus() 异步返回后，仅回填一次服务端 hints，避免用户手动清空后被覆写
   useEffect(() => {
@@ -189,6 +191,8 @@ export function IssueTrackerImportPanel() {
 
   const handleSaveConfig = async () => {
     const targetProvider = provider;
+    const targetMeta =
+      PROVIDERS.find((p) => p.id === targetProvider) ?? PROVIDERS[0];
     setSavingConfig(true);
     setError(null);
     try {
@@ -204,10 +208,12 @@ export function IssueTrackerImportPanel() {
         next[st.provider] = st;
       }
       setStatusMap(next);
-      setTokenDraft("");
-      setShowConfig(false);
-      toast.success(`已将 ${activeMeta.label} 连接凭证保存至本机`);
-      await loadItems(targetProvider, searchInput.trim());
+      toast.success(`已将 ${targetMeta.label} 连接凭证保存至本机`);
+      if (activeProviderRef.current === targetProvider) {
+        setTokenDraft("");
+        setShowConfig(false);
+        await loadItems(targetProvider, searchInput.trim());
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
