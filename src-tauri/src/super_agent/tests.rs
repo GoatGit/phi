@@ -4705,6 +4705,43 @@ fn prepare_worktree_after_status_move_requires_synced_candidate_fingerprint() {
     }
 }
 
+/// 已在 `agents` 注册但未放入 `worker_apps` 的 Bot 必须报 `agent-disabled:<id>:<name>`，
+/// 与根本不存在的 `unknown-assignee:<id>` 区分开。
+#[test]
+fn preferred_agent_distinguishes_disabled_bot_from_unknown_assignee() {
+    let mut cfg = settings(false);
+    cfg.agents = vec![
+        RouterAgent {
+            id: "lead".into(),
+            name: "Lead".into(),
+            app_id: "claude".into(),
+            ..Default::default()
+        },
+        agent("architect", "claude"),
+    ];
+    cfg.worker_apps = vec!["architect".into()];
+
+    let disabled_card = Candidate {
+        task_id: "TASK-2".into(),
+        assignees: vec!["lead".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::super_agent::commands::preferred_agent(&disabled_card, &cfg),
+        Err("agent-disabled:lead:Lead".to_string())
+    );
+
+    let unknown_card = Candidate {
+        task_id: "TASK-3".into(),
+        assignees: vec!["ghost".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::super_agent::commands::preferred_agent(&unknown_card, &cfg),
+        Err("unknown-assignee:ghost".to_string())
+    );
+}
+
 fn agent(id: &str, app: &str) -> RouterAgent {
     RouterAgent {
         id: id.into(),

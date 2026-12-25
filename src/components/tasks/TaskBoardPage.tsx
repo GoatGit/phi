@@ -1156,7 +1156,7 @@ export function TaskBoardPage({
     } catch (error) {
       toast.error(
         t("tasks.router.actionFailed", {
-          error: error instanceof Error ? error.message : String(error),
+          error: taskErrorMessage(error, t),
         }),
       );
     } finally {
@@ -1219,9 +1219,9 @@ export function TaskBoardPage({
         await superAgentApi.start(root, fresh.task.id);
         toast.success(t("tasks.router.started"));
       } catch (startErr) {
-        const msg =
-          startErr instanceof Error ? startErr.message : String(startErr);
-        toast.warning(`任务已转入待执行，但自动启动失败：${msg}`);
+        toast.warning(
+          `任务已转入待执行，但自动启动失败：${taskErrorMessage(startErr, t)}`,
+        );
       }
       await loadBoard(root);
       await tasksApi
@@ -1679,6 +1679,28 @@ export function TaskBoardPage({
         allowedAgents={allowedAgents}
         onAssign={(agentId, start) => {
           if (detail) assignTask(detail.task, agentId, start);
+        }}
+        onEnableAndStart={(agentId) => {
+          if (!activeRoot || !detail) return;
+          const taskId = detail.task.id;
+          const root = activeRoot;
+          void runRouterAction(async () => {
+            const latest = await superAgentApi.settings();
+            await router.saveSettings({
+              ...latest,
+              ...withAgentEnabled(latest, agentId, true),
+            });
+            await superAgentApi.start(root, taskId);
+            await loadBoard(root);
+            toast.success(t("tasks.router.started"));
+            const status = await superAgentApi.status().catch(() => null);
+            const started = status?.runs.find(
+              (entry) => entry.taskId === taskId && entry.root === root,
+            );
+            if (started?.sessionId && started.workerApp) {
+              await handleOpenSession(started.workerApp, started.sessionId);
+            }
+          });
         }}
         onResolve={(decision) => {
           if (!activeRoot || !detail) return;

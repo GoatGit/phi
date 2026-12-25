@@ -134,6 +134,8 @@ interface TaskDetailSheetProps {
   allowedAgents?: string[];
   /** 指派（`start` = 指派并开工）；拖放与这里是同一套语义 */
   onAssign?: (agentId: string | null, start: boolean) => void;
+  /** 一键将已停用派发的负责 Bot 加入允许名单并立即开始执行 */
+  onEnableAndStart?: (agentId: string) => void;
   /** 选这张卡续接哪一个 CLI 会话；`null` 表示每次新起一个 */
   onSetSession?: (session: string | null) => void;
   /** 当前仓库根：会话清单按它筛，别列到别的项目里去的对话 */
@@ -184,6 +186,7 @@ export function TaskDetailSheet({
   agents = [],
   allowedAgents = [],
   onAssign,
+  onEnableAndStart,
   onSetSession,
   repoRoot = null,
 }: TaskDetailSheetProps) {
@@ -495,6 +498,7 @@ export function TaskDetailSheet({
                       agents={agents}
                       allowedAgents={allowedAgents}
                       onAssign={onAssign}
+                      onEnableAndStart={onEnableAndStart}
                       onResolve={onResolve}
                       onOpenWorker={
                         onOpenWorker && run?.sessionId

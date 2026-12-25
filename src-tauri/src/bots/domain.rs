@@ -379,6 +379,9 @@ pub fn normalize_router_settings_for_bots(settings: &mut RouterSettings) {
         settings
             .agents
             .insert(0, crate::bots::commands::default_lead_bot());
+        if !settings.worker_apps.iter().any(|w| w == LEAD_BOT_ID) {
+            settings.worker_apps.insert(0, LEAD_BOT_ID.to_string());
+        }
     }
 }
 

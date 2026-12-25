@@ -69,6 +69,9 @@ pub fn ensure_lead_bot(db: &Database) -> Result<RouterSettings, String> {
         }
     } else {
         settings.agents.insert(0, default_lead_bot());
+        if !settings.worker_apps.iter().any(|w| w == LEAD_BOT_ID) {
+            settings.worker_apps.insert(0, LEAD_BOT_ID.to_string());
+        }
         changed = true;
     }
 
@@ -136,6 +139,9 @@ pub async fn bots_save(
             idx
         } else {
             settings.agents.push(bot);
+            if !settings.worker_apps.iter().any(|w| w == &trimmed_id) {
+                settings.worker_apps.push(trimmed_id);
+            }
             settings.agents.len() - 1
         }
     };
@@ -474,7 +480,7 @@ pub async fn bot_distill_task(
         return Ok(fallback_distill_draft(trimmed));
     }
 
-    let settings = state.db.router_settings().map_err(|e| e.to_string())?;
+    let settings = ensure_lead_bot(&state.db)?;
     let bot = bot_id
         .as_deref()
         .map(str::trim)
@@ -514,6 +520,7 @@ pub async fn bot_promote_task_structured(
     state: State<'_, AppState>,
     input: PromoteTaskInput,
 ) -> Result<PromoteTaskResult, String> {
+    let _ = ensure_lead_bot(state.db.as_ref());
     let (detail, held_for_questions) =
         create_structured_task(state.db.as_ref(), &input).map_err(|e| e.to_string())?;
 
@@ -790,19 +797,30 @@ mod tests {
         assert_eq!(ensured.agents[0].id, LEAD_BOT_ID);
         assert_eq!(ensured.agents[0].avatar, LEAD_BOT_DEFAULT_AVATAR);
         assert_eq!(ensured.agents[1].id, "doc");
+        assert_eq!(
+            ensured.worker_apps.first().map(String::as_str),
+            Some(LEAD_BOT_ID),
+            "newly seeded Lead bot must be enabled in worker_apps by default"
+        );
 
-        // 即使被挪到后面，再次 ensure 仍会置顶并保持 pinned=true
+        // 即使被挪到后面，再次 ensure 仍会置顶并保持 pinned=true；
+        // 且若用户主动从 worker_apps 取消勾选 lead，后续 ensure 不会强行覆盖用户选择
         let mut moved = ensured;
         let lead = moved.agents.remove(0);
         moved.agents.push(RouterAgent {
             pinned: false,
             ..lead
         });
+        moved.worker_apps.retain(|w| w != LEAD_BOT_ID);
         db.save_router_settings(&moved).expect("save moved");
 
         let restored = ensure_lead_bot(&db).expect("ensure restored");
         assert_eq!(restored.agents[0].id, LEAD_BOT_ID);
         assert!(restored.agents[0].pinned);
+        assert!(
+            !restored.worker_apps.iter().any(|w| w == LEAD_BOT_ID),
+            "explicit user disablement of Lead in worker_apps must be respected"
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RepoFilesBrowser } from "@/components/workspace/RepoFilesBrowser";
 import { WorkspaceGithubPanel } from "@/components/workspace/WorkspaceGithubPanel";
 import { buildSelectionDistillSource } from "@/lib/api/githubTracker";
+import { taskErrorMessage } from "@/lib/api/tasks";
 
 const invokeMock = vi.fn();
 
@@ -640,5 +641,128 @@ describe("WorkspaceGithubPanel & RepoFilesBrowser Issues/PR integration", () => 
       { kind: "issue", number: 101 },
       { kind: "pr", number: 42 },
     ]);
+  });
+
+  it("prefers enabled workerApps bot over disabled Lead and formats agent-disabled errors in Chinese", async () => {
+    expect(taskErrorMessage("agent-disabled:lead:Lead", (k) => k)).toContain(
+      "负责该任务的 Bot「Lead」当前已停用派发",
+    );
+    expect(taskErrorMessage("unknown-assignee:ghost", (k) => k)).toContain(
+      "找不到指派的 Bot「ghost」",
+    );
+
+    const promotedInputs: any[] = [];
+    invokeMock.mockImplementation(async (cmd: string, args?: any) => {
+      if (cmd === "router_settings") {
+        return {
+          workerApps: ["architect"],
+          agents: [
+            { id: "lead", name: "Lead", appId: "claude" },
+            { id: "architect", name: "架构师", appId: "claude" },
+          ],
+        };
+      }
+      if (cmd === "task_board") {
+        return {
+          root: "/ws/phi",
+          projectName: "phi",
+          defaultStatus: "todo",
+          taskPrefix: "TASK",
+          statuses: ["todo"],
+          columns: [],
+        };
+      }
+      if (cmd === "workspace_github_list") {
+        return {
+          availability: "ready",
+          repoSlug: "GoatGit/phi",
+          items: [
+            {
+              kind: "issue",
+              number: 9,
+              title: "Fallback to enabled bot",
+              state: "OPEN",
+              isDraft: false,
+              author: "dev",
+              updatedAt: "2026-12-25T12:00:00Z",
+              url: "https://github.com/GoatGit/phi/issues/9",
+              labels: [],
+              commentCount: 0,
+            },
+          ],
+        };
+      }
+      if (cmd === "workspace_github_detail") {
+        return {
+          kind: "issue",
+          number: 9,
+          title: "Fallback to enabled bot",
+          state: "OPEN",
+          isDraft: false,
+          author: "dev",
+          updatedAt: "2026-12-25T12:00:00Z",
+          url: "https://github.com/GoatGit/phi/issues/9",
+          labels: [],
+          body: "Issue 9 body",
+          bodyTruncated: false,
+          changedFiles: [],
+          comments: [],
+          inlineComments: [],
+          distillSource: "Issue #9 source",
+        };
+      }
+      if (cmd === "bot_distill_task") {
+        return {
+          title: "#9 Use active bot",
+          goal: "Assign to enabled architect",
+          scope: "",
+          nonGoals: "",
+          acceptance: [],
+          openQuestions: [],
+          usedLlm: true,
+        };
+      }
+      if (cmd === "bot_promote_task_structured") {
+        promotedInputs.push(args?.input);
+        return {
+          detail: {
+            task: {
+              id: "TASK-9",
+              title: "#9 Use active bot",
+              status: "in_progress",
+            },
+          },
+          heldForQuestions: false,
+          autoStarted: true,
+          startError: null,
+        };
+      }
+      return {};
+    });
+
+    render(
+      <WorkspaceGithubPanel
+        root="/ws/phi"
+        bots={[
+          { id: "lead", name: "Lead" },
+          { id: "architect", name: "架构师" },
+        ]}
+      />,
+    );
+
+    expect(await screen.findByText("Issue 9 body")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.some(([cmd]) => cmd === "router_settings"),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "提炼为任务" }));
+    const confirmBtn = await screen.findByRole("button", {
+      name: "创建并执行",
+    });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => expect(promotedInputs).toHaveLength(1));
+    expect(promotedInputs[0].assigneeBotId).toBe("architect");
   });
 });

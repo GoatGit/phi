@@ -33,6 +33,19 @@ function linesToList(raw: string): string[] {
  *   回答原样写入任务卡 `### 已确认的决定`，也可点「跳过并执行」直接按默认推进；
  * - 范围、非目标、验收标准与负责 Bot 切换收在「编辑细节」内按需展开。
  */
+function pickPreferredBotId(
+  defaultBotId: string | null,
+  bots: ReadonlyArray<{ id: string; name: string; disabled?: boolean }>,
+): string {
+  if (defaultBotId) {
+    const matched = bots.find((b) => b.id === defaultBotId);
+    if (matched && !matched.disabled) return matched.id;
+  }
+  const firstActive = bots.find((b) => !b.disabled);
+  if (firstActive) return firstActive.id;
+  return defaultBotId ?? bots[0]?.id ?? "";
+}
+
 export function DistillTaskCard({
   draft,
   distilling,
@@ -45,7 +58,7 @@ export function DistillTaskCard({
   draft: TaskDistillDraft;
   distilling: boolean;
   submitting: boolean;
-  availableBots: Array<{ id: string; name: string }>;
+  availableBots: Array<{ id: string; name: string; disabled?: boolean }>;
   defaultAssigneeBotId: string | null;
   onConfirm: (payload: DistillTaskConfirmPayload) => void;
   onCancel: () => void;
@@ -61,8 +74,8 @@ export function DistillTaskCard({
   const [answers, setAnswers] = useState<string[]>(() =>
     draft.openQuestions.map(() => ""),
   );
-  const [assigneeBotId, setAssigneeBotId] = useState<string>(
-    defaultAssigneeBotId ?? availableBots[0]?.id ?? "",
+  const [assigneeBotId, setAssigneeBotId] = useState<string>(() =>
+    pickPreferredBotId(defaultAssigneeBotId, availableBots),
   );
   const [editing, setEditing] = useState(false);
 
@@ -77,7 +90,7 @@ export function DistillTaskCard({
   }, [draft]);
 
   useEffect(() => {
-    setAssigneeBotId(defaultAssigneeBotId ?? availableBots[0]?.id ?? "");
+    setAssigneeBotId(pickPreferredBotId(defaultAssigneeBotId, availableBots));
   }, [defaultAssigneeBotId, availableBots]);
 
   const acceptance = linesToList(acceptanceText);
@@ -92,8 +105,8 @@ export function DistillTaskCard({
   });
 
   const hasUnanswered = unansweredQuestions.length > 0;
-  const assigneeName =
-    availableBots.find((b) => b.id === assigneeBotId)?.name ?? null;
+  const selectedBot = availableBots.find((b) => b.id === assigneeBotId) ?? null;
+  const assigneeName = selectedBot?.name ?? null;
 
   const metaParts: string[] = [];
   if (acceptance.length > 0) metaParts.push(`${acceptance.length} 条验收`);
@@ -155,8 +168,15 @@ export function DistillTaskCard({
           className="min-w-0 flex-1 bg-transparent text-[13.5px] font-medium text-fg-1 outline-none placeholder:text-fg-3 focus:rounded focus:bg-subtle focus:px-1.5"
         />
         {assigneeName && (
-          <span className="mt-0.5 shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px] text-fg-2">
-            {assigneeName}
+          <span
+            className={cn(
+              "mt-0.5 shrink-0 rounded-full bg-subtle px-2 py-0.5 text-[11px]",
+              selectedBot?.disabled ? "text-warning-text" : "text-fg-2",
+            )}
+          >
+            {selectedBot?.disabled
+              ? `${assigneeName}（已停用派发）`
+              : assigneeName}
           </span>
         )}
         <button
@@ -275,7 +295,7 @@ export function DistillTaskCard({
               >
                 {availableBots.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.name}
+                    {b.disabled ? `${b.name}（已停用派发）` : b.name}
                   </option>
                 ))}
               </select>

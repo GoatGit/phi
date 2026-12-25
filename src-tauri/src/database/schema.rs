@@ -689,6 +689,13 @@ impl Database {
                         Self::migrate_v34_to_v35(conn)?;
                         Self::set_user_version(conn, 35)?;
                     }
+                    35 => {
+                        log::info!(
+                            "迁移数据库从 v35 到 v36（补齐存量内置 Lead Bot 的默认派发白名单）"
+                        );
+                        Self::migrate_v35_to_v36(conn)?;
+                        Self::set_user_version(conn, 36)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -717,6 +724,73 @@ impl Database {
     /// v34 -> v35 迁移：新增全局 Bots 群组、对话线程与消息表
     fn migrate_v34_to_v35(conn: &Connection) -> Result<(), AppError> {
         crate::bots::create_tables(conn)
+    }
+
+    /// v35 -> v36 迁移：修复旧版 `ensure_lead_bot` 仅将 `lead` 写入 `agents` 而漏写 `workerApps` 的缺口。
+    /// 仅在升级时执行一次，后续用户在自动调度面板中主动取消勾选 `Lead` 不会被覆盖。
+    fn migrate_v35_to_v36(conn: &Connection) -> Result<(), AppError> {
+        use rusqlite::OptionalExtension;
+
+        if !Self::table_exists(conn, "router_settings")? {
+            return Ok(());
+        }
+        let raw: Option<String> = conn
+            .query_row("SELECT json FROM router_settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| AppError::Database(format!("读取 router_settings 失败: {e}")))?;
+
+        let Some(raw) = raw else {
+            return Ok(());
+        };
+        let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            log::warn!("migrate_v35_to_v36 skipped invalid router_settings json");
+            return Ok(());
+        };
+
+        let has_lead_agent = val
+            .get("agents")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|agents| {
+                agents.iter().any(|a| {
+                    a.get("id").and_then(serde_json::Value::as_str)
+                        == Some(crate::bots::model::LEAD_BOT_ID)
+                })
+            });
+        if !has_lead_agent {
+            return Ok(());
+        }
+
+        let needs_lead_worker = val
+            .get("workerApps")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|apps| {
+                !apps
+                    .iter()
+                    .any(|w| w.as_str() == Some(crate::bots::model::LEAD_BOT_ID))
+            });
+        if !needs_lead_worker {
+            return Ok(());
+        }
+
+        if let Some(apps) = val
+            .get_mut("workerApps")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            apps.insert(
+                0,
+                serde_json::Value::String(crate::bots::model::LEAD_BOT_ID.to_string()),
+            );
+            let updated = serde_json::to_string(&val)
+                .map_err(|e| AppError::Database(format!("序列化 router_settings 失败: {e}")))?;
+            conn.execute(
+                "UPDATE router_settings SET json = ?1 WHERE id = 1",
+                rusqlite::params![updated],
+            )
+            .map_err(|e| AppError::Database(format!("更新 router_settings 失败: {e}")))?;
+        }
+        Ok(())
     }
 
     /// v0 -> v1 迁移：补齐所有缺失列
@@ -4752,6 +4826,36 @@ mod tests {
         assert!(Database::table_exists(&conn, "bot_messages")?);
         // 幂等验证：重复调用 create_tables 不会报错
         crate::bots::create_tables(&conn)?;
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v35_to_v36_backfills_lead_bot_into_worker_apps_once() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        crate::super_agent::store::create_tables(&conn)?;
+        conn.execute(
+            "INSERT INTO router_settings (id, json) VALUES (1, ?1)",
+            rusqlite::params![
+                r#"{"agents":[{"id":"lead","name":"Lead","appId":"claude"},{"id":"arch","name":"架构师","appId":"claude"}],"workerApps":["arch"]}"#
+            ],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Database::set_user_version(&conn, 35)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let updated: String = conn
+            .query_row("SELECT json FROM router_settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let parsed: serde_json::Value = serde_json::from_str(&updated).expect("valid json");
+        assert_eq!(
+            parsed["workerApps"],
+            serde_json::json!(["lead", "arch"]),
+            "v35->v36 must backfill lead into workerApps"
+        );
         Ok(())
     }
 }

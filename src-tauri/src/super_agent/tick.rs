@@ -1412,15 +1412,27 @@ pub(crate) fn settle(
                 {
                     Some(Ok(id)) => Some(id),
                     Some(Err(id)) => {
-                        settled
-                            .dropped
-                            .push(format!("unknown-assignee:{}", decision.task_id));
-                        settled.decisions.push(Decision::ask(
-                            decision.task_id.clone(),
+                        let prompt_msg = if let Some(bot) =
+                            settings.agents.iter().find(|a| a.id == id)
+                        {
+                            settled
+                                .dropped
+                                .push(format!("agent-disabled:{}", decision.task_id));
+                            format!(
+                                "这张卡指派给「{}」（{}），但它当前已停用派发。请在自动调度设置中启用该 Bot，或改派给其他已启用的 Bot。",
+                                bot.name, bot.id
+                            )
+                        } else {
+                            settled
+                                .dropped
+                                .push(format!("unknown-assignee:{}", decision.task_id));
                             format!(
                                 "这张卡指派给 {id}，但本机没有这个智能体。请指派一个已存在的智能体，或改回未指派。"
-                            ),
-                        ));
+                            )
+                        };
+                        settled
+                            .decisions
+                            .push(Decision::ask(decision.task_id.clone(), prompt_msg));
                         continue;
                     }
                     None => None,

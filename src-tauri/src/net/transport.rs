@@ -1145,8 +1145,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
             let node_id = current_node_id().await.unwrap_or_default();
             let node_name = local_display_name();
-            let bots: Vec<Value> = db
-                .router_settings()
+            let bots: Vec<Value> = crate::bots::commands::ensure_lead_bot(db)
                 .map(|s| s.agents)
                 .unwrap_or_default()
                 .into_iter()
@@ -3280,9 +3279,9 @@ async fn handle_extended_op(
                     json!({ "draft": crate::bots::bridge::fallback_distill_draft(content) }),
                 ));
             };
-            let settings = match db.router_settings() {
+            let settings = match crate::bots::commands::ensure_lead_bot(db) {
                 Ok(st) => st,
-                Err(e) => return Some(mesh_err(id, e.to_string())),
+                Err(e) => return Some(mesh_err(id, e)),
             };
             let bot = p
                 .get("botId")
@@ -3321,6 +3320,7 @@ async fn handle_extended_op(
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
+            let _ = crate::bots::commands::ensure_lead_bot(db);
             let input: crate::bots::bridge::PromoteTaskInput =
                 match serde_json::from_value(p.clone()) {
                     Ok(v) => v,
@@ -3407,9 +3407,9 @@ async fn handle_extended_op(
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
-            let settings = match db.router_settings() {
+            let settings = match crate::bots::commands::ensure_lead_bot(db) {
                 Ok(st) => st,
-                Err(e) => return Some(mesh_err(id, e.to_string())),
+                Err(e) => return Some(mesh_err(id, e)),
             };
             let runs = db.router_runs().unwrap_or_default();
             Some(mesh_ok(

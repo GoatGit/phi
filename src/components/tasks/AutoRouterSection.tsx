@@ -33,6 +33,7 @@ interface AutoRouterSectionProps {
   allowedAgents?: string[];
   taskStatus?: string;
   onAssign?: (agentId: string | null, start: boolean) => void;
+  onEnableAndStart?: (agentId: string) => void;
   onForceEnd?: () => void;
 }
 
@@ -65,6 +66,7 @@ export function AutoRouterSection({
   allowedAgents = [],
   taskStatus = "",
   onAssign,
+  onEnableAndStart,
   onForceEnd,
 }: AutoRouterSectionProps) {
   const { t } = useTranslation();
@@ -138,7 +140,9 @@ export function AutoRouterSection({
               <span
                 className={cn(
                   "truncate font-medium",
-                  isOrphaned ? "text-warning-text" : "text-fg-1",
+                  isOrphaned || disabledAgent
+                    ? "text-warning-text"
+                    : "text-fg-1",
                 )}
               >
                 {displayOwner}
@@ -258,7 +262,17 @@ export function AutoRouterSection({
               <RotateCcw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
               {t("tasks.router.resume")}
             </Button>
-          ) : finished ? null : (
+          ) : finished ? null : disabledAgent && onEnableAndStart ? (
+            <Button
+              variant="solid"
+              size="compact"
+              disabled={busy}
+              onClick={() => onEnableAndStart(disabledAgent.id)}
+            >
+              <Play data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+              启用 {disabledAgent.name} 并开始
+            </Button>
+          ) : (
             <Button
               variant="solid"
               size="compact"
@@ -298,7 +312,7 @@ export function AutoRouterSection({
             type="button"
             className={cn(
               "inline-flex items-center gap-1 text-[11.5px] transition-colors",
-              isOrphaned
+              isOrphaned || disabledAgent
                 ? "font-medium text-warning-text hover:opacity-85"
                 : "text-fg-3 hover:text-fg-1",
             )}
@@ -307,12 +321,20 @@ export function AutoRouterSection({
             <ChevronDown
               className={cn(
                 "h-3 w-3 transition-transform",
-                reassignOpen || isOrphaned ? "rotate-0" : "-rotate-90",
+                reassignOpen || isOrphaned || Boolean(disabledAgent)
+                  ? "rotate-0"
+                  : "-rotate-90",
               )}
             />
-            <span>{isOrphaned ? "原 Bot 不可用，点击转交" : "转交 Bot"}</span>
+            <span>
+              {disabledAgent
+                ? "当前 Bot 已停用，可转交其他 Bot"
+                : isOrphaned
+                  ? "原 Bot 不可用，点击转交"
+                  : "转交 Bot"}
+            </span>
           </button>
-          {reassignOpen || isOrphaned ? (
+          {reassignOpen || isOrphaned || Boolean(disabledAgent) ? (
             <div className="mt-2 space-y-1.5 rounded-control border border-border p-2">
               <select
                 className="block w-full rounded-control border border-border bg-surface p-1.5 text-caption"
@@ -323,7 +345,9 @@ export function AutoRouterSection({
               >
                 <option value="">{t("tasks.router.assignNone")}</option>
                 {assignment.unknown ? (
-                  <option value={assignment.unknown}>{displayOwner}</option>
+                  <option value={assignment.unknown} disabled>
+                    {displayOwner}
+                  </option>
                 ) : null}
                 {choices.map((agent) => (
                   <option key={agent.id} value={agent.id}>
@@ -335,7 +359,11 @@ export function AutoRouterSection({
                 <Button
                   variant="neutral"
                   size="compact"
-                  disabled={busy || (assignees[0] ?? "") === (chosen ?? "")}
+                  disabled={
+                    busy ||
+                    (assignees[0] ?? "") === (chosen ?? "") ||
+                    (chosen !== null && !allowedAgents.includes(chosen))
+                  }
                   onClick={() => {
                     onAssign(chosen, false);
                   }}
@@ -347,7 +375,10 @@ export function AutoRouterSection({
                   />
                   {t("tasks.router.assign")}
                 </Button>
-                {!running && !finished && chosen ? (
+                {!running &&
+                !finished &&
+                chosen &&
+                allowedAgents.includes(chosen) ? (
                   <Button
                     variant="solid"
                     size="compact"

@@ -9,6 +9,7 @@ import {
 } from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
+import { withAgentEnabled } from "./agentSettings";
 import { TaskDetailSheet } from "./TaskDetailSheet";
 import {
   tasksApi,
@@ -630,6 +631,28 @@ export function TaskInboxPage({
             await reloadDetailAndList(selectedItem);
           });
         }}
+        onEnableAndStart={
+          selectedItem && !selectedItem.nodeId
+            ? (agentId) => {
+                if (!selectedItem || !detail) return;
+                void runAction(async () => {
+                  const latest = await superAgentApi.settings();
+                  const nextPatch = withAgentEnabled(latest, agentId, true);
+                  const saved = await superAgentApi.saveSettings({
+                    ...latest,
+                    ...nextPatch,
+                  });
+                  setAllowedByNode((prev) => ({
+                    ...prev,
+                    __local__: saved.workerApps ?? [],
+                  }));
+                  await superAgentApi.start(selectedItem.root, detail.task.id);
+                  toast.success(t("tasks.router.started"));
+                  await reloadDetailAndList(selectedItem);
+                });
+              }
+            : undefined
+        }
         onAutoPause={() => {
           if (!selectedItem || !detail) return;
           void runAction(async () => {

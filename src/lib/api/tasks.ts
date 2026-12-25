@@ -426,7 +426,49 @@ export function taskErrorMessage(
     case "terminal-unsupported":
     case "unsupported-platform":
       return t("tasks.errors.terminalUnsupported");
-    default:
+    case "worker-not-allowed":
+      return "所选 Bot 当前未开启任务派发权限，请先在自动调度设置中勾选启用";
+    case "no-worker-configured":
+      return "当前没有已启用派发的 Bot，请先在自动调度设置中勾选至少一个 Bot";
+    case "task-already-running":
+      return "该任务已在运行中";
+    case "lease-busy":
+      return "该任务正在启动中，请稍候重试";
+    case "no-agent-to-start":
+      return "请先选择负责执行的 Bot";
+    default: {
+      if (code.startsWith("agent-disabled:")) {
+        const rest = code.slice("agent-disabled:".length);
+        const sep = rest.indexOf(":");
+        const id = sep >= 0 ? rest.slice(0, sep) : rest;
+        const name = sep >= 0 ? rest.slice(sep + 1) : "";
+        const label = (name || id || "当前 Bot").trim();
+        return `负责该任务的 Bot「${label}」当前已停用派发，可在右侧点「启用并开始」或转交其他 Bot`;
+      }
+      if (code.startsWith("unknown-assignee:")) {
+        const id = code.slice("unknown-assignee:".length).trim();
+        return `找不到指派的 Bot「${id}」，请在右侧「转交 Bot」改派给可用 Bot`;
+      }
+      if (code.startsWith("agent-not-allowed:")) {
+        const id = code.slice("agent-not-allowed:".length).trim();
+        return `所选 Bot「${id}」当前未开启任务派发权限`;
+      }
+      if (code.startsWith("unknown-router-agent")) {
+        return "未找到对应的执行 Bot 配置";
+      }
+      if (code.startsWith("blocked-by:")) {
+        const dep = code.slice("blocked-by:".length).trim();
+        return `前置依赖任务 ${dep} 尚未完成`;
+      }
+      if (code.startsWith("worktree-failed:")) {
+        const detail = code.slice("worktree-failed:".length).trim();
+        return `准备独立工作树失败：${detail}`;
+      }
+      if (code.startsWith("dispatch-failed:")) {
+        const detail = code.slice("dispatch-failed:".length).trim();
+        return `启动执行进程失败：${detail}`;
+      }
       return code;
+    }
   }
 }

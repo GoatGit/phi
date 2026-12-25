@@ -42,7 +42,7 @@ pub fn router_agent_models(
 
 #[tauri::command]
 pub fn router_settings(state: State<'_, AppState>) -> Result<RouterSettings, String> {
-    state.db.router_settings().map_err(|e| e.to_string())
+    crate::bots::commands::ensure_lead_bot(&state.db)
 }
 
 #[tauri::command]
@@ -73,7 +73,7 @@ pub fn router_save_settings(
 pub fn router_status(state: State<'_, AppState>) -> Result<RouterStatus, String> {
     let now = store::now_ms();
     Ok(RouterStatus {
-        settings: state.db.router_settings().map_err(|e| e.to_string())?,
+        settings: crate::bots::commands::ensure_lead_bot(&state.db)?,
         runs: state.db.router_runs().map_err(|e| e.to_string())?,
         traces: state.db.router_traces(20).map_err(|e| e.to_string())?,
         today: state
@@ -126,7 +126,7 @@ pub fn task_session_arguments(
         .ok_or_else(|| "task-not-found".to_string())?;
     // 人点的「开始」与自动派发要是同一份参数，包括非交互模式；否则同一个任务
     // 从机器派发会结束，从人手里派发会停在提示符，调度器还以为它在跑。
-    let settings = state.db.router_settings().map_err(|e| e.to_string())?;
+    let settings = crate::bots::commands::ensure_lead_bot(&state.db)?;
     // 与「开始」同一套解析：卡片归属优先，其次这张卡上次派给谁，最后才是默认；
     // 归属认不出来就报错，不换人——换个人干等于改了用户的指派。
     let agent_id = preferred_agent(&candidate, &settings)?;
@@ -1347,7 +1347,7 @@ pub(crate) async fn start_task_locked(
     root: &str,
     task_id: &str,
 ) -> Result<(), String> {
-    let settings = db.router_settings().map_err(|e| e.to_string())?;
+    let settings = crate::bots::commands::ensure_lead_bot(db)?;
     let mut candidate =
         tick::resolve_task(db, Some(root), task_id).ok_or_else(|| "task-not-found".to_string())?;
     if candidate
@@ -1531,7 +1531,7 @@ pub async fn router_assign_task(
     fingerprint: String,
 ) -> Result<AssignOutcome, String> {
     let _guard = tick::TICK_LOCK.lock().await;
-    let settings = state.db.router_settings().map_err(|e| e.to_string())?;
+    let settings = crate::bots::commands::ensure_lead_bot(&state.db)?;
     // 只接受允许名单里的智能体：指派一个不参与派发的人，看起来像派了活，
     // 实际什么都不会发生，比直接报错更难查。
     if let Some(id) = agent_id.as_deref() {
@@ -1612,7 +1612,13 @@ pub(crate) fn preferred_agent(
 ) -> Result<String, String> {
     match candidate.assignee_agent(settings) {
         Some(Ok(id)) => Ok(id),
-        Some(Err(id)) => Err(format!("unknown-assignee:{id}")),
+        Some(Err(id)) => {
+            if let Some(bot) = settings.agents.iter().find(|a| a.id == id) {
+                Err(format!("agent-disabled:{}:{}", bot.id, bot.name))
+            } else {
+                Err(format!("unknown-assignee:{id}"))
+            }
+        }
         None => candidate
             .run
             .as_ref()

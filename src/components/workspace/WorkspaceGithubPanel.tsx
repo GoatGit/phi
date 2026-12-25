@@ -33,7 +33,8 @@ import {
   type GithubItemSummary,
 } from "@/lib/api/githubTracker";
 import { formatRemotePeerError, netApi } from "@/lib/api/net";
-import { tasksApi } from "@/lib/api/tasks";
+import { superAgentApi } from "@/lib/api/superAgent";
+import { taskErrorMessage, tasksApi } from "@/lib/api/tasks";
 import { copyText } from "@/lib/clipboard";
 import { reportFrontendError } from "@/lib/frontendLogger";
 import { cn } from "@/lib/utils";
@@ -155,7 +156,7 @@ export function WorkspaceGithubPanel({
       : null;
 
   const [availableBots, setAvailableBots] = useState<
-    Array<{ id: string; name: string }>
+    Array<{ id: string; name: string; disabled?: boolean }>
   >(() =>
     propBots && propBots.length > 0
       ? propBots.map((b) => ({ id: b.id, name: b.name }))
@@ -197,31 +198,54 @@ export function WorkspaceGithubPanel({
   const linkedSeqRef = useRef(0);
   const detailBodyRef = useRef<HTMLDivElement | null>(null);
 
-  // 同步可用 Bot 列表（本机或远端）
+  // 同步可用 Bot 列表与派发白名单（本机或远端）
   useEffect(() => {
-    if (!nodeId && propBots && propBots.length > 0) {
-      setAvailableBots(propBots.map((b) => ({ id: b.id, name: b.name })));
-      return;
-    }
     let cancelled = false;
+    const applyWithAllowed = (
+      rawBots: Array<{ id: string; name: string }>,
+      workerApps?: string[] | null,
+    ) => {
+      if (cancelled || rawBots.length === 0) return;
+      const hasAllowlist = Array.isArray(workerApps);
+      const allowed = hasAllowlist ? workerApps : [];
+      setAvailableBots(
+        rawBots.map((b) => ({
+          id: b.id,
+          name: b.name || b.id,
+          disabled: hasAllowlist && !allowed.includes(b.id),
+        })),
+      );
+    };
+
     const loadBots = async () => {
       try {
         if (nodeId) {
-          const res = await netApi.peerCall<{
-            bots?: Array<{ id: string; name: string }>;
-          }>(nodeId, "bot.list", {});
-          if (!cancelled && Array.isArray(res.bots) && res.bots.length > 0) {
-            setAvailableBots(
-              res.bots.map((b) => ({ id: b.id, name: b.name || b.id })),
-            );
+          const [botsRes, routerRes] = await Promise.all([
+            netApi.peerCall<{
+              bots?: Array<{ id: string; name: string }>;
+            }>(nodeId, "bot.list", {}),
+            netApi
+              .peerCall<{ workerApps?: string[] }>(nodeId, "router.status", {})
+              .catch(() => null),
+          ]);
+          if (Array.isArray(botsRes.bots) && botsRes.bots.length > 0) {
+            applyWithAllowed(botsRes.bots, routerRes?.workerApps);
           }
         } else {
-          const list = await botsApi.listBots();
-          if (!cancelled && list.length > 0) {
-            setAvailableBots(list.map((b) => ({ id: b.id, name: b.name })));
+          const [list, routerSettings] = await Promise.all([
+            propBots && propBots.length > 0
+              ? Promise.resolve(propBots)
+              : botsApi.listBots(),
+            superAgentApi.settings().catch(() => null),
+          ]);
+          if (list.length > 0) {
+            applyWithAllowed(list, routerSettings?.workerApps);
           }
         }
       } catch (err) {
+        if (!nodeId && propBots && propBots.length > 0 && !cancelled) {
+          setAvailableBots(propBots.map((b) => ({ id: b.id, name: b.name })));
+        }
         reportFrontendError("WorkspaceGithubPanel.loadBots", err);
       }
     };
@@ -451,6 +475,12 @@ export function WorkspaceGithubPanel({
   }, []);
 
   const defaultBotId = useMemo(() => {
+    const activeLead = availableBots.find(
+      (b) => b.id === "lead" && !b.disabled,
+    );
+    if (activeLead) return activeLead.id;
+    const firstActive = availableBots.find((b) => !b.disabled);
+    if (firstActive) return firstActive.id;
     const lead = availableBots.find((b) => b.id === "lead");
     return lead?.id ?? availableBots[0]?.id ?? "lead";
   }, [availableBots]);
@@ -579,7 +609,10 @@ export function WorkspaceGithubPanel({
           );
         } else if (result.startError) {
           toast.warning(
-            `任务已加入看板，但自动启动未成功：${result.startError}`,
+            `任务已加入看板，但自动启动未成功：${taskErrorMessage(
+              result.startError,
+              (k) => k,
+            )}`,
           );
         } else {
           toast.success(`已创建任务「${result.detail.task.title}」`);
