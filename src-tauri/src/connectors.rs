@@ -1983,7 +1983,7 @@ pub struct OAuthStartResult {
     pub message: String,
 }
 
-fn find_gh_binary() -> Option<PathBuf> {
+pub(crate) fn find_gh_binary() -> Option<PathBuf> {
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
             for name in ["gh", "gh.exe"] {

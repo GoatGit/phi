@@ -14,6 +14,9 @@ use crate::Database;
 const MAX_PROMOTED_TITLE_CHARS: usize = 100;
 const MAX_PROMOTED_BODY_CHARS: usize = 16_000;
 const MAX_LIST_ITEMS: usize = 12;
+const MAX_EXTRA_LABELS: usize = 12;
+const MAX_EXTRA_LABEL_CHARS: usize = 96;
+const MAX_SOURCE_URL_CHARS: usize = 512;
 
 /// 对话内容提炼后的结构化任务草稿（用于会话内确认卡预填）。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -60,6 +63,18 @@ pub struct PromoteTaskInput {
     pub assignee_bot_id: Option<String>,
     #[serde(default)]
     pub auto_start: bool,
+    /// 外部来源补充标签（如 `github:issue#123` / `github:pr#45`），用于去重溯源。
+    #[serde(default)]
+    pub extra_labels: Option<Vec<String>>,
+    /// PR Review 转任务时指定的基准分支（如 PR 的 `headRefName`），派发 worktree 时从此分支检出。
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    /// PR 对应的 Git remote 名称（如 `upstream` / `origin`），防止多远端 Fork 仓库误从错误远端拉取。
+    #[serde(default)]
+    pub base_remote: Option<String>,
+    /// 外部来源链接（如 GitHub Issue / PR URL），写入任务描述顶部供审阅追溯。
+    #[serde(default)]
+    pub source_url: Option<String>,
 }
 
 /// 结构化建卡返回结果。
@@ -326,6 +341,27 @@ pub fn format_structured_description(input: &PromoteTaskInput) -> String {
     }
 
     let mut sections = Vec::new();
+    let clean_url = input.source_url.as_deref().map(str::trim).filter(|u| {
+        (u.starts_with("https://") || u.starts_with("http://"))
+            && u.chars().count() <= MAX_SOURCE_URL_CHARS
+            && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+    });
+    let clean_branch = input
+        .base_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .and_then(|b| crate::super_agent::worktree::validate_branch_ref(b).ok());
+    if clean_url.is_some() || clean_branch.is_some() {
+        let mut meta = Vec::new();
+        if let Some(url) = clean_url {
+            meta.push(format!("> 来源：{url}"));
+        }
+        if let Some(ref br) = clean_branch {
+            meta.push(format!("> 基准分支：`{br}`"));
+        }
+        sections.push(meta.join("\n"));
+    }
     if !goal.is_empty() {
         sections.push(format!("### 目标\n\n{goal}"));
     }
@@ -368,6 +404,30 @@ pub fn create_structured_task(
     if clean_title.is_empty() {
         return Err(AppError::InvalidInput("promote-content-empty".into()));
     }
+    let validated_base_branch = match input
+        .base_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_branch) => Some(
+            crate::super_agent::worktree::validate_branch_ref(raw_branch)
+                .map_err(AppError::InvalidInput)?,
+        ),
+        None => None,
+    };
+    let validated_base_remote = match input
+        .base_remote
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_remote) => Some(
+            crate::super_agent::worktree::validate_remote_name(raw_remote)
+                .map_err(AppError::InvalidInput)?,
+        ),
+        None => None,
+    };
     let workspace = crate::tasks::commands::open_or_init_in(db, &input.workspace_root)
         .map_err(AppError::InvalidInput)?;
 
@@ -378,6 +438,41 @@ pub fn create_structured_task(
     let mut labels = vec!["from-bot".to_string()];
     if held {
         labels.push("needs-clarification".to_string());
+    }
+    if let Some(clean_branch) = validated_base_branch {
+        labels.push(format!("base-branch:{clean_branch}"));
+    }
+    if let Some(clean_remote) = validated_base_remote {
+        labels.push(format!("base-remote:{clean_remote}"));
+    }
+    if let Some(extra) = input.extra_labels.as_ref() {
+        if extra.len() > MAX_EXTRA_LABELS {
+            log::warn!(
+                "promote task extra_labels truncated: count={} limit={MAX_EXTRA_LABELS}",
+                extra.len()
+            );
+        }
+        for raw_label in extra.iter().take(MAX_EXTRA_LABELS) {
+            let trimmed = raw_label.trim();
+            // 严禁通过 extra_labels 绕过 base_branch / base_remote 的专门格式校验
+            if trimmed.starts_with("base-branch:") || trimmed.starts_with("base-remote:") {
+                log::warn!("rejected reserved git origin prefix in extra_labels");
+                continue;
+            }
+            // 严格收敛到 YAML flow sequence 无需引号即可安全落盘的 ASCII 标记字符集
+            let clean: String = trimmed
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '#'))
+                .take(MAX_EXTRA_LABEL_CHARS)
+                .collect();
+            if clean.starts_with("base-branch:") || clean.starts_with("base-remote:") {
+                log::warn!("rejected normalized reserved git origin prefix in extra_labels");
+                continue;
+            }
+            if !clean.is_empty() && !labels.contains(&clean) {
+                labels.push(clean);
+            }
+        }
     }
     let assignees = input
         .assignee_bot_id
@@ -405,4 +500,50 @@ pub fn create_structured_task(
     let detail =
         crate::tasks::repository::create(&workspace, &new_task).map_err(AppError::Config)?;
     Ok((detail, held))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_structured_description_includes_source_url_and_valid_base_branch() {
+        let input = PromoteTaskInput {
+            workspace_root: "/tmp/ws".into(),
+            title: "#42 Fix auth race".into(),
+            content: String::new(),
+            goal: Some("Eliminate lock contention in auth refresh".into()),
+            scope: Some("src/auth.rs".into()),
+            non_goals: None,
+            acceptance: Some(vec!["cargo test passes".into()]),
+            open_questions: None,
+            decisions: None,
+            assignee_bot_id: Some("lead".into()),
+            auto_start: true,
+            extra_labels: Some(vec!["github:pr#42".into()]),
+            base_branch: Some("feat/auth-race".into()),
+            base_remote: Some("upstream".into()),
+            source_url: Some("https://github.com/GoatGit/phi/pull/42".into()),
+        };
+        let desc = format_structured_description(&input);
+        assert!(desc.contains("> 来源：https://github.com/GoatGit/phi/pull/42"));
+        assert!(desc.contains("> 基准分支：`feat/auth-race`"));
+        assert!(desc.contains("### 目标"));
+    }
+
+    #[test]
+    fn create_structured_task_rejects_flag_injection_in_base_branch() {
+        let db = Database::memory().expect("memory db");
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().to_string_lossy().into_owned();
+        let input = PromoteTaskInput {
+            workspace_root: root,
+            title: "Bad branch test".into(),
+            goal: Some("Test validation".into()),
+            base_branch: Some("--upload-pack=evil".into()),
+            ..Default::default()
+        };
+        let err = create_structured_task(&db, &input).expect_err("must reject invalid branch");
+        assert!(err.to_string().contains("invalid-branch-name"), "{err}");
+    }
 }

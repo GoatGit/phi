@@ -4656,6 +4656,55 @@ fn two_completed_cards_are_not_a_suggestion() {
     assert!(crate::super_agent::proposals::propose(&db, &RouterSettings::default()).is_empty());
 }
 
+/// 新提炼卡片从 To Do 挪进触发列后指纹会更新；`prepare_worktree` 必须收到挪列后的新指纹，
+/// 否则 `set_worktree` 会因 `stale-fingerprint` 失败并把自动启动的新卡直接踢回待办。
+#[test]
+fn prepare_worktree_after_status_move_requires_synced_candidate_fingerprint() {
+    let cfg = settings(false);
+
+    // 1) 反例：挪列后未同步 candidate.fingerprint 时，prepare_worktree 必然因 stale-fingerprint 失败
+    {
+        let ws = git_workspace(1, "To Do");
+        let stale_candidate =
+            tick::resolve_task(&ws.db, Some(&ws.root), "TASK-1").expect("resolve");
+        let opened = document::open(std::path::Path::new(&ws.root)).expect("open");
+        let moved = repository::set_status(
+            &opened,
+            "TASK-1",
+            &cfg.trigger_status,
+            &stale_candidate.fingerprint,
+        )
+        .expect("move to trigger status");
+        assert_ne!(moved.task.fingerprint, stale_candidate.fingerprint);
+        let stale_err = tick::prepare_worktree(&cfg, &stale_candidate)
+            .expect_err("stale fingerprint must be rejected");
+        assert!(stale_err.contains("stale-fingerprint"), "{stale_err}");
+    }
+
+    // 2) 正例：挪列后同步 candidate.fingerprint（对齐 start_task_locked），首次开树即成功写回卡片
+    {
+        let ws = git_workspace(1, "To Do");
+        let mut candidate = tick::resolve_task(&ws.db, Some(&ws.root), "TASK-1").expect("resolve");
+        let opened = document::open(std::path::Path::new(&ws.root)).expect("open");
+        let moved = repository::set_status(
+            &opened,
+            "TASK-1",
+            &cfg.trigger_status,
+            &candidate.fingerprint,
+        )
+        .expect("move to trigger status");
+        candidate.fingerprint = moved.task.fingerprint.clone();
+        candidate.status = moved.task.status;
+        candidate.discussion_hold = false;
+
+        let (tree_path, after_wt_fp) = tick::prepare_worktree(&cfg, &candidate)
+            .expect("prepare_worktree with synced fingerprint")
+            .expect("worktree created");
+        assert!(std::path::Path::new(&tree_path).is_dir());
+        assert_ne!(after_wt_fp, moved.task.fingerprint);
+    }
+}
+
 fn agent(id: &str, app: &str) -> RouterAgent {
     RouterAgent {
         id: id.into(),

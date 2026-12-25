@@ -13,6 +13,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  GitPullRequest,
   Image as ImageIcon,
   Music,
   Presentation,
@@ -27,6 +28,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { CodeFileEditor } from "./CodeFileEditor";
 import { FilePreviewPane } from "./FilePreviewPane";
+import { WorkspaceGithubPanel } from "./WorkspaceGithubPanel";
 import { WorkspaceGitPanel } from "./WorkspaceGitPanel";
 import { hasLanguageSupport } from "./codeLanguage";
 import {
@@ -99,12 +101,20 @@ type PendingAction =
 export function RepoFilesBrowser({
   root,
   onRevealWorkspace,
+  bots,
+  onWorkspacesChanged,
+  onOpenTerminal,
 }: {
   root: string;
   onRevealWorkspace?: (root: string) => void;
+  bots?: Array<{ id: string; name: string }>;
+  onWorkspacesChanged?: () => void;
+  onOpenTerminal?: () => void;
 }) {
   const { t } = useTranslation();
-  const [panelMode, setPanelMode] = useState<"files" | "git">("files");
+  const [panelMode, setPanelMode] = useState<"files" | "git" | "github">(
+    "files",
+  );
   const [gitChangeCount, setGitChangeCount] = useState<number | null>(null);
   const [cwdRel, setCwdRel] = useState("");
   const [entries, setEntries] = useState<FsEntry[]>([]);
@@ -563,6 +573,19 @@ export function RepoFilesBrowser({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setPanelMode("github")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11.5px] transition-colors",
+              panelMode === "github"
+                ? "bg-surface font-medium text-fg-1"
+                : "text-fg-3 hover:text-fg-1",
+            )}
+          >
+            <GitPullRequest className="h-3 w-3" />
+            Issues / PR
+          </button>
         </div>
 
         {panelMode === "files" ? (
@@ -629,6 +652,14 @@ export function RepoFilesBrowser({
 
       {panelMode === "git" ? (
         <WorkspaceGitPanel root={root} onCountChange={setGitChangeCount} />
+      ) : panelMode === "github" ? (
+        <WorkspaceGithubPanel
+          key={root}
+          root={root}
+          bots={bots}
+          onTasksChanged={onWorkspacesChanged}
+          onOpenTerminal={onOpenTerminal}
+        />
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-3">
           <div className="overflow-y-auto rounded-panel border border-border bg-surface p-2 md:col-span-1">

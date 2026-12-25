@@ -11,6 +11,7 @@ import {
   Folder,
   FolderGit2,
   GitMerge,
+  GitPullRequest,
   MessageSquare,
   Pencil,
   Plus,
@@ -34,6 +35,7 @@ import {
 } from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { cn } from "@/lib/utils";
+import { WorkspaceGithubPanel } from "@/components/workspace/WorkspaceGithubPanel";
 import { RemotePtyPanel } from "./RemotePtyPanel";
 
 interface RemoteTaskRow {
@@ -101,6 +103,7 @@ export function RemoteWorkspaceView({
   const [creating, setCreating] = useState(false);
 
   // Files state
+  const [filesSubMode, setFilesSubMode] = useState<"files" | "github">("files");
   const [cwdRel, setCwdRel] = useState("");
   const [entries, setEntries] = useState<RemoteFsEntry[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
@@ -889,279 +892,329 @@ export function RemoteWorkspaceView({
           ) : tab === "files" ? (
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-fg-3">
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={!cwdRel || filesLoading}
-                    onClick={handleGoUp}
-                    className="h-7 px-2 text-[12px]"
-                  >
-                    <ChevronLeft className="me-0.5 h-3.5 w-3.5" />
-                    上级
-                  </Button>
-                  <span className="truncate font-mono text-fg-2">
-                    /{cwdRel || "."}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute start-2 top-1/2 h-3 w-3 -translate-y-1/2 text-fg-3" />
-                    <Input
-                      value={fileSearch}
-                      onChange={(e) => setFileSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229)
-                          return;
-                        if (e.key === "Enter") {
-                          const q = fileSearch.trim();
-                          if (!q) {
-                            setSearchResults(null);
-                            return;
-                          }
-                          const seq = ++searchReqRef.current;
-                          setSearchingFiles(true);
-                          void netApi
-                            .peerCall<{
-                              matches?: Array<{
-                                name: string;
-                                path: string;
-                                size: number;
-                              }>;
-                            }>(workspace.nodeId, "fs.search", {
-                              root: workspace.root,
-                              query: q,
-                            })
-                            .then((r) => {
-                              if (seq === searchReqRef.current) {
-                                setSearchResults(r.matches ?? []);
-                              }
-                            })
-                            .catch((err) => {
-                              if (seq === searchReqRef.current) {
-                                setSearchResults([]);
-                                toast.error(
-                                  err instanceof Error
-                                    ? err.message
-                                    : "远程文件搜索失败",
-                                );
-                              }
-                            })
-                            .finally(() => {
-                              if (seq === searchReqRef.current) {
-                                setSearchingFiles(false);
-                              }
-                            });
-                        }
-                      }}
-                      aria-label="搜索远程文件名"
-                      placeholder="搜索文件名…"
-                      className="h-7 w-48 ps-6 text-[11.5px]"
-                    />
-                  </div>
-                  {searchResults !== null && (
-                    <Button
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-control border border-border bg-subtle p-0.5">
+                    <button
                       type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 text-[11px]"
-                      onClick={() => {
-                        setSearchResults(null);
-                        setFileSearch("");
-                      }}
+                      onClick={() => setFilesSubMode("files")}
+                      className={cn(
+                        "rounded px-2.5 py-1 text-[11.5px] transition-colors",
+                        filesSubMode === "files"
+                          ? "bg-surface font-medium text-fg-1"
+                          : "text-fg-3 hover:text-fg-1",
+                      )}
                     >
-                      清除
-                    </Button>
+                      文件
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilesSubMode("github")}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11.5px] transition-colors",
+                        filesSubMode === "github"
+                          ? "bg-surface font-medium text-fg-1"
+                          : "text-fg-3 hover:text-fg-1",
+                      )}
+                    >
+                      <GitPullRequest className="h-3 w-3" />
+                      Issues / PR
+                    </button>
+                  </div>
+                  {filesSubMode === "files" && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={!cwdRel || filesLoading}
+                        onClick={handleGoUp}
+                        className="h-7 px-2 text-[12px]"
+                      >
+                        <ChevronLeft className="me-0.5 h-3.5 w-3.5" />
+                        上级
+                      </Button>
+                      <span className="truncate font-mono text-fg-2">
+                        /{cwdRel || "."}
+                      </span>
+                    </>
                   )}
                 </div>
-              </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                <div className="space-y-1 rounded-panel border border-border bg-surface p-2 md:col-span-1">
-                  {filesLoading || searchingFiles ? (
-                    <div className="py-6 text-center text-[12px] text-fg-3">
-                      加载中…
+                {filesSubMode === "files" && (
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute start-2 top-1/2 h-3 w-3 -translate-y-1/2 text-fg-3" />
+                      <Input
+                        value={fileSearch}
+                        onChange={(e) => setFileSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229)
+                            return;
+                          if (e.key === "Enter") {
+                            const q = fileSearch.trim();
+                            if (!q) {
+                              setSearchResults(null);
+                              return;
+                            }
+                            const seq = ++searchReqRef.current;
+                            setSearchingFiles(true);
+                            void netApi
+                              .peerCall<{
+                                matches?: Array<{
+                                  name: string;
+                                  path: string;
+                                  size: number;
+                                }>;
+                              }>(workspace.nodeId, "fs.search", {
+                                root: workspace.root,
+                                query: q,
+                              })
+                              .then((r) => {
+                                if (seq === searchReqRef.current) {
+                                  setSearchResults(r.matches ?? []);
+                                }
+                              })
+                              .catch((err) => {
+                                if (seq === searchReqRef.current) {
+                                  setSearchResults([]);
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "远程文件搜索失败",
+                                  );
+                                }
+                              })
+                              .finally(() => {
+                                if (seq === searchReqRef.current) {
+                                  setSearchingFiles(false);
+                                }
+                              });
+                          }
+                        }}
+                        aria-label="搜索远程文件名"
+                        placeholder="搜索文件名…"
+                        className="h-7 w-48 ps-6 text-[11.5px]"
+                      />
                     </div>
-                  ) : searchResults !== null ? (
-                    searchResults.length === 0 ? (
+                    {searchResults !== null && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-[11px]"
+                        onClick={() => {
+                          setSearchResults(null);
+                          setFileSearch("");
+                        }}
+                      >
+                        清除
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+              {filesSubMode === "github" ? (
+                <WorkspaceGithubPanel
+                  key={`${workspace.nodeId}:${workspace.root}`}
+                  root={workspace.root}
+                  nodeId={workspace.nodeId}
+                  onTasksChanged={() => void loadTasks()}
+                  onOpenTerminal={() => setTab("terminal")}
+                />
+              ) : (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <div className="space-y-1 rounded-panel border border-border bg-surface p-2 md:col-span-1">
+                    {filesLoading || searchingFiles ? (
                       <div className="py-6 text-center text-[12px] text-fg-3">
-                        无匹配文件
+                        加载中…
+                      </div>
+                    ) : searchResults !== null ? (
+                      searchResults.length === 0 ? (
+                        <div className="py-6 text-center text-[12px] text-fg-3">
+                          无匹配文件
+                        </div>
+                      ) : (
+                        searchResults.map((m) => (
+                          <button
+                            key={m.path}
+                            type="button"
+                            disabled={savingFile}
+                            onClick={() => {
+                              void handleOpenFile({
+                                name: m.name,
+                                path: m.path,
+                                isDir: false,
+                                size: m.size,
+                              });
+                            }}
+                            className="flex w-full flex-col rounded-md px-2 py-1.5 text-start text-[12px] hover:bg-subtle"
+                          >
+                            <span className="truncate text-fg-1">{m.name}</span>
+                            <span className="truncate font-mono text-[10.5px] text-fg-3">
+                              {m.path}
+                            </span>
+                          </button>
+                        ))
+                      )
+                    ) : entries.length === 0 ? (
+                      <div className="py-6 text-center text-[12px] text-fg-3">
+                        空目录
                       </div>
                     ) : (
-                      searchResults.map((m) => (
+                      entries.map((entry) => (
                         <button
-                          key={m.path}
+                          key={entry.path}
                           type="button"
                           disabled={savingFile}
                           onClick={() => {
-                            void handleOpenFile({
-                              name: m.name,
-                              path: m.path,
-                              isDir: false,
-                              size: m.size,
-                            });
+                            void handleOpenFile(entry);
                           }}
-                          className="flex w-full flex-col rounded-md px-2 py-1.5 text-start text-[12px] hover:bg-subtle"
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[12.5px] transition-colors hover:bg-subtle",
+                            previewFile?.path === entry.path &&
+                              "bg-subtle font-medium text-fg-1",
+                          )}
                         >
-                          <span className="truncate text-fg-1">{m.name}</span>
-                          <span className="truncate font-mono text-[10.5px] text-fg-3">
-                            {m.path}
+                          {entry.isDir ? (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-action" />
+                          ) : (
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                          )}
+                          <span className="min-w-0 flex-1 truncate">
+                            {entry.name}
                           </span>
                         </button>
                       ))
-                    )
-                  ) : entries.length === 0 ? (
-                    <div className="py-6 text-center text-[12px] text-fg-3">
-                      空目录
-                    </div>
-                  ) : (
-                    entries.map((entry) => (
-                      <button
-                        key={entry.path}
-                        type="button"
-                        disabled={savingFile}
-                        onClick={() => {
-                          void handleOpenFile(entry);
-                        }}
-                        className={cn(
-                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-[12.5px] transition-colors hover:bg-subtle",
-                          previewFile?.path === entry.path &&
-                            "bg-subtle font-medium text-fg-1",
-                        )}
-                      >
-                        {entry.isDir ? (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-action" />
-                        ) : (
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-fg-3" />
-                        )}
-                        <span className="min-w-0 flex-1 truncate">
-                          {entry.name}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-                <div className="rounded-panel border border-border bg-surface md:col-span-2">
-                  {previewFile ? (
-                    <>
-                      <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
-                        <span className="truncate font-mono text-fg-2">
-                          {previewFile.path}
-                        </span>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {previewFile.truncated && (
-                            <span>已截断（256KB）</span>
-                          )}
-                          {!previewFile.isBinary &&
-                            !previewFile.truncated &&
-                            (editingFile ? (
-                              <>
+                    )}
+                  </div>
+                  <div className="rounded-panel border border-border bg-surface md:col-span-2">
+                    {previewFile ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-1.5 text-[11px] text-fg-3">
+                          <span className="truncate font-mono text-fg-2">
+                            {previewFile.path}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {previewFile.truncated && (
+                              <span>已截断（256KB）</span>
+                            )}
+                            {!previewFile.isBinary &&
+                              !previewFile.truncated &&
+                              (editingFile ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 px-2 text-[11px]"
+                                    onClick={() => setEditingFile(false)}
+                                  >
+                                    取消
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={savingFile}
+                                    className="h-6 px-2 text-[11px]"
+                                    onClick={() => {
+                                      const targetWsKey = wsKey;
+                                      const targetPath = previewFile.path;
+                                      const contentToSave = editContent;
+                                      setSavingFile(true);
+                                      void netApi
+                                        .peerCall(
+                                          workspace.nodeId,
+                                          "fs.write",
+                                          {
+                                            root: workspace.root,
+                                            path: targetPath,
+                                            content: contentToSave,
+                                          },
+                                        )
+                                        .then(() => {
+                                          if (
+                                            wsKeyRef.current !== targetWsKey ||
+                                            previewPathRef.current !==
+                                              targetPath
+                                          ) {
+                                            toast.success(
+                                              `已保存远端文件 ${targetPath}`,
+                                            );
+                                            return;
+                                          }
+                                          setPreviewFile((prev) =>
+                                            prev && prev.path === targetPath
+                                              ? {
+                                                  ...prev,
+                                                  content: contentToSave,
+                                                }
+                                              : prev,
+                                          );
+                                          setEditingFile(false);
+                                          toast.success("已保存远端文件");
+                                        })
+                                        .catch((err) => {
+                                          if (wsKeyRef.current !== targetWsKey)
+                                            return;
+                                          toast.error(
+                                            formatRemotePeerError(
+                                              err,
+                                              "保存失败",
+                                            ),
+                                          );
+                                        })
+                                        .finally(() => {
+                                          if (
+                                            wsKeyRef.current === targetWsKey
+                                          ) {
+                                            setSavingFile(false);
+                                          }
+                                        });
+                                    }}
+                                  >
+                                    <Save className="me-1 h-3 w-3" />
+                                    保存
+                                  </Button>
+                                </>
+                              ) : (
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="ghost"
                                   className="h-6 px-2 text-[11px]"
-                                  onClick={() => setEditingFile(false)}
-                                >
-                                  取消
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={savingFile}
-                                  className="h-6 px-2 text-[11px]"
                                   onClick={() => {
-                                    const targetWsKey = wsKey;
-                                    const targetPath = previewFile.path;
-                                    const contentToSave = editContent;
-                                    setSavingFile(true);
-                                    void netApi
-                                      .peerCall(workspace.nodeId, "fs.write", {
-                                        root: workspace.root,
-                                        path: targetPath,
-                                        content: contentToSave,
-                                      })
-                                      .then(() => {
-                                        if (
-                                          wsKeyRef.current !== targetWsKey ||
-                                          previewPathRef.current !== targetPath
-                                        ) {
-                                          toast.success(
-                                            `已保存远端文件 ${targetPath}`,
-                                          );
-                                          return;
-                                        }
-                                        setPreviewFile((prev) =>
-                                          prev && prev.path === targetPath
-                                            ? {
-                                                ...prev,
-                                                content: contentToSave,
-                                              }
-                                            : prev,
-                                        );
-                                        setEditingFile(false);
-                                        toast.success("已保存远端文件");
-                                      })
-                                      .catch((err) => {
-                                        if (wsKeyRef.current !== targetWsKey)
-                                          return;
-                                        toast.error(
-                                          formatRemotePeerError(
-                                            err,
-                                            "保存失败",
-                                          ),
-                                        );
-                                      })
-                                      .finally(() => {
-                                        if (wsKeyRef.current === targetWsKey) {
-                                          setSavingFile(false);
-                                        }
-                                      });
+                                    setEditContent(previewFile.content);
+                                    setEditingFile(true);
                                   }}
                                 >
-                                  <Save className="me-1 h-3 w-3" />
-                                  保存
+                                  <Pencil className="me-1 h-3 w-3" />
+                                  编辑
                                 </Button>
-                              </>
-                            ) : (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-6 px-2 text-[11px]"
-                                onClick={() => {
-                                  setEditContent(previewFile.content);
-                                  setEditingFile(true);
-                                }}
-                              >
-                                <Pencil className="me-1 h-3 w-3" />
-                                编辑
-                              </Button>
-                            ))}
+                              ))}
+                          </div>
                         </div>
+                        {editingFile ? (
+                          <textarea
+                            value={editContent}
+                            onChange={(e) => setEditContent(e.target.value)}
+                            className="h-[440px] w-full resize-none bg-transparent p-3 font-mono text-[11.5px] leading-relaxed text-fg-1 outline-none"
+                          />
+                        ) : (
+                          <pre className="max-h-[460px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
+                            {previewFile.isBinary ||
+                            previewFile.content.includes("\0")
+                              ? "（二进制文件，暂不支持文本预览）"
+                              : previewFile.content || "（空文件）"}
+                          </pre>
+                        )}
+                      </>
+                    ) : (
+                      <div className="py-20 text-center text-[12.5px] text-fg-3">
+                        选择左侧文件查看或编辑
                       </div>
-                      {editingFile ? (
-                        <textarea
-                          value={editContent}
-                          onChange={(e) => setEditContent(e.target.value)}
-                          className="h-[440px] w-full resize-none bg-transparent p-3 font-mono text-[11.5px] leading-relaxed text-fg-1 outline-none"
-                        />
-                      ) : (
-                        <pre className="max-h-[460px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
-                          {previewFile.isBinary ||
-                          previewFile.content.includes("\0")
-                            ? "（二进制文件，暂不支持文本预览）"
-                            : previewFile.content || "（空文件）"}
-                        </pre>
-                      )}
-                    </>
-                  ) : (
-                    <div className="py-20 text-center text-[12.5px] text-fg-3">
-                      选择左侧文件查看或编辑
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
             </section>
           ) : tab === "diff" ? (
             <section className="space-y-3">

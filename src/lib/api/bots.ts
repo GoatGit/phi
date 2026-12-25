@@ -180,6 +180,10 @@ export interface PromoteTaskInput {
   decisions?: TaskDecision[] | null;
   assigneeBotId?: string | null;
   autoStart: boolean;
+  extraLabels?: string[] | null;
+  baseBranch?: string | null;
+  baseRemote?: string | null;
+  sourceUrl?: string | null;
 }
 
 export interface PromoteTaskResult {

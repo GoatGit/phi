@@ -25,6 +25,7 @@ mod exit_hook;
 mod gateway;
 mod gemini_config;
 mod gemini_mcp;
+pub mod github_tracker;
 mod grok_config;
 pub mod hermes_config;
 mod init_status;
@@ -1733,6 +1734,8 @@ pub fn run() {
             net::commands::workspace_fs_read,
             net::commands::workspace_fs_read_binary,
             net::commands::workspace_git_diff,
+            github_tracker::workspace_github_list,
+            github_tracker::workspace_github_detail,
             voice::voice_start_recording,
             voice::voice_stop_recording,
             voice::voice_cancel_recording,

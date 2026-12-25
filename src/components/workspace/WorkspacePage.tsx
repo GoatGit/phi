@@ -824,6 +824,9 @@ export function WorkspacePage({
           <RepoFilesBrowser
             root={workspace.root}
             onRevealWorkspace={isMissing ? undefined : onRevealWorkspace}
+            bots={bots}
+            onWorkspacesChanged={onWorkspacesChanged}
+            onOpenTerminal={() => onTabChange("terminal")}
           />
         ) : tab === "terminal" ? (
           renderTerminalTab()

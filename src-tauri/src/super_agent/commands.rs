@@ -1348,7 +1348,7 @@ pub(crate) async fn start_task_locked(
     task_id: &str,
 ) -> Result<(), String> {
     let settings = db.router_settings().map_err(|e| e.to_string())?;
-    let candidate =
+    let mut candidate =
         tick::resolve_task(db, Some(root), task_id).ok_or_else(|| "task-not-found".to_string())?;
     if candidate
         .run
@@ -1389,7 +1389,10 @@ pub(crate) async fn start_task_locked(
             &candidate.fingerprint,
         )
         .map_err(|error| format!("status-move-failed:{error}"))?;
-        fingerprint = moved.task.fingerprint;
+        fingerprint = moved.task.fingerprint.clone();
+        candidate.fingerprint = moved.task.fingerprint;
+        candidate.status = moved.task.status;
+        candidate.discussion_hold = false;
     }
 
     let now = store::now_ms();
@@ -1413,7 +1416,7 @@ pub(crate) async fn start_task_locked(
         Ok(Some((cwd, print))) => (Some(cwd), print),
         Ok(None) => (None, fingerprint),
         Err(error) => {
-            let _ = tick::park_card(&candidate.root, task_id, &candidate.fingerprint);
+            let _ = tick::park_card(&candidate.root, task_id, &fingerprint);
             let _ = db.release_router_lease(&candidate.root, task_id);
             return Err(format!("worktree-failed:{error}"));
         }

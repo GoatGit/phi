@@ -851,15 +851,26 @@ pub(crate) fn prepare_worktree(
     if !settings.worktree_enabled {
         return Ok(None);
     }
-    let Some(tree) = worktree::ensure(&candidate.root, &candidate.task_id)? else {
-        return Ok(None);
-    };
     let workspace = document::open(std::path::Path::new(&candidate.root))
         .map_err(|error| format!("no-backlog:{error}"))?;
+    let existing_detail = repository::read(&workspace, &candidate.task_id).ok();
+    let (source_branch, source_remote, pr_number) = existing_detail
+        .as_ref()
+        .map(|detail| worktree::parse_task_git_origin(&detail.task.labels))
+        .unwrap_or((None, None, None));
+    let Some(tree) = worktree::ensure_from_source(
+        &candidate.root,
+        &candidate.task_id,
+        source_branch.as_deref(),
+        source_remote.as_deref(),
+        pr_number,
+    )?
+    else {
+        return Ok(None);
+    };
     // 返工接着同一棵树干时，基线必须是第一次开树那一刻的提交，不能拿现在的
     // HEAD 重算：那样前一次尝试的改动会从 diff 里消失。
-    let recorded = repository::read(&workspace, &candidate.task_id)
-        .ok()
+    let recorded = existing_detail
         .and_then(|detail| detail.task.base)
         .filter(|base| !base.is_empty());
     let base = recorded.as_deref().unwrap_or(&tree.base);

@@ -3213,8 +3213,55 @@ async fn handle_extended_op(
                 json!({ "status": crate::bots::workspace_ctx::inspect_workspace_status(&root) }),
             ))
         }
+        ops::GITHUB_LIST => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let query = p
+                .get("query")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|q| !q.is_empty());
+            let limit = p.get("limit").and_then(Value::as_u64).map(|n| n as usize);
+            Some(
+                match crate::github_tracker::list_workspace_github_items(
+                    db,
+                    s("root"),
+                    s("kind"),
+                    query,
+                    limit,
+                )
+                .await
+                {
+                    Ok(res) => mesh_ok(id, serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        ops::GITHUB_DETAIL => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let number = p.get("number").and_then(Value::as_u64).unwrap_or(0);
+            Some(
+                match crate::github_tracker::get_workspace_github_detail(
+                    db,
+                    s("root"),
+                    s("kind"),
+                    number,
+                )
+                .await
+                {
+                    Ok(detail) => mesh_ok(
+                        id,
+                        serde_json::to_value(detail).unwrap_or_else(|_| json!({})),
+                    ),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
         "bot.distill_task" => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_chat(db, remote_id) && !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
             let content = s("content");

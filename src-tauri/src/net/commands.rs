@@ -1664,16 +1664,20 @@ const ALLOWED_PEER_CALL_OPS: &[&str] = &[
     "thread.rename",
     "thread.delete",
     "thread.mount_workspace",
+    "bot.list",
     "bot.threads_for_workspace",
     "bot.workspace_status",
     "bot.distill_task",
     "bot.promote_task",
     "bot.memory.get",
     "bot.memory.save",
+    "task.list",
     "task.inbox",
     "task.read",
     "task.archive",
     "task.set_schedule",
+    "github.list",
+    "github.detail",
     "router.status",
     "router.start",
     "router.pause",
@@ -1899,4 +1903,27 @@ pub async fn net_peer_call(
             .unwrap_or_else(|| format!("远端调用失败：{op_trimmed}")));
     }
     Ok(resp.payload)
+}
+
+#[cfg(test)]
+mod peer_call_allowlist_tests {
+    use super::ALLOWED_PEER_CALL_OPS;
+    use phi_mesh_core::protocol::ops;
+
+    #[test]
+    fn allowed_peer_call_ops_covers_remote_github_tracker_and_task_distill_flow() {
+        for required in [
+            ops::GITHUB_LIST,
+            ops::GITHUB_DETAIL,
+            ops::BOT_LIST,
+            ops::TASK_LIST,
+            "bot.distill_task",
+            "bot.promote_task",
+        ] {
+            assert!(
+                ALLOWED_PEER_CALL_OPS.contains(&required),
+                "ALLOWED_PEER_CALL_OPS missing {required}"
+            );
+        }
+    }
 }
