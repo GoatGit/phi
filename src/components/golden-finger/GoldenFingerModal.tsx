@@ -497,6 +497,7 @@ export function GoldenFingerModal({
   } | null>(null);
 
   const [distilling, setDistilling] = useState(false);
+  const [hasStructuredDraft, setHasStructuredDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -573,6 +574,7 @@ export function GoldenFingerModal({
         }
         setQuestions(draft.openQuestions);
         setAnswers(draft.openQuestions.map(() => ""));
+        setHasStructuredDraft(true);
       } catch (err) {
         if (seq !== distillSeqRef.current) return;
         reportFrontendError("GoldenFingerModal.runDistill", err);
@@ -600,6 +602,7 @@ export function GoldenFingerModal({
     setBatchLoading(false);
     setBatchDepMode("serial");
     setBatchItems([]);
+    setHasStructuredDraft(false);
 
     const desiredKey = envelope.workspaceRoot
       ? `${envelope.nodeId ?? "local"}::${envelope.workspaceRoot}`
@@ -1165,6 +1168,13 @@ export function GoldenFingerModal({
   const shortcutLabel = isMac() ? "⌘⇧T" : "Ctrl+Shift+T";
   const submitShortcut = isMac() ? "⌘↵" : "Ctrl+Enter";
 
+  const showDraftCard =
+    !isFlashMode ||
+    batchMode ||
+    distilling ||
+    hasStructuredDraft ||
+    questions.length > 0;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -1329,6 +1339,39 @@ export function GoldenFingerModal({
                   AI 提炼结构
                 </Button>
               </div>
+              {!showDraftCard && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+                  <label className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-3">
+                    <span>负责</span>
+                    <select
+                      aria-label="负责 Bot"
+                      value={assigneeBotId}
+                      disabled={submitting}
+                      onChange={(e) => setAssigneeBotId(e.target.value)}
+                      className={cn(
+                        "h-6 rounded-control border border-border bg-subtle px-1.5 text-[11.5px]",
+                        selectedBot?.disabled
+                          ? "text-warning-text"
+                          : "text-fg-1",
+                      )}
+                    >
+                      {availableBots.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.disabled ? `${b.name}（已停用派发）` : b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={submitting || !flashInput.trim()}
+                    onClick={() => toggleBatchMode(true)}
+                    className="rounded-control border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-border-strong hover:text-fg-1 disabled:opacity-45"
+                  >
+                    1→N 拆多卡
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             /* 现场模式：补充一句指令（支持语音）+ 可折叠原文核对 */
@@ -1405,170 +1448,277 @@ export function GoldenFingerModal({
             </div>
           )}
 
-          {/* 结构化任务草稿区（支持 单卡 / 1→N 批量拆卡） */}
-          <div className="space-y-2.5 rounded-panel border border-border bg-subtle p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div
-                role="tablist"
-                aria-label="拆卡模式"
-                className="inline-flex rounded-control border border-border bg-surface p-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!batchMode}
-                  disabled={submitting}
-                  onClick={() => toggleBatchMode(false)}
-                  className={cn(
-                    "rounded px-2 py-0.5 text-[11px] transition-colors",
-                    !batchMode
-                      ? "bg-subtle font-medium text-fg-1"
-                      : "text-fg-3 hover:text-fg-1",
-                  )}
+          {/* 结构化任务草稿区：闪念模式下默认隐藏，仅在现场模式 / 主动 AI 提炼 / 1→N 拆多卡时展开 */}
+          {showDraftCard && (
+            <div className="space-y-2.5 rounded-panel border border-border bg-subtle p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  role="tablist"
+                  aria-label="拆卡模式"
+                  className="inline-flex rounded-control border border-border bg-surface p-0.5"
                 >
-                  单卡
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={batchMode}
-                  disabled={submitting}
-                  onClick={() => toggleBatchMode(true)}
-                  className={cn(
-                    "rounded px-2 py-0.5 text-[11px] transition-colors",
-                    batchMode
-                      ? "bg-action-soft font-medium text-action"
-                      : "text-fg-3 hover:text-fg-1",
-                  )}
-                >
-                  1→N 拆多卡
-                </button>
-              </div>
-
-              {batchMode && (
-                <div className="flex items-center gap-1.5">
-                  <div className="inline-flex rounded-control border border-border bg-surface p-0.5 text-[10.5px]">
-                    <button
-                      type="button"
-                      onClick={() => setBatchDepMode("serial")}
-                      className={cn(
-                        "rounded px-1.5 py-0.5 transition-colors",
-                        batchDepMode === "serial"
-                          ? "bg-subtle font-medium text-fg-1"
-                          : "text-fg-3 hover:text-fg-1",
-                      )}
-                    >
-                      串行依赖
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBatchDepMode("parallel")}
-                      className={cn(
-                        "rounded px-1.5 py-0.5 transition-colors",
-                        batchDepMode === "parallel"
-                          ? "bg-subtle font-medium text-fg-1"
-                          : "text-fg-3 hover:text-fg-1",
-                      )}
-                    >
-                      并行工作树
-                    </button>
-                  </div>
                   <button
                     type="button"
-                    disabled={batchLoading || submitting}
-                    onClick={() => {
-                      const activeEnv: TaskCaptureEnvelope = isFlashMode
-                        ? {
-                            ...envelope,
-                            rawContent: flashInput.trim(),
-                            trusted: false,
-                          }
-                        : envelope;
-                      void runBatchDistill(
-                        activeEnv,
-                        selectedWs?.nodeId ?? null,
-                        assigneeBotId,
-                        isFlashMode ? undefined : userNote,
-                      );
-                    }}
-                    className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-2 hover:text-fg-1"
+                    role="tab"
+                    aria-selected={!batchMode}
+                    disabled={submitting}
+                    onClick={() => toggleBatchMode(false)}
+                    className={cn(
+                      "rounded px-2 py-0.5 text-[11px] transition-colors",
+                      !batchMode
+                        ? "bg-subtle font-medium text-fg-1"
+                        : "text-fg-3 hover:text-fg-1",
+                    )}
                   >
-                    重拆
+                    单卡
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={batchMode}
+                    disabled={submitting}
+                    onClick={() => toggleBatchMode(true)}
+                    className={cn(
+                      "rounded px-2 py-0.5 text-[11px] transition-colors",
+                      batchMode
+                        ? "bg-action-soft font-medium text-action"
+                        : "text-fg-3 hover:text-fg-1",
+                    )}
+                  >
+                    1→N 拆多卡
                   </button>
                 </div>
-              )}
-            </div>
 
-            {batchMode ? (
-              <div className="space-y-1.5">
-                {batchLoading ? (
-                  <div className="flex items-center gap-2 py-4 text-[12px] text-fg-2">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
-                    <span>正在将方案拆解为带依赖关系的子任务卡…</span>
-                  </div>
-                ) : batchItems.length === 0 ? (
-                  <div className="py-4 text-center text-[11.5px] text-fg-3">
-                    暂无拆解结果，请点右上角「重拆」
-                  </div>
-                ) : (
-                  batchItems.map((it, idx) => (
-                    <div
-                      key={it.key}
-                      className={cn(
-                        "flex flex-wrap items-center gap-2 rounded-control border border-border bg-surface px-2.5 py-1.5",
-                        !it.enabled && "opacity-55",
-                      )}
+                {batchMode && (
+                  <div className="flex items-center gap-1.5">
+                    <div className="inline-flex rounded-control border border-border bg-surface p-0.5 text-[10.5px]">
+                      <button
+                        type="button"
+                        onClick={() => setBatchDepMode("serial")}
+                        className={cn(
+                          "rounded px-1.5 py-0.5 transition-colors",
+                          batchDepMode === "serial"
+                            ? "bg-subtle font-medium text-fg-1"
+                            : "text-fg-3 hover:text-fg-1",
+                        )}
+                      >
+                        串行依赖
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBatchDepMode("parallel")}
+                        className={cn(
+                          "rounded px-1.5 py-0.5 transition-colors",
+                          batchDepMode === "parallel"
+                            ? "bg-subtle font-medium text-fg-1"
+                            : "text-fg-3 hover:text-fg-1",
+                        )}
+                      >
+                        并行工作树
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={batchLoading || submitting}
+                      onClick={() => {
+                        const activeEnv: TaskCaptureEnvelope = isFlashMode
+                          ? {
+                              ...envelope,
+                              rawContent: flashInput.trim(),
+                              trusted: false,
+                            }
+                          : envelope;
+                        void runBatchDistill(
+                          activeEnv,
+                          selectedWs?.nodeId ?? null,
+                          assigneeBotId,
+                          isFlashMode ? undefined : userNote,
+                        );
+                      }}
+                      className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-2 hover:text-fg-1"
                     >
+                      重拆
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {batchMode ? (
+                <div className="space-y-1.5">
+                  {batchLoading ? (
+                    <div className="flex items-center gap-2 py-4 text-[12px] text-fg-2">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
+                      <span>正在将方案拆解为带依赖关系的子任务卡…</span>
+                    </div>
+                  ) : batchItems.length === 0 ? (
+                    <div className="py-4 text-center text-[11.5px] text-fg-3">
+                      暂无拆解结果，请点右上角「重拆」
+                    </div>
+                  ) : (
+                    batchItems.map((it, idx) => (
+                      <div
+                        key={it.key}
+                        className={cn(
+                          "flex flex-wrap items-center gap-2 rounded-control border border-border bg-surface px-2.5 py-1.5",
+                          !it.enabled && "opacity-55",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={it.enabled}
+                          aria-label={`启用子任务 ${idx + 1}`}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setBatchItems((prev) =>
+                              prev.map((row) =>
+                                row.key === it.key
+                                  ? { ...row, enabled: checked }
+                                  : row,
+                              ),
+                            );
+                          }}
+                          className="rounded border-border"
+                        />
+                        <span className="shrink-0 font-mono text-[10.5px] text-fg-3">
+                          #{idx + 1}
+                        </span>
+                        <Input
+                          value={it.title}
+                          aria-label={`子任务 ${idx + 1} 标题`}
+                          disabled={submitting}
+                          onChange={(e) => {
+                            const nextTitle = e.target.value;
+                            setBatchItems((prev) =>
+                              prev.map((row) =>
+                                row.key === it.key
+                                  ? { ...row, title: nextTitle }
+                                  : row,
+                              ),
+                            );
+                          }}
+                          className="h-7 min-w-[160px] flex-1 border-transparent bg-subtle text-[12px] focus:border-border-strong"
+                        />
+                        <select
+                          aria-label={`子任务 ${idx + 1} 负责 Bot`}
+                          value={it.assigneeBotId || assigneeBotId}
+                          disabled={submitting}
+                          onChange={(e) => {
+                            const nextBot = e.target.value;
+                            setBatchItems((prev) =>
+                              prev.map((row) =>
+                                row.key === it.key
+                                  ? { ...row, assigneeBotId: nextBot }
+                                  : row,
+                              ),
+                            );
+                          }}
+                          className="h-7 rounded border border-border bg-subtle px-1.5 text-[11px] text-fg-1"
+                        >
+                          {availableBots.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.disabled ? `${b.name}（已停用派发）` : b.name}
+                            </option>
+                          ))}
+                        </select>
+                        {(() => {
+                          const enabledIndexByKey = new Map<string, number>();
+                          enabledBatchItems.forEach((row, i) => {
+                            enabledIndexByKey.set(row.key, i + 1);
+                          });
+                          const validDepNums = (it.dependsOnKeys ?? [])
+                            .map((k) => enabledIndexByKey.get(k))
+                            .filter((n): n is number => typeof n === "number");
+                          const isParallel =
+                            batchDepMode === "parallel" ||
+                            !it.enabled ||
+                            validDepNums.length === 0;
+                          const label = !it.enabled
+                            ? "已跳过"
+                            : batchDepMode === "parallel"
+                              ? "并行 worktree"
+                              : validDepNums.length === 0
+                                ? "首发执行"
+                                : `依赖 ${validDepNums.map((n) => `#${n}`).join(",")}`;
+                          return (
+                            <span
+                              className={cn(
+                                "shrink-0 rounded border px-1.5 py-0 text-[10px]",
+                                it.enabled && isParallel
+                                  ? "border-action bg-action-soft text-action"
+                                  : "border-border bg-subtle text-fg-3",
+                              )}
+                            >
+                              {label}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    ))
+                  )}
+                  <div className="flex items-center justify-end pt-0.5">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-3">
                       <input
                         type="checkbox"
-                        checked={it.enabled}
-                        aria-label={`启用子任务 ${idx + 1}`}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setBatchItems((prev) =>
-                            prev.map((row) =>
-                              row.key === it.key
-                                ? { ...row, enabled: checked }
-                                : row,
-                            ),
-                          );
-                        }}
+                        checked={autoStartPref}
+                        disabled={submitting}
+                        onChange={(e) => setAutoStartPref(e.target.checked)}
                         className="rounded border-border"
                       />
-                      <span className="shrink-0 font-mono text-[10.5px] text-fg-3">
-                        #{idx + 1}
+                      <span>创建后立即启动无依赖根节点工作树</span>
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {distilling ? (
+                    <div className="flex items-center justify-between gap-2 py-1 text-[12px] text-fg-2">
+                      <span className="inline-flex items-center gap-2">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
+                        正在浓缩目标、范围与验收标准…
                       </span>
-                      <Input
-                        value={it.title}
-                        aria-label={`子任务 ${idx + 1} 标题`}
-                        disabled={submitting}
-                        onChange={(e) => {
-                          const nextTitle = e.target.value;
-                          setBatchItems((prev) =>
-                            prev.map((row) =>
-                              row.key === it.key
-                                ? { ...row, title: nextTitle }
-                                : row,
-                            ),
-                          );
+                      <button
+                        type="button"
+                        onClick={() => {
+                          distillSeqRef.current++;
+                          setDistilling(false);
                         }}
-                        className="h-7 min-w-[160px] flex-1 border-transparent bg-subtle text-[12px] focus:border-border-strong"
-                      />
+                        className="text-[11px] text-fg-3 underline hover:text-fg-1"
+                      >
+                        跳过等待直接编辑
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      ref={titleInputRef}
+                      aria-label="任务标题"
+                      value={title}
+                      disabled={submitting}
+                      onChange={(e) => {
+                        dirtyFieldsRef.current.add("title");
+                        setTitle(e.target.value);
+                      }}
+                      placeholder={
+                        isFlashMode
+                          ? "任务标题（留空则自动取输入首行）"
+                          : "任务标题"
+                      }
+                      className="h-8 min-w-[220px] flex-1 bg-surface text-[13px] font-medium"
+                    />
+                    <label className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-3">
+                      <span>负责</span>
                       <select
-                        aria-label={`子任务 ${idx + 1} 负责 Bot`}
-                        value={it.assigneeBotId || assigneeBotId}
+                        aria-label="负责 Bot"
+                        value={assigneeBotId}
                         disabled={submitting}
-                        onChange={(e) => {
-                          const nextBot = e.target.value;
-                          setBatchItems((prev) =>
-                            prev.map((row) =>
-                              row.key === it.key
-                                ? { ...row, assigneeBotId: nextBot }
-                                : row,
-                            ),
-                          );
-                        }}
-                        className="h-7 rounded border border-border bg-subtle px-1.5 text-[11px] text-fg-1"
+                        onChange={(e) => setAssigneeBotId(e.target.value)}
+                        className={cn(
+                          "h-8 rounded-control border border-border bg-surface px-2 text-[12px]",
+                          selectedBot?.disabled
+                            ? "text-warning-text"
+                            : "text-fg-1",
+                        )}
                       >
                         {availableBots.map((b) => (
                           <option key={b.id} value={b.id}>
@@ -1576,275 +1726,170 @@ export function GoldenFingerModal({
                           </option>
                         ))}
                       </select>
-                      {(() => {
-                        const enabledIndexByKey = new Map<string, number>();
-                        enabledBatchItems.forEach((row, i) => {
-                          enabledIndexByKey.set(row.key, i + 1);
-                        });
-                        const validDepNums = (it.dependsOnKeys ?? [])
-                          .map((k) => enabledIndexByKey.get(k))
-                          .filter((n): n is number => typeof n === "number");
-                        const isParallel =
-                          batchDepMode === "parallel" ||
-                          !it.enabled ||
-                          validDepNums.length === 0;
-                        const label = !it.enabled
-                          ? "已跳过"
-                          : batchDepMode === "parallel"
-                            ? "并行 worktree"
-                            : validDepNums.length === 0
-                              ? "首发执行"
-                              : `依赖 ${validDepNums.map((n) => `#${n}`).join(",")}`;
-                        return (
-                          <span
-                            className={cn(
-                              "shrink-0 rounded border px-1.5 py-0 text-[10px]",
-                              it.enabled && isParallel
-                                ? "border-action bg-action-soft text-action"
-                                : "border-border bg-subtle text-fg-3",
-                            )}
-                          >
-                            {label}
-                          </span>
-                        );
-                      })()}
+                    </label>
+                  </div>
+
+                  {!editingDetails && goal.trim() && (
+                    <p className="m-0 line-clamp-2 text-[12px] leading-relaxed text-fg-2">
+                      {goal.trim()}
+                    </p>
+                  )}
+
+                  {/* 待决问题：逐条回答解锁自动执行 */}
+                  {questions.length > 0 && (
+                    <div className="space-y-2 rounded-control border border-border bg-surface px-2.5 py-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span
+                          className={cn(
+                            "font-medium",
+                            hasUnanswered ? "text-warning-text" : "text-action",
+                          )}
+                        >
+                          {hasUnanswered
+                            ? `待确认 ${unansweredQuestions.length}/${questions.length} 项（答完即自动启动工作树）`
+                            : `已全部回答（${answeredDecisions.length} 项），可直接创建并执行`}
+                        </span>
+                      </div>
+                      {questions.map((q, idx) => (
+                        <div
+                          key={`${idx}-${q.slice(0, 12)}`}
+                          className="space-y-1"
+                        >
+                          <div className="text-[11.5px] leading-snug text-fg-1">
+                            {idx + 1}. {q}
+                          </div>
+                          <input
+                            value={answers[idx] ?? ""}
+                            disabled={submitting}
+                            placeholder="输入你的决定…"
+                            aria-label={`回答问题 ${idx + 1}`}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setAnswers((prev) => {
+                                const next = [...prev];
+                                next[idx] = val;
+                                return next;
+                              });
+                            }}
+                            className="h-7 w-full rounded-control border border-border bg-subtle px-2 text-[11.5px] text-fg-1 outline-none placeholder:text-fg-3 focus:border-ring"
+                          />
+                        </div>
+                      ))}
                     </div>
-                  ))
-                )}
-                <div className="flex items-center justify-end pt-0.5">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-3">
-                    <input
-                      type="checkbox"
-                      checked={autoStartPref}
-                      disabled={submitting}
-                      onChange={(e) => setAutoStartPref(e.target.checked)}
-                      className="rounded border-border"
-                    />
-                    <span>创建后立即启动无依赖根节点工作树</span>
-                  </label>
-                </div>
-              </div>
-            ) : (
-              <>
-                {distilling ? (
-                  <div className="flex items-center justify-between gap-2 py-1 text-[12px] text-fg-2">
-                    <span className="inline-flex items-center gap-2">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
-                      正在浓缩目标、范围与验收标准…
-                    </span>
+                  )}
+
+                  {/* 渐进展开的细节编辑 */}
+                  <div className="flex items-center justify-between pt-0.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        distillSeqRef.current++;
-                        setDistilling(false);
-                      }}
-                      className="text-[11px] text-fg-3 underline hover:text-fg-1"
+                      onClick={() => setEditingDetails((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11.5px] text-fg-3 hover:text-fg-1"
                     >
-                      跳过等待直接编辑
-                    </button>
-                  </div>
-                ) : null}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    ref={titleInputRef}
-                    aria-label="任务标题"
-                    value={title}
-                    disabled={submitting}
-                    onChange={(e) => {
-                      dirtyFieldsRef.current.add("title");
-                      setTitle(e.target.value);
-                    }}
-                    placeholder={
-                      isFlashMode
-                        ? "任务标题（留空则自动取输入首行）"
-                        : "任务标题"
-                    }
-                    className="h-8 min-w-[220px] flex-1 bg-surface text-[13px] font-medium"
-                  />
-                  <label className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-3">
-                    <span>负责</span>
-                    <select
-                      aria-label="负责 Bot"
-                      value={assigneeBotId}
-                      disabled={submitting}
-                      onChange={(e) => setAssigneeBotId(e.target.value)}
-                      className={cn(
-                        "h-8 rounded-control border border-border bg-surface px-2 text-[12px]",
-                        selectedBot?.disabled
-                          ? "text-warning-text"
-                          : "text-fg-1",
-                      )}
-                    >
-                      {availableBots.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.disabled ? `${b.name}（已停用派发）` : b.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
-                {!editingDetails && goal.trim() && (
-                  <p className="m-0 line-clamp-2 text-[12px] leading-relaxed text-fg-2">
-                    {goal.trim()}
-                  </p>
-                )}
-
-                {/* 待决问题：逐条回答解锁自动执行 */}
-                {questions.length > 0 && (
-                  <div className="space-y-2 rounded-control border border-border bg-surface px-2.5 py-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span
+                      <ChevronRight
                         className={cn(
-                          "font-medium",
-                          hasUnanswered ? "text-warning-text" : "text-action",
+                          "h-3 w-3 transition-transform",
+                          editingDetails && "rotate-90",
                         )}
-                      >
-                        {hasUnanswered
-                          ? `待确认 ${unansweredQuestions.length}/${questions.length} 项（答完即自动启动工作树）`
-                          : `已全部回答（${answeredDecisions.length} 项），可直接创建并执行`}
+                      />
+                      <span>
+                        {editingDetails
+                          ? "收起细节"
+                          : [
+                              "编辑细节",
+                              scope.trim()
+                                ? `范围 ${scope.trim().slice(0, 28)}`
+                                : "",
+                              acceptance.length > 0
+                                ? `${acceptance.length} 条验收`
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
                       </span>
-                    </div>
-                    {questions.map((q, idx) => (
-                      <div
-                        key={`${idx}-${q.slice(0, 12)}`}
-                        className="space-y-1"
-                      >
-                        <div className="text-[11.5px] leading-snug text-fg-1">
-                          {idx + 1}. {q}
-                        </div>
-                        <input
-                          value={answers[idx] ?? ""}
+                    </button>
+
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-3">
+                      <input
+                        type="checkbox"
+                        checked={autoStartPref}
+                        disabled={submitting}
+                        onChange={(e) => setAutoStartPref(e.target.checked)}
+                        className="rounded border-border"
+                      />
+                      <span>创建后立即在独立工作树执行</span>
+                    </label>
+                  </div>
+
+                  {editingDetails && (
+                    <div className="space-y-2 border-t border-border pt-2.5 text-[12px]">
+                      <div className="space-y-1">
+                        <span className="text-[11px] text-fg-3">目标</span>
+                        <Textarea
+                          aria-label="任务目标"
+                          value={goal}
                           disabled={submitting}
-                          placeholder="输入你的决定…"
-                          aria-label={`回答问题 ${idx + 1}`}
                           onChange={(e) => {
-                            const val = e.target.value;
-                            setAnswers((prev) => {
-                              const next = [...prev];
-                              next[idx] = val;
-                              return next;
-                            });
+                            dirtyFieldsRef.current.add("goal");
+                            setGoal(e.target.value);
                           }}
-                          className="h-7 w-full rounded-control border border-border bg-subtle px-2 text-[11.5px] text-fg-1 outline-none placeholder:text-fg-3 focus:border-ring"
+                          rows={2}
+                          className="min-h-[52px] resize-y bg-surface text-[12px]"
                         />
                       </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* 渐进展开的细节编辑 */}
-                <div className="flex items-center justify-between pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditingDetails((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11.5px] text-fg-3 hover:text-fg-1"
-                  >
-                    <ChevronRight
-                      className={cn(
-                        "h-3 w-3 transition-transform",
-                        editingDetails && "rotate-90",
-                      )}
-                    />
-                    <span>
-                      {editingDetails
-                        ? "收起细节"
-                        : [
-                            "编辑细节",
-                            scope.trim()
-                              ? `范围 ${scope.trim().slice(0, 28)}`
-                              : "",
-                            acceptance.length > 0
-                              ? `${acceptance.length} 条验收`
-                              : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                    </span>
-                  </button>
-
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-fg-3">
-                    <input
-                      type="checkbox"
-                      checked={autoStartPref}
-                      disabled={submitting}
-                      onChange={(e) => setAutoStartPref(e.target.checked)}
-                      className="rounded border-border"
-                    />
-                    <span>创建后立即在独立工作树执行</span>
-                  </label>
-                </div>
-
-                {editingDetails && (
-                  <div className="space-y-2 border-t border-border pt-2.5 text-[12px]">
-                    <div className="space-y-1">
-                      <span className="text-[11px] text-fg-3">目标</span>
-                      <Textarea
-                        aria-label="任务目标"
-                        value={goal}
-                        disabled={submitting}
-                        onChange={(e) => {
-                          dirtyFieldsRef.current.add("goal");
-                          setGoal(e.target.value);
-                        }}
-                        rows={2}
-                        className="min-h-[52px] resize-y bg-surface text-[12px]"
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <span className="text-[11px] text-fg-3">
+                            范围（文件 / 模块）
+                          </span>
+                          <Input
+                            aria-label="任务范围"
+                            value={scope}
+                            disabled={submitting}
+                            onChange={(e) => {
+                              dirtyFieldsRef.current.add("scope");
+                              setScope(e.target.value);
+                            }}
+                            placeholder="如 src/App.tsx:L12-L38"
+                            className="h-7 bg-surface text-[11.5px]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <span className="text-[11px] text-fg-3">非目标</span>
+                          <Input
+                            aria-label="任务非目标"
+                            value={nonGoals}
+                            disabled={submitting}
+                            onChange={(e) => {
+                              dirtyFieldsRef.current.add("nonGoals");
+                              setNonGoals(e.target.value);
+                            }}
+                            placeholder="可选"
+                            className="h-7 bg-surface text-[11.5px]"
+                          />
+                        </div>
+                      </div>
                       <div className="space-y-1">
                         <span className="text-[11px] text-fg-3">
-                          范围（文件 / 模块）
+                          验收标准（每行一条）
                         </span>
-                        <Input
-                          aria-label="任务范围"
-                          value={scope}
+                        <Textarea
+                          aria-label="验收标准"
+                          value={acceptanceText}
                           disabled={submitting}
                           onChange={(e) => {
-                            dirtyFieldsRef.current.add("scope");
-                            setScope(e.target.value);
+                            dirtyFieldsRef.current.add("acceptance");
+                            setAcceptanceText(e.target.value);
                           }}
-                          placeholder="如 src/App.tsx:L12-L38"
-                          className="h-7 bg-surface text-[11.5px]"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-[11px] text-fg-3">非目标</span>
-                        <Input
-                          aria-label="任务非目标"
-                          value={nonGoals}
-                          disabled={submitting}
-                          onChange={(e) => {
-                            dirtyFieldsRef.current.add("nonGoals");
-                            setNonGoals(e.target.value);
-                          }}
-                          placeholder="可选"
-                          className="h-7 bg-surface text-[11.5px]"
+                          rows={3}
+                          className="min-h-[60px] resize-y bg-surface text-[11.5px]"
                         />
                       </div>
                     </div>
-                    <div className="space-y-1">
-                      <span className="text-[11px] text-fg-3">
-                        验收标准（每行一条）
-                      </span>
-                      <Textarea
-                        aria-label="验收标准"
-                        value={acceptanceText}
-                        disabled={submitting}
-                        onChange={(e) => {
-                          dirtyFieldsRef.current.add("acceptance");
-                          setAcceptanceText(e.target.value);
-                        }}
-                        rows={3}
-                        className="min-h-[60px] resize-y bg-surface text-[11.5px]"
-                      />
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </DialogBody>
 
         {submitError && (

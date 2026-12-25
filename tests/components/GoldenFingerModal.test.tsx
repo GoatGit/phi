@@ -143,11 +143,14 @@ describe("GoldenFingerModal universal task distillation & execution", () => {
     expect(await screen.findByText("闪念成卡")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /粘贴剪贴板/ }));
+    // 闪念模式极简零填表：不要求用户填写「任务标题」或展开「编辑细节」，剪贴板内容填入后直接提交即可
     await waitFor(() =>
-      expect(screen.getByLabelText("任务标题")).toHaveValue(
-        "修复网关 502 重试退避抖动",
+      expect(screen.getByLabelText("闪念或现场内容")).toHaveValue(
+        "修复网关 502 重试退避抖动\n在 forwarder.rs 中把最大退避限制在 30 秒",
       ),
     );
+    expect(screen.queryByLabelText("任务标题")).not.toBeInTheDocument();
+    expect(screen.queryByText("编辑细节")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /创建并执行/ }));
     await waitFor(() => expect(promotedInputs).toHaveLength(1));

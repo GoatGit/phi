@@ -204,11 +204,14 @@ pub fn worker_flags(app: &str) -> Option<&'static [&'static str]> {
             "--skip-git-repo-check",
         ],
         // 非交互模式下没人能点「允许」：至少要放开编辑，否则它一个字都改不了。
+        // 注意：claude 的 `-p` 是布尔开关（prompt 为末尾位置参数）；
+        // gemini / antigravity(agy) 的 `-p` 是带值选项，必须写成 `-p=<prompt>` 并放在最后，
+        // 否则 `-p` 会吞掉紧跟其后的 `--approval-mode` / `--mode` 导致退出码 2。
         "claude" => &["-p", "--permission-mode", "acceptEdits"],
-        "gemini" => &["-p", "--approval-mode", "auto_edit"],
+        "gemini" => &["--approval-mode", "auto_edit"],
         // agy 没有 --approval-mode：对应物是 `--mode`（accept-edits / auto / plan，
         // 见 `agy --help`）。和 Gemini CLI 同一口径：无人值守时至少要放开编辑。
-        "antigravity" => &["-p", "--mode", "accept-edits"],
+        "antigravity" => &["--mode", "accept-edits"],
         "opencode" => &["run"],
         _ => return None,
     })
@@ -250,7 +253,13 @@ pub fn worker_arguments(app: &str, extra: &[String], resume: &[String], prompt: 
         .collect();
     parts.extend(resume.iter().map(|part| quote(part)));
     parts.extend(extra.iter().map(|part| quote(part)));
-    parts.push(quote(prompt));
+    // gemini 与 antigravity(agy) 的 `-p` 会立即吃掉下一个 token 作为 prompt；
+    // 使用 `-p=<prompt>` 既避免吞掉其他 flag，也防止以 `-` 开头的 prompt 被当成选项。
+    if matches!(app, "antigravity" | "gemini") {
+        parts.push(quote(&format!("-p={prompt}")));
+    } else {
+        parts.push(quote(prompt));
+    }
     parts.join(" ")
 }
 #[cfg(any(target_os = "macos", test))]
@@ -533,7 +542,11 @@ mod tests {
             .unwrap()
             .contains(&"--permission-mode"));
         assert!(worker_flags("claude").unwrap().contains(&"acceptEdits"));
-        assert_eq!(worker_flags("gemini").unwrap()[1], "--approval-mode");
+        assert_eq!(worker_flags("gemini").unwrap()[0], "--approval-mode");
+        assert_eq!(
+            worker_flags("antigravity").unwrap(),
+            &["--mode", "accept-edits"]
+        );
         assert_eq!(worker_flags("opencode").unwrap(), &["run"]);
         // 没有验证过非交互模式的 CLI 一字不加：宁可由卡死看门狗兜底，
         // 也不能凭空塞一个它不认的参数。
@@ -601,13 +614,16 @@ mod tests {
         assert_eq!(
             parse_arguments(&worker_arguments("antigravity", &[], &resume, prompt)).unwrap(),
             vec![
-                "-p",
                 "--mode",
                 "accept-edits",
                 "--conversation",
                 "conv-1",
-                prompt
+                &format!("-p={prompt}")
             ]
+        );
+        assert_eq!(
+            parse_arguments(&worker_arguments("gemini", &[], &[], prompt)).unwrap(),
+            vec!["--approval-mode", "auto_edit", &format!("-p={prompt}")]
         );
     }
 
