@@ -3,10 +3,16 @@ import { listen } from "@tauri-apps/api/event";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { Eraser, Power, Terminal } from "@/components/icons/phiIconSet";
+import {
+  Eraser,
+  GoldenFinger,
+  Power,
+  Terminal,
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { netApi } from "@/lib/api/net";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 
 interface PtyDataEvent {
   sessionId: string;
@@ -21,6 +27,12 @@ interface PtyDataEvent {
 }
 
 const SCROLLBACK_LINES = 5_000;
+const RECENT_CAPTURE_LINES = 80;
+
+function stripAnsiCodes(raw: string): string {
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, "");
+}
 
 export function RemotePtyPanel({
   nodeId,
@@ -42,6 +54,8 @@ export function RemotePtyPanel({
   const hostRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const recentLinesRef = useRef<string[]>([]);
+  const lastExitCodeRef = useRef<number | null>(null);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -138,8 +152,21 @@ export function RemotePtyPanel({
       const kind = msg.payload?.stream;
       if (kind === "stdout" || kind === "stderr") {
         const chunk = msg.payload?.data ?? "";
-        if (chunk) term?.write(chunk);
+        if (chunk) {
+          term?.write(chunk);
+          const cleanLines = stripAnsiCodes(chunk)
+            .replace(/\r\n/g, "\n")
+            .replace(/\r/g, "\n")
+            .split("\n")
+            .map((l) => l.trimEnd())
+            .filter((l) => l.length > 0);
+          if (cleanLines.length > 0) {
+            const next = [...recentLinesRef.current, ...cleanLines];
+            recentLinesRef.current = next.slice(-RECENT_CAPTURE_LINES);
+          }
+        }
       } else if (kind === "exit") {
+        lastExitCodeRef.current = msg.payload?.exitCode ?? 0;
         term?.writeln(
           `\r\n\x1b[90m[会话已结束 · exit ${msg.payload?.exitCode ?? 0}]\x1b[0m`,
         );
@@ -235,8 +262,42 @@ export function RemotePtyPanel({
           <Button
             type="button"
             size="sm"
+            variant="outline"
+            onClick={() => {
+              const selected = xtermRef.current?.getSelection()?.trim() ?? "";
+              const fallbackTail = recentLinesRef.current.join("\n").trim();
+              const captured = selected || fallbackTail;
+              const exitNote =
+                lastExitCodeRef.current !== null &&
+                lastExitCodeRef.current !== 0
+                  ? ` · exit ${lastExitCodeRef.current}`
+                  : "";
+              dispatchGoldenFinger({
+                sourceKind: "terminal",
+                sourceLabel: `远端终端 · ${workspaceName}${exitNote}${
+                  selected ? "（选区）" : fallbackTail ? "（最近输出）" : ""
+                }`,
+                rawContent: captured,
+                trusted: true,
+                workspaceRoot: cwd,
+                nodeId,
+                originTag: "from-terminal",
+              });
+            }}
+            className="h-7 px-2.5 text-[11.5px] text-action hover:text-action"
+            title="框选终端报错（或自动抓取最近 80 行输出）一键转为该远端工作区的任务"
+          >
+            <GoldenFinger className="me-1 h-3.5 w-3.5 text-action" />
+            金手指 · 终端转任务
+          </Button>
+          <Button
+            type="button"
+            size="sm"
             variant="ghost"
-            onClick={() => xtermRef.current?.clear()}
+            onClick={() => {
+              recentLinesRef.current = [];
+              xtermRef.current?.clear();
+            }}
             className="h-7 px-2 text-[11.5px]"
             aria-label="清屏"
             title="清屏"

@@ -4,10 +4,12 @@ import {
   Check,
   Copy,
   GitBranch,
+  GoldenFinger,
   RefreshCw,
 } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import { cn } from "@/lib/utils";
 
 export interface LocalGitFile {
@@ -53,6 +55,7 @@ export function WorkspaceGitPanel({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [stagedOnly, setStagedOnly] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [diffSelection, setDiffSelection] = useState("");
 
   const load = useCallback(
     async (path: string | null, staged: boolean) => {
@@ -196,6 +199,33 @@ export function WorkspaceGitPanel({
             {data?.diff && (
               <button
                 type="button"
+                onClick={() =>
+                  dispatchGoldenFinger({
+                    sourceKind: "git-diff",
+                    sourceLabel: selectedPath
+                      ? `${selectedPath}${diffSelection ? "（选中 Diff）" : ""}`
+                      : diffSelection
+                        ? "工作区选中 Diff"
+                        : "工作区未提交 Diff",
+                    rawContent: diffSelection || data.diff.slice(0, 8000),
+                    trusted: true,
+                    workspaceRoot: root,
+                    fileAnchor: selectedPath ? { path: selectedPath } : null,
+                    originTag: "from-git-diff",
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded border border-action bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action hover:opacity-90"
+                title="从选中 Diff 片段（或当前文件改动）一键提炼跟进任务"
+              >
+                <GoldenFinger className="h-3 w-3" />
+                <span>
+                  {diffSelection ? "金手指 · 提炼选区" : "金手指 · 转任务"}
+                </span>
+              </button>
+            )}
+            {data?.diff && (
+              <button
+                type="button"
                 onClick={() => void handleCopy()}
                 className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface hover:text-fg-1"
               >
@@ -214,7 +244,17 @@ export function WorkspaceGitPanel({
             )}
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-relaxed">
+        <div
+          className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-relaxed"
+          data-gf-source="git-diff"
+          data-gf-root={root}
+          data-gf-file-path={selectedPath ?? undefined}
+          data-gf-label={selectedPath ?? "工作区 Git Diff"}
+          onMouseUp={() => {
+            const sel = window.getSelection()?.toString().trim() ?? "";
+            setDiffSelection(sel.length >= 4 ? sel : "");
+          }}
+        >
           {!data?.isRepo ? (
             <div className="py-20 text-center text-[12.5px] text-fg-3">
               当前工作区没有 Git 变更记录

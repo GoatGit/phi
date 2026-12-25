@@ -14,6 +14,7 @@ import {
   FolderOpen,
   GitBranch,
   GitPullRequest,
+  GoldenFinger,
   Image as ImageIcon,
   Music,
   Presentation,
@@ -25,8 +26,13 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { copyText } from "@/lib/clipboard";
+import {
+  dispatchGoldenFinger,
+  formatFileAnchorLabel,
+} from "@/lib/goldenFinger";
 import { cn } from "@/lib/utils";
-import { CodeFileEditor } from "./CodeFileEditor";
+import { CodeFileEditor, type CodeSelectionRange } from "./CodeFileEditor";
 import { FilePreviewPane } from "./FilePreviewPane";
 import { WorkspaceGithubPanel } from "./WorkspaceGithubPanel";
 import { WorkspaceGitPanel } from "./WorkspaceGitPanel";
@@ -136,11 +142,54 @@ export function RepoFilesBrowser({
   const [contentHits, setContentHits] = useState<WorkspaceSearchHit[]>([]);
   const [contentSearching, setContentSearching] = useState(false);
   const [pendingNav, setPendingNav] = useState<PendingAction | null>(null);
+  const [codeSelection, setCodeSelection] = useState<CodeSelectionRange | null>(
+    null,
+  );
+  const [codeContextMenu, setCodeContextMenu] = useState<
+    (CodeSelectionRange & { x: number; y: number }) | null
+  >(null);
 
   const preview =
     activeTabPath !== null
       ? (openTabs.find((tab) => tab.path === activeTabPath) ?? null)
       : null;
+
+  useEffect(() => {
+    setCodeSelection(null);
+    setCodeContextMenu(null);
+  }, [activeTabPath, editDraft]);
+
+  useEffect(() => {
+    if (!codeContextMenu) return;
+    const close = () => setCodeContextMenu(null);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [codeContextMenu]);
+
+  const launchCodeGoldenFinger = useCallback(
+    (sel: CodeSelectionRange) => {
+      if (!preview) return;
+      const fileAnchor = {
+        path: preview.path,
+        startLine: sel.startLine > 0 ? sel.startLine : undefined,
+        endLine: sel.endLine > 0 ? sel.endLine : undefined,
+      };
+      dispatchGoldenFinger({
+        sourceKind: "code",
+        sourceLabel: formatFileAnchorLabel(fileAnchor) || preview.path,
+        rawContent: sel.text,
+        trusted: true,
+        workspaceRoot: root,
+        fileAnchor,
+        originTag: "from-code",
+      });
+    },
+    [preview, root],
+  );
   const isDirty =
     preview !== null && editDraft !== null && editDraft !== preview.content;
   const reqRef = useRef(0);
@@ -584,7 +633,7 @@ export function RepoFilesBrowser({
             )}
           >
             <GitPullRequest className="h-3 w-3" />
-            Issues / PR
+            Issues / PR / CI
           </button>
         </div>
 
@@ -763,6 +812,24 @@ export function RepoFilesBrowser({
                     {preview.path}
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {codeSelection && (
+                      <button
+                        type="button"
+                        onClick={() => launchCodeGoldenFinger(codeSelection)}
+                        className="inline-flex items-center gap-1 rounded border border-action bg-action-soft px-2 py-0.5 text-[11px] font-medium text-action transition-colors hover:opacity-90"
+                        title="把选中的代码片段与精确文件行号一键转为独立工作树任务"
+                      >
+                        <GoldenFinger className="h-3 w-3" />
+                        <span>
+                          金手指 · 转任务
+                          {codeSelection.startLine > 0
+                            ? codeSelection.endLine > codeSelection.startLine
+                              ? ` (L${codeSelection.startLine}–L${codeSelection.endLine})`
+                              : ` (L${codeSelection.startLine})`
+                            : ""}
+                        </span>
+                      </button>
+                    )}
                     {preview.truncated && <span>已截断（256KB）</span>}
                     {hasPreviewToggle && editDraft === null && (
                       <div className="inline-flex rounded border border-border bg-surface p-0.5">
@@ -845,28 +912,60 @@ export function RepoFilesBrowser({
                     )}
                   </div>
                 </div>
-                {editDraft !== null ? (
-                  <CodeFileEditor
-                    path={preview.path}
-                    value={editDraft}
-                    onChange={setEditDraft}
-                    onSave={() => void handleSave()}
-                  />
-                ) : !preview.isBinary && preview.content.includes("\0") ? (
-                  <div className="p-4 text-[12px] text-fg-3">
-                    （二进制文件，暂不支持预览）
-                  </div>
-                ) : (
-                  <FilePreviewPane
-                    path={preview.path}
-                    category={preview.category}
-                    textContent={preview.isBinary ? undefined : preview.content}
-                    binaryBase64={preview.binaryBase64}
-                    mimeType={preview.mimeType}
-                    viewMode={viewMode}
-                    onExtractedText={setExtractedText}
-                  />
-                )}
+                <div
+                  className="flex min-h-0 flex-1 flex-col"
+                  data-gf-source="code"
+                  data-gf-root={root}
+                  data-gf-file-path={preview.path}
+                  data-gf-start-line={
+                    codeSelection?.startLine
+                      ? String(codeSelection.startLine)
+                      : undefined
+                  }
+                  data-gf-end-line={
+                    codeSelection?.endLine
+                      ? String(codeSelection.endLine)
+                      : undefined
+                  }
+                  data-gf-label={
+                    codeSelection
+                      ? formatFileAnchorLabel({
+                          path: preview.path,
+                          startLine: codeSelection.startLine,
+                          endLine: codeSelection.endLine,
+                        })
+                      : preview.path
+                  }
+                >
+                  {editDraft !== null ? (
+                    <CodeFileEditor
+                      path={preview.path}
+                      value={editDraft}
+                      onChange={setEditDraft}
+                      onSave={() => void handleSave()}
+                      onSelectionChange={setCodeSelection}
+                      onContextMenuSelection={setCodeContextMenu}
+                    />
+                  ) : !preview.isBinary && preview.content.includes("\0") ? (
+                    <div className="p-4 text-[12px] text-fg-3">
+                      （二进制文件，暂不支持预览）
+                    </div>
+                  ) : (
+                    <FilePreviewPane
+                      path={preview.path}
+                      category={preview.category}
+                      textContent={
+                        preview.isBinary ? undefined : preview.content
+                      }
+                      binaryBase64={preview.binaryBase64}
+                      mimeType={preview.mimeType}
+                      viewMode={viewMode}
+                      onExtractedText={setExtractedText}
+                      onSelectionChange={setCodeSelection}
+                      onContextMenuSelection={setCodeContextMenu}
+                    />
+                  )}
+                </div>
               </>
             ) : (
               <div className="py-20 text-center text-[12.5px] text-fg-3">
@@ -874,6 +973,60 @@ export function RepoFilesBrowser({
               </div>
             )}
           </div>
+        </div>
+      )}
+      {codeContextMenu && preview && (
+        <div
+          role="menu"
+          aria-label="代码选区操作"
+          style={{
+            position: "fixed",
+            left: Math.min(codeContextMenu.x, window.innerWidth - 196),
+            top: Math.min(codeContextMenu.y, window.innerHeight - 96),
+            zIndex: 60,
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="phi-glass-popover min-w-[176px] rounded-control border border-border bg-surface p-1 shadow-v7-md"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const header = formatFileAnchorLabel({
+                path: preview.path,
+                startLine:
+                  codeContextMenu.startLine > 0
+                    ? codeContextMenu.startLine
+                    : undefined,
+                endLine:
+                  codeContextMenu.endLine > 0
+                    ? codeContextMenu.endLine
+                    : undefined,
+              });
+              const snippet = `// ${header || preview.path}\n${codeContextMenu.text}`;
+              void copyText(snippet).then(() =>
+                toast.success("已复制代码引用"),
+              );
+              setCodeContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+          >
+            <Copy className="h-3.5 w-3.5 text-fg-3" />
+            复制代码引用
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const sel = codeContextMenu;
+              setCodeContextMenu(null);
+              launchCodeGoldenFinger(sel);
+            }}
+            className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+          >
+            <GoldenFinger className="h-3.5 w-3.5 text-action" />
+            金手指：提炼为任务
+          </button>
         </div>
       )}
       <ConfirmDialog

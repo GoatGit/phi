@@ -12,6 +12,7 @@ import {
   Folder,
   FolderGit2,
   FolderPlus,
+  GoldenFinger,
   MessageSquare,
   Plus,
   Route,
@@ -31,6 +32,8 @@ import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { GlobalPage } from "@/lib/navigation";
 import { readStoredToolboxTab, toolboxView } from "@/lib/navigation";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
+import { isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 interface CommandPaletteProps {
@@ -60,6 +63,7 @@ interface PaletteEntry {
   avatarKey?: string;
   isGitRepo?: boolean;
   actionIcon?:
+    | "goldenFinger"
     | "newBot"
     | "newGroup"
     | "addWorkspace"
@@ -171,9 +175,19 @@ export function CommandPalette({
     const actions: Array<{
       id: string;
       title: string;
+      subtitle?: string;
+      extraSearch?: string;
       icon: PaletteEntry["actionIcon"];
       run: () => void;
     }> = [
+      {
+        id: "act:golden-finger",
+        title: "金手指：选中内容 / 语音 / 剪贴板一键转任务",
+        subtitle: isMac() ? "⌘⇧T" : "Ctrl+Shift+T",
+        extraSearch: "golden finger distill task 提炼为任务 闪念 金手指",
+        icon: "goldenFinger",
+        run: () => dispatchGoldenFinger(),
+      },
       {
         id: "act:new-bot",
         title: t("bots.newBot"),
@@ -223,7 +237,8 @@ export function CommandPalette({
         id: act.id,
         section: "actions",
         title: act.title,
-        searchText: act.title.toLowerCase(),
+        subtitle: act.subtitle,
+        searchText: `${act.title} ${act.extraSearch ?? ""}`.toLowerCase(),
         kind: "action",
         actionIcon: act.icon,
         onExecute: act.run,
@@ -349,6 +364,8 @@ export function CommandPalette({
       );
     }
     switch (entry.actionIcon) {
+      case "goldenFinger":
+        return <GoldenFinger className="h-4 w-4 shrink-0 text-action" />;
       case "newBot":
         return <Bot className="h-4 w-4 shrink-0 text-fg-2" />;
       case "newGroup":

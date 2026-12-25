@@ -114,8 +114,15 @@ static void confirmClipboard(void *userdata, const char *text, void *request,
                         NSLocalizedString(@"Allow", nil));
   if (view.surface) ghostty_surface_complete_clipboard_request(view.surface, allowed ? text : "", request, true);
 }
+static BOOL capturingGoldenFinger = NO;
+static NSString *capturedGoldenFingerText = nil;
+
 static void writeClipboard(void *userdata, const char *text, ghostty_clipboard_e location, bool ask) {
   (void)userdata;
+  if (capturingGoldenFinger) {
+    capturedGoldenFingerText = text ? ([NSString stringWithUTF8String:text] ?: @"") : @"";
+    return;
+  }
   if (location != GHOSTTY_CLIPBOARD_STANDARD) return;
   if (ask && !confirm(NSLocalizedString(@"Replace clipboard contents?", nil),
       NSLocalizedString(@"The terminal application wants to write to the clipboard.", nil),
@@ -291,7 +298,8 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
   bool alt = (event.modifierFlags & NSEventModifierFlagOption) != 0;
   bool shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
   NSString *key = event.charactersIgnoringModifiers.lowercaseString;
-  if ([key isEqual:@"t"]) { report(self, "new"); return YES; }
+  if (!shift && !alt && [key isEqual:@"t"]) { report(self, "new"); return YES; }
+  if (shift && !alt && [key isEqual:@"t"]) { [self triggerGoldenFinger]; return YES; }
   if ([key isEqual:@"w"]) { report(self, "close"); return YES; }
   if ([key isEqual:@"q"]) { report(self, "quit"); return YES; }
   if (shift && (event.keyCode == 33 || event.keyCode == 30)) {
@@ -332,10 +340,31 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
 - (void)ctxClear:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "clear_screen", 12); }
 - (void)ctxSplitRight:(id)sender { (void)sender; report(self, "split:right"); }
 - (void)ctxSplitDown:(id)sender { (void)sender; report(self, "split:down"); }
+- (void)triggerGoldenFinger {
+  capturingGoldenFinger = YES;
+  capturedGoldenFingerText = nil;
+  if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17);
+  capturingGoldenFinger = NO;
+  NSString *sel = capturedGoldenFingerText;
+  capturedGoldenFingerText = nil;
+  if (sel.length > 0) {
+    NSString *clipped = sel.length > 18000 ? [sel substringFromIndex:(sel.length - 18000)] : sel;
+    NSString *msg = [NSString stringWithFormat:@"golden-finger:selection:%@", clipped];
+    report(self, [msg UTF8String]);
+  } else {
+    report(self, "golden-finger:empty");
+  }
+}
+- (void)ctxGoldenFinger:(id)sender { (void)sender; [self triggerGoldenFinger]; }
 - (NSMenu *)menuForEvent:(NSEvent *)event {
   (void)event;
   if (!_surface || self.inputBlocked || self.hidden) return nil;
   NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Terminal"];
+  NSMenuItem *gfItem = [[NSMenuItem alloc] initWithTitle:@"金手指：提炼为任务" action:@selector(ctxGoldenFinger:) keyEquivalent:@"T"];
+  gfItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  gfItem.target = self;
+  [menu addItem:gfItem];
+  [menu addItem:[NSMenuItem separatorItem]];
   NSMenuItem *copyItem = [[NSMenuItem alloc] initWithTitle:@"Copy" action:@selector(ctxCopy:) keyEquivalent:@"c"];
   copyItem.target = self;
   NSMenuItem *pasteItem = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(ctxPaste:) keyEquivalent:@"v"];

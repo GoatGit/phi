@@ -134,8 +134,8 @@ impl MobileState {
 
     fn save_prefs(&self, prefs: &MobilePrefs) -> Result<(), String> {
         fs::create_dir_all(&self.config_root).map_err(|e| format!("创建配置目录失败：{e}"))?;
-        let raw = serde_json::to_string_pretty(prefs)
-            .map_err(|e| format!("序列化偏好失败：{e}"))?;
+        let raw =
+            serde_json::to_string_pretty(prefs).map_err(|e| format!("序列化偏好失败：{e}"))?;
         let tmp = self.prefs_path().with_extension("json.tmp");
         fs::write(&tmp, raw).map_err(|e| format!("写入偏好失败：{e}"))?;
         fs::rename(&tmp, self.prefs_path()).map_err(|e| format!("保存偏好失败：{e}"))?;
@@ -166,7 +166,14 @@ impl MobileState {
     ) -> Result<Value, String> {
         let resp = self
             .mesh
-            .call_peer(&self.config_root, &self.trust, node_id, op, payload, timeout)
+            .call_peer(
+                &self.config_root,
+                &self.trust,
+                node_id,
+                op,
+                payload,
+                timeout,
+            )
             .await?;
         if !resp.ok {
             return Err(resp.error.unwrap_or_else(|| format!("远程操作失败：{op}")));
@@ -301,7 +308,10 @@ async fn mobile_reconnect_all(state: State<'_, MobileState>) -> Result<Vec<PingR
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-async fn mobile_remote_bots(state: State<'_, MobileState>, node_id: String) -> Result<Value, String> {
+async fn mobile_remote_bots(
+    state: State<'_, MobileState>,
+    node_id: String,
+) -> Result<Value, String> {
     state
         .call_pc(&node_id, ops::BOT_LIST, json!({}), CALL_TIMEOUT_FAST)
         .await
@@ -495,6 +505,17 @@ async fn mobile_remote_task_create(
             }),
             CALL_TIMEOUT_FAST,
         )
+        .await
+}
+
+#[tauri::command]
+async fn mobile_remote_promote_task(
+    state: State<'_, MobileState>,
+    node_id: String,
+    input: Value,
+) -> Result<Value, String> {
+    state
+        .call_pc(&node_id, "bot.promote_task", input, Duration::from_secs(30))
         .await
 }
 
@@ -694,7 +715,8 @@ async fn mobile_register_push_token(
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
     let clean = token.trim().to_string();
-    let signing_key = phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
+    let signing_key =
+        phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
     if enabled && !clean.is_empty() {
         let node_id = state.mesh.ensure_started(&state.config_root).await?;
         let platform = match current_platform() {
@@ -736,7 +758,8 @@ async fn mobile_register_push_token(
 #[tauri::command]
 async fn mobile_poll_wake_inbox(state: State<'_, MobileState>) -> Result<Vec<WakeEvent>, String> {
     let node_id = state.mesh.ensure_started(&state.config_root).await?;
-    let signing_key = phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
+    let signing_key =
+        phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
     broker::poll_wake_inbox(
         Some(&state.broker_origin(None)),
         &node_id,
@@ -785,6 +808,7 @@ pub fn run() {
             mobile_remote_workspaces,
             mobile_remote_tasks,
             mobile_remote_task_create,
+            mobile_remote_promote_task,
             mobile_remote_task_update_status,
             mobile_remote_task_specs,
             mobile_remote_task_spec_toggle,

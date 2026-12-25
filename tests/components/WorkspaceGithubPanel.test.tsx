@@ -4,6 +4,11 @@ import { RepoFilesBrowser } from "@/components/workspace/RepoFilesBrowser";
 import { WorkspaceGithubPanel } from "@/components/workspace/WorkspaceGithubPanel";
 import { buildSelectionDistillSource } from "@/lib/api/githubTracker";
 import { taskErrorMessage } from "@/lib/api/tasks";
+import {
+  GOLDEN_FINGER_EVENT,
+  GOLDEN_FINGER_PROMOTED_EVENT,
+  type TaskCaptureEnvelope,
+} from "@/lib/goldenFinger";
 
 const invokeMock = vi.fn();
 
@@ -53,7 +58,13 @@ describe("WorkspaceGithubPanel & RepoFilesBrowser Issues/PR integration", () => 
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "workspace_fs_list") return { entries: [] };
       if (cmd === "workspace_git_diff") {
-        return { isRepo: true, branch: "main", files: [], diff: "", truncated: false };
+        return {
+          isRepo: true,
+          branch: "main",
+          files: [],
+          diff: "",
+          truncated: false,
+        };
       }
       if (cmd === "task_board") {
         return {
@@ -236,7 +247,11 @@ describe("WorkspaceGithubPanel & RepoFilesBrowser Issues/PR integration", () => 
                 id: "TASK-42",
                 title: args?.input?.title ?? "#42 Clamp retry backoff to 30s",
                 status: "in_progress",
-                labels: ["from-bot", "github:pr#42", "base-branch:feat/retry-backoff"],
+                labels: [
+                  "from-bot",
+                  "github:pr#42",
+                  "base-branch:feat/retry-backoff",
+                ],
               },
             },
             heldForQuestions: false,
@@ -260,9 +275,7 @@ describe("WorkspaceGithubPanel & RepoFilesBrowser Issues/PR integration", () => 
     );
 
     // 1) Issues 列表中已有关联任务时显示「已转任务 · 执行中」
-    expect(
-      await screen.findByText(/已转任务 · 执行中/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/已转任务 · 执行中/)).toBeInTheDocument();
 
     // 2) 切换到 PR Review，看到行级评审意见与基准分支提示
     fireEvent.click(screen.getByRole("tab", { name: "PR Review" }));
@@ -460,7 +473,10 @@ describe("WorkspaceGithubPanel & RepoFilesBrowser Issues/PR integration", () => 
             bodyTruncated: true,
             headRefName: "feat/long-pr",
             baseRefName: "main",
-            changedFiles: Array.from({ length: 22 }, (_, i) => `src/file_${i}.ts`),
+            changedFiles: Array.from(
+              { length: 22 },
+              (_, i) => `src/file_${i}.ts`,
+            ),
             comments: [],
             inlineComments: [
               {
@@ -512,9 +528,7 @@ describe("WorkspaceGithubPanel & RepoFilesBrowser Issues/PR integration", () => 
 
     // 3) 切到 PR Review 查看超长标题、草稿徽标、正文截断提示与 +4 文件折叠提示
     fireEvent.click(screen.getByRole("tab", { name: "PR Review" }));
-    expect(
-      await screen.findByText(/正文较长，已截断显示/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/正文较长，已截断显示/)).toBeInTheDocument();
     expect(screen.getByText("+4 个文件")).toBeInTheDocument();
 
     // 4) 点击行级评审的「仅提炼此条」，确认注入标签已转义且待决问题展示正常
@@ -764,5 +778,166 @@ describe("WorkspaceGithubPanel & RepoFilesBrowser Issues/PR integration", () => 
 
     await waitFor(() => expect(promotedInputs).toHaveLength(1));
     expect(promotedInputs[0].assigneeBotId).toBe("architect");
+  });
+
+  it("switches to CI tab, auto-selects failed run, dispatches Golden Finger green-fix envelope, and refreshes linked badge on promotion", async () => {
+    let promoted = false;
+    const capturedEnvelopes: Array<Partial<TaskCaptureEnvelope>> = [];
+    const onGoldenFinger = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<TaskCaptureEnvelope>>).detail;
+      if (detail) capturedEnvelopes.push(detail);
+    };
+    window.addEventListener(GOLDEN_FINGER_EVENT, onGoldenFinger);
+
+    try {
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === "task_board") {
+          return {
+            root: "/ws/phi",
+            projectName: "phi",
+            defaultStatus: "todo",
+            taskPrefix: "TASK",
+            statuses: ["todo", "in_progress"],
+            columns: promoted
+              ? [
+                  {
+                    status: "in_progress",
+                    tasks: [
+                      {
+                        id: "TASK-518",
+                        title: "Fix CI #51803",
+                        status: "in_progress",
+                        labels: ["gf:github-ci", "github:ci#51803"],
+                      },
+                    ],
+                  },
+                ]
+              : [],
+          };
+        }
+        if (cmd === "workspace_github_list") {
+          return {
+            availability: "ready",
+            repoSlug: "GoatGit/phi",
+            items: [],
+          };
+        }
+        if (cmd === "workspace_github_ci_list") {
+          return {
+            availability: "ready",
+            repoSlug: "GoatGit/phi",
+            runs: [
+              {
+                runId: 51804,
+                workflowName: "Docs",
+                displayTitle: "docs: update readme",
+                headBranch: "main",
+                headSha: "11111112222222",
+                status: "completed",
+                conclusion: "success",
+                event: "push",
+                createdAt: "2026-12-25T12:10:00Z",
+                url: "https://github.com/GoatGit/phi/actions/runs/51804",
+              },
+              {
+                runId: 51803,
+                workflowName: "CI",
+                displayTitle: "fix(proxy): retry timeout",
+                headBranch: "fix/ci-red",
+                headSha: "abcdef12345678",
+                status: "completed",
+                conclusion: "failure",
+                event: "pull_request",
+                createdAt: "2026-12-25T12:00:00Z",
+                url: "https://github.com/GoatGit/phi/actions/runs/51803",
+              },
+            ],
+          };
+        }
+        if (cmd === "workspace_github_ci_detail") {
+          return {
+            runId: 51803,
+            workflowName: "CI",
+            displayTitle: "fix(proxy): retry timeout",
+            headBranch: "fix/ci-red",
+            headSha: "abcdef12345678",
+            status: "completed",
+            conclusion: "failure",
+            url: "https://github.com/GoatGit/phi/actions/runs/51803",
+            remoteName: "upstream",
+            failedJobs: [
+              {
+                name: "Backend Checks (ubuntu-22.04)",
+                conclusion: "failure",
+                failedSteps: ["Cargo Clippy"],
+              },
+            ],
+            failedLog:
+              "error[E0308]: mismatched types\n  --> src-tauri/src/proxy/forwarder.rs:42:9",
+            logTruncated: false,
+            distillSource: "CI #51803 sanitized distill source",
+          };
+        }
+        return {};
+      });
+
+      const onTasksChanged = vi.fn();
+      render(
+        <WorkspaceGithubPanel
+          root="/ws/phi"
+          bots={[{ id: "lead", name: "Lead" }]}
+          onTasksChanged={onTasksChanged}
+        />,
+      );
+
+      expect(
+        await screen.findByText("当前没有打开的 Issues"),
+      ).toBeInTheDocument();
+
+      // 切到 CI 页签，自动优先选中第一个失败的 run (#51803 而非 #51804)
+      fireEvent.click(screen.getByRole("tab", { name: "CI" }));
+      expect(
+        await screen.findByText("Backend Checks (ubuntu-22.04)"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/error\[E0308\]: mismatched types/),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/建卡自动检出此分支修绿/)).toBeInTheDocument();
+
+      // 点击「金手指 · 提炼修绿任务」，校验派发的全局捕获信封
+      fireEvent.click(
+        screen.getByRole("button", { name: /金手指 · 提炼修绿任务/ }),
+      );
+      expect(capturedEnvelopes).toHaveLength(1);
+      expect(capturedEnvelopes[0]).toMatchObject({
+        sourceKind: "github-ci",
+        sourceLabel: "CI #51803 · fix(proxy): retry timeout",
+        rawContent: "CI #51803 sanitized distill source",
+        trusted: false,
+        workspaceRoot: "/ws/phi",
+        gitOrigin: {
+          baseBranch: "fix/ci-red",
+          baseRemote: "upstream",
+        },
+        sourceUrl: "https://github.com/GoatGit/phi/actions/runs/51803",
+        originTag: "github:ci#51803",
+      });
+
+      // 模拟金手指面板完成建卡事件，面板自动刷新并挂上「已转任务 · 执行中」徽章
+      promoted = true;
+      window.dispatchEvent(
+        new CustomEvent(GOLDEN_FINGER_PROMOTED_EVENT, {
+          detail: {
+            workspaceRoot: "/ws/phi",
+            nodeId: null,
+            taskId: "TASK-518",
+          },
+        }),
+      );
+      expect(await screen.findByText(/已转任务 · 执行中/)).toBeInTheDocument();
+      expect(onTasksChanged).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(GOLDEN_FINGER_EVENT, onGoldenFinger);
+    }
   });
 });

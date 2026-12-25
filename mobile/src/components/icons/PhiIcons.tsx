@@ -722,3 +722,15 @@ export const PhiRadio = createPhiIcon(
     {dot(12, 12, 2.0)}
   </>,
 );
+
+export const PhiGoldenFinger = createPhiIcon(
+  "GoldenFinger",
+  <>
+    <path d="M10.5 10.5V7.2a1.6 1.6 0 0 1 3.2 0v5.1" />
+    <path d="M13.7 11.4a1.5 1.5 0 0 1 2.9.5v1.1a1.5 1.5 0 0 1 2.6 1v2.6a4.8 4.8 0 0 1-4.8 4.8h-2.5a4.5 4.5 0 0 1-3.4-1.6l-2.7-3.2a1.5 1.5 0 0 1 2.1-2.1l2.6 2.1V10.5" />
+    <path d="M7.2 4.8 8.6 6" {...sigStroke} />
+    <path d="M17 4.8 15.6 6" {...sigStroke} />
+    <path d="M12.1 2.2v1.5" {...sigStroke} />
+    {dot(12.1, 5.6, 1.55)}
+  </>,
+);

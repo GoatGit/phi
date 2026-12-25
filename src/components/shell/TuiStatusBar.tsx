@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTheme } from "@/components/theme-provider";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
+import { isMac } from "@/lib/platform";
 
 interface TuiStatusBarProps {
   currentView: string;
@@ -108,6 +110,13 @@ export function TuiStatusBar({
         <span>
           <kbd className="text-[#d8dee9]">⏎</kbd> 打开
         </span>
+        <button
+          type="button"
+          onClick={() => dispatchGoldenFinger()}
+          className="text-[#f59e0b] hover:text-[#fbbf24]"
+        >
+          <kbd className="text-[#fbbf24]">{isMac() ? "⌘⇧T" : "^⇧T"}</kbd> 金手指
+        </button>
         {onOpenCommandPalette && (
           <button
             type="button"

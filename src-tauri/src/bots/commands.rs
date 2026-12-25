@@ -5,9 +5,11 @@
 use tauri::{AppHandle, State};
 
 use crate::bots::bridge::{
-    create_structured_task, fallback_distill_draft, parse_distill_response,
-    promote_message_to_task, validate_registered_workspace, PromoteTaskInput, PromoteTaskResult,
-    TaskDistillDraft,
+    create_structured_task, create_structured_task_batch, fallback_distill_batch,
+    fallback_distill_draft, parse_distill_batch_response, parse_distill_response,
+    promote_message_to_task, validate_registered_workspace, PromoteTaskBatchInput,
+    PromoteTaskBatchItemResult, PromoteTaskBatchResult, PromoteTaskInput, PromoteTaskResult,
+    TaskDistillBatchDraft, TaskDistillDraft,
 };
 use crate::bots::domain::{
     list_engine_catalog, local_node_identity, normalize_bot_for_save,
@@ -551,6 +553,121 @@ pub async fn bot_promote_task_structured(
         held_for_questions,
         auto_started,
         start_error,
+    })
+}
+
+const DISTILL_BATCH_SYSTEM_PROMPT: &str = r#"你是 PHI 的群方案批量拆卡助手。请将用户的多步方案拆解为 2 到 6 张可独立推进的子任务卡，并标注前置依赖关系。
+仅输出一个 JSON 对象，不要附加任何解释或 Markdown 围栏外的文字，格式严格如下：
+{
+  "tasks": [
+    {
+      "key": "step-1",
+      "title": "不超过24字的动宾标题",
+      "goal": "1句话说清该子任务要产出的结果",
+      "scope": "涉及的模块或文件",
+      "acceptance": ["1到3条可勾选项的验收标准"],
+      "dependsOnKeys": []
+    }
+  ]
+}
+规则：
+- 可并行的独立模块不要强行串联，`dependsOnKeys` 留空数组 []。
+- 必须先后执行的步骤用 `dependsOnKeys` 引用前置项的 `key`。
+- 全部使用中文输出，最多 6 张卡。"#;
+
+/// 将长方案或群讨论结论拆解为 `2..=6` 张带依赖关系的子任务草稿（失败自动回退确定性拆分）。
+#[tauri::command]
+pub async fn bot_distill_task_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content: String,
+    bot_id: Option<String>,
+) -> Result<TaskDistillBatchDraft, String> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Err("promote-content-empty".into());
+    }
+    let settings = ensure_lead_bot(&state.db)?;
+    let bot = bot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| settings.agent(id))
+        .or_else(|| settings.agent(LEAD_BOT_ID))
+        .or_else(|| settings.agents.first().cloned());
+    let Some(bot) = bot else {
+        return Ok(fallback_distill_batch(trimmed));
+    };
+    let clipped: String = trimmed.chars().take(12_000).collect();
+    let prompt =
+        format!("请将以下方案拆解为 2～6 张带依赖关系的子任务卡（严格返回 JSON）：\n\n{clipped}");
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        engine::invoke_bot_chat(&app, &bot, DISTILL_BATCH_SYSTEM_PROMPT, &prompt),
+    )
+    .await
+    {
+        Ok(Ok((raw, _, _))) => Ok(parse_distill_batch_response(&raw, trimmed)),
+        Ok(Err(err)) => {
+            log::warn!("bot_distill_task_batch fallback to heuristic: {err}");
+            Ok(fallback_distill_batch(trimmed))
+        }
+        Err(_) => {
+            log::warn!("bot_distill_task_batch timed out after 60s, fallback to heuristic");
+            Ok(fallback_distill_batch(trimmed))
+        }
+    }
+}
+
+/// 按 DAG 拓扑顺序批量创建任务卡（自动把前置 `dependsOnKeys` 解析为真实任务 ID）。
+/// 当 `autoStart = true` 时，仅立即派发无前置依赖的根节点任务到独立工作树并行执行。
+#[tauri::command]
+pub async fn bot_promote_task_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: PromoteTaskBatchInput,
+) -> Result<PromoteTaskBatchResult, String> {
+    let _ = ensure_lead_bot(state.db.as_ref());
+    let (created, batch_tag) =
+        create_structured_task_batch(state.db.as_ref(), &input).map_err(|e| e.to_string())?;
+    let ws_root = input.workspace_root.trim().to_string();
+
+    let mut out_items = Vec::with_capacity(created.len());
+    for row in created {
+        let mut auto_started = false;
+        let mut start_error = None;
+        if input.auto_start && row.dependency_ids.is_empty() {
+            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+            match crate::super_agent::commands::start_task_locked(
+                &app,
+                state.db.as_ref(),
+                &ws_root,
+                &row.detail.task.id,
+            )
+            .await
+            {
+                Ok(()) => auto_started = true,
+                Err(err) => {
+                    log::warn!(
+                        "auto-start batch root task {} skipped: {err}",
+                        row.detail.task.id
+                    );
+                    start_error = Some(err);
+                }
+            }
+        }
+        out_items.push(PromoteTaskBatchItemResult {
+            key: row.key,
+            detail: row.detail,
+            dependency_ids: row.dependency_ids,
+            auto_started,
+            start_error,
+        });
+    }
+
+    Ok(PromoteTaskBatchResult {
+        items: out_items,
+        batch_tag,
     })
 }
 

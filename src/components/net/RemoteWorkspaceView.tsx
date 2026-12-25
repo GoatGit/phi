@@ -12,6 +12,7 @@ import {
   FolderGit2,
   GitMerge,
   GitPullRequest,
+  GoldenFinger,
   MessageSquare,
   Pencil,
   Plus,
@@ -33,6 +34,7 @@ import {
   netApi,
   type RemoteWorkspaceItem,
 } from "@/lib/api/net";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { cn } from "@/lib/utils";
 import { WorkspaceGithubPanel } from "@/components/workspace/WorkspaceGithubPanel";
@@ -917,7 +919,7 @@ export function RemoteWorkspaceView({
                       )}
                     >
                       <GitPullRequest className="h-3 w-3" />
-                      Issues / PR
+                      Issues / PR / CI
                     </button>
                   </div>
                   {filesSubMode === "files" && (
@@ -1094,6 +1096,42 @@ export function RemoteWorkspaceView({
                             {previewFile.path}
                           </span>
                           <div className="flex shrink-0 items-center gap-1.5">
+                            {!previewFile.isBinary &&
+                              !previewFile.content.includes("\0") && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 border-action bg-action-soft px-2 text-[11px] text-action hover:text-action"
+                                  onClick={() => {
+                                    const sel =
+                                      window
+                                        .getSelection()
+                                        ?.toString()
+                                        .trim() ?? "";
+                                    dispatchGoldenFinger({
+                                      sourceKind: "code",
+                                      sourceLabel: sel
+                                        ? `${previewFile.path}（选区）`
+                                        : previewFile.path,
+                                      rawContent:
+                                        sel ||
+                                        (editingFile
+                                          ? editContent
+                                          : previewFile.content
+                                        ).slice(0, 6000),
+                                      trusted: true,
+                                      workspaceRoot: workspace.root,
+                                      nodeId: workspace.nodeId,
+                                      fileAnchor: { path: previewFile.path },
+                                      originTag: "from-code",
+                                    });
+                                  }}
+                                >
+                                  <GoldenFinger className="me-1 h-3 w-3" />
+                                  金手指 · 转任务
+                                </Button>
+                              )}
                             {previewFile.truncated && (
                               <span>已截断（256KB）</span>
                             )}
@@ -1199,7 +1237,14 @@ export function RemoteWorkspaceView({
                             className="h-[440px] w-full resize-none bg-transparent p-3 font-mono text-[11.5px] leading-relaxed text-fg-1 outline-none"
                           />
                         ) : (
-                          <pre className="max-h-[460px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1">
+                          <pre
+                            data-gf-source="code"
+                            data-gf-root={workspace.root}
+                            data-gf-node-id={workspace.nodeId}
+                            data-gf-file-path={previewFile.path}
+                            data-gf-label={previewFile.path}
+                            className="max-h-[460px] overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg-1"
+                          >
                             {previewFile.isBinary ||
                             previewFile.content.includes("\0")
                               ? "（二进制文件，暂不支持文本预览）"

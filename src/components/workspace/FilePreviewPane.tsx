@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BotMarkdown } from "@/components/bots/BotMarkdown";
 import { cn } from "@/lib/utils";
-import { CodeFileEditor } from "./CodeFileEditor";
+import { CodeFileEditor, type CodeSelectionRange } from "./CodeFileEditor";
 import {
   base64ToBytes,
   detectPreviewCategory,
@@ -87,6 +87,8 @@ export function FilePreviewPane({
   mimeType,
   viewMode,
   onExtractedText,
+  onSelectionChange,
+  onContextMenuSelection,
 }: {
   path: string;
   category: PreviewCategory;
@@ -95,6 +97,10 @@ export function FilePreviewPane({
   mimeType?: string;
   viewMode: "preview" | "source";
   onExtractedText?: (text: string) => void;
+  onSelectionChange?: (selection: CodeSelectionRange | null) => void;
+  onContextMenuSelection?: (
+    selection: CodeSelectionRange & { x: number; y: number },
+  ) => void;
 }) {
   const [sheetIndex, setSheetIndex] = useState(0);
 
@@ -182,6 +188,8 @@ export function FilePreviewPane({
         path={path}
         value={category === "json" ? (prettyJson ?? textContent) : textContent}
         readOnly
+        onSelectionChange={onSelectionChange}
+        onContextMenuSelection={onContextMenuSelection}
       />
     );
   }
@@ -189,7 +197,28 @@ export function FilePreviewPane({
   // Markdown 富文本预览
   if (category === "markdown" && textContent !== undefined) {
     return (
-      <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
+      <div
+        className="min-h-0 flex-1 overflow-auto px-5 py-4"
+        onMouseUp={() => {
+          const sel = window.getSelection()?.toString().trim() ?? "";
+          onSelectionChange?.(
+            sel.length >= 3 ? { text: sel, startLine: 0, endLine: 0 } : null,
+          );
+        }}
+        onContextMenu={(e) => {
+          const sel = window.getSelection()?.toString().trim() ?? "";
+          if (sel.length >= 3 && onContextMenuSelection) {
+            e.preventDefault();
+            onContextMenuSelection({
+              text: sel,
+              startLine: 0,
+              endLine: 0,
+              x: e.clientX,
+              y: e.clientY,
+            });
+          }
+        }}
+      >
         <BotMarkdown content={textContent} />
       </div>
     );
@@ -221,7 +250,15 @@ export function FilePreviewPane({
 
   // JSON 格式化 + 高亮预览
   if (category === "json" && prettyJson !== null) {
-    return <CodeFileEditor path={path} value={prettyJson} readOnly />;
+    return (
+      <CodeFileEditor
+        path={path}
+        value={prettyJson}
+        readOnly
+        onSelectionChange={onSelectionChange}
+        onContextMenuSelection={onContextMenuSelection}
+      />
+    );
   }
 
   // Office DOCX / XLSX / PPTX
@@ -365,6 +402,8 @@ export function FilePreviewPane({
       value={textContent ?? ""}
       readOnly
       wrap={category === "text" && !hasLanguageSupport(path)}
+      onSelectionChange={onSelectionChange}
+      onContextMenuSelection={onContextMenuSelection}
     />
   );
 }

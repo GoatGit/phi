@@ -5,6 +5,7 @@ import { exit } from "@tauri-apps/plugin-process";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { terminalApi, type TerminalSession } from "@/lib/api/terminal";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import type { AppId } from "@/lib/api";
 import { hideNativeTerminal } from "./TerminalPane";
 import { useTerminalTheme } from "./TerminalThemeMenu";
@@ -467,6 +468,28 @@ export function useTerminalWorkspace(
         )
       )
         return;
+      if (action.startsWith("golden-finger:")) {
+        const target = id
+          ? value.sessions.find((session) => session.id === id)
+          : value.current;
+        const selPrefix = "golden-finger:selection:";
+        const rawSelection = action.startsWith(selPrefix)
+          ? action.slice(selPrefix.length).trim()
+          : "";
+        const hasSel = rawSelection.length > 0;
+        const label = `${target?.title || target?.appId || "终端"}${
+          hasSel ? " · 选中输出" : target?.phase === "exited" ? " · 已退出" : ""
+        }`;
+        dispatchGoldenFinger({
+          sourceKind: "terminal",
+          sourceLabel: label,
+          rawContent: rawSelection,
+          trusted: true,
+          workspaceRoot: target?.launchCwd || null,
+          originTag: "from-terminal",
+        });
+        return;
+      }
       // 工作区终端页优先由工作区专属控制器处理快捷键，严防跨上下文误杀 App 页终端
       if (value.workspaceActionHandler?.(action, id)) {
         return;
@@ -527,7 +550,7 @@ export function useTerminalWorkspace(
         )
       )
         return;
-      if (event.key.toLowerCase() === "t") {
+      if (!event.shiftKey && !event.altKey && event.key.toLowerCase() === "t") {
         event.preventDefault();
         act("new");
       }

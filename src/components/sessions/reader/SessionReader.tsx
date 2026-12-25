@@ -10,9 +10,10 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown } from "@/components/icons/phiIconSet";
+import { ArrowDown, Copy, GoldenFinger } from "@/components/icons/phiIconSet";
 
 import { Button } from "@/components/ui/button";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import type { SessionTranscriptResult } from "@/lib/query/sessions";
 import { toast } from "@/lib/toast";
 
@@ -467,6 +468,16 @@ export function SessionReader({
       appName,
       searchQuery: highlightQuery || undefined,
       onCopy,
+      onGoldenFinger: (rawText: string, isSelection = false) => {
+        dispatchGoldenFinger({
+          sourceKind: "session-history",
+          sourceLabel: `${appName} · ${title}${isSelection ? "（选区）" : ""}`,
+          rawContent: rawText,
+          trusted: false,
+          workspaceRoot: session.projectDir || null,
+          originTag: "from-session-history",
+        });
+      },
     }),
     [
       appName,
@@ -476,8 +487,26 @@ export function SessionReader({
       session.providerId,
       session.sourcePath,
       style,
+      title,
     ],
   );
+
+  const [readerMenu, setReaderMenu] = useState<{
+    x: number;
+    y: number;
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!readerMenu) return;
+    const close = () => setReaderMenu(null);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [readerMenu]);
 
   const noResumeReason = !session.resumeCommand
     ? session.providerId === "openclaw"
@@ -683,6 +712,18 @@ export function SessionReader({
         ref={scrollRef}
         role="region"
         aria-label={rt("conversationRegion")}
+        data-gf-source="session-history"
+        data-gf-root={session.projectDir ?? undefined}
+        data-gf-label={`${appName} · ${title}`}
+        data-gf-trusted="false"
+        data-gf-origin-tag="from-session-history"
+        onContextMenu={(e) => {
+          const sel = window.getSelection()?.toString().trim() ?? "";
+          if (sel.length >= 4) {
+            e.preventDefault();
+            setReaderMenu({ x: e.clientX, y: e.clientY, text: sel });
+          }
+        }}
         onScroll={(event) => {
           const el = event.currentTarget;
           const bottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
@@ -812,6 +853,50 @@ export function SessionReader({
             />
           )}
         </div>
+        {readerMenu && (
+          <div
+            role="menu"
+            aria-label="历史会话选区操作"
+            style={{
+              position: "fixed",
+              left: Math.min(readerMenu.x, window.innerWidth - 196),
+              top: Math.min(readerMenu.y, window.innerHeight - 96),
+              zIndex: 60,
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="phi-glass-popover min-w-[176px] rounded-control border border-border bg-surface p-1 shadow-v7-md"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const quote = readerMenu.text
+                  .split("\n")
+                  .map((line) => `> ${line}`)
+                  .join("\n");
+                onCopy(quote, "已复制引用");
+                setReaderMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+            >
+              <Copy className="h-3.5 w-3.5 text-fg-3" />
+              复制引用
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const excerpt = readerMenu.text;
+                setReaderMenu(null);
+                context.onGoldenFinger?.(excerpt, true);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"
+            >
+              <GoldenFinger className="h-3.5 w-3.5 text-action" />
+              金手指：接棒为任务
+            </button>
+          </div>
+        )}
       </div>
     </ReaderContext.Provider>
   );

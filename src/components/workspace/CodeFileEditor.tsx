@@ -5,11 +5,19 @@ import { keymap } from "@codemirror/view";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { loadLanguageExtension } from "./codeLanguage";
 
+export interface CodeSelectionRange {
+  text: string;
+  startLine: number;
+  endLine: number;
+}
+
 export function CodeFileEditor({
   path,
   value,
   onChange,
   onSave,
+  onSelectionChange,
+  onContextMenuSelection,
   readOnly = false,
   wrap = false,
 }: {
@@ -17,6 +25,10 @@ export function CodeFileEditor({
   value: string;
   onChange?: (next: string) => void;
   onSave?: () => void;
+  onSelectionChange?: (selection: CodeSelectionRange | null) => void;
+  onContextMenuSelection?: (
+    selection: CodeSelectionRange & { x: number; y: number },
+  ) => void;
   readOnly?: boolean;
   wrap?: boolean;
 }) {
@@ -26,8 +38,25 @@ export function CodeFileEditor({
   const langCompartmentRef = useRef(new Compartment());
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  const onContextMenuSelectionRef = useRef(onContextMenuSelection);
   onChangeRef.current = onChange;
   onSaveRef.current = onSave;
+  onSelectionChangeRef.current = onSelectionChange;
+  onContextMenuSelectionRef.current = onContextMenuSelection;
+
+  const extractCurrentSelection = (
+    state: EditorState,
+  ): CodeSelectionRange | null => {
+    const main = state.selection.main;
+    if (main.empty) return null;
+    const text = state.sliceDoc(main.from, main.to).trim();
+    if (text.length < 3) return null;
+    const startLine = state.doc.lineAt(main.from).number;
+    const endPos = Math.max(main.from, main.to - 1);
+    const endLine = state.doc.lineAt(endPos).number;
+    return { text, startLine, endLine };
+  };
 
   useEffect(() => {
     const parent = hostRef.current;
@@ -49,6 +78,9 @@ export function CodeFileEditor({
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           onChangeRef.current?.(update.state.doc.toString());
+        }
+        if (update.selectionSet || update.docChanged) {
+          onSelectionChangeRef.current?.(extractCurrentSelection(update.state));
         }
       }),
       EditorView.theme({
@@ -113,5 +145,22 @@ export function CodeFileEditor({
     }
   }, [value]);
 
-  return <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden" />;
+  return (
+    <div
+      ref={hostRef}
+      className="min-h-0 flex-1 overflow-hidden"
+      onContextMenu={(e) => {
+        const view = viewRef.current;
+        if (!view || !onContextMenuSelectionRef.current) return;
+        const sel = extractCurrentSelection(view.state);
+        if (!sel) return;
+        e.preventDefault();
+        onContextMenuSelectionRef.current({
+          ...sel,
+          x: e.clientX,
+          y: e.clientY,
+        });
+      }}
+    />
+  );
 }

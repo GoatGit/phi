@@ -193,6 +193,55 @@ export interface PromoteTaskResult {
   startError?: string | null;
 }
 
+export interface TaskDistillBatchItem {
+  key: string;
+  title: string;
+  goal: string;
+  scope: string;
+  acceptance: string[];
+  dependsOnKeys: string[];
+  assigneeBotId?: string | null;
+}
+
+export interface TaskDistillBatchDraft {
+  items: TaskDistillBatchItem[];
+  usedLlm: boolean;
+}
+
+export interface PromoteTaskBatchItemInput {
+  key: string;
+  title: string;
+  goal?: string | null;
+  scope?: string | null;
+  acceptance?: string[] | null;
+  dependsOnKeys: string[];
+  assigneeBotId?: string | null;
+}
+
+export interface PromoteTaskBatchInput {
+  workspaceRoot: string;
+  content?: string;
+  items: PromoteTaskBatchItemInput[];
+  autoStart: boolean;
+  extraLabels?: string[] | null;
+  baseBranch?: string | null;
+  baseRemote?: string | null;
+  sourceUrl?: string | null;
+}
+
+export interface PromoteTaskBatchItemResult {
+  key: string;
+  detail: TaskDetail;
+  dependencyIds: string[];
+  autoStarted: boolean;
+  startError?: string | null;
+}
+
+export interface PromoteTaskBatchResult {
+  items: PromoteTaskBatchItemResult[];
+  batchTag: string;
+}
+
 export const botsApi = {
   listBots(): Promise<RouterAgent[]> {
     return invoke("bots_list");
@@ -334,6 +383,20 @@ export const botsApi = {
   },
   promoteTaskStructured(input: PromoteTaskInput): Promise<PromoteTaskResult> {
     return invoke("bot_promote_task_structured", { input });
+  },
+  distillTaskBatch(
+    content: string,
+    botId?: string | null,
+  ): Promise<TaskDistillBatchDraft> {
+    return invoke("bot_distill_task_batch", {
+      content,
+      botId: botId ?? null,
+    });
+  },
+  promoteTaskBatch(
+    input: PromoteTaskBatchInput,
+  ): Promise<PromoteTaskBatchResult> {
+    return invoke("bot_promote_task_batch", { input });
   },
   appendMemory(
     botId: string,

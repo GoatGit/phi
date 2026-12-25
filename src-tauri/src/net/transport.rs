@@ -3259,6 +3259,47 @@ async fn handle_extended_op(
                 },
             )
         }
+        ops::GITHUB_CI_LIST => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let query = p
+                .get("query")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|q| !q.is_empty());
+            let limit = p.get("limit").and_then(Value::as_u64).map(|n| n as usize);
+            Some(
+                match crate::github_tracker::list_workspace_github_ci_runs(
+                    db,
+                    s("root"),
+                    query,
+                    limit,
+                )
+                .await
+                {
+                    Ok(res) => mesh_ok(id, serde_json::to_value(res).unwrap_or_else(|_| json!({}))),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
+        ops::GITHUB_CI_DETAIL => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let run_id = p.get("runId").and_then(Value::as_u64).unwrap_or(0);
+            Some(
+                match crate::github_tracker::get_workspace_github_ci_detail(db, s("root"), run_id)
+                    .await
+                {
+                    Ok(detail) => mesh_ok(
+                        id,
+                        serde_json::to_value(detail).unwrap_or_else(|_| json!({})),
+                    ),
+                    Err(e) => mesh_err(id, e),
+                },
+            )
+        }
         "bot.distill_task" => {
             if !peer_can_chat(db, remote_id) && !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
@@ -3356,6 +3397,109 @@ async fn handle_extended_op(
                     "autoStarted": auto_started,
                     "startError": start_error,
                 }),
+            ))
+        }
+        "bot.distill_task_batch" => {
+            if !peer_can_chat(db, remote_id) && !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:chat"));
+            }
+            let content = s("content");
+            if content.is_empty() {
+                return Some(mesh_err(id, "promote-content-empty"));
+            }
+            let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
+                return Some(mesh_ok(
+                    id,
+                    json!({ "draft": crate::bots::bridge::fallback_distill_batch(content) }),
+                ));
+            };
+            let settings = match crate::bots::commands::ensure_lead_bot(db) {
+                Ok(st) => st,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            let bot = p
+                .get("botId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .and_then(|bid| settings.agent(bid))
+                .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
+                .or_else(|| settings.agents.first().cloned());
+            let Some(bot) = bot else {
+                return Some(mesh_ok(
+                    id,
+                    json!({ "draft": crate::bots::bridge::fallback_distill_batch(content) }),
+                ));
+            };
+            let clipped: String = content.chars().take(12_000).collect();
+            let prompt = format!(
+                "请将以下方案拆解为 2～6 张带依赖关系的子任务卡（严格返回 JSON）：\n\n{clipped}"
+            );
+            let draft = match tokio::time::timeout(
+                Duration::from_secs(60),
+                crate::bots::engine::invoke_bot_chat(
+                    &app_handle,
+                    &bot,
+                    "仅输出 JSON 对象 { \"tasks\": [{ \"key\": \"step-1\", \"title\": \"\", \"goal\": \"\", \"scope\": \"\", \"acceptance\": [], \"dependsOnKeys\": [] }] }。使用中文。",
+                    &prompt,
+                ),
+            )
+            .await
+            {
+                Ok(Ok((raw, _, _))) => {
+                    crate::bots::bridge::parse_distill_batch_response(&raw, content)
+                }
+                _ => crate::bots::bridge::fallback_distill_batch(content),
+            };
+            Some(mesh_ok(id, json!({ "draft": draft })))
+        }
+        "bot.promote_task_batch" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
+            let _ = crate::bots::commands::ensure_lead_bot(db);
+            let input: crate::bots::bridge::PromoteTaskBatchInput =
+                match serde_json::from_value(p.clone()) {
+                    Ok(v) => v,
+                    Err(e) => return Some(mesh_err(id, format!("invalid-params:{e}"))),
+                };
+            let (created, batch_tag) =
+                match crate::bots::bridge::create_structured_task_batch(db, &input) {
+                    Ok(pair) => pair,
+                    Err(e) => return Some(mesh_err(id, e.to_string())),
+                };
+            let mut out_items = Vec::with_capacity(created.len());
+            let app_handle = runtime_slot().lock().await.app_handle.clone();
+            for row in created {
+                let mut auto_started = false;
+                let mut start_error = None;
+                if input.auto_start && row.dependency_ids.is_empty() {
+                    if let Some(ref handle) = app_handle {
+                        let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
+                        match crate::super_agent::commands::start_task_locked(
+                            handle,
+                            db,
+                            input.workspace_root.trim(),
+                            &row.detail.task.id,
+                        )
+                        .await
+                        {
+                            Ok(()) => auto_started = true,
+                            Err(e) => start_error = Some(e),
+                        }
+                    }
+                }
+                out_items.push(json!({
+                    "key": row.key,
+                    "detail": row.detail,
+                    "dependencyIds": row.dependency_ids,
+                    "autoStarted": auto_started,
+                    "startError": start_error,
+                }));
+            }
+            Some(mesh_ok(
+                id,
+                json!({ "items": out_items, "batchTag": batch_tag }),
             ))
         }
 

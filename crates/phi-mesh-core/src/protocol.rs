@@ -42,6 +42,8 @@ pub mod ops {
     pub const GIT_DIFF: &str = "git.diff";
     pub const GITHUB_LIST: &str = "github.list";
     pub const GITHUB_DETAIL: &str = "github.detail";
+    pub const GITHUB_CI_LIST: &str = "github.ci_list";
+    pub const GITHUB_CI_DETAIL: &str = "github.ci_detail";
     pub const TERMINAL_EXEC: &str = "terminal.exec";
     pub const TERMINAL_STREAM: &str = "terminal.stream";
     pub const TERMINAL_PTY: &str = "terminal.pty";

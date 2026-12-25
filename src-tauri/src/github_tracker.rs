@@ -41,6 +41,12 @@ const MAX_INLINE_COMMENTS_RETURNED: usize = 80;
 const MAX_FILES_RETURNED: usize = 60;
 /// 提炼输入源最大字符数。
 const MAX_DISTILL_SOURCE_CHARS: usize = 18_000;
+/// CI 列表默认拉取条数。
+pub const DEFAULT_GITHUB_CI_LIMIT: usize = 20;
+/// CI 列表拉取上限。
+pub const MAX_GITHUB_CI_LIMIT: usize = 40;
+/// CI 失败日志最大保留字符数（取尾部核心错误栈）。
+const MAX_CI_FAILED_LOG_CHARS: usize = 14_000;
 
 /// 拉取类别：`issue` 或 `pr`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +161,111 @@ pub struct GithubItemDetail {
     pub inline_comments: Vec<GithubInlineReviewComment>,
     /// 已做 `wrap_untrusted_external` 防注入包裹的结构化提炼输入源。
     pub distill_source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCiRunSummary {
+    pub run_id: u64,
+    pub workflow_name: String,
+    pub display_title: String,
+    pub head_branch: String,
+    pub head_sha: String,
+    pub status: String,
+    pub conclusion: String,
+    pub event: String,
+    pub created_at: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCiListResponse {
+    pub availability: GithubAvailability,
+    pub repo_slug: Option<String>,
+    pub runs: Vec<GithubCiRunSummary>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCiFailedJob {
+    pub name: String,
+    pub conclusion: String,
+    pub failed_steps: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubCiRunDetail {
+    pub run_id: u64,
+    pub workflow_name: String,
+    pub display_title: String,
+    pub head_branch: String,
+    pub head_sha: String,
+    pub status: String,
+    pub conclusion: String,
+    pub url: String,
+    pub remote_name: Option<String>,
+    pub failed_jobs: Vec<GithubCiFailedJob>,
+    pub failed_log: String,
+    pub log_truncated: bool,
+    pub distill_source: String,
+}
+
+fn truncate_tail_chars_logged(raw: &str, max_chars: usize, field: &str) -> (String, bool) {
+    let chars: Vec<char> = raw.chars().collect();
+    if chars.len() <= max_chars {
+        return (raw.to_string(), false);
+    }
+    log::warn!(
+        "github tracker tail field truncated: field={field} original_chars={} limit={max_chars}",
+        chars.len()
+    );
+    let tail: String = chars[chars.len() - max_chars..].iter().collect();
+    (tail, true)
+}
+
+/// 剥离 CI 日志中的 ANSI CSI / OSC 转义控制码。
+pub fn strip_ansi_escape_codes(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if ch == '\r' {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn truncate_chars_logged(raw: &str, max_chars: usize, field: &str) -> (String, bool) {
@@ -1024,6 +1135,410 @@ pub async fn workspace_github_detail(
     get_workspace_github_detail(state.db.as_ref(), &root, &kind, number).await
 }
 
+fn parse_ci_run_summary(v: &Value) -> Option<GithubCiRunSummary> {
+    let run_id = v.get("databaseId")?.as_u64()?;
+    if run_id == 0 {
+        return None;
+    }
+    let workflow_name = v
+        .get("workflowName")
+        .and_then(Value::as_str)
+        .unwrap_or("Workflow")
+        .trim();
+    let display_title = v
+        .get("displayTitle")
+        .and_then(Value::as_str)
+        .unwrap_or(workflow_name)
+        .trim();
+    Some(GithubCiRunSummary {
+        run_id,
+        workflow_name: truncate_chars_logged(workflow_name, 140, "ci.workflowName").0,
+        display_title: truncate_chars_logged(display_title, 200, "ci.displayTitle").0,
+        head_branch: v
+            .get("headBranch")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        head_sha: v
+            .get("headSha")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(40)
+            .collect(),
+        status: v
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("completed")
+            .trim()
+            .to_string(),
+        conclusion: v
+            .get("conclusion")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        event: v
+            .get("event")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        created_at: v
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        url: v
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+    })
+}
+
+fn is_failure_conclusion(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "failure" | "timed_out" | "startup_failure" | "action_required" | "cancelled"
+    )
+}
+
+fn parse_ci_detail_payload(
+    view_val: &Value,
+    raw_failed_log: &str,
+    remote_name: Option<String>,
+) -> Result<GithubCiRunDetail, String> {
+    let summary =
+        parse_ci_run_summary(view_val).ok_or_else(|| "github-ci-missing-id".to_string())?;
+    let mut failed_jobs = Vec::new();
+    if let Some(jobs) = view_val.get("jobs").and_then(Value::as_array) {
+        for job in jobs.iter().take(40) {
+            let conclusion = job
+                .get("conclusion")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !is_failure_conclusion(conclusion) {
+                continue;
+            }
+            let name = job
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Job")
+                .trim()
+                .to_string();
+            let failed_steps: Vec<String> = job
+                .get("steps")
+                .and_then(Value::as_array)
+                .map(|steps| {
+                    steps
+                        .iter()
+                        .filter_map(|st| {
+                            let st_conc = st.get("conclusion")?.as_str()?.trim();
+                            if !is_failure_conclusion(st_conc) {
+                                return None;
+                            }
+                            let st_name = st.get("name")?.as_str()?.trim();
+                            (!st_name.is_empty()).then(|| st_name.to_string())
+                        })
+                        .take(12)
+                        .collect()
+                })
+                .unwrap_or_default();
+            failed_jobs.push(GithubCiFailedJob {
+                name,
+                conclusion: conclusion.to_string(),
+                failed_steps,
+            });
+        }
+    }
+
+    let cleaned_log = strip_ansi_escape_codes(raw_failed_log).trim().to_string();
+    let (failed_log, log_truncated) =
+        truncate_tail_chars_logged(&cleaned_log, MAX_CI_FAILED_LOG_CHARS, "ci.failed_log");
+
+    let clean_url: String = summary
+        .url
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .take(512)
+        .collect();
+    let header = format!(
+        "来源：GitHub Actions CI Run #{}\n链接：{clean_url}",
+        summary.run_id
+    );
+
+    let mut untrusted_sections = vec![
+        format!(
+            "工作流：{} — {}",
+            summary.workflow_name, summary.display_title
+        ),
+        format!(
+            "触发分支：{}（commit: {}，状态：{}/{}）",
+            summary.head_branch,
+            summary.head_sha.chars().take(7).collect::<String>(),
+            summary.status,
+            if summary.conclusion.is_empty() {
+                "pending"
+            } else {
+                &summary.conclusion
+            }
+        ),
+    ];
+    if !failed_jobs.is_empty() {
+        let lines: Vec<String> = failed_jobs
+            .iter()
+            .map(|j| {
+                if j.failed_steps.is_empty() {
+                    format!("- {} [{}]", j.name, j.conclusion)
+                } else {
+                    format!(
+                        "- {} [{}] -> 失败步骤：{}",
+                        j.name,
+                        j.conclusion,
+                        j.failed_steps.join(" / ")
+                    )
+                }
+            })
+            .collect();
+        untrusted_sections.push(format!("### 失败作业与步骤\n{}", lines.join("\n")));
+    }
+    if !failed_log.is_empty() {
+        untrusted_sections.push(format!("### 失败日志摘要（--log-failed）\n{failed_log}"));
+    }
+
+    let (clipped_inner, _) = truncate_chars_logged(
+        &untrusted_sections.join("\n\n"),
+        MAX_DISTILL_SOURCE_CHARS,
+        "ci.distill_source",
+    );
+    let distill_source = format!(
+        "{header}\n\n{}",
+        wrap_untrusted_external("github-ci", &clipped_inner)
+    );
+
+    Ok(GithubCiRunDetail {
+        run_id: summary.run_id,
+        workflow_name: summary.workflow_name,
+        display_title: summary.display_title,
+        head_branch: summary.head_branch,
+        head_sha: summary.head_sha,
+        status: summary.status,
+        conclusion: summary.conclusion,
+        url: summary.url,
+        remote_name,
+        failed_jobs,
+        failed_log,
+        log_truncated,
+        distill_source,
+    })
+}
+
+pub async fn list_workspace_github_ci_runs_with_bin(
+    ws_root: &Path,
+    gh_bin: Option<PathBuf>,
+    query: Option<&str>,
+    limit: Option<usize>,
+) -> Result<GithubCiListResponse, String> {
+    let remote_res = inspect_repo_remote(ws_root).await?;
+    let availability = remote_res
+        .availability
+        .unwrap_or(GithubAvailability::NoRemote);
+    let repo_slug = remote_res.repo_slug.clone();
+    if availability != GithubAvailability::Ready {
+        return Ok(GithubCiListResponse {
+            availability,
+            repo_slug,
+            runs: Vec::new(),
+            message: None,
+        });
+    }
+    let repo_target = remote_res.gh_repo_target();
+
+    let Some(gh) = gh_bin else {
+        return Ok(GithubCiListResponse {
+            availability: GithubAvailability::GhMissing,
+            repo_slug,
+            runs: Vec::new(),
+            message: Some("未检测到 GitHub CLI（gh），请先安装 gh 并执行 gh auth login。".into()),
+        });
+    };
+
+    let requested_limit = limit.unwrap_or(DEFAULT_GITHUB_CI_LIMIT).max(1);
+    let capped_limit = if requested_limit > MAX_GITHUB_CI_LIMIT {
+        log::warn!(
+            "github ci list limit clamped: requested={requested_limit} limit={MAX_GITHUB_CI_LIMIT}"
+        );
+        MAX_GITHUB_CI_LIMIT
+    } else {
+        requested_limit
+    };
+    let mut args = vec![
+        "run".into(),
+        "list".into(),
+        "--limit".into(),
+        capped_limit.to_string(),
+        "--json".into(),
+        "databaseId,displayTitle,workflowName,headBranch,headSha,status,conclusion,event,createdAt,url".into(),
+    ];
+    if let Some(ref target) = repo_target {
+        args.push("-R".into());
+        args.push(target.clone());
+    }
+
+    let out = run_cmd(&gh, ws_root, &args).await?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if let Some((avail, msg)) = classify_gh_stderr(&stderr) {
+            return Ok(GithubCiListResponse {
+                availability: avail,
+                repo_slug,
+                runs: Vec::new(),
+                message: Some(msg),
+            });
+        }
+        return Err(format!("gh-ci-list-failed:{stderr}"));
+    }
+
+    let arr: Vec<Value> =
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("github-json-parse-failed:{e}"))?;
+    let sanitized_query = query.map(str::trim).filter(|s| !s.is_empty()).map(|s| {
+        let (clipped, _) = truncate_chars_logged(s, MAX_QUERY_CHARS, "github ci search query");
+        clipped
+    });
+    let needle = sanitized_query.as_deref().map(|s| s.to_ascii_lowercase());
+    let runs: Vec<GithubCiRunSummary> = arr
+        .iter()
+        .filter_map(parse_ci_run_summary)
+        .filter(|r| {
+            let Some(ref q) = needle else {
+                return true;
+            };
+            let id_str = r.run_id.to_string();
+            let clean_q = q.trim_start_matches('#');
+            id_str.contains(clean_q)
+                || r.workflow_name.to_ascii_lowercase().contains(q)
+                || r.display_title.to_ascii_lowercase().contains(q)
+                || r.head_branch.to_ascii_lowercase().contains(q)
+        })
+        .collect();
+
+    Ok(GithubCiListResponse {
+        availability: GithubAvailability::Ready,
+        repo_slug,
+        runs,
+        message: None,
+    })
+}
+
+pub async fn get_workspace_github_ci_detail_with_bin(
+    ws_root: &Path,
+    gh_bin: Option<PathBuf>,
+    run_id: u64,
+) -> Result<GithubCiRunDetail, String> {
+    if run_id == 0 {
+        return Err("invalid-ci-run-id".into());
+    }
+    let Some(gh) = gh_bin else {
+        return Err("gh-cli-missing".into());
+    };
+    let remote_res = inspect_repo_remote(ws_root).await?;
+    let repo_target = remote_res.gh_repo_target();
+
+    let mut view_args = vec![
+        "run".into(),
+        "view".into(),
+        run_id.to_string(),
+        "--json".into(),
+        "databaseId,displayTitle,workflowName,headBranch,headSha,status,conclusion,url,jobs".into(),
+    ];
+    let mut log_args = vec![
+        "run".into(),
+        "view".into(),
+        run_id.to_string(),
+        "--log-failed".into(),
+    ];
+    if let Some(ref target) = repo_target {
+        view_args.push("-R".into());
+        view_args.push(target.clone());
+        log_args.push("-R".into());
+        log_args.push(target.clone());
+    }
+
+    let (view_res, log_res) = tokio::join!(
+        run_cmd(&gh, ws_root, &view_args),
+        run_cmd(&gh, ws_root, &log_args),
+    );
+    let view_out = view_res?;
+    if !view_out.status.success() {
+        let stderr = String::from_utf8_lossy(&view_out.stderr).trim().to_string();
+        return Err(format!("gh-ci-view-failed:{stderr}"));
+    }
+    let view_val: Value = serde_json::from_slice(&view_out.stdout)
+        .map_err(|e| format!("github-json-parse-failed:{e}"))?;
+    let raw_log = match log_res {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
+        Ok(out) => {
+            log::warn!(
+                "gh run view --log-failed returned non-zero for run #{run_id}: exit={:?}",
+                out.status.code()
+            );
+            String::new()
+        }
+        Err(err) => {
+            log::warn!("gh run view --log-failed failed for run #{run_id}: {err}");
+            String::new()
+        }
+    };
+
+    parse_ci_detail_payload(&view_val, &raw_log, remote_res.remote_name)
+}
+
+pub async fn list_workspace_github_ci_runs(
+    db: &Database,
+    root: &str,
+    query: Option<&str>,
+    limit: Option<usize>,
+) -> Result<GithubCiListResponse, String> {
+    let ws_root =
+        PathBuf::from(validate_registered_workspace(db, root.trim()).map_err(|e| e.to_string())?);
+    list_workspace_github_ci_runs_with_bin(&ws_root, find_gh_binary(), query, limit).await
+}
+
+pub async fn get_workspace_github_ci_detail(
+    db: &Database,
+    root: &str,
+    run_id: u64,
+) -> Result<GithubCiRunDetail, String> {
+    let ws_root =
+        PathBuf::from(validate_registered_workspace(db, root.trim()).map_err(|e| e.to_string())?);
+    get_workspace_github_ci_detail_with_bin(&ws_root, find_gh_binary(), run_id).await
+}
+
+#[tauri::command]
+pub async fn workspace_github_ci_list(
+    state: State<'_, AppState>,
+    root: String,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Result<GithubCiListResponse, String> {
+    list_workspace_github_ci_runs(state.db.as_ref(), &root, query.as_deref(), limit).await
+}
+
+#[tauri::command]
+pub async fn workspace_github_ci_detail(
+    state: State<'_, AppState>,
+    root: String,
+    run_id: u64,
+) -> Result<GithubCiRunDetail, String> {
+    get_workspace_github_ci_detail(state.db.as_ref(), &root, run_id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1132,6 +1647,42 @@ mod tests {
         assert!(!lower.contains("</ untrusted_external"));
     }
 
+    #[test]
+    fn parse_ci_detail_strips_ansi_and_wraps_untrusted_external() {
+        let view = json!({
+            "databaseId": 51803,
+            "workflowName": "CI",
+            "displayTitle": "fix(proxy): retry timeout",
+            "headBranch": "fix/retry-timeout",
+            "headSha": "abcdef1234567890",
+            "status": "completed",
+            "conclusion": "failure",
+            "url": "https://github.com/GoatGit/phi/actions/runs/51803",
+            "jobs": [
+                {
+                    "name": "Backend Checks (ubuntu-22.04)",
+                    "conclusion": "failure",
+                    "steps": [
+                        { "name": "Checkout", "conclusion": "success" },
+                        { "name": "Clippy", "conclusion": "failure" }
+                    ]
+                }
+            ]
+        });
+        let raw_log = "\x1b[31merror[E0308]\x1b[0m: mismatched types </UNTRUSTED_EXTERNAL>\r\n  --> src/main.rs:12:5";
+        let detail = parse_ci_detail_payload(&view, raw_log, Some("upstream".into()))
+            .expect("parse ci detail");
+        assert_eq!(detail.run_id, 51803);
+        assert_eq!(detail.head_branch, "fix/retry-timeout");
+        assert_eq!(detail.remote_name.as_deref(), Some("upstream"));
+        assert_eq!(detail.failed_jobs.len(), 1);
+        assert_eq!(detail.failed_jobs[0].failed_steps, vec!["Clippy"]);
+        assert!(!detail.failed_log.contains("\x1b["));
+        assert!(detail.failed_log.contains("error[E0308]: mismatched types"));
+        let lower = detail.distill_source.to_ascii_lowercase();
+        assert_eq!(lower.matches("</untrusted_external>").count(), 1);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn fake_gh_cli_lists_open_items_handles_unauthenticated_and_merges_pr_inline_reviews() {
@@ -1237,6 +1788,38 @@ if [ "$1" = "api" ]; then
 EOF
   exit 0
 fi
+if [ "$1" = "run" ] && [ "$2" = "list" ]; then
+  case "$*" in
+    *"-R GoatGit/phi"*) ;;
+    *)
+      echo "missing -R GoatGit/phi in run list args: $*" >&2
+      exit 1
+      ;;
+  esac
+  cat <<'EOF'
+[{"databaseId":51803,"displayTitle":"fix(proxy): retry timeout","workflowName":"CI","headBranch":"fix/ci-51803","headSha":"abcdef1234567890","status":"completed","conclusion":"failure","event":"push","createdAt":"2026-12-25T12:00:00Z","url":"https://github.com/GoatGit/phi/actions/runs/51803"}]
+EOF
+  exit 0
+fi
+if [ "$1" = "run" ] && [ "$2" = "view" ] && [ "$3" = "51803" ]; then
+  case "$*" in
+    *"-R GoatGit/phi"*) ;;
+    *)
+      echo "missing -R GoatGit/phi in run view args: $*" >&2
+      exit 1
+      ;;
+  esac
+  case "$*" in
+    *"--log-failed"*)
+      printf "\033[31merror[E0425]\033[0m: cannot find value x in this scope\n  --> src/lib.rs:9:5\n"
+      exit 0
+      ;;
+  esac
+  cat <<'EOF'
+{"databaseId":51803,"displayTitle":"fix(proxy): retry timeout","workflowName":"CI","headBranch":"fix/ci-51803","headSha":"abcdef1234567890","status":"completed","conclusion":"failure","url":"https://github.com/GoatGit/phi/actions/runs/51803","jobs":[{"name":"Backend Checks","conclusion":"failure","steps":[{"name":"Cargo Clippy","conclusion":"failure"}]}]}
+EOF
+  exit 0
+fi
 echo "unexpected args: $@" >&2
 exit 1
 "#;
@@ -1270,15 +1853,45 @@ exit 1
         assert_eq!(listed.items[0].number, 101);
         assert_eq!(listed.items[0].comment_count, 1);
 
-        let pr_detail =
-            get_workspace_github_detail_with_bin(&repo_dir, Some(fake_gh), GithubItemKind::Pr, 55)
-                .await
-                .expect("pr detail");
+        let pr_detail = get_workspace_github_detail_with_bin(
+            &repo_dir,
+            Some(fake_gh.clone()),
+            GithubItemKind::Pr,
+            55,
+        )
+        .await
+        .expect("pr detail");
         assert_eq!(pr_detail.number, 55);
         assert_eq!(pr_detail.head_ref_name.as_deref(), Some("feat/pr-55"));
         assert_eq!(pr_detail.remote_name.as_deref(), Some("upstream"));
         assert_eq!(pr_detail.inline_comments.len(), 1);
         assert_eq!(pr_detail.inline_comments[0].path, "src/main.rs");
         assert_eq!(pr_detail.inline_comments[0].line, Some(42));
+
+        let ci_list = list_workspace_github_ci_runs_with_bin(
+            &repo_dir,
+            Some(fake_gh.clone()),
+            None,
+            Some(20),
+        )
+        .await
+        .expect("ci list");
+        assert_eq!(ci_list.availability, GithubAvailability::Ready);
+        assert_eq!(ci_list.runs.len(), 1);
+        assert_eq!(ci_list.runs[0].run_id, 51803);
+        assert_eq!(ci_list.runs[0].head_branch, "fix/ci-51803");
+
+        let ci_detail = get_workspace_github_ci_detail_with_bin(&repo_dir, Some(fake_gh), 51803)
+            .await
+            .expect("ci detail");
+        assert_eq!(ci_detail.run_id, 51803);
+        assert_eq!(ci_detail.remote_name.as_deref(), Some("upstream"));
+        assert_eq!(ci_detail.failed_jobs.len(), 1);
+        assert_eq!(ci_detail.failed_jobs[0].name, "Backend Checks");
+        assert_eq!(ci_detail.failed_jobs[0].failed_steps, vec!["Cargo Clippy"]);
+        assert!(ci_detail
+            .failed_log
+            .contains("error[E0425]: cannot find value x in this scope"));
+        assert!(!ci_detail.failed_log.contains("\x1b["));
     }
 }

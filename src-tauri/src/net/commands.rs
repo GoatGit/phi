@@ -1669,6 +1669,8 @@ const ALLOWED_PEER_CALL_OPS: &[&str] = &[
     "bot.workspace_status",
     "bot.distill_task",
     "bot.promote_task",
+    "bot.distill_task_batch",
+    "bot.promote_task_batch",
     "bot.memory.get",
     "bot.memory.save",
     "task.list",
@@ -1678,6 +1680,8 @@ const ALLOWED_PEER_CALL_OPS: &[&str] = &[
     "task.set_schedule",
     "github.list",
     "github.detail",
+    "github.ci_list",
+    "github.ci_detail",
     "router.status",
     "router.start",
     "router.pause",
@@ -1915,10 +1919,14 @@ mod peer_call_allowlist_tests {
         for required in [
             ops::GITHUB_LIST,
             ops::GITHUB_DETAIL,
+            ops::GITHUB_CI_LIST,
+            ops::GITHUB_CI_DETAIL,
             ops::BOT_LIST,
             ops::TASK_LIST,
             "bot.distill_task",
             "bot.promote_task",
+            "bot.distill_task_batch",
+            "bot.promote_task_batch",
         ] {
             assert!(
                 ALLOWED_PEER_CALL_OPS.contains(&required),

@@ -28,6 +28,7 @@ export {
   PhiGitBranch as GitBranch,
   PhiGitMerge as GitMerge,
   PhiGlobe as Globe,
+  PhiGoldenFinger as GoldenFinger,
   PhiHistory as History,
   PhiHome as Home,
   PhiInfo as Info,

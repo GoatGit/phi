@@ -66,6 +66,7 @@ import type { McpApps, McpServer } from "@/types";
 import { cn } from "@/lib/utils";
 import { EmbeddedConnectorCatalog } from "./EmbeddedConnectorCatalog";
 import { ConnectorLogo } from "./ConnectorLogo";
+import { IssueTrackerImportPanel } from "./IssueTrackerImportPanel";
 
 const QUICK_ENABLE_APPS: readonly McpAppId[] = [
   "claude",
@@ -555,6 +556,9 @@ export function ConnectorsPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-5xl flex-col gap-5">
+          {/* 本地工单与线上异常直连（Linear / Jira / Sentry → 金手指转工作树任务，零云端中转） */}
+          <IssueTrackerImportPanel />
+
           {/* 统一连接器列表（精选 24 款置顶 + 内嵌 1,788 个全量目录，统一走新方式一键授权） */}
           <EmbeddedConnectorCatalog />
 

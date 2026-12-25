@@ -2,8 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { logFrontendInfo } from "@/lib/frontendLogger";
 import {
   botsApi,
+  type PromoteTaskBatchInput,
+  type PromoteTaskBatchResult,
   type PromoteTaskInput,
   type PromoteTaskResult,
+  type TaskDistillBatchDraft,
   type TaskDistillDraft,
 } from "./bots";
 import { netApi } from "./net";
@@ -86,6 +89,48 @@ export interface GithubItemDetail {
   changedFiles: string[];
   comments: GithubCommentItem[];
   inlineComments: GithubInlineReviewComment[];
+  distillSource: string;
+}
+
+export interface GithubCiRunSummary {
+  runId: number;
+  workflowName: string;
+  displayTitle: string;
+  headBranch: string;
+  headSha: string;
+  status: string;
+  conclusion: string;
+  event: string;
+  createdAt: string;
+  url: string;
+}
+
+export interface GithubCiListResponse {
+  availability: GithubAvailability;
+  repoSlug?: string | null;
+  runs: GithubCiRunSummary[];
+  message?: string | null;
+}
+
+export interface GithubCiFailedJob {
+  name: string;
+  conclusion: string;
+  failedSteps: string[];
+}
+
+export interface GithubCiRunDetail {
+  runId: number;
+  workflowName: string;
+  displayTitle: string;
+  headBranch: string;
+  headSha: string;
+  status: string;
+  conclusion: string;
+  url: string;
+  remoteName?: string | null;
+  failedJobs: GithubCiFailedJob[];
+  failedLog: string;
+  logTruncated: boolean;
   distillSource: string;
 }
 
@@ -208,6 +253,55 @@ export const githubTrackerApi = {
     });
   },
 
+  async ciList(params: {
+    root: string;
+    query?: string;
+    limit?: number;
+    nodeId?: string | null;
+  }): Promise<GithubCiListResponse> {
+    const limit = params.limit ?? 20;
+    const query = params.query?.trim() || undefined;
+    if (params.nodeId) {
+      return await netApi.peerCall<GithubCiListResponse>(
+        params.nodeId,
+        "github.ci_list",
+        {
+          root: params.root,
+          query: query ?? null,
+          limit,
+        },
+        GITHUB_REMOTE_RPC_TIMEOUT_MS,
+      );
+    }
+    return await invoke<GithubCiListResponse>("workspace_github_ci_list", {
+      root: params.root,
+      query: query ?? null,
+      limit,
+    });
+  },
+
+  async ciDetail(params: {
+    root: string;
+    runId: number;
+    nodeId?: string | null;
+  }): Promise<GithubCiRunDetail> {
+    if (params.nodeId) {
+      return await netApi.peerCall<GithubCiRunDetail>(
+        params.nodeId,
+        "github.ci_detail",
+        {
+          root: params.root,
+          runId: params.runId,
+        },
+        GITHUB_REMOTE_RPC_TIMEOUT_MS,
+      );
+    }
+    return await invoke<GithubCiRunDetail>("workspace_github_ci_detail", {
+      root: params.root,
+      runId: params.runId,
+    });
+  },
+
   async distill(params: {
     content: string;
     botId?: string | null;
@@ -241,5 +335,40 @@ export const githubTrackerApi = {
       );
     }
     return await botsApi.promoteTaskStructured(params.input);
+  },
+
+  async distillBatch(params: {
+    content: string;
+    botId?: string | null;
+    nodeId?: string | null;
+  }): Promise<TaskDistillBatchDraft> {
+    if (params.nodeId) {
+      const res = await netApi.peerCall<{ draft: TaskDistillBatchDraft }>(
+        params.nodeId,
+        "bot.distill_task_batch",
+        {
+          content: params.content,
+          botId: params.botId ?? null,
+        },
+        65_000,
+      );
+      return res.draft;
+    }
+    return await botsApi.distillTaskBatch(params.content, params.botId ?? null);
+  },
+
+  async promoteBatch(params: {
+    input: PromoteTaskBatchInput;
+    nodeId?: string | null;
+  }): Promise<PromoteTaskBatchResult> {
+    if (params.nodeId) {
+      return await netApi.peerCall<PromoteTaskBatchResult>(
+        params.nodeId,
+        "bot.promote_task_batch",
+        params.input as unknown as Record<string, unknown>,
+        45_000,
+      );
+    }
+    return await botsApi.promoteTaskBatch(params.input);
   },
 };

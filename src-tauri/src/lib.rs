@@ -29,6 +29,7 @@ pub mod github_tracker;
 mod grok_config;
 pub mod hermes_config;
 mod init_status;
+pub mod issue_connectors;
 mod jsonc_document;
 mod ledger;
 mod lessons;
@@ -1678,6 +1679,8 @@ pub fn run() {
             bots::commands::bot_promote_to_task,
             bots::commands::bot_distill_task,
             bots::commands::bot_promote_task_structured,
+            bots::commands::bot_distill_task_batch,
+            bots::commands::bot_promote_task_batch,
             bots::commands::bot_memory_append,
             bots::commands::bot_relay_dismiss,
             bots::commands::bot_workspace_status,
@@ -1736,6 +1739,11 @@ pub fn run() {
             net::commands::workspace_git_diff,
             github_tracker::workspace_github_list,
             github_tracker::workspace_github_detail,
+            github_tracker::workspace_github_ci_list,
+            github_tracker::workspace_github_ci_detail,
+            issue_connectors::issue_connectors_status,
+            issue_connectors::issue_connectors_save_config,
+            issue_connectors::issue_connectors_list_items,
             voice::voice_start_recording,
             voice::voice_stop_recording,
             voice::voice_cancel_recording,
@@ -1865,6 +1873,7 @@ pub fn run() {
             commands::check_for_updates,
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,
+            commands::read_text_from_clipboard,
             commands::get_claude_plugin_status,
             commands::read_claude_plugin_config,
             commands::apply_claude_plugin_config,

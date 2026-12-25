@@ -129,6 +129,7 @@ import {
 } from "@/lib/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
+import { GoldenFingerProvider } from "@/components/golden-finger/GoldenFingerModal";
 import { isSidebarAppId } from "@/components/shell/sidebarApps";
 import { useUpdate } from "@/contexts/UpdateContext";
 import {
@@ -2587,440 +2588,478 @@ function App() {
     <WindowControlsContext.Provider
       value={useAppWindowControls ? <WindowControls /> : null}
     >
-      <div className="phi-glass-shell flex h-screen flex-col overflow-hidden text-fg-1 selection:bg-action-soft">
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <Sidebar
-            view={currentView}
-            bots={botsStore.bots}
-            botGroups={botsStore.groups}
-            remoteBots={remoteNodes.bots}
-            remoteGroups={remoteNodes.groups}
-            remoteWorkspaces={remoteNodes.workspaces}
-            selectedRemoteKey={selectedRemoteKey}
-            onSelectRemoteBot={(rb) =>
-              setSelectedRemote({ kind: "bot", bot: rb })
-            }
-            onSelectRemoteGroup={(rg) =>
-              setSelectedRemote({ kind: "group", group: rg })
-            }
-            onSelectRemoteWorkspace={(rws) =>
-              setSelectedRemote({ kind: "workspace", workspace: rws })
-            }
-            onSelectBot={(id) => {
-              setSelectedRemote(null);
-              setPreferredBotThreadId(null);
-              openPageFromNav(botView(id));
-            }}
-            onSelectGroup={(id) => {
-              setSelectedRemote(null);
-              setPreferredBotThreadId(null);
-              openPageFromNav(groupView(id));
-            }}
-            onCreateBot={() => {
-              setEditingBot(null);
-              setBotEditorOpen(true);
-            }}
-            onEditBot={(b) => {
-              setEditingBot(b);
-              setBotEditorOpen(true);
-            }}
-            onDeleteBot={(id) => {
-              void botsStore
-                .deleteBot(id)
-                .then(() => {
-                  if (botIdFromView(currentViewRef.current) === id) {
-                    setCurrentView("routingOverview");
-                  }
-                  toast.success(t("bots.deleted"));
-                })
-                .catch((err) => toast.error(String(err)));
-            }}
-            onCreateGroup={() => {
-              setEditingGroup(null);
-              setGroupEditorOpen(true);
-            }}
-            onEditGroup={(g) => {
-              setEditingGroup(g);
-              setGroupEditorOpen(true);
-            }}
-            onDeleteGroup={(id) => {
-              void botsStore
-                .deleteGroup(id)
-                .then(() => {
-                  if (groupIdFromView(currentViewRef.current) === id) {
-                    setCurrentView("routingOverview");
-                  }
-                  toast.success(t("bots.groupDeleted"));
-                })
-                .catch((err) => toast.error(String(err)));
-            }}
-            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-            workspaces={workspaceStore.workspaces}
-            activeWorkspaceRoot={workspaceStore.activeRoot}
-            workspaceBadges={workspaceStore.badgesByRoot}
-            workspaceActivities={workspaceStore.activitiesByRoot}
-            onSelectWorkspace={selectWorkspace}
-            onSelectWorkspaceActivity={selectWorkspaceActivity}
-            onSelectWorkspaceThread={(root, thread) => {
-              if (managementBusyRef.current) return;
-              setSelectedRemote(null);
-              closeProviderPanels();
-              setActiveRoutingApp(null);
-              setActiveLocalApp(null);
-              setRouteAppRequest(null);
-              workspaceStore.setActiveRoot(root);
-              setPreferredBotThreadId(thread.id);
-              setCurrentView(
-                thread.targetKind === "group"
-                  ? groupView(thread.targetId)
-                  : botView(thread.targetId),
-              );
-            }}
-            onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
-            onRemoveWorkspace={(root) =>
-              void handleRemoveWorkspaceFromSidebar(root)
-            }
-            onRevealWorkspace={handleRevealWorkspace}
-            onSelectPage={openPageFromNav}
-            onlineDeviceCount={remoteNodes.onlineNodeIds.length}
-            inboxAttentionCount={inboxAttentionCount}
-            pinnedPlugins={pinnedPlugins}
-            appsUpdateAvailable={
-              checkToolUpdatesOnStartup && toolUpdatesAvailable
-            }
-          />
-          <main
-            ref={mainScrollRef}
-            id="content-area"
-            className="phi-glass-canvas relative isolate m-2 ms-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]"
-          >
-            {showEnvBanner && envConflicts.length > 0 && (
-              <EnvWarningBanner
-                conflicts={envConflicts}
-                onDismiss={() => {
-                  setShowEnvBanner(false);
-                  sessionStorage.setItem("env_banner_dismissed", "true");
-                }}
-                onDeleted={async () => {
-                  try {
-                    const allConflicts = await checkAllEnvConflicts();
-                    const flatConflicts = Object.values(allConflicts).flat();
-                    setEnvConflicts(flatConflicts);
-                    if (flatConflicts.length === 0) {
-                      setShowEnvBanner(false);
-                    }
-                  } catch (error) {
-                    console.error(
-                      "[App] Failed to re-check conflicts after deletion:",
-                      error,
-                    );
-                  }
-                }}
-              />
-            )}
-            <div
-              key={
-                selectedRemoteKey ??
-                (currentView === "settings"
-                  ? "settings"
-                  : isAppPage(currentView)
-                    ? "app"
-                    : workspaceTabFromView(currentView) !== null
-                      ? "workspace"
-                      : currentView)
+      <GoldenFingerProvider
+        localWorkspaces={workspaceStore.workspaces}
+        remoteWorkspaces={remoteNodes.workspaces}
+        localBots={botsStore.bots}
+        activeWorkspaceRoot={workspaceStore.activeRoot}
+        activeRemoteWorkspace={
+          selectedRemote?.kind === "workspace"
+            ? {
+                nodeId: selectedRemote.workspace.nodeId,
+                nodeName: selectedRemote.workspace.nodeName,
+                root: selectedRemote.workspace.root,
               }
-              className="flex min-h-0 flex-1 flex-col"
+            : null
+        }
+        onWorkspacesChanged={() => void workspaceStore.refresh()}
+        onOpenWorkspaceBoard={(wsRoot, wsNodeId) => {
+          if (wsNodeId) {
+            const target = remoteNodes.workspaces.find(
+              (r) => r.nodeId === wsNodeId && r.root === wsRoot,
+            );
+            if (target) {
+              setSelectedRemote({ kind: "workspace", workspace: target });
+              return;
+            }
+            openPageFromNav("inbox");
+            return;
+          }
+          setSelectedRemote(null);
+          workspaceStore.setActiveRoot(wsRoot);
+          setCurrentView(workspaceView("board"));
+        }}
+      >
+        <div className="phi-glass-shell flex h-screen flex-col overflow-hidden text-fg-1 selection:bg-action-soft">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <Sidebar
+              view={currentView}
+              bots={botsStore.bots}
+              botGroups={botsStore.groups}
+              remoteBots={remoteNodes.bots}
+              remoteGroups={remoteNodes.groups}
+              remoteWorkspaces={remoteNodes.workspaces}
+              selectedRemoteKey={selectedRemoteKey}
+              onSelectRemoteBot={(rb) =>
+                setSelectedRemote({ kind: "bot", bot: rb })
+              }
+              onSelectRemoteGroup={(rg) =>
+                setSelectedRemote({ kind: "group", group: rg })
+              }
+              onSelectRemoteWorkspace={(rws) =>
+                setSelectedRemote({ kind: "workspace", workspace: rws })
+              }
+              onSelectBot={(id) => {
+                setSelectedRemote(null);
+                setPreferredBotThreadId(null);
+                openPageFromNav(botView(id));
+              }}
+              onSelectGroup={(id) => {
+                setSelectedRemote(null);
+                setPreferredBotThreadId(null);
+                openPageFromNav(groupView(id));
+              }}
+              onCreateBot={() => {
+                setEditingBot(null);
+                setBotEditorOpen(true);
+              }}
+              onEditBot={(b) => {
+                setEditingBot(b);
+                setBotEditorOpen(true);
+              }}
+              onDeleteBot={(id) => {
+                void botsStore
+                  .deleteBot(id)
+                  .then(() => {
+                    if (botIdFromView(currentViewRef.current) === id) {
+                      setCurrentView("routingOverview");
+                    }
+                    toast.success(t("bots.deleted"));
+                  })
+                  .catch((err) => toast.error(String(err)));
+              }}
+              onCreateGroup={() => {
+                setEditingGroup(null);
+                setGroupEditorOpen(true);
+              }}
+              onEditGroup={(g) => {
+                setEditingGroup(g);
+                setGroupEditorOpen(true);
+              }}
+              onDeleteGroup={(id) => {
+                void botsStore
+                  .deleteGroup(id)
+                  .then(() => {
+                    if (groupIdFromView(currentViewRef.current) === id) {
+                      setCurrentView("routingOverview");
+                    }
+                    toast.success(t("bots.groupDeleted"));
+                  })
+                  .catch((err) => toast.error(String(err)));
+              }}
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+              workspaces={workspaceStore.workspaces}
+              activeWorkspaceRoot={workspaceStore.activeRoot}
+              workspaceBadges={workspaceStore.badgesByRoot}
+              workspaceActivities={workspaceStore.activitiesByRoot}
+              onSelectWorkspace={selectWorkspace}
+              onSelectWorkspaceActivity={selectWorkspaceActivity}
+              onSelectWorkspaceThread={(root, thread) => {
+                if (managementBusyRef.current) return;
+                setSelectedRemote(null);
+                closeProviderPanels();
+                setActiveRoutingApp(null);
+                setActiveLocalApp(null);
+                setRouteAppRequest(null);
+                workspaceStore.setActiveRoot(root);
+                setPreferredBotThreadId(thread.id);
+                setCurrentView(
+                  thread.targetKind === "group"
+                    ? groupView(thread.targetId)
+                    : botView(thread.targetId),
+                );
+              }}
+              onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
+              onRemoveWorkspace={(root) =>
+                void handleRemoveWorkspaceFromSidebar(root)
+              }
+              onRevealWorkspace={handleRevealWorkspace}
+              onSelectPage={openPageFromNav}
+              onlineDeviceCount={remoteNodes.onlineNodeIds.length}
+              inboxAttentionCount={inboxAttentionCount}
+              pinnedPlugins={pinnedPlugins}
+              appsUpdateAvailable={
+                checkToolUpdatesOnStartup && toolUpdatesAvailable
+              }
+            />
+            <main
+              ref={mainScrollRef}
+              id="content-area"
+              className="phi-glass-canvas relative isolate m-2 ms-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]"
             >
-              {selectedRemote?.kind === "bot" ? (
-                <RemoteBotChatView
-                  bot={selectedRemote.bot}
-                  remoteWorkspaces={remoteNodes.workspaces}
-                  preferredThreadId={preferredRemoteThreadId}
-                  onConsumedPreferredThread={() =>
-                    setPreferredRemoteThreadId(null)
-                  }
-                />
-              ) : selectedRemote?.kind === "group" ? (
-                <RemoteGroupChatView
-                  group={selectedRemote.group}
-                  remoteBots={remoteNodes.bots}
-                  remoteWorkspaces={remoteNodes.workspaces}
-                  preferredThreadId={preferredRemoteThreadId}
-                  onConsumedPreferredThread={() =>
-                    setPreferredRemoteThreadId(null)
-                  }
-                />
-              ) : selectedRemote?.kind === "workspace" ? (
-                <RemoteWorkspaceView
-                  workspace={selectedRemote.workspace}
-                  onOpenThread={(th) => {
-                    const nodeId = selectedRemote.workspace.nodeId;
-                    if (th.targetKind === "group") {
-                      const grp = remoteNodes.groups.find(
-                        (g) => g.nodeId === nodeId && g.id === th.targetId,
+              {showEnvBanner && envConflicts.length > 0 && (
+                <EnvWarningBanner
+                  conflicts={envConflicts}
+                  onDismiss={() => {
+                    setShowEnvBanner(false);
+                    sessionStorage.setItem("env_banner_dismissed", "true");
+                  }}
+                  onDeleted={async () => {
+                    try {
+                      const allConflicts = await checkAllEnvConflicts();
+                      const flatConflicts = Object.values(allConflicts).flat();
+                      setEnvConflicts(flatConflicts);
+                      if (flatConflicts.length === 0) {
+                        setShowEnvBanner(false);
+                      }
+                    } catch (error) {
+                      console.error(
+                        "[App] Failed to re-check conflicts after deletion:",
+                        error,
                       );
-                      if (!grp) {
-                        toast.error("未找到对应的远端群组");
+                    }
+                  }}
+                />
+              )}
+              <div
+                key={
+                  selectedRemoteKey ??
+                  (currentView === "settings"
+                    ? "settings"
+                    : isAppPage(currentView)
+                      ? "app"
+                      : workspaceTabFromView(currentView) !== null
+                        ? "workspace"
+                        : currentView)
+                }
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                {selectedRemote?.kind === "bot" ? (
+                  <RemoteBotChatView
+                    bot={selectedRemote.bot}
+                    remoteWorkspaces={remoteNodes.workspaces}
+                    preferredThreadId={preferredRemoteThreadId}
+                    onConsumedPreferredThread={() =>
+                      setPreferredRemoteThreadId(null)
+                    }
+                  />
+                ) : selectedRemote?.kind === "group" ? (
+                  <RemoteGroupChatView
+                    group={selectedRemote.group}
+                    remoteBots={remoteNodes.bots}
+                    remoteWorkspaces={remoteNodes.workspaces}
+                    preferredThreadId={preferredRemoteThreadId}
+                    onConsumedPreferredThread={() =>
+                      setPreferredRemoteThreadId(null)
+                    }
+                  />
+                ) : selectedRemote?.kind === "workspace" ? (
+                  <RemoteWorkspaceView
+                    workspace={selectedRemote.workspace}
+                    onOpenThread={(th) => {
+                      const nodeId = selectedRemote.workspace.nodeId;
+                      if (th.targetKind === "group") {
+                        const grp = remoteNodes.groups.find(
+                          (g) => g.nodeId === nodeId && g.id === th.targetId,
+                        );
+                        if (!grp) {
+                          toast.error("未找到对应的远端群组");
+                          return;
+                        }
+                        setPreferredRemoteThreadId(th.id);
+                        setSelectedRemote({ kind: "group", group: grp });
+                        return;
+                      }
+                      const bot = remoteNodes.bots.find(
+                        (b) => b.nodeId === nodeId && b.id === th.targetId,
+                      );
+                      if (!bot) {
+                        toast.error("未找到对应的远端 Bot");
                         return;
                       }
                       setPreferredRemoteThreadId(th.id);
-                      setSelectedRemote({ kind: "group", group: grp });
-                      return;
-                    }
-                    const bot = remoteNodes.bots.find(
-                      (b) => b.nodeId === nodeId && b.id === th.targetId,
-                    );
-                    if (!bot) {
-                      toast.error("未找到对应的远端 Bot");
-                      return;
-                    }
-                    setPreferredRemoteThreadId(th.id);
-                    setSelectedRemote({ kind: "bot", bot });
-                  }}
-                />
-              ) : (
-                renderContent()
-              )}
-            </div>
-          </main>
+                      setSelectedRemote({ kind: "bot", bot });
+                    }}
+                  />
+                ) : (
+                  renderContent()
+                )}
+              </div>
+            </main>
+          </div>
+          <TuiStatusBar
+            currentView={currentView}
+            selectedRemoteKind={selectedRemote?.kind ?? null}
+            onOpenHelp={() => setTuiHelpOpen(true)}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          />
         </div>
-        <TuiStatusBar
-          currentView={currentView}
-          selectedRemoteKind={selectedRemote?.kind ?? null}
-          onOpenHelp={() => setTuiHelpOpen(true)}
+        <TuiKeybindLayer
+          helpOpen={tuiHelpOpen}
+          onHelpOpenChange={setTuiHelpOpen}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          currentView={selectedRemoteKey ?? currentView}
         />
-      </div>
-      <TuiKeybindLayer
-        helpOpen={tuiHelpOpen}
-        onHelpOpenChange={setTuiHelpOpen}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        currentView={selectedRemoteKey ?? currentView}
-      />
-      <TerminalCloseDialog workspace={terminals} />
-      <TerminalLaunchDialog workspace={terminals} />
+        <TerminalCloseDialog workspace={terminals} />
+        <TerminalLaunchDialog workspace={terminals} />
 
-      {configDirectoryApp && (
-        <ConfigDirectoryDialog
-          app={configDirectoryApp as DirectoryAppId}
-          open
-          onOpenChange={(open) => {
-            if (!open) setConfigDirectoryApp(null);
-          }}
-        />
-      )}
+        {configDirectoryApp && (
+          <ConfigDirectoryDialog
+            app={configDirectoryApp as DirectoryAppId}
+            open
+            onOpenChange={(open) => {
+              if (!open) setConfigDirectoryApp(null);
+            }}
+          />
+        )}
 
-      {openclawConfigOpen && (
-        <Dialog open={openclawConfigOpen} onOpenChange={setOpenclawConfigOpen}>
-          <DialogContent
-            variant="fullscreen"
-            zIndex="top"
-            overlayClassName="bg-[hsl(var(--background))] backdrop-blur-0"
-            className="flex flex-col p-0 sm:rounded-none"
+        {openclawConfigOpen && (
+          <Dialog
+            open={openclawConfigOpen}
+            onOpenChange={setOpenclawConfigOpen}
           >
-            <DialogHeader className="border-b border-border">
-              <DialogTitle className="flex items-center gap-2 px-6 py-4 text-page">
-                {t("appPage.openclawConfig")}
-                <span className="text-fg-2">· {APP_DISPLAY_NAME.openclaw}</span>
-              </DialogTitle>
-            </DialogHeader>
-            <div className="shrink-0 px-6 pt-3">
-              <PageTabs
-                size="sm"
-                aria-label={t("appPage.openclawConfig")}
-                idPrefix="openclaw-config"
-                value={openclawConfigTab}
-                onValueChange={setOpenclawConfigTab}
-                items={[
-                  { value: "env", label: t("openclaw.env.title") },
-                  { value: "tools", label: t("openclaw.tools.title") },
-                  { value: "agents", label: t("openclaw.agents.title") },
-                ]}
-              />
-            </div>
-            <div
-              role="tabpanel"
-              aria-labelledby={`openclaw-config-${openclawConfigTab}`}
-              className="min-h-0 flex-1 overflow-y-auto scroll-stable"
+            <DialogContent
+              variant="fullscreen"
+              zIndex="top"
+              overlayClassName="bg-[hsl(var(--background))] backdrop-blur-0"
+              className="flex flex-col p-0 sm:rounded-none"
             >
-              {openclawConfigTab === "env" ? (
-                <EnvPanel />
-              ) : openclawConfigTab === "tools" ? (
-                <ToolsPanel />
-              ) : (
-                <AgentsDefaultsPanel />
-              )}
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
-      <AddProviderDialog
-        open={isAddOpen}
-        onOpenChange={setIsAddOpen}
-        appId={activeApp}
-        onSubmit={addProvider}
-        modeView={formModeView}
-      />
-
-      <EditProviderDialog
-        open={Boolean(editingProvider)}
-        provider={effectiveEditingProvider}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingProvider(null);
-          }
-        }}
-        onSubmit={handleEditProvider}
-        appId={activeApp}
-        isProxyTakeover={isCurrentAppTakeoverActive}
-        isCurrent={effectiveEditingProvider?.id === currentProviderId}
-        modeView={formModeView}
-      />
-
-      {effectiveUsageProvider && (
-        <UsageScriptModal
-          key={effectiveUsageProvider.id}
-          provider={effectiveUsageProvider}
+              <DialogHeader className="border-b border-border">
+                <DialogTitle className="flex items-center gap-2 px-6 py-4 text-page">
+                  {t("appPage.openclawConfig")}
+                  <span className="text-fg-2">
+                    · {APP_DISPLAY_NAME.openclaw}
+                  </span>
+                </DialogTitle>
+              </DialogHeader>
+              <div className="shrink-0 px-6 pt-3">
+                <PageTabs
+                  size="sm"
+                  aria-label={t("appPage.openclawConfig")}
+                  idPrefix="openclaw-config"
+                  value={openclawConfigTab}
+                  onValueChange={setOpenclawConfigTab}
+                  items={[
+                    { value: "env", label: t("openclaw.env.title") },
+                    { value: "tools", label: t("openclaw.tools.title") },
+                    { value: "agents", label: t("openclaw.agents.title") },
+                  ]}
+                />
+              </div>
+              <div
+                role="tabpanel"
+                aria-labelledby={`openclaw-config-${openclawConfigTab}`}
+                className="min-h-0 flex-1 overflow-y-auto scroll-stable"
+              >
+                {openclawConfigTab === "env" ? (
+                  <EnvPanel />
+                ) : openclawConfigTab === "tools" ? (
+                  <ToolsPanel />
+                ) : (
+                  <AgentsDefaultsPanel />
+                )}
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+        <AddProviderDialog
+          open={isAddOpen}
+          onOpenChange={setIsAddOpen}
           appId={activeApp}
-          isOpen={Boolean(usageProvider)}
-          onClose={() => setUsageProvider(null)}
-          onSave={(script) => {
-            if (usageProvider) {
-              void saveUsageScript(usageProvider, script);
+          onSubmit={addProvider}
+          modeView={formModeView}
+        />
+
+        <EditProviderDialog
+          open={Boolean(editingProvider)}
+          provider={effectiveEditingProvider}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingProvider(null);
             }
           }}
+          onSubmit={handleEditProvider}
+          appId={activeApp}
+          isProxyTakeover={isCurrentAppTakeoverActive}
+          isCurrent={effectiveEditingProvider?.id === currentProviderId}
+          modeView={formModeView}
         />
-      )}
 
-      <ConfirmDialog
-        isOpen={Boolean(confirmAction)}
-        title={
-          confirmAction?.action === "remove"
-            ? t("confirm.removeProvider")
-            : t("confirm.deleteProvider")
-        }
-        message={confirmActionMessage}
-        // 「移除」只是从应用配置里拿掉、PHI 里还留着，可以再加回去，不用红色
-        variant={confirmAction?.action === "remove" ? "info" : "destructive"}
-        onConfirm={() => void handleConfirmAction()}
-        onCancel={() => setConfirmAction(null)}
-      />
+        {effectiveUsageProvider && (
+          <UsageScriptModal
+            key={effectiveUsageProvider.id}
+            provider={effectiveUsageProvider}
+            appId={activeApp}
+            isOpen={Boolean(usageProvider)}
+            onClose={() => setUsageProvider(null)}
+            onSave={(script) => {
+              if (usageProvider) {
+                void saveUsageScript(usageProvider, script);
+              }
+            }}
+          />
+        )}
 
-      <ConfirmDialog
-        isOpen={pendingLeave !== null}
-        title={t("common.unsavedLeaveTitle")}
-        message={t("common.unsavedLeaveMessage")}
-        confirmText={t("common.unsavedLeaveConfirm")}
-        cancelText={t("common.unsavedLeaveCancel")}
-        zIndex="top"
-        onConfirm={() => {
-          const proceed = pendingLeave;
-          setPendingLeave(null);
-          discardUnsavedChanges();
-          proceed?.();
-        }}
-        onCancel={() => setPendingLeave(null)}
-      />
+        <ConfirmDialog
+          isOpen={Boolean(confirmAction)}
+          title={
+            confirmAction?.action === "remove"
+              ? t("confirm.removeProvider")
+              : t("confirm.deleteProvider")
+          }
+          message={confirmActionMessage}
+          // 「移除」只是从应用配置里拿掉、PHI 里还留着，可以再加回去，不用红色
+          variant={confirmAction?.action === "remove" ? "info" : "destructive"}
+          onConfirm={() => void handleConfirmAction()}
+          onCancel={() => setConfirmAction(null)}
+        />
 
-      <ConfirmDialog
-        isOpen={launchDashboardOpen}
-        title={t("hermes.webui.launchConfirmTitle")}
-        message={t("hermes.webui.launchConfirmMessage")}
-        confirmText={t("hermes.webui.launchConfirmAction")}
-        variant="info"
-        onConfirm={() => {
-          setLaunchDashboardOpen(false);
-          void (async () => {
-            try {
-              await hermesApi.launchDashboard();
-              toast.success(t("hermes.webui.launching"));
-            } catch (error) {
-              toast.error(t("hermes.webui.launchFailed"), {
-                description: extractErrorMessage(error) || undefined,
-              });
+        <ConfirmDialog
+          isOpen={pendingLeave !== null}
+          title={t("common.unsavedLeaveTitle")}
+          message={t("common.unsavedLeaveMessage")}
+          confirmText={t("common.unsavedLeaveConfirm")}
+          cancelText={t("common.unsavedLeaveCancel")}
+          zIndex="top"
+          onConfirm={() => {
+            const proceed = pendingLeave;
+            setPendingLeave(null);
+            discardUnsavedChanges();
+            proceed?.();
+          }}
+          onCancel={() => setPendingLeave(null)}
+        />
+
+        <ConfirmDialog
+          isOpen={launchDashboardOpen}
+          title={t("hermes.webui.launchConfirmTitle")}
+          message={t("hermes.webui.launchConfirmMessage")}
+          confirmText={t("hermes.webui.launchConfirmAction")}
+          variant="info"
+          onConfirm={() => {
+            setLaunchDashboardOpen(false);
+            void (async () => {
+              try {
+                await hermesApi.launchDashboard();
+                toast.success(t("hermes.webui.launching"));
+              } catch (error) {
+                toast.error(t("hermes.webui.launchFailed"), {
+                  description: extractErrorMessage(error) || undefined,
+                });
+              }
+            })();
+          }}
+          onCancel={() => setLaunchDashboardOpen(false)}
+        />
+
+        <BotEditorDialog
+          open={botEditorOpen}
+          initialBot={editingBot}
+          workspaces={workspaceStore.workspaces}
+          onOpenChange={setBotEditorOpen}
+          onSave={async (draftBot) => {
+            const saved = await botsStore.saveBot(draftBot);
+            if (
+              !(
+                editingBot?.id &&
+                workspaceTabFromView(currentViewRef.current) !== null
+              )
+            ) {
+              openPageFromNav(botView(saved.id));
             }
-          })();
-        }}
-        onCancel={() => setLaunchDashboardOpen(false)}
-      />
+            return saved;
+          }}
+        />
 
-      <BotEditorDialog
-        open={botEditorOpen}
-        initialBot={editingBot}
-        workspaces={workspaceStore.workspaces}
-        onOpenChange={setBotEditorOpen}
-        onSave={async (draftBot) => {
-          const saved = await botsStore.saveBot(draftBot);
-          if (
-            !(
-              editingBot?.id &&
-              workspaceTabFromView(currentViewRef.current) !== null
-            )
-          ) {
-            openPageFromNav(botView(saved.id));
-          }
-          return saved;
-        }}
-      />
+        <GroupEditorDialog
+          open={groupEditorOpen}
+          initialGroup={editingGroup}
+          bots={botsStore.bots}
+          workspaces={workspaceStore.workspaces}
+          onOpenChange={setGroupEditorOpen}
+          onSave={async (draftGroup) => {
+            const saved = await botsStore.saveGroup(draftGroup);
+            if (
+              !(
+                editingGroup?.id &&
+                workspaceTabFromView(currentViewRef.current) !== null
+              )
+            ) {
+              openPageFromNav(groupView(saved.id));
+            }
+            return saved;
+          }}
+        />
 
-      <GroupEditorDialog
-        open={groupEditorOpen}
-        initialGroup={editingGroup}
-        bots={botsStore.bots}
-        workspaces={workspaceStore.workspaces}
-        onOpenChange={setGroupEditorOpen}
-        onSave={async (draftGroup) => {
-          const saved = await botsStore.saveGroup(draftGroup);
-          if (
-            !(
-              editingGroup?.id &&
-              workspaceTabFromView(currentViewRef.current) !== null
-            )
-          ) {
-            openPageFromNav(groupView(saved.id));
-          }
-          return saved;
-        }}
-      />
+        <CommandPalette
+          open={commandPaletteOpen}
+          onOpenChange={setCommandPaletteOpen}
+          bots={botsStore.bots}
+          groups={botsStore.groups}
+          workspaces={workspaceStore.workspaces}
+          onSelectBot={(id) => {
+            setPreferredBotThreadId(null);
+            openPageFromNav(botView(id));
+          }}
+          onSelectGroup={(id) => {
+            setPreferredBotThreadId(null);
+            openPageFromNav(groupView(id));
+          }}
+          onSelectMessageHit={(hit) => {
+            setPreferredBotThreadId(hit.threadId);
+            openPageFromNav(
+              hit.targetKind === "group"
+                ? groupView(hit.targetId)
+                : botView(hit.targetId),
+            );
+          }}
+          onSelectWorkspace={selectWorkspace}
+          onCreateBot={() => {
+            setEditingBot(null);
+            setBotEditorOpen(true);
+          }}
+          onCreateGroup={() => {
+            setEditingGroup(null);
+            setGroupEditorOpen(true);
+          }}
+          onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
+          onSelectPage={openPageFromNav}
+        />
 
-      <CommandPalette
-        open={commandPaletteOpen}
-        onOpenChange={setCommandPaletteOpen}
-        bots={botsStore.bots}
-        groups={botsStore.groups}
-        workspaces={workspaceStore.workspaces}
-        onSelectBot={(id) => {
-          setPreferredBotThreadId(null);
-          openPageFromNav(botView(id));
-        }}
-        onSelectGroup={(id) => {
-          setPreferredBotThreadId(null);
-          openPageFromNav(groupView(id));
-        }}
-        onSelectMessageHit={(hit) => {
-          setPreferredBotThreadId(hit.threadId);
-          openPageFromNav(
-            hit.targetKind === "group"
-              ? groupView(hit.targetId)
-              : botView(hit.targetId),
-          );
-        }}
-        onSelectWorkspace={selectWorkspace}
-        onCreateBot={() => {
-          setEditingBot(null);
-          setBotEditorOpen(true);
-        }}
-        onCreateGroup={() => {
-          setEditingGroup(null);
-          setGroupEditorOpen(true);
-        }}
-        onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
-        onSelectPage={openPageFromNav}
-      />
-
-      <DeepLinkImportDialog />
-      <FirstRunNoticeDialog />
-      <WhatsNewNotice />
+        <DeepLinkImportDialog />
+        <FirstRunNoticeDialog />
+        <WhatsNewNotice />
+      </GoldenFingerProvider>
     </WindowControlsContext.Provider>
   );
 }

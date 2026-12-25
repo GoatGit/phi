@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { GoldenFinger } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { terminalApi, type TerminalSession } from "@/lib/api/terminal";
 import { superAgentApi, type WorkerSnapshot } from "@/lib/api/superAgent";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
+import { cn } from "@/lib/utils";
 import { useTerminalTheme } from "./TerminalThemeMenu";
 import { viewerStatusLabel } from "./viewerStatus";
 import {
@@ -265,20 +268,51 @@ export function TerminalPane({
         </div>
       )}
       <div
-        className="flex h-7 shrink-0 items-center border-t border-border px-6 text-caption text-fg-3"
+        className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-border px-6 text-caption text-fg-3"
         role="status"
       >
-        {viewerWorker ? (
-          <>
-            {t(viewerLabel.key, viewerLabel.options)}
-            <span aria-hidden="true" className="mx-1.5">
-              ·
-            </span>
-            {t("terminal.viewer.hint")}
-          </>
-        ) : (
-          t(`terminal.phase.${session.phase}`)
-        )}
+        <div className="min-w-0 truncate">
+          {viewerWorker ? (
+            <>
+              {t(viewerLabel.key, viewerLabel.options)}
+              <span aria-hidden="true" className="mx-1.5">
+                ·
+              </span>
+              {t("terminal.viewer.hint")}
+            </>
+          ) : (
+            t(`terminal.phase.${session.phase}`)
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            dispatchGoldenFinger({
+              sourceKind: "terminal",
+              sourceLabel: `${session.title || session.appId}${
+                session.phase === "exited" ? " · 已退出" : ""
+              }`,
+              rawContent: "",
+              trusted: true,
+              workspaceRoot: session.launchCwd || null,
+              originTag: "from-terminal",
+            })
+          }
+          title="在终端内选中文本右键点「金手指」，或点此粘贴报错一键转任务 (⌘⇧T)"
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
+            session.phase === "exited"
+              ? "font-medium text-action hover:bg-action-soft"
+              : "text-fg-3 hover:bg-subtle hover:text-action",
+          )}
+        >
+          <GoldenFinger className="h-3 w-3 text-action" />
+          <span>
+            {session.phase === "exited"
+              ? "金手指 · 提炼报错"
+              : "金手指 · 终端转任务"}
+          </span>
+        </button>
       </div>
     </section>
   );

@@ -230,6 +230,23 @@ export const mobileApi = {
     invoke<{ tasks?: RemoteTask[] }>("mobile_remote_tasks", { nodeId, root }),
   createTask: (nodeId: string, root: string, title: string, description?: string) =>
     invoke("mobile_remote_task_create", { nodeId, root, title, description }),
+  promoteTask: (
+    nodeId: string,
+    input: {
+      workspaceRoot: string;
+      title: string;
+      content: string;
+      goal?: string | null;
+      autoStart: boolean;
+      extraLabels?: string[];
+    },
+  ) =>
+    invoke<{
+      detail?: { task?: { id: string; title: string; status: string } };
+      heldForQuestions?: boolean;
+      autoStarted?: boolean;
+      startError?: string | null;
+    }>("mobile_remote_promote_task", { nodeId, input }),
   updateTaskStatus: (
     nodeId: string,
     root: string,

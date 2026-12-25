@@ -9,7 +9,11 @@ import {
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { MonitorSmartphone, Search } from "@/components/icons/phiIconSet";
+import {
+  GoldenFinger,
+  MonitorSmartphone,
+  Search,
+} from "@/components/icons/phiIconSet";
 import {
   ChevronDown,
   ChevronRight,
@@ -81,6 +85,7 @@ import type {
 import { fmtUsd } from "@/components/usage/format";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import { cn } from "@/lib/utils";
 // 日间用黑 φ、夜间用白 φ：跟随主题的双版本
 import phiLogoLight from "@/assets/icons/phi/phi-logo-light.png";
@@ -472,27 +477,61 @@ function MainDirectory({
           collapsed && "no-scrollbar",
         )}
       >
-        {/* ── 快捷命令面板入口（⌘K / Ctrl+K） ──────────────────────── */}
-        {onOpenCommandPalette && !collapsed && (
-          <div className="mb-1.5 shrink-0 px-2">
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              className="flex h-7 w-full items-center gap-2 rounded-control border border-border bg-subtle px-2.5 text-[11.5px] text-fg-3 transition-colors hover:border-border-strong hover:text-fg-1"
+        {/* ── 快捷命令面板入口（⌘K） + 金手指全局提炼入口（⌘⇧T） ───────── */}
+        {!collapsed && (
+          <div className="mb-1.5 flex shrink-0 items-center gap-1 px-2">
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control border border-border bg-subtle px-2.5 text-[11.5px] text-fg-3 transition-colors hover:border-border-strong hover:text-fg-1"
+              >
+                <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {t("nav.commandPalette", { defaultValue: "搜索或执行命令…" })}
+                </span>
+                <kbd className="ms-auto rounded border border-border bg-subtle px-1 py-0 text-[10px] font-mono text-fg-3">
+                  {isMac() ? "⌘K" : "Ctrl+K"}
+                </kbd>
+              </button>
+            )}
+            <HoverTip
+              content={`金手指：选中内容、语音或剪贴板一键转任务 (${isMac() ? "⌘⇧T" : "Ctrl+Shift+T"})`}
+              side="right"
+              disableHoverableContent
             >
-              <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">
-                {t("nav.commandPalette", { defaultValue: "搜索或执行命令…" })}
-              </span>
-              <kbd className="ms-auto rounded border border-border bg-subtle px-1 py-0 text-[10px] font-mono text-fg-3">
-                {isMac() ? "⌘K" : "Ctrl+K"}
-              </kbd>
-            </button>
+              <button
+                type="button"
+                aria-label="金手指：一键提炼为任务"
+                onClick={() => dispatchGoldenFinger()}
+                className="group flex h-7 shrink-0 items-center gap-1 rounded-control border border-border bg-subtle px-2 text-[11.5px] text-fg-2 transition-colors hover:border-action hover:bg-action-soft hover:text-action"
+              >
+                <GoldenFinger
+                  aria-hidden
+                  className="h-3.5 w-3.5 shrink-0 text-action"
+                />
+                <span className="font-medium">金手指</span>
+              </button>
+            </HoverTip>
           </div>
         )}
         {/* ── 全局任务收件箱（跨工作区聚合视图） ────────────────────── */}
         {collapsed ? (
-          <div className="mb-1.5 flex shrink-0 justify-center">
+          <div className="mb-1.5 flex shrink-0 flex-col items-center gap-1">
+            <HoverTip
+              content={`金手指 · 一键转任务 (${isMac() ? "⌘⇧T" : "Ctrl+Shift+T"})`}
+              side="right"
+              disableHoverableContent
+            >
+              <button
+                type="button"
+                onClick={() => dispatchGoldenFinger()}
+                aria-label="金手指：一键提炼为任务"
+                className="phi-glass-nav-item flex h-8 w-10 items-center justify-center rounded-control text-action transition-[background-color,box-shadow] hover:bg-action-soft"
+              >
+                <GoldenFinger aria-hidden className="h-4 w-4 shrink-0" />
+              </button>
+            </HoverTip>
             <HoverTip
               content={
                 inboxAttentionCount > 0
