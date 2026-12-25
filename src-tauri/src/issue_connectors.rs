@@ -146,16 +146,30 @@ fn default_config_path() -> PathBuf {
     crate::config::get_app_config_dir().join(CONFIG_FILENAME)
 }
 
-fn read_config_file(path: &Path) -> IssueConnectorsFile {
+fn read_config_file(path: &Path) -> Result<IssueConnectorsFile, String> {
     match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
+        Ok(raw) => serde_json::from_str(&raw).map_err(|e| {
             log::warn!(
                 "issue_connectors config parse failed ({}): {e}",
                 path.display()
             );
-            IssueConnectorsFile::default()
+            format!("config-corrupted:{e}")
         }),
-        Err(_) => IssueConnectorsFile::default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(IssueConnectorsFile::default()),
+        Err(e) => {
+            log::warn!(
+                "issue_connectors config read failed ({}): {e}",
+                path.display()
+            );
+            Err(format!("config-read-failed:{e}"))
+        }
+    }
+}
+
+struct TempFileGuard(PathBuf);
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -165,6 +179,7 @@ fn write_config_file(path: &Path, cfg: &IssueConnectorsFile) -> Result<(), Strin
     }
     let body = serde_json::to_string_pretty(cfg).map_err(|e| format!("serialize-failed:{e}"))?;
     let tmp_path = path.with_extension(format!("json.tmp.{}", uuid::Uuid::new_v4().simple()));
+    let guard = TempFileGuard(tmp_path.clone());
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -186,14 +201,29 @@ fn write_config_file(path: &Path, cfg: &IssueConnectorsFile) -> Result<(), Strin
         std::fs::write(&tmp_path, body.as_bytes())
             .map_err(|e| format!("write-config-failed:{e}"))?;
     }
-    std::fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp_path);
-        format!("rename-config-failed:{e}")
-    })?;
+    std::fs::rename(&tmp_path, path).map_err(|e| format!("rename-config-failed:{e}"))?;
+    std::mem::forget(guard);
     Ok(())
 }
 
-/// 仅允许 `https://`，或本地回环地址的 `http://`（供本机自建代理或单测使用）。
+fn is_forbidden_metadata_ip(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => {
+                let segs = v6.segments();
+                (segs[0] & 0xffc0) == 0xfe80
+                    || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_link_local())
+            }
+        }
+    } else {
+        false
+    }
+}
+
+/// 仅允许 `https://`，或本地回环地址的 `http://`（供本机自建代理或单测使用）；
+/// 同时拦截云元数据链路本地地址（`169.254.0.0/16` / `fe80::/10`）。
 pub fn validate_connector_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -206,10 +236,13 @@ pub fn validate_connector_url(raw: &str) -> Result<String, String> {
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return Err("invalid-url:query-or-fragment-forbidden".into());
     }
+    let host = parsed.host_str().unwrap_or("");
+    if is_forbidden_metadata_ip(host) {
+        return Err("invalid-url:metadata-ip-forbidden".into());
+    }
     match parsed.scheme() {
         "https" => Ok(trimmed.to_string()),
         "http" => {
-            let host = parsed.host_str().unwrap_or("");
             if matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]") {
                 Ok(trimmed.to_string())
             } else {
@@ -378,7 +411,7 @@ fn resolve_sentry(cfg: &IssueConnectorsFile) -> (String, String, String, &'stati
 }
 
 fn status_from_config(path: &Path) -> IssueConnectorsStatusResponse {
-    let cfg = read_config_file(path);
+    let cfg = read_config_file(path).unwrap_or_default();
     let (lin_ep, lin_tok, lin_src) = resolve_linear(&cfg);
     let (jira_url, jira_email, jira_tok, _, jira_src) = resolve_jira(&cfg);
     let (sentry_host, sentry_org, sentry_tok, sentry_src) = resolve_sentry(&cfg);
@@ -418,7 +451,7 @@ fn save_config_at(
     path: &Path,
     input: SaveIssueConnectorInput,
 ) -> Result<IssueConnectorsStatusResponse, String> {
-    let mut cfg = read_config_file(path);
+    let mut cfg = read_config_file(path)?;
     match input.provider {
         IssueProviderKind::Linear => {
             if input.clear {
@@ -583,8 +616,10 @@ pub fn parse_linear_issues(payload: &Value) -> Vec<ExternalIssueItem> {
         .collect()
 }
 
-fn extract_jira_adf_text(node: &Value, out: &mut String) {
-    if out.chars().count() >= MAX_DESC_CHARS {
+const MAX_ADF_DEPTH: usize = 32;
+
+fn extract_jira_adf_text(node: &Value, out: &mut String, depth: usize) {
+    if depth > MAX_ADF_DEPTH || out.chars().count() >= MAX_DESC_CHARS {
         return;
     }
     if let Some(s) = node.as_str() {
@@ -596,7 +631,7 @@ fn extract_jira_adf_text(node: &Value, out: &mut String) {
     }
     if let Some(arr) = node.get("content").and_then(Value::as_array) {
         for child in arr {
-            extract_jira_adf_text(child, out);
+            extract_jira_adf_text(child, out, depth + 1);
             if matches!(
                 child.get("type").and_then(Value::as_str),
                 Some("paragraph" | "heading" | "listItem" | "codeBlock")
@@ -656,7 +691,7 @@ pub fn parse_jira_issues(payload: &Value, site_url: &str) -> Vec<ExternalIssueIt
             let url = format!("{base}/browse/{key}");
             let mut desc = String::new();
             if let Some(raw_desc) = fields.get("description") {
-                extract_jira_adf_text(raw_desc, &mut desc);
+                extract_jira_adf_text(raw_desc, &mut desc, 0);
             }
             let summary = truncate_chars(&desc, 220);
             let distill_source = build_external_distill_source(
@@ -721,7 +756,11 @@ pub fn parse_sentry_issues(payload: &Value) -> Vec<ExternalIssueItem> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim();
-            let count = issue.get("count").and_then(Value::as_str).unwrap_or("0");
+            let count = match issue.get("count") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => "0".to_string(),
+            };
             let user_count = issue.get("userCount").and_then(Value::as_u64).unwrap_or(0);
             let author = issue
                 .pointer("/metadata/type")
@@ -786,7 +825,7 @@ pub async fn list_issues_from_config(
     query: Option<&str>,
     limit: Option<usize>,
 ) -> Result<ExternalIssueListResponse, String> {
-    let cfg = read_config_file(path);
+    let cfg = read_config_file(path)?;
     let requested = limit.unwrap_or(20).max(1);
     let capped = if requested > MAX_ITEMS_LIMIT {
         log::warn!(
@@ -902,12 +941,12 @@ pub async fn list_issues_from_config(
                 });
             }
             let safe_host = validate_connector_url(&host)?;
-            let org_clean: String = org
-                .trim()
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-                .collect();
-            if org_clean.is_empty() {
+            let org_clean = org.trim();
+            if org_clean.is_empty()
+                || !org_clean
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            {
                 return Err("sentry-invalid-org".into());
             }
             let api_url = format!("{safe_host}/api/0/organizations/{org_clean}/issues/");

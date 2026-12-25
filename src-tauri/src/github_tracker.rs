@@ -214,16 +214,33 @@ pub struct GithubCiRunDetail {
 }
 
 fn truncate_tail_chars_logged(raw: &str, max_chars: usize, field: &str) -> (String, bool) {
-    let chars: Vec<char> = raw.chars().collect();
-    if chars.len() <= max_chars {
+    let total = raw.chars().count();
+    if total <= max_chars {
         return (raw.to_string(), false);
     }
     log::warn!(
-        "github tracker tail field truncated: field={field} original_chars={} limit={max_chars}",
-        chars.len()
+        "github tracker tail field truncated: field={field} original_chars={total} limit={max_chars}"
     );
-    let tail: String = chars[chars.len() - max_chars..].iter().collect();
-    (tail, true)
+    let skip = total - max_chars;
+    let byte_start = raw
+        .char_indices()
+        .nth(skip)
+        .map(|(idx, _)| idx)
+        .unwrap_or(raw.len());
+    (raw[byte_start..].to_string(), true)
+}
+
+fn sanitize_http_url(raw: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !c.is_whitespace())
+        .take(512)
+        .collect();
+    if clean.starts_with("https://") || clean.starts_with("http://") {
+        clean
+    } else {
+        String::new()
+    }
 }
 
 /// 剥离 CI 日志中的 ANSI CSI / OSC 转义控制码。
@@ -305,14 +322,26 @@ pub fn parse_git_remote_url(raw: &str) -> Option<(String, String)> {
         return None;
     };
 
-    let clean_path = path_part
-        .trim_matches('/')
-        .strip_suffix(".git")
-        .unwrap_or_else(|| path_part.trim_matches('/'));
+    let stripped_path = path_part
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(path_part)
+        .trim_matches('/');
+    let clean_path = stripped_path.strip_suffix(".git").unwrap_or(stripped_path);
     let mut segs = clean_path.split('/').filter(|s| !s.is_empty());
     let owner = segs.next()?;
     let repo = segs.next()?;
-    if segs.next().is_some() || host.is_empty() {
+    let valid_host = !host.is_empty()
+        && !host.starts_with('-')
+        && !host.chars().any(|c| c.is_whitespace() || c.is_control());
+    let valid_seg = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s != "."
+            && s != ".."
+            && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+    };
+    if segs.next().is_some() || !valid_host || !valid_seg(owner) || !valid_seg(repo) {
         return None;
     }
     Some((host, format!("{owner}/{repo}")))
@@ -606,13 +635,12 @@ pub fn build_distill_source(detail: &GithubItemDetail) -> String {
         GithubItemKind::Pr => format!("GitHub PR #{}", detail.number),
     };
 
-    let clean_url: String = detail
-        .url
-        .chars()
-        .filter(|c| !c.is_control() && !c.is_whitespace())
-        .take(512)
-        .collect();
-    let header_lines = [format!("来源：{kind_title}"), format!("链接：{clean_url}")];
+    let clean_url = sanitize_http_url(&detail.url);
+    let header_lines = if clean_url.is_empty() {
+        vec![format!("来源：{kind_title}")]
+    } else {
+        vec![format!("来源：{kind_title}"), format!("链接：{clean_url}")]
+    };
 
     // 凡是外部提交者可控的字段（标题、作者、PR 分支名、变更文件名、正文、评论）一律置于不可信边界块内
     let mut untrusted_blocks = Vec::new();
@@ -954,8 +982,7 @@ pub async fn list_workspace_github_items_with_bin(
         args.push(target.clone());
     }
     if let Some(q) = clean_query {
-        args.push("--search".into());
-        args.push(q);
+        args.push(format!("--search={q}"));
     }
 
     let out = run_cmd(&gh, ws_root, &args).await?;
@@ -1002,6 +1029,12 @@ pub async fn get_workspace_github_detail_with_bin(
     };
 
     let remote_res = inspect_repo_remote(ws_root).await?;
+    if let Some(avail) = remote_res
+        .availability
+        .filter(|&a| a != GithubAvailability::Ready)
+    {
+        return Err(format!("github-unavailable:{avail:?}"));
+    }
     let repo_target = remote_res.gh_repo_target();
     let api_slug = remote_res.repo_slug.as_deref().unwrap_or("{owner}/{repo}");
 
@@ -1262,16 +1295,15 @@ fn parse_ci_detail_payload(
     let (failed_log, log_truncated) =
         truncate_tail_chars_logged(&cleaned_log, MAX_CI_FAILED_LOG_CHARS, "ci.failed_log");
 
-    let clean_url: String = summary
-        .url
-        .chars()
-        .filter(|c| !c.is_whitespace() && !c.is_control())
-        .take(512)
-        .collect();
-    let header = format!(
-        "来源：GitHub Actions CI Run #{}\n链接：{clean_url}",
-        summary.run_id
-    );
+    let clean_url = sanitize_http_url(&summary.url);
+    let header = if clean_url.is_empty() {
+        format!("来源：GitHub Actions CI Run #{}", summary.run_id)
+    } else {
+        format!(
+            "来源：GitHub Actions CI Run #{}\n链接：{clean_url}",
+            summary.run_id
+        )
+    };
 
     let mut untrusted_sections = vec![
         format!(
@@ -1448,6 +1480,12 @@ pub async fn get_workspace_github_ci_detail_with_bin(
         return Err("gh-cli-missing".into());
     };
     let remote_res = inspect_repo_remote(ws_root).await?;
+    if let Some(avail) = remote_res
+        .availability
+        .filter(|&a| a != GithubAvailability::Ready)
+    {
+        return Err(format!("github-unavailable:{avail:?}"));
+    }
     let repo_target = remote_res.gh_repo_target();
 
     let mut view_args = vec![
