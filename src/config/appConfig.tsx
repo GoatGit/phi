@@ -182,7 +182,7 @@ export const LOCAL_ROUTABLE_APP_ICONS: Record<LocalRoutableAppId, string> = {
   omo: "omo",
   cursorcli: "cursor",
   cline: "cline",
-  copilotcli: "github",
+  copilotcli: "githubcopilot",
   kirocli: "kiro",
   goose: "goose",
   aider: "aider",
