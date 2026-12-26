@@ -161,7 +161,7 @@ export function DevicesTab({
     } catch (e) {
       setPushEnabled(prev);
       setError(
-        !nextEnabled
+        !nextEnabled && String(e).includes("remote_unregister_failed")
           ? `关闭失败（云端注销失败），请联网后重试：${formatMobileError(e)}`
           : formatMobileError(e),
       );

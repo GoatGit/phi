@@ -107,7 +107,7 @@ export function TasksTab({
     } finally {
       if (seq === boardSeqRef.current) setLoading(false);
     }
-  }, [node.nodeId, activeRoot]);
+  }, [node.nodeId, activeRoot, onConnected]);
 
   useEffect(() => {
     setTasks([]);
@@ -198,8 +198,8 @@ export function TasksTab({
     } finally {
       if (voiceAbortRef.current === controller) {
         voiceAbortRef.current = null;
+        setTranscribing(false);
       }
-      setTranscribing(false);
     }
   };
 

@@ -183,8 +183,6 @@ export function ChatTab({
   >([]);
   const draftDirtyRef = useRef<{ key: string; value: string } | null>(null);
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
-  const loadedDraftKeyRef = useRef<string | null>(null);
-  loadedDraftKeyRef.current = loadedDraftKey;
   const draftCacheKey = selected
     ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}`
     : null;
@@ -236,7 +234,7 @@ export function ChatTab({
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [draftCacheKey, draft]);
+  }, [draftCacheKey, draft, loadedDraftKey]);
   const voiceRecorder = useVoiceRecorder();
   const [transcribing, setTranscribing] = useState(false);
   const [voiceQuotaOpen, setVoiceQuotaOpen] = useState(false);
@@ -252,7 +250,7 @@ export function ChatTab({
     setVoiceError(null);
     setTranscribing(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.kind, selected?.id]);
+  }, [selected?.kind, selected?.id, node.nodeId]);
 
   useEffect(
     () => () => {

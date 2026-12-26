@@ -82,7 +82,7 @@ export function ReviewTab({
     } finally {
       if (seq === diffSeqRef.current) setLoading(false);
     }
-  }, [node.nodeId, activeRoot]);
+  }, [node.nodeId, activeRoot, onConnected]);
 
   useEffect(() => {
     setShowFullDiff(false);

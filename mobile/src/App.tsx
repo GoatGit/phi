@@ -149,11 +149,20 @@ export function App() {
   const cycleTheme = () =>
     setTheme((t) => (t === "system" ? "light" : t === "light" ? "dark" : "system"));
 
+  const mountedRef = useRef(true);
+  const pollWakeInFlightRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const markConnected = useCallback(() => {
-    if (statusRunningRef.current) return;
+    if (statusRunningRef.current || !mountedRef.current) return;
     statusRunningRef.current = true;
     setStatus((prev) => (prev ? { ...prev, running: true } : prev));
-    void mobileApi.status().then(setStatus).catch(() => undefined);
+    void mobileApi.status().then((next) => {
+      if (mountedRef.current) setStatus(next);
+    }).catch(() => undefined);
   }, []);
 
   const nodesCountRef = useRef(0);
@@ -161,11 +170,13 @@ export function App() {
 
   // App 从后台切回前台时并行重建 QUIC 连接并拉取签名唤醒收件箱（I-061 / I-064）
   useEffect(() => {
-    const pollWake = () =>
-      mobileApi
+    const pollWake = () => {
+      if (pollWakeInFlightRef.current) return Promise.resolve();
+      pollWakeInFlightRef.current = true;
+      return mobileApi
         .pollWakeInbox()
         .then((events) => {
-          if (Array.isArray(events) && events.length > 0) {
+          if (mountedRef.current && Array.isArray(events) && events.length > 0) {
             const latest = events[events.length - 1];
             const latency =
               typeof latest?.createdAt === "number" ? Math.max(0, Date.now() - latest.createdAt) : null;
@@ -180,7 +191,9 @@ export function App() {
             void refresh();
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => { pollWakeInFlightRef.current = false; });
+    };
 
     const onVisibility = () => {
       if (document.visibilityState !== "visible" || visibilityInFlightRef.current) return;
@@ -194,7 +207,7 @@ export function App() {
           } catch {
             // ignore storage errors
           }
-          return refresh();
+          if (mountedRef.current) return refresh();
         })
         .catch(() => undefined);
       void Promise.allSettled([reconnectTask, pollWake()]).finally(() => {
@@ -206,15 +219,12 @@ export function App() {
     const fgTimer = window.setInterval(() => {
       if (
         document.visibilityState !== "visible" ||
-        visibilityInFlightRef.current ||
+        pollWakeInFlightRef.current ||
         nodesCountRef.current === 0
       ) {
         return;
       }
-      visibilityInFlightRef.current = true;
-      void pollWake().finally(() => {
-        visibilityInFlightRef.current = false;
-      });
+      void pollWake();
     }, 20_000);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
