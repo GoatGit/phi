@@ -3055,11 +3055,12 @@ impl RequestForwarder {
             let uri: http::Uri = url.parse().map_err(|e| {
                 ProxyError::ForwardFailed(format!("Invalid upstream URL ({target_for_log}): {e}"))
             })?;
-            let header_timeout = if request_is_streaming && !self.streaming_first_byte_timeout.is_zero() {
-                self.streaming_first_byte_timeout
-            } else {
-                timeout
-            };
+            let header_timeout =
+                if request_is_streaming && !self.streaming_first_byte_timeout.is_zero() {
+                    self.streaming_first_byte_timeout
+                } else {
+                    timeout
+                };
             super::hyper_client::send_request(
                 uri,
                 &target_for_log,

@@ -1946,6 +1946,62 @@ pub fn governance_delete_memory(id: String) -> Result<bool, String> {
     crate::super_agent::governance::delete_memory_entry(&dir, &id)
 }
 
+/// 自动治理系统（L1 草案）：根据业务场景与本机真实已配置引擎生成建队蓝图草案。
+#[tauri::command]
+pub fn autogov_draft_blueprint(
+    state: State<'_, AppState>,
+    scenario: String,
+    workspace_root: Option<String>,
+) -> Result<crate::super_agent::autogov::TeamBlueprint, String> {
+    let dir = crate::config::get_app_config_dir();
+    crate::super_agent::autogov::draft_team_blueprint(
+        &state.db,
+        &dir,
+        &scenario,
+        workspace_root.as_deref(),
+    )
+}
+
+/// 自动治理系统（L2 确认制）：应用用户显式确认后的建队蓝图并写入审计日志。
+#[tauri::command]
+pub fn autogov_apply_blueprint(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    blueprint: crate::super_agent::autogov::TeamBlueprint,
+) -> Result<crate::super_agent::autogov::BlueprintApplyResult, String> {
+    let dir = crate::config::get_app_config_dir();
+    let res = crate::super_agent::autogov::apply_team_blueprint(&state.db, &dir, blueprint)?;
+    runtime::emit_router_updated(&app, "autogov-blueprint");
+    Ok(res)
+}
+
+/// 读取最近的控制面与自动治理系统审计日志（含权限档位标签）。
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutogovAuditRow {
+    #[serde(flatten)]
+    pub entry: crate::super_agent::control::AuditEntry,
+    pub tier: &'static str,
+}
+
+#[tauri::command]
+pub fn autogov_control_audit(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<AutogovAuditRow>, String> {
+    let entries = state
+        .db
+        .recent_control_audit(limit.unwrap_or(50).clamp(1, 200))
+        .map_err(|e| e.to_string())?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let tier = crate::super_agent::autogov::permission_tier(&entry.tool);
+            AutogovAuditRow { entry, tier }
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub async fn router_resolve_task(
     app: tauri::AppHandle,

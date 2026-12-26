@@ -14,6 +14,7 @@
 
 pub(crate) mod agents;
 pub mod arena;
+pub mod autogov;
 pub(crate) mod commands;
 pub(crate) mod control;
 pub(crate) mod discussion;

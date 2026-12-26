@@ -78,6 +78,8 @@ import { setDirtySource } from "@/lib/dirtyRegistry";
 import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
+import { TeamBlueprintCard } from "./TeamBlueprintCard";
+import { autogovApi, type TeamBlueprint } from "@/lib/api/autogov";
 import {
   DistillTaskCard,
   type DistillTaskConfirmPayload,
@@ -520,6 +522,9 @@ export function BotChatPage({
   const [slashIndex, setSlashIndex] = useState(0);
   const [pendingTaskDraft, setPendingTaskDraft] =
     useState<ParsedTaskDraft | null>(null);
+  const [pendingBlueprint, setPendingBlueprint] =
+    useState<TeamBlueprint | null>(null);
+  const [blueprintSubmitting, setBlueprintSubmitting] = useState(false);
   const [taskSubmitting, setTaskSubmitting] = useState(false);
   const [distillState, setDistillState] = useState<{
     sourceText: string;
@@ -1311,8 +1316,29 @@ export function BotChatPage({
       const rawInput = (overrideText ?? draft).trim();
       if (!continueRelay && !rawInput && attachments.length === 0) return;
 
-      // 显式 /task /timer /signal /arena /relay 指令进入轻量确认卡，绝不混入普通聊天
+      // 显式 /team <场景> 进入自动治理系统「建队蓝图」确认卡（L1 草案 -> L2 用户确认落库）
       if (!overrideText && !continueRelay) {
+        const teamMatch = rawInput.match(/^\/team(?:\s+([\s\S]+))?$/i);
+        if (teamMatch) {
+          const scenario = (teamMatch[1] ?? "").trim();
+          if (!scenario) {
+            toast.info(
+              "请输入场景描述，例如：/team 做一个 Rust + React 的 SaaS 产品",
+            );
+            return;
+          }
+          setDraft("");
+          try {
+            const bp = await autogovApi.draftBlueprint(
+              scenario,
+              activeThread.workspaceRoot ?? defaultWorkspace ?? null,
+            );
+            setPendingBlueprint(bp);
+          } catch (err) {
+            toast.error(String(err));
+          }
+          return;
+        }
         const parsed = parseSlashTaskInput(rawInput);
         if (parsed) {
           setPendingTaskDraft({
@@ -2597,6 +2623,18 @@ export function BotChatPage({
                       <span>{starter}</span>
                     </button>
                   ))}
+                  {targetKind === "bot" && bot && isLeadBot(bot) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraft("/team 做一个 Rust + React 的 SaaS 产品开发");
+                        textareaRef.current?.focus();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-action bg-action-soft px-3 py-1 text-[12px] font-medium text-action transition-colors hover:border-border-strong"
+                    >
+                      <span>✨ 自动治理 · 对话建队</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
@@ -3264,6 +3302,38 @@ export function BotChatPage({
                   onCancel={() => {
                     distillSeqRef.current++;
                     setDistillState(null);
+                  }}
+                />
+              </div>
+            )}
+            {pendingBlueprint && (
+              <div className="px-3 pt-2.5">
+                <TeamBlueprintCard
+                  blueprint={pendingBlueprint}
+                  submitting={blueprintSubmitting}
+                  onCancel={() => setPendingBlueprint(null)}
+                  onConfirm={(finalBp) => {
+                    setBlueprintSubmitting(true);
+                    void autogovApi
+                      .applyBlueprint(finalBp)
+                      .then((res) => {
+                        setPendingBlueprint(null);
+                        const parts = [
+                          `新建 ${res.createdBots.length} 个 Bot`,
+                          `${res.createdGroups.length} 个群组`,
+                        ];
+                        if (res.skippedExistingBots.length > 0) {
+                          parts.push(
+                            `跳过 ${res.skippedExistingBots.length} 个重名`,
+                          );
+                        }
+                        if (res.policyUpdated) {
+                          parts.push("已更新定时日报");
+                        }
+                        toast.success(`自动治理组建完成：${parts.join(" · ")}`);
+                      })
+                      .catch((err) => toast.error(String(err)))
+                      .finally(() => setBlueprintSubmitting(false));
                   }}
                 />
               </div>

@@ -950,6 +950,37 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(error)
     }
 
+    /// 全局最近的控制面 / 自动治理系统操作审计记录（按时间倒序）。
+    pub(crate) fn recent_control_audit(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::super_agent::control::AuditEntry>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn
+            .prepare(
+                "SELECT root, task_id, caller_kind, caller_id, tool, summary, ok, error, at
+                   FROM control_audit
+                  ORDER BY at DESC, id DESC LIMIT ?1",
+            )
+            .map_err(error)?;
+        let rows = statement
+            .query_map(params![limit as i64], |row| {
+                Ok(crate::super_agent::control::AuditEntry {
+                    root: row.get(0)?,
+                    task_id: row.get(1)?,
+                    caller_kind: row.get(2)?,
+                    caller_id: row.get(3)?,
+                    tool: row.get(4)?,
+                    summary: row.get(5)?,
+                    ok: row.get::<_, i64>(6)? != 0,
+                    error: row.get(7)?,
+                    at: row.get(8)?,
+                })
+            })
+            .map_err(error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(error)
+    }
+
     /// 某个调用者自 `since` 以来已经写了多少次（R-CT-6）。
     pub(crate) fn control_write_count(
         &self,

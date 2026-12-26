@@ -208,18 +208,88 @@ pub fn tools() -> Vec<Value> {
                 "required": ["root", "taskId"]
             }
         }),
+        json!({
+            "name": "engine.list_configured",
+            "description": "【L0 只读】列出本机真实已配置可用模型的引擎清单（绝不伪造未配置引擎）。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "bot.list",
+            "description": "【L0 只读】查看当前团队编制：全部 Bot、职责、默认工作区与群组列表。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "workspace.list",
+            "description": "【L0 只读】查看已登记的本地工作区列表。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "governance.snapshot",
+            "description": "【L0 只读】读取自动治理系统与公司大脑快照（健康分、质检率、预算账单、Bot 记分卡、RSI 提案与日报）。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "governance.generate_digest",
+            "description": "【L1 可逆】生成并存档今日 1 页纸治理日报。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "org.propose_team",
+            "description": "【L1 草案】根据业务场景与本机已配置引擎生成建队蓝图草案（需用户点确认卡后才真正创建）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scenario": { "type": "string", "description": "业务与协作场景描述" },
+                    "workspaceRoot": { "type": "string", "description": "可选默认绑定工作区" }
+                },
+                "required": ["scenario"]
+            }
+        }),
+        json!({
+            "name": "governance.propose_memory",
+            "description": "【L1 草案】向公司大脑提交一条复盘/制度记忆草案（供人工确认晋升）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string" },
+                    "title": { "type": "string" },
+                    "content": { "type": "string" }
+                },
+                "required": ["title", "content"]
+            }
+        }),
+        json!({
+            "name": "governance.propose_bot_tuning",
+            "description": "【L1 草案】输出某个 Bot 的调优建议草案（不直接修改配置）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "botId": { "type": "string" },
+                    "suggestion": { "type": "string" }
+                },
+                "required": ["botId", "suggestion"]
+            }
+        }),
     ]
 }
 
-/// 写成操作的四个工具。其余都是只读。
+/// 写操作工具集合（限流与审计）。
 fn is_write(tool: &str) -> bool {
     matches!(
         tool,
-        "task.create" | "task.set_status" | "task.comment" | "run.start" | "run.stop"
+        "task.create"
+            | "task.set_status"
+            | "task.comment"
+            | "run.start"
+            | "run.stop"
+            | "governance.generate_digest"
+            | "org.propose_team"
+            | "governance.propose_memory"
+            | "governance.propose_bot_tuning"
     )
 }
 
-/// 智能体永远不能做的事（R-CT-4）。列在这里而不是「没实现」，
+/// 智能体永远不能做的事（R-CT-4 · L3 硬红线）。列在这里而不是「没实现」，
 /// 是为了让调用方收到一句能读懂的拒绝，而不是一个「未知工具」。
 pub(crate) fn denied(tool: &str) -> Option<&'static str> {
     match tool {
@@ -229,6 +299,12 @@ pub(crate) fn denied(tool: &str) -> Option<&'static str> {
         "task.set_acceptance" => {
             Some("验收标准只能由人改：让执行者自己改验收标准，等于让它自己判自己通过。")
         }
+        "bot.delete" => Some("删除 Bot 只能由人操作，避免误删历史职责与编排引用。"),
+        "secret.read" | "key.export" => {
+            Some("凭证与签名私钥属于 L3 硬红线，严禁通过控制面读取或导出。")
+        }
+        "auth.disable" => Some("严禁智能体关闭鉴权、签名校验或沙箱开关。"),
+        "review.force_merge" => Some("严禁智能体绕过人工审阅与验证证据强制合并高风险改动。"),
         _ => None,
     }
 }
@@ -419,6 +495,75 @@ async fn dispatch(
         "run.status" => run_status(db, args),
         "run.start" => run_start(app, db, args, caller).await,
         "run.stop" => run_stop(app, db, args, caller).await,
+        "engine.list_configured" => {
+            let dir = crate::config::get_app_config_dir();
+            let engines = crate::super_agent::autogov::configured_engines(db, &dir)?;
+            Ok(json!({ "engines": engines }))
+        }
+        "bot.list" => {
+            let settings = crate::bots::commands::ensure_lead_bot(db)?;
+            let groups = db.list_bot_groups().map_err(|e| e.to_string())?;
+            Ok(json!({ "bots": settings.agents, "groups": groups }))
+        }
+        "workspace.list" => {
+            let roots = db.task_workspaces().map_err(|e| e.to_string())?;
+            Ok(json!({ "workspaces": roots }))
+        }
+        "governance.snapshot" => {
+            let dir = crate::config::get_app_config_dir();
+            let snap = crate::super_agent::governance::collect_snapshot(
+                db,
+                &dir,
+                crate::super_agent::store::now_ms(),
+            )?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+        "governance.generate_digest" => {
+            let dir = crate::config::get_app_config_dir();
+            let rec = crate::super_agent::governance::generate_daily_digest(
+                db,
+                &dir,
+                crate::super_agent::store::now_ms(),
+            )?;
+            crate::super_agent::runtime::emit_router_updated(app, "governance-digest");
+            serde_json::to_value(rec).map_err(|e| e.to_string())
+        }
+        "org.propose_team" => {
+            let scenario = require_str(args, "scenario")?;
+            let ws = args.get("workspaceRoot").and_then(Value::as_str);
+            let dir = crate::config::get_app_config_dir();
+            let bp = crate::super_agent::autogov::draft_team_blueprint(db, &dir, &scenario, ws)?;
+            Ok(json!({ "status": "proposal", "tier": "L1", "blueprint": bp }))
+        }
+        "governance.propose_memory" => {
+            let title = require_str(args, "title")?;
+            let content = require_str(args, "content")?;
+            let category = args
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("policy");
+            Ok(json!({
+                "status": "proposal",
+                "tier": "L1",
+                "memoryDraft": {
+                    "category": category,
+                    "title": title,
+                    "content": content,
+                }
+            }))
+        }
+        "governance.propose_bot_tuning" => {
+            let bot_id = require_str(args, "botId")?;
+            let suggestion = require_str(args, "suggestion")?;
+            Ok(json!({
+                "status": "proposal",
+                "tier": "L1",
+                "tuningDraft": {
+                    "botId": bot_id,
+                    "suggestion": suggestion,
+                }
+            }))
+        }
         other => Err(format!("unknown-tool:{other}")),
     }
 }

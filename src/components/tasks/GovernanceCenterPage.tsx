@@ -21,10 +21,11 @@ import {
   type MemoryCategory,
   type OrgPolicy,
 } from "@/lib/api/governance";
+import { autogovApi, type AutogovAuditRow } from "@/lib/api/autogov";
 import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { cn } from "@/lib/utils";
 
-type GovTab = "overview" | "scorecard" | "proposals" | "brain";
+type GovTab = "overview" | "scorecard" | "proposals" | "brain" | "audit";
 
 const CATEGORY_LABELS: Record<MemoryCategory, string> = {
   policy: "制度门禁",
@@ -74,6 +75,7 @@ export function GovernanceCenterPage({
   const [newCategory, setNewCategory] = useState<MemoryCategory>("policy");
   const [newTitle, setNewTitle] = useState("");
   const [newContent, setNewContent] = useState("");
+  const [auditRows, setAuditRows] = useState<AutogovAuditRow[]>([]);
   const [timeDraft, setTimeDraft] = useState("18:00");
   const [loadError, setLoadError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -94,8 +96,12 @@ export function GovernanceCenterPage({
       setLoadError(null);
     }
     try {
-      const next = await governanceApi.snapshot();
+      const [next, audit] = await Promise.all([
+        governanceApi.snapshot(),
+        autogovApi.controlAudit(50).catch(() => [] as AutogovAuditRow[]),
+      ]);
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      setAuditRows(Array.isArray(audit) ? audit : []);
       setSnap((cur) =>
         policyInFlightRef.current && cur
           ? { ...next, brain: { ...next.brain, policy: cur.brain.policy } }
@@ -269,6 +275,11 @@ export function GovernanceCenterPage({
       id: "brain",
       label: "公司记忆库",
       count: snap?.brain.memories.length,
+    },
+    {
+      id: "audit",
+      label: "操作审计",
+      count: auditRows.length,
     },
   ];
 
@@ -710,7 +721,7 @@ export function GovernanceCenterPage({
                 ))
               )}
             </div>
-          ) : (
+          ) : tab === "brain" ? (
             <div className="space-y-4">
               <form
                 onSubmit={(e) => void handleAddMemory(e)}
@@ -795,6 +806,72 @@ export function GovernanceCenterPage({
                   ))
                 )}
               </div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-panel border border-border bg-surface">
+              {auditRows.length === 0 ? (
+                <div className="p-8 text-center text-caption text-fg-3">
+                  暂无自动治理或控制面操作记录。
+                </div>
+              ) : (
+                <table className="w-full border-collapse text-left text-[12px]">
+                  <thead>
+                    <tr className="border-b border-border bg-subtle text-[11px] text-fg-3">
+                      <th className="px-3 py-2 font-medium">权限</th>
+                      <th className="px-3 py-2 font-medium">工具</th>
+                      <th className="px-3 py-2 font-medium">调用者</th>
+                      <th className="px-3 py-2 font-medium">摘要</th>
+                      <th className="px-3 py-2 font-medium">结果</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {auditRows.map((row, idx) => (
+                      <tr
+                        key={`${row.at}-${row.tool}-${idx}`}
+                        className="hover:bg-subtle"
+                      >
+                        <td className="px-3 py-2">
+                          <span
+                            className={cn(
+                              "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
+                              row.tier === "L3"
+                                ? "bg-danger-soft text-danger-text"
+                                : row.tier === "L2"
+                                  ? "bg-warning-soft text-warning-text"
+                                  : row.tier === "L1"
+                                    ? "bg-action-soft text-action"
+                                    : "bg-subtle text-fg-2",
+                            )}
+                          >
+                            {row.tier}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-fg-1">
+                          {row.tool}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-fg-3">
+                          {row.callerKind}:{row.callerId}
+                        </td>
+                        <td className="max-w-[320px] truncate px-3 py-2 text-fg-2">
+                          {row.summary || row.taskId || "—"}
+                        </td>
+                        <td className="px-3 py-2 text-[11px]">
+                          {row.ok ? (
+                            <span className="text-success-text">成功</span>
+                          ) : (
+                            <span
+                              className="text-danger-text"
+                              title={row.error ?? undefined}
+                            >
+                              拒绝/失败
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           )}
         </div>

@@ -758,5 +758,30 @@
     "默认零表单输入；遇到复杂方案可切到",
     "Zero forms by default; for complex specs switch to",
     "標準はフォーム不要。複雑な計画では切替可能："
+  ],
+  [
+    "06 · 自动治理系统：对话建队，AI 帮你管 AI",
+    "06 · Auto-Governance System: build teams by chat, let AI manage AI",
+    "06 · 自動ガバナンスシステム：会話でチーム構築、AI が AI を管理"
+  ],
+  [
+    "向 Lead Bot 描述你的业务与场景，自动探测本机真实已配置引擎，生成可勾选、可改名的「建队蓝图卡片」，点一次即可组建专职 Bot 团队、协作群与定时日报策略。所有操作共用单一本地控制面工具表，按 L0 只读观察、L1 可逆与草案、L2 人工确认变更、L3 永久禁区四档授权，并全程写入操作审计日志。",
+    "Describe your workflow to the Lead Bot. It detects actually configured local engines, drafts an editable Team Blueprint card, and creates specialist bots, group chats, and scheduled digest rules in one click. Every action shares one local control-plane tool registry governed by four tiers (L0 read-only, L1 reversible/draft, L2 human-confirmed changes, L3 hard-denied) with full audit logs.",
+    "Lead Bot に業務や用途を伝えるだけで、ローカルで実際に設定済みのエンジンを検出し、編集可能なチーム設計図カードを提案します。ワンクリックで専任 Bot チーム・協業グループ・定時日報ルールを一括構築。すべての操作は単一のローカル制御面ツール表を共有し、4 段階権限（L0 読取 / L1 可逆・下書き / L2 承認制変更 / L3 永久禁止）と監査ログで安全に管理されます。"
+  ],
+  [
+    "内置独立公司大脑（巡检健康分、质检交付率、财务预算、复盘提案、Bot 记分卡与 1 页纸日报），不随单个模型或提示词切换丢失，让一个人管理上百个 AI Bots 成为日常。",
+    "Includes an independent Company Brain (patrol health score, verified delivery rate, cost budget, postmortem proposals, bot scorecards, and 1-page daily digests) that survives model or prompt swaps—making solo orchestration of dozens or hundreds of AI bots practical.",
+    "独立した会社メモリ（巡回ヘルススコア、検証済み完了率、予算管理、振り返り提案、Bot スコアカード、1 ページ日報）を内蔵。モデルやプロンプトを変更しても失われず、ひとりでの大規模 AI Bot 運用を現実のものにします。"
+  ],
+  [
+    "自动治理系统会不会失控，或者自己乱建、乱删我的 Bot 和任务？",
+    "Can the Auto-Governance System go rogue or randomly create/delete my bots and tasks?",
+    "自動ガバナンスシステムが暴走したり、勝手に Bot やタスクを作成・削除したりしませんか？"
+  ],
+  [
+    "不会。自动治理系统采用单一本地控制面与四档权限分级：L0 只读观察自动放行，L1 草案与可逆动作带限流和审计，L2 组建团队、调整规则与晋升公司记忆必须由你在确认卡片上点一次才落库；删卡、改验收标准、读取私钥和强制合并等 L3 红线从底层代码永久禁止。",
+    "No. It runs on a single local control plane with four strict tiers: L0 read-only queries run automatically, L1 drafts and reversible ops are rate-limited and audited, and L2 org/policy changes (creating teams, updating rules, promoting memory) require your explicit click on a confirmation card. L3 red lines—deleting tasks, editing acceptance criteria, reading private keys, and force-merging—are permanently blocked in code.",
+    "いいえ。単一のローカル制御面と 4 段階権限で厳密に制御されています。L0 の読取は自動実行、L1 の下書き・可逆操作はレート制限と監査付き、L2 のチーム構築・ルール変更・会社メモリ昇格は確認カードでの明示的な承認が必須です。タスク削除・受入条件変更・秘密鍵読取・強制マージなどの L3 禁止事項はコードで永久にブロックされます。"
   ]
 ]
