@@ -2,7 +2,10 @@
 fn cli_dispatch_short_task_command_does_not_panic() {
     let args = vec!["task".to_string()];
     let code = phi_lib::cli::dispatch(&args);
-    assert!(code.is_some(), "short 'phi task' must return an exit code instead of panicking");
+    assert!(
+        code.is_some(),
+        "short 'phi task' must return an exit code instead of panicking"
+    );
 }
 
 #[test]

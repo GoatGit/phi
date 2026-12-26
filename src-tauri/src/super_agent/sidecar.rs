@@ -292,6 +292,7 @@ impl SidecarEpisode {
     }
 
     /// 取消墙钟上限，允许长任务运行到完成或由用户手动中止。
+    #[allow(dead_code)] // 保留给交互调试/测试场景
     pub(crate) fn without_deadline(mut self) -> Self {
         self.deadline = None;
         self

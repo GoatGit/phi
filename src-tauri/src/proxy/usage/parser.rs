@@ -464,7 +464,10 @@ impl TokenUsage {
                 if let Some(v) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
                     total_tokens = u32::try_from(v).unwrap_or(u32::MAX);
                 }
-                if let Some(v) = usage.get("cachedContentTokenCount").and_then(|v| v.as_u64()) {
+                if let Some(v) = usage
+                    .get("cachedContentTokenCount")
+                    .and_then(|v| v.as_u64())
+                {
                     total_cache_read = u32::try_from(v).unwrap_or(u32::MAX);
                 }
             }

@@ -53,7 +53,10 @@ fn cli_options_parse_rejects_unknown_flags_and_missing_values() {
 #[test]
 fn mesh_store_uses_pid_tmp_sync_all_and_cleanup() {
     let src = include_str!("../../crates/phi-mesh-core/src/store.rs");
-    assert!(src.contains("sync_all()"), "mesh JsonFileTrustStore must fsync before rename");
+    assert!(
+        src.contains("sync_all()"),
+        "mesh JsonFileTrustStore must fsync before rename"
+    );
     assert!(
         src.contains("std::process::id()"),
         "mesh JsonFileTrustStore must avoid fixed .json.tmp filename collision"

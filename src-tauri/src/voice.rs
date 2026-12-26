@@ -318,7 +318,9 @@ fn voice_start_recording_blocking(app: tauri::AppHandle) -> Result<(), String> {
         Err(_) => {
             let _ = stop_tx.send(());
             // 不要在持有 recorder_slot() 全局锁时阻塞 join()，交给后台线程收尾避免死锁
-            let _ = std::thread::spawn(move || { let _ = join.join(); });
+            let _ = std::thread::spawn(move || {
+                let _ = join.join();
+            });
             Err("麦克风初始化超时，请在系统设置中检查麦克风权限".to_string())
         }
     }
@@ -532,9 +534,7 @@ pub async fn voice_transcribe(
     if audio_bytes.len() > MAX_AUDIO_BYTES {
         return Err("audio_too_large".to_string());
     }
-    if has_crlf(&req.mime_type)
-        || req.language.as_deref().is_some_and(has_crlf)
-    {
+    if has_crlf(&req.mime_type) || req.language.as_deref().is_some_and(has_crlf) {
         return Err("invalid_voice_header_field".to_string());
     }
 

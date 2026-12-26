@@ -1,7 +1,10 @@
 #[test]
 fn mode_state_uses_kernel_flock_on_unix_and_bounded_token_recovery_otherwise() {
     let src = include_str!("../src/mode/state.rs");
-    assert!(src.contains("libc::flock("), "Unix must use kernel-level libc::flock");
+    assert!(
+        src.contains("libc::flock("),
+        "Unix must use kernel-level libc::flock"
+    );
     assert!(
         src.contains("ErrorKind::WouldBlock"),
         "flock retry must match ErrorKind::WouldBlock cleanly"

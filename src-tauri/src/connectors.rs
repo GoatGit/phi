@@ -1315,7 +1315,10 @@ fn embedded_spawn_lock() -> &'static tokio::sync::Mutex<()> {
 }
 
 async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecrets), String> {
-    let data_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".phi").join("open-connector");
+    let data_dir = dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".phi")
+        .join("open-connector");
     let port = EMBEDDED_OPENCONNECTOR_PORT;
     let health_url = format!("http://127.0.0.1:{port}/health");
     let _spawn_guard = embedded_spawn_lock().lock().await;
@@ -1323,20 +1326,37 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
         if let Some(secrets) = read_embedded_secrets(&data_dir) {
             if let Ok(mut slot) = embedded_slot().lock() {
                 slot.data_dir = Some(data_dir);
-                slot.secrets = Some(EmbeddedSecrets { admin_token: secrets.admin_token.clone(), runtime_token: secrets.runtime_token.clone() });
+                slot.secrets = Some(EmbeddedSecrets {
+                    admin_token: secrets.admin_token.clone(),
+                    runtime_token: secrets.runtime_token.clone(),
+                });
             }
             return Ok((port, secrets));
         }
     }
-    let node_bin = resolve_phi_node_binary(app).ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
-    let script = resolve_embedded_sidecar_script(app).ok_or_else(|| "未找到内嵌 sidecar-connectors/src/server.mjs".to_string())?;
+    let node_bin =
+        resolve_phi_node_binary(app).ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
+    let script = resolve_embedded_sidecar_script(app)
+        .ok_or_else(|| "未找到内嵌 sidecar-connectors/src/server.mjs".to_string())?;
     let _ = std::fs::create_dir_all(&data_dir);
     let need_spawn = {
-        let Ok(mut slot) = embedded_slot().lock() else { return Err("内嵌 OpenConnector 状态锁异常".into()); };
-        slot.child.as_mut().map_or(true, |c| !matches!(c.try_wait(), Ok(None)))
+        let Ok(mut slot) = embedded_slot().lock() else {
+            return Err("内嵌 OpenConnector 状态锁异常".into());
+        };
+        slot.child
+            .as_mut()
+            .map_or(true, |c| !matches!(c.try_wait(), Ok(None)))
     };
     if need_spawn {
-        let child = Command::new(&node_bin).arg(&script).env("PHI_OC_DATA_DIR", &data_dir).env("PHI_OC_PORT", port.to_string()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("拉起内嵌 OpenConnector 失败：{e}"))?;
+        let child = Command::new(&node_bin)
+            .arg(&script)
+            .env("PHI_OC_DATA_DIR", &data_dir)
+            .env("PHI_OC_PORT", port.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("拉起内嵌 OpenConnector 失败：{e}"))?;
         if let Ok(mut slot) = embedded_slot().lock() {
             slot.child = Some(child);
             slot.port = port;
@@ -1348,14 +1368,20 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
         if probe_http_url(&health_url).await.reachable {
             if let Some(secrets) = read_embedded_secrets(&data_dir) {
                 if let Ok(mut slot) = embedded_slot().lock() {
-                    slot.secrets = Some(EmbeddedSecrets { admin_token: secrets.admin_token.clone(), runtime_token: secrets.runtime_token.clone() });
+                    slot.secrets = Some(EmbeddedSecrets {
+                        admin_token: secrets.admin_token.clone(),
+                        runtime_token: secrets.runtime_token.clone(),
+                    });
                 }
                 return Ok((port, secrets));
             }
         }
     }
     if let Ok(mut slot) = embedded_slot().lock() {
-        if let Some(mut stale) = slot.child.take() { let _ = stale.kill(); let _ = stale.wait(); }
+        if let Some(mut stale) = slot.child.take() {
+            let _ = stale.kill();
+            let _ = stale.wait();
+        }
     }
     Err("内嵌 OpenConnector 启动超时，请重试".into())
 }
@@ -2398,8 +2424,8 @@ pub async fn connector_mcp_dcr_oauth_start(
     apps: Option<McpApps>,
 ) -> Result<OAuthStartResult, String> {
     let checked = validate_http_url(&mcp_url)?;
-    let parsed_origin = url::Url::parse(&checked)
-        .map_err(|_| "无法解析 MCP URL 域名".to_string())?;
+    let parsed_origin =
+        url::Url::parse(&checked).map_err(|_| "无法解析 MCP URL 域名".to_string())?;
     let host = parsed_origin
         .host_str()
         .ok_or_else(|| "无法解析 MCP URL 域名".to_string())?;

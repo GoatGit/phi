@@ -214,7 +214,11 @@ pub fn terminal_capabilities(window: tauri::WebviewWindow) -> Result<Capabilitie
 #[tauri::command]
 pub fn terminal_list(window: tauri::WebviewWindow) -> Result<Vec<Snapshot>, String> {
     authorize(&window)?;
-    Ok(registry().lock().unwrap_or_else(|e| e.into_inner()).sessions.clone())
+    Ok(registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .clone())
 }
 #[tauri::command]
 pub fn terminal_create(
@@ -697,7 +701,11 @@ pub fn hide_main_thread() {
     native::hide();
 }
 pub fn has_sessions() -> bool {
-    !registry().lock().unwrap_or_else(|e| e.into_inner()).sessions.is_empty()
+    !registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .is_empty()
 }
 pub async fn prepare_restart(app: &tauri::AppHandle) -> Result<bool, String> {
     let (send, receive) = tokio::sync::oneshot::channel();

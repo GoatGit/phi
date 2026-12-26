@@ -16,7 +16,8 @@ fn super_agent_store_uses_atomic_state_update_and_transactional_plan_replace() {
         .and_then(|s| s.split("pub(crate) fn router_plan(").next())
         .expect("replace_router_plan must exist");
     assert!(
-        replace_plan_fn.contains("unchecked_transaction") || replace_plan_fn.contains("transaction("),
+        replace_plan_fn.contains("unchecked_transaction")
+            || replace_plan_fn.contains("transaction("),
         "replace_router_plan must run DELETE + INSERT inside a SQLite transaction"
     );
 }

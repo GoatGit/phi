@@ -342,10 +342,7 @@ fn run_gateway_cli(args: &[String]) -> i32 {
                     if let Some(tok) = crate::proxy::ingress::try_read_token("codex") {
                         req = req.header("x-phi-token", tok);
                     }
-                    match req
-                        .send()
-                        .await
-                    {
+                    match req.send().await {
                         Ok(resp) if resp.status().is_success() => {
                             let body = resp.text().await.unwrap_or_default();
                             let status: Value =

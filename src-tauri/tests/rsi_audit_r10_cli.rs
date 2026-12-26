@@ -32,7 +32,8 @@ fn cli_rejects_bad_json_sets_timeout_and_forwards_mcp_http_errors() {
 fn ingress_write_private_uses_unique_temp_filename_and_exposes_try_read_token() {
     let ingress = include_str!("../src/proxy/ingress.rs");
     assert!(
-        ingress.contains("pub(crate) fn try_read_token(") || ingress.contains("pub fn try_read_token("),
+        ingress.contains("pub(crate) fn try_read_token(")
+            || ingress.contains("pub fn try_read_token("),
         "proxy::ingress must expose read-only try_read_token"
     );
     let write_fn = ingress

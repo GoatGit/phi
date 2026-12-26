@@ -885,8 +885,16 @@ impl Database {
         let conn = lock_conn!(self.conn);
         let tx = conn.unchecked_transaction().map_err(db_err)?;
         let rows: Vec<(String, String, String)> = {
-            let mut stmt = tx.prepare("SELECT id, status, attachments_json FROM bot_messages WHERE thread_id = ?1").map_err(db_err)?;
-            let mapped = stmt.query_map(params![thread_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db_err)?;
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, status, attachments_json FROM bot_messages WHERE thread_id = ?1",
+                )
+                .map_err(db_err)?;
+            let mapped = stmt
+                .query_map(params![thread_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .map_err(db_err)?;
             mapped.collect::<Result<Vec<_>, _>>().map_err(db_err)?
         };
         let mut updated = 0usize;
@@ -899,7 +907,11 @@ impl Database {
                 status = MessageStatus::Done;
             }
             for att in &mut attachments {
-                if let BotAttachment::RelayHandoff { awaiting_user: ref mut flag, .. } = att {
+                if let BotAttachment::RelayHandoff {
+                    awaiting_user: ref mut flag,
+                    ..
+                } = att
+                {
                     if *flag {
                         *flag = false;
                         changed = true;

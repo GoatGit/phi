@@ -221,7 +221,14 @@ pub(crate) fn spawn_process(
                 }
             };
             if let Ok(mut map) = registry().lock() {
-                map.insert(wait_session.clone(), TrackedProcess { pid, exited: Some(code), updated_at: crate::super_agent::store::now_ms() });
+                map.insert(
+                    wait_session.clone(),
+                    TrackedProcess {
+                        pid,
+                        exited: Some(code),
+                        updated_at: crate::super_agent::store::now_ms(),
+                    },
+                );
                 prune_registry(&mut map);
             }
             append_journal(&wait_journal, &wait_session, code, &wait_app, &wait_cwd);

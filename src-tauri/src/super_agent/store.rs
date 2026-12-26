@@ -307,13 +307,21 @@ impl Database {
         let state: String = row.get(2)?;
         let evidence: Option<String> = row.get(17)?;
         Ok(TaskRun {
-            task_id: row.get(0)?, root: row.get(1)?,
+            task_id: row.get(0)?,
+            root: row.get(1)?,
             state: RunState::parse(&state).unwrap_or(RunState::Idle),
-            worker_app: row.get(3)?, session_id: row.get(4)?,
-            attempts: row.get::<_, i64>(5)? as u32, detail: row.get(6)?,
-            card_fingerprint: row.get(7)?, shadow: row.get::<_, i64>(8)? != 0,
-            updated_at: row.get(9)?, agent_id: row.get(10)?, agent_name: row.get(11)?,
-            agent_model: row.get(12)?, backend: row.get(13)?, started_at: row.get(14)?,
+            worker_app: row.get(3)?,
+            session_id: row.get(4)?,
+            attempts: row.get::<_, i64>(5)? as u32,
+            detail: row.get(6)?,
+            card_fingerprint: row.get(7)?,
+            shadow: row.get::<_, i64>(8)? != 0,
+            updated_at: row.get(9)?,
+            agent_id: row.get(10)?,
+            agent_name: row.get(11)?,
+            agent_model: row.get(12)?,
+            backend: row.get(13)?,
+            started_at: row.get(14)?,
             ended_at: row.get(15)?,
             exit_code: row.get::<_, Option<i64>>(16)?.map(|code| code as i32),
             evidence: evidence.and_then(|raw| serde_json::from_str(&raw).ok()),
@@ -321,7 +329,11 @@ impl Database {
     }
 
     /// 一张卡的运行态。必须带仓库：任务 id 只在仓库内唯一。
-    pub(crate) fn router_run(&self, root: &str, task_id: &str) -> Result<Option<TaskRun>, AppError> {
+    pub(crate) fn router_run(
+        &self,
+        root: &str,
+        task_id: &str,
+    ) -> Result<Option<TaskRun>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut statement = conn.prepare(
             "SELECT r.task_id, r.root, r.state, r.worker_app, r.session_id, r.attempts, r.detail, r.card_fingerprint, r.shadow, r.updated_at, a.agent_id, a.agent_name, a.model, r.backend, r.started_at, r.ended_at, r.exit_code, r.evidence FROM router_task_runs r LEFT JOIN router_run_agents a ON a.root = r.root AND a.task_id = r.task_id WHERE r.root = ?1 AND r.task_id = ?2",
@@ -538,6 +550,7 @@ impl Database {
         Ok(())
     }
 
+    #[allow(dead_code)] // 预留给后续 tick/commands 租约 holder 栅栏改造
     pub(crate) fn release_router_lease_if_holder(
         &self,
         root: &str,
@@ -1018,6 +1031,7 @@ impl Database {
     }
 
     /// 某个调用者自 `since` 以来已经写了多少次（R-CT-6）。
+    #[allow(dead_code)] // 保留给单元测试与排查查询
     pub(crate) fn control_write_count(
         &self,
         caller_kind: &str,
