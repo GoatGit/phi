@@ -103,7 +103,7 @@ impl ZellijWorkers {
         let path = directory.join("config.kdl");
         let current = std::fs::read_to_string(&path).ok();
         if current.as_deref() != Some(CONFIG) {
-            let tmp = directory.join(format!("config.kdl.{}.tmp", std::process::id()));
+            let tmp = directory.join(format!("config.kdl.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
             std::fs::write(&tmp, CONFIG).map_err(|e| format!("zellij-config-write:{e}"))?;
             if let Err(e) = std::fs::rename(&tmp, &path) {
                 let _ = std::fs::remove_file(&tmp);

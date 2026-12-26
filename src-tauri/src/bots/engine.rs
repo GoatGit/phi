@@ -1461,6 +1461,9 @@ async fn invoke_antigravity_cli(
         .await
         .map_err(|_| {
             let _ = child.start_kill();
+            if let Some(h) = stderr_handle.take() {
+                h.abort();
+            }
             format!("agy-timeout: 超过 {ANTIGRAVITY_CLI_TIMEOUT_SECS}s 未返回")
         })?
         .map_err(|e| format!("agy-wait-failed: {e}"))?;

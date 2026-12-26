@@ -633,6 +633,8 @@ export function BotChatPage({
   >(null);
   const activeThreadIdRef = useRef<string | null>(null);
   const draftOwnerThreadRef = useRef<string | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const blueprintSeqRef = useRef(0);
   const blueprintSubmittingRef = useRef(false);
   useEffect(() => {
@@ -1336,7 +1338,8 @@ export function BotChatPage({
               activeThread.workspaceRoot ?? defaultWorkspace ?? null,
             );
             if (blueprintSeqRef.current === seq) {
-              setDraft("");
+              const cur = draftRef.current;
+              if (cur.trim() === rawInput) setDraft("");
               setPendingBlueprint(bp);
             }
           } catch (err) {

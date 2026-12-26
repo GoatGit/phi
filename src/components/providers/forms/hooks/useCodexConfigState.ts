@@ -261,6 +261,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
       isUpdatingCodexBaseUrlRef.current = true;
       setCodexConfig((prev) => setCodexBaseUrlInConfig(prev, sanitized));
       const t = setTimeout(() => {
+        resetTimersRef.current = resetTimersRef.current.filter((id) => id !== t);
         isUpdatingCodexBaseUrlRef.current = false;
       }, 0);
       resetTimersRef.current.push(t);
@@ -278,6 +279,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
       isUpdatingCodexModelRef.current = true;
       setCodexConfig((prev) => setCodexModelNameInConfig(prev, sanitized));
       const t = setTimeout(() => {
+        resetTimersRef.current = resetTimersRef.current.filter((id) => id !== t);
         isUpdatingCodexModelRef.current = false;
       }, 0);
       resetTimersRef.current.push(t);

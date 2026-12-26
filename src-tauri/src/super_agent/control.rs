@@ -1429,6 +1429,7 @@ mod tests {
         .expect("create");
         let root = workspace.root.to_string_lossy().into_owned();
         let db = crate::Database::memory().expect("db");
+        db.add_task_workspace(&root).expect("register");
 
         let mine = Caller::new("agent", "writer").expect("caller");
         assert!(ensure_allowed(&db, &root, &created.task.id, &mine).is_ok());
@@ -1461,6 +1462,7 @@ mod tests {
         .expect("create");
         let root = workspace.root.to_string_lossy().into_owned();
         let db = crate::Database::memory().expect("db");
+        db.add_task_workspace(&root).expect("register");
         db.put_router_run(
             &root,
             &created.task.id,

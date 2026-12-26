@@ -637,7 +637,7 @@ pub async fn voice_transcribe(
     };
     let device_id = load_device_id();
     let payload = serde_json::json!({
-        "audioBase64": req.audio_base64,
+        "audioBase64": trimmed_b64,
         "mimeType": req.mime_type,
         "language": req.language.unwrap_or_default(),
     });

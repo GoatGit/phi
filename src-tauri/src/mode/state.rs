@@ -336,15 +336,56 @@ impl Drop for FileLockGuard {
     fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
 }
 
+fn is_stale_lock(lock_path: &std::path::Path) -> bool {
+    const STALE_AFTER_MS: i64 = 30_000;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    if let Ok(raw) = fs::read_to_string(lock_path) {
+        if let Some((pid_s, ts_s)) = raw.trim().split_once(':') {
+            if let (Ok(pid), Ok(ts)) = (pid_s.parse::<u32>(), ts_s.parse::<i64>()) {
+                if now_ms.saturating_sub(ts) > STALE_AFTER_MS {
+                    return true;
+                }
+                if pid != std::process::id() {
+                    let mut sys = sysinfo::System::new();
+                    let target = sysinfo::Pid::from_u32(pid);
+                    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), true);
+                    if sys.process(target).is_none() {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+    }
+    fs::metadata(lock_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_millis() as i64 > STALE_AFTER_MS)
+}
+
 fn acquire_file_lock(store: &DeviceStore) -> Result<FileLockGuard, AppError> {
+    use std::io::Write;
     let lock_path = store.state_path().with_file_name("live-state.json.lock");
     if let Some(parent) = lock_path.parent() { fs::create_dir_all(parent).map_err(|s| AppError::io(parent, s))?; }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         match fs::OpenOptions::new().write(true).create_new(true).open(&lock_path) {
-            Ok(_) => return Ok(FileLockGuard(lock_path)),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists && std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(15));
+            Ok(mut f) => {
+                let meta = format!("{}:{}", std::process::id(), chrono::Utc::now().timestamp_millis());
+                let _ = f.write_all(meta.as_bytes());
+                return Ok(FileLockGuard(lock_path));
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                if is_stale_lock(&lock_path) {
+                    let _ = fs::remove_file(&lock_path);
+                    continue;
+                }
+                if std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                    continue;
+                }
+                return Err(AppError::io(&lock_path, e));
             }
             Err(source) => return Err(AppError::io(&lock_path, source)),
         }
@@ -534,5 +575,16 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn stale_lockfile_is_recovered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DeviceStore::at(dir.path());
+        let lock_path = store.state_path().with_file_name("live-state.json.lock");
+        let old_ts = chrono::Utc::now().timestamp_millis() - 60_000;
+        fs::write(&lock_path, format!("999999:{old_ts}")).unwrap();
+        set_pending(&store, "claude", Some(sample_pending())).unwrap();
+        assert!(!lock_path.exists());
     }
 }

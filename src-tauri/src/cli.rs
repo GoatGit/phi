@@ -223,7 +223,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         other => {
             let group = other;
             let action = args.get(1).map(String::as_str).unwrap_or("list");
-            let options = match Options::parse(&args[2..]) {
+            let options = match Options::parse(args.get(2..).unwrap_or(&[])) {
                 Ok(opts) => opts,
                 Err(msg) => return Some(report(Err(msg))),
             };
