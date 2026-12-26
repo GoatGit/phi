@@ -1883,7 +1883,7 @@ pub async fn send_message(
                     if should_auto_consolidate_memory(&user_text, bot_turns) {
                         let app_bg = app.clone();
                         let bot_bg = bot.clone();
-                        let ws_bg = workspace_key.clone();
+                        let ws_bg = thread.workspace_root.clone();
                         let user_bg = user_text.clone();
                         let reply_bg = saved.content.clone();
                         tauri::async_runtime::spawn(async move {

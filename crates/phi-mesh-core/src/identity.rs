@@ -36,11 +36,41 @@ pub fn current_platform() -> &'static str {
 }
 
 fn write_private_file(path: &Path, content: &str) -> Result<(), String> {
-    fs::write(path, content).map_err(|e| format!("写入节点密钥失败：{e}"))?;
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "密钥路径缺少父目录".to_string())?;
+    let tmp = parent.join(format!(
+        ".{KEY_FILE_NAME}.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&tmp)
+        .map_err(|e| format!("创建临时密钥文件失败：{e}"))?;
+    let write_res = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("写入节点密钥失败：{e}"));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("提交节点密钥失败：{e}"));
     }
     Ok(())
 }
