@@ -329,6 +329,11 @@ function App() {
     needsYou: number;
     running: number;
   }>({ attention: 0, failed: 0, needsYou: 0, running: 0 });
+  const handleInboxChanged = useCallback((count: number) => {
+    setInboxSummary((prev) =>
+      prev.attention === count ? prev : { ...prev, attention: count },
+    );
+  }, []);
   const [liveBotStates, setLiveBotStates] = useState<
     Record<string, BotStatusChangedPayload["state"]>
   >({});
@@ -353,12 +358,15 @@ function App() {
               running += 1;
             }
           }
-          setInboxSummary({
-            attention: failed + needsYou,
-            failed,
-            needsYou,
-            running,
-          });
+          const attention = failed + needsYou;
+          setInboxSummary((prev) =>
+            prev.attention === attention &&
+            prev.failed === failed &&
+            prev.needsYou === needsYou &&
+            prev.running === running
+              ? prev
+              : { attention, failed, needsYou, running },
+          );
         })
         .catch(() => {});
     };
@@ -2634,9 +2642,7 @@ function App() {
                 },
               });
             }}
-            onInboxChanged={(count) =>
-              setInboxSummary((prev) => ({ ...prev, attention: count }))
-            }
+            onInboxChanged={handleInboxChanged}
           />
         );
       case "routingOverview":

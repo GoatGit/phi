@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
   Laptop,
@@ -92,11 +92,17 @@ export function DevicesSection({
     return () => clearInterval(timer);
   }, [pairCode, expiresAt]);
 
+  const onDevicesChangedRef = useRef(onDevicesChanged);
+  onDevicesChangedRef.current = onDevicesChanged;
+
   useEffect(() => {
     if (!pairCode) return;
     let active = true;
+    let polling = false;
     let consecutiveFailures = 0;
     const poller = setInterval(() => {
+      if (polling) return;
+      polling = true;
       void netApi
         .pairPoll(pairCode)
         .then((res) => {
@@ -107,7 +113,7 @@ export function DevicesSection({
             setPairCode(null);
             setExpiresAt(0);
             void refresh();
-            onDevicesChanged?.();
+            onDevicesChangedRef.current?.();
           } else if (res.status === "expired") {
             setPairCode(null);
             setExpiresAt(0);
@@ -118,13 +124,16 @@ export function DevicesSection({
           if (active && consecutiveFailures === 3) {
             toast.error("配对状态查询连续失败，请检查网络连接");
           }
+        })
+        .finally(() => {
+          polling = false;
         });
     }, 2000);
     return () => {
       active = false;
       clearInterval(poller);
     };
-  }, [pairCode, refresh, onDevicesChanged]);
+  }, [pairCode, refresh]);
 
   const pairingUri = pairCode
     ? (() => {

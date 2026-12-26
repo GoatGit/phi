@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
@@ -58,9 +58,13 @@ export function WorkspaceGitPanel({
   const [showFullDiff, setShowFullDiff] = useState(false);
   const [diffSelection, setDiffSelection] = useState("");
   const MAX_INITIAL_DIFF_LINES = 400;
+  const onCountChangeRef = useRef(onCountChange);
+  onCountChangeRef.current = onCountChange;
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(
     async (path: string | null, staged: boolean) => {
+      const seq = ++loadSeqRef.current;
       setLoading(true);
       try {
         const res = await invoke<LocalGitDiffResult>("workspace_git_diff", {
@@ -68,15 +72,19 @@ export function WorkspaceGitPanel({
           path,
           staged,
         });
+        if (seq !== loadSeqRef.current) return;
         setData(res);
-        onCountChange?.(Array.isArray(res.files) ? res.files.length : 0);
+        onCountChangeRef.current?.(
+          Array.isArray(res.files) ? res.files.length : 0,
+        );
       } catch (err) {
+        if (seq !== loadSeqRef.current) return;
         toast.error(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (seq === loadSeqRef.current) setLoading(false);
       }
     },
-    [root, onCountChange],
+    [root],
   );
 
   useEffect(() => {

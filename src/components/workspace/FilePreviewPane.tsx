@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BotMarkdown } from "@/components/bots/BotMarkdown";
 import { cn } from "@/lib/utils";
 import { CodeFileEditor, type CodeSelectionRange } from "./CodeFileEditor";
@@ -156,11 +156,14 @@ export function FilePreviewPane({
     }
   }, [binaryBase64, category]);
 
+  const onExtractedTextRef = useRef(onExtractedText);
+  onExtractedTextRef.current = onExtractedText;
+
   useEffect(() => {
-    if (officeParsed?.data?.text && onExtractedText) {
-      onExtractedText(officeParsed.data.text);
+    if (officeParsed?.data?.text && onExtractedTextRef.current) {
+      onExtractedTextRef.current(officeParsed.data.text);
     }
-  }, [officeParsed, onExtractedText]);
+  }, [officeParsed]);
 
   const delimited = useMemo(() => {
     if (

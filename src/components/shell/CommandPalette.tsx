@@ -105,9 +105,10 @@ export function CommandPalette({
   }, [open]);
 
   // 跨 Bot / 群组聊天全局搜索（I-006）：输入 >= 2 字符时防抖查询，防旧请求覆盖新结果
+  const hasMessageSearch = Boolean(onSelectMessageHit);
   useEffect(() => {
     const q = query.trim();
-    if (!open || !onSelectMessageHit || q.length < 2) {
+    if (!open || !hasMessageSearch || q.length < 2) {
       setMessageHits([]);
       return;
     }
@@ -126,7 +127,7 @@ export function CommandPalette({
       alive = false;
       clearTimeout(timer);
     };
-  }, [open, query, onSelectMessageHit]);
+  }, [open, query, hasMessageSearch]);
 
   const allEntries = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];

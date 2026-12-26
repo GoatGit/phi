@@ -441,6 +441,9 @@ export function WorkspaceGithubPanel({
     }
   }, [nodeId, root]);
 
+  const onTasksChangedRef = useRef(onTasksChanged);
+  onTasksChangedRef.current = onTasksChanged;
+
   // 监听金手指全局面板建卡完成事件，实时更新「已转任务」徽章与外部看板计数
   useEffect(() => {
     const onPromoted = (ev: Event) => {
@@ -449,14 +452,14 @@ export function WorkspaceGithubPanel({
       const sameNode = (payload.nodeId ?? null) === (nodeId ?? null);
       if (sameNode && payload.workspaceRoot === root) {
         void refreshLinkedTasks();
-        onTasksChanged?.();
+        onTasksChangedRef.current?.();
       }
     };
     window.addEventListener(GOLDEN_FINGER_PROMOTED_EVENT, onPromoted);
     return () => {
       window.removeEventListener(GOLDEN_FINGER_PROMOTED_EVENT, onPromoted);
     };
-  }, [nodeId, onTasksChanged, refreshLinkedTasks, root]);
+  }, [nodeId, refreshLinkedTasks, root]);
 
   useEffect(() => {
     // 切换工作区或远端节点时立即清空旧列表与选中项，防止跨仓误读或误建卡

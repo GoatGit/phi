@@ -165,6 +165,8 @@ export function TaskInboxPage({
   const detailSeqRef = useRef(0);
   const selectedKeyRef = useRef<string | null>(null);
   selectedKeyRef.current = selectedItem ? itemKey(selectedItem) : null;
+  const onInboxChangedRef = useRef(onInboxChanged);
+  onInboxChangedRef.current = onInboxChanged;
 
   const remoteNodeKey = remoteNodes
     .map((n) => n.nodeId)
@@ -244,7 +246,7 @@ export function TaskInboxPage({
           const b = classifyItem(it);
           return b === "failed" || b === "needsYou";
         }).length;
-        onInboxChanged?.(attention);
+        onInboxChangedRef.current?.(attention);
       } catch (err) {
         if (seq !== loadSeqRef.current) return;
         toast.error(taskErrorMessage(err, t));
@@ -256,7 +258,7 @@ export function TaskInboxPage({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onInboxChanged, remoteNodeKey, t],
+    [remoteNodeKey, t],
   );
 
   useEffect(() => {
