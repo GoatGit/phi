@@ -11,6 +11,8 @@ import {
 } from "../lib/api";
 import { formatMobileError, normalizeTaskStatus, parseGitStatusFiles, parseUnifiedDiff } from "../lib/pairing";
 
+const MAX_INITIAL_DIFF_LINES = 250;
+
 export function ReviewTab({
   node,
   onConnected,
@@ -31,6 +33,7 @@ export function ReviewTab({
   const [rawDiff, setRawDiff] = useState("");
   const [reviewTasks, setReviewTasks] = useState<RemoteTask[]>([]);
   const [wsPickerOpen, setWsPickerOpen] = useState(false);
+  const [showFullDiff, setShowFullDiff] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyTaskIds, setBusyTaskIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +85,7 @@ export function ReviewTab({
   }, [node.nodeId, activeRoot]);
 
   useEffect(() => {
+    setShowFullDiff(false);
     setIsRepo(true);
     setStatusRaw("");
     setRawDiff("");
@@ -245,28 +249,42 @@ export function ReviewTab({
               : "没有未提交的变更"}
         </div>
       ) : (
-        <pre
-          className="pm-diff"
-          aria-label="代码变更 diff"
-          style={{ maxWidth: "100%", width: "100%", boxSizing: "border-box" }}
-        >
-          {diffLines.map((line, i) => (
-            <span
-              key={i}
-              className={`pm-diff-line ${
-                line.kind === "add"
-                  ? "pm-diff-add"
-                  : line.kind === "del"
-                    ? "pm-diff-del"
-                    : line.kind === "hunk"
-                      ? "pm-diff-hunk"
-                      : ""
-              }`}
+        <>
+          <pre
+            className="pm-diff"
+            aria-label="代码变更 diff"
+            style={{ maxWidth: "100%", width: "100%", boxSizing: "border-box" }}
+          >
+            {(showFullDiff ? diffLines : diffLines.slice(0, MAX_INITIAL_DIFF_LINES)).map((line, i) => (
+              <span
+                key={i}
+                className={`pm-diff-line ${
+                  line.kind === "add"
+                    ? "pm-diff-add"
+                    : line.kind === "del"
+                      ? "pm-diff-del"
+                      : line.kind === "hunk"
+                        ? "pm-diff-hunk"
+                        : ""
+                }`}
+              >
+                {line.text || " "}
+              </span>
+            ))}
+          </pre>
+          {diffLines.length > MAX_INITIAL_DIFF_LINES && (
+            <button
+              type="button"
+              className="pm-btn pm-btn-sm"
+              style={{ alignSelf: "center" }}
+              onClick={() => setShowFullDiff((prev) => !prev)}
             >
-              {line.text || " "}
-            </span>
-          ))}
-        </pre>
+              {showFullDiff
+                ? "收起 diff"
+                : `展开其余 ${diffLines.length - MAX_INITIAL_DIFF_LINES} 行 diff`}
+            </button>
+          )}
+        </>
       )}
       <OptionSheet
         open={wsPickerOpen}

@@ -186,30 +186,35 @@ export function TaskConfirmCard({
         )}
 
         {triggerKind === "signal" && (
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <span className="text-[11px] text-fg-3">信号来源</span>
-              <select
-                value={signalSource}
-                onChange={(e) => setSignalSource(e.target.value)}
-                className="h-8 w-full rounded-control border border-border bg-surface px-2 text-[12px] text-fg-1"
-              >
-                {SIGNAL_SOURCES.map((src) => (
-                  <option key={src} value={src}>
-                    {src}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <span className="text-[11px] text-fg-3">信号来源</span>
+                <select
+                  value={signalSource}
+                  onChange={(e) => setSignalSource(e.target.value)}
+                  className="h-8 w-full rounded-control border border-border bg-surface px-2 text-[12px] text-fg-1"
+                >
+                  {SIGNAL_SOURCES.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <span className="text-[11px] text-fg-3">匹配关键字（可选）</span>
+                <Input
+                  value={signalFilter}
+                  onChange={(e) => setSignalFilter(e.target.value)}
+                  placeholder="如 invoice / urgent"
+                  className="h-8 text-[12px]"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <span className="text-[11px] text-fg-3">匹配关键字（可选）</span>
-              <Input
-                value={signalFilter}
-                onChange={(e) => setSignalFilter(e.target.value)}
-                placeholder="如 invoice / urgent"
-                className="h-8 text-[12px]"
-              />
-            </div>
+            <p className="m-0 rounded-control bg-warning-soft px-2 py-1 text-[10.5px] text-warning-text">
+              提示：外部连接器自动监听尚未接入，当前信号规则需通过手动或 Webhook 触发。
+            </p>
           </div>
         )}
 

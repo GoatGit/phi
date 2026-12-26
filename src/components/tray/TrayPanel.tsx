@@ -31,6 +31,8 @@ import { usageApi } from "@/lib/api/usage";
 import { gatewayApi } from "@/lib/api/gateway";
 import { proxyApi } from "@/lib/api/proxy";
 import { tasksApi, type InboxTaskItem } from "@/lib/api/tasks";
+import { superAgentApi } from "@/lib/api/superAgent";
+import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { netApi, type TrustedNode } from "@/lib/api/net";
 import { botsApi } from "@/lib/api/bots";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
@@ -57,6 +59,10 @@ type TrayTab = "inbox" | "devices" | "gateway";
 
 interface TrayInboxRow {
   key: string;
+  root: string;
+  taskId: string;
+  isLocal: boolean;
+  runState: string | null;
   title: string;
   workspaceName: string;
   machineLabel: string | null;
@@ -97,6 +103,10 @@ function classifyInboxItem(
           : "待审阅";
     return {
       key,
+      root: item.root,
+      taskId: item.task.id,
+      isLocal: !machineLabel,
+      runState,
       title: item.task.title,
       workspaceName: item.workspaceName,
       machineLabel,
@@ -113,6 +123,10 @@ function classifyInboxItem(
   ) {
     return {
       key,
+      root: item.root,
+      taskId: item.task.id,
+      isLocal: !machineLabel,
+      runState,
       title: item.task.title,
       workspaceName: item.workspaceName,
       machineLabel,
@@ -398,8 +412,60 @@ export function TrayPanel() {
   const snapshot = useQuery({
     queryKey: ["tray-panel"],
     queryFn: trayPanelApi.snapshot,
-    refetchInterval: visible ? 5000 : false,
+    refetchInterval: visible ? 30_000 : false,
   });
+
+  useEffect(() => {
+    if (!visible) return;
+    return subscribeRouterUpdated(() => {
+      void client.invalidateQueries({ queryKey: ["tray-inbox"] });
+      void client.invalidateQueries({ queryKey: ["tray-panel"] });
+    });
+  }, [visible, client]);
+
+  const [trayActionKey, setTrayActionKey] = useState<string | null>(null);
+  const showQuickNotice = (notice: { tone: "ok" | "err"; text: string }) => {
+    if (quickTimerRef.current !== null) {
+      window.clearTimeout(quickTimerRef.current);
+      quickTimerRef.current = null;
+    }
+    setQuickNotice(notice);
+    quickTimerRef.current = window.setTimeout(() => {
+      setQuickNotice(null);
+      quickTimerRef.current = null;
+    }, 3500);
+  };
+  const runTrayQuickAction = async (
+    row: TrayInboxRow,
+    action: "requeue" | "pause" | "accept",
+  ) => {
+    if (!row.isLocal || trayActionKey) return;
+    setTrayActionKey(row.key);
+    try {
+      const res = await superAgentApi.batchAction(
+        [{ root: row.root, taskId: row.taskId }],
+        action,
+      );
+      if (res.failed.length > 0) {
+        showQuickNotice({ tone: "err", text: res.failed[0].error });
+      } else {
+        showQuickNotice({
+          tone: "ok",
+          text:
+            action === "requeue"
+              ? `已重排 ${row.taskId}`
+              : action === "pause"
+                ? `已暂停 ${row.taskId}`
+                : `已通过 ${row.taskId}`,
+        });
+        void client.invalidateQueries({ queryKey: ["tray-inbox"] });
+      }
+    } catch (err) {
+      showQuickNotice({ tone: "err", text: String(err) });
+    } finally {
+      setTrayActionKey(null);
+    }
+  };
 
   const nodesQuery = useQuery({
     queryKey: ["tray-devices"],
@@ -466,7 +532,7 @@ export function TrayPanel() {
       }
       return rows;
     },
-    refetchInterval: visible ? 10000 : false,
+    refetchInterval: visible ? 30_000 : false,
   });
 
   const start = useMemo(() => {
@@ -1083,27 +1149,67 @@ export function TrayPanel() {
                       待我确认 / 审阅（{attentionRows.length}）
                     </h3>
                     <div className="tray-list-group">
-                      {attentionRows.slice(0, 4).map((row) => (
-                        <button
+                      {attentionRows.slice(0, 6).map((row) => (
+                        <div
                           key={row.key}
-                          type="button"
-                          onClick={() => act("nav:page:inbox")}
-                          className="tray-list-row flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-subtle"
+                          className="tray-list-row flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-subtle"
                         >
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#f97316]" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[12.5px] font-medium text-fg-1">
-                              {row.title}
+                          <button
+                            type="button"
+                            onClick={() => act("nav:page:inbox")}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <span
+                              className={
+                                row.runState === "failed"
+                                  ? "h-2 w-2 shrink-0 rounded-full bg-danger"
+                                  : "h-2 w-2 shrink-0 rounded-full bg-warning"
+                              }
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[12.5px] font-medium text-fg-1">
+                                {row.title}
+                              </span>
+                              <span className="block truncate text-[10.5px] text-fg-3">
+                                {row.workspaceName}
+                                {row.machineLabel ? ` · ${row.machineLabel}` : ""}
+                                {" · "}
+                                {row.stateLabel}
+                              </span>
                             </span>
-                            <span className="block truncate text-[10.5px] text-fg-3">
-                              {row.workspaceName}
-                              {row.machineLabel ? ` · ${row.machineLabel}` : ""}
+                          </button>
+                          {row.isLocal && (
+                            <span className="flex shrink-0 items-center gap-1">
+                              {row.runState === "failed" ? (
+                                <button
+                                  type="button"
+                                  disabled={trayActionKey === row.key}
+                                  onClick={() => void runTrayQuickAction(row, "requeue")}
+                                  className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-1 hover:border-action hover:text-action disabled:opacity-50"
+                                >
+                                  重试
+                                </button>
+                              ) : row.runState === "done" ? (
+                                <button
+                                  type="button"
+                                  disabled={trayActionKey === row.key}
+                                  onClick={() => void runTrayQuickAction(row, "accept")}
+                                  className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-success-text hover:border-success disabled:opacity-50"
+                                >
+                                  通过
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void act("nav:page:inbox")}
+                                  className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-warning-text hover:border-border-strong"
+                                >
+                                  审阅
+                                </button>
+                              )}
                             </span>
-                          </span>
-                          <span className="shrink-0 rounded-full bg-[#f97316]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#f97316]">
-                            {row.stateLabel}
-                          </span>
-                        </button>
+                          )}
+                        </div>
                       ))}
                     </div>
                   </section>
@@ -1115,29 +1221,43 @@ export function TrayPanel() {
                       执行中（{runningRows.length}）
                     </h3>
                     <div className="tray-list-group">
-                      {runningRows.slice(0, 4).map((row) => (
-                        <button
+                      {runningRows.slice(0, 6).map((row) => (
+                        <div
                           key={row.key}
-                          type="button"
-                          onClick={() => act("nav:page:inbox")}
-                          className="tray-list-row flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-subtle"
+                          className="tray-list-row flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-subtle"
                         >
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-3" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[12px] text-fg-1">
-                              {row.title}
+                          <button
+                            type="button"
+                            onClick={() => act("nav:page:inbox")}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-3" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[12px] text-fg-1">
+                                {row.title}
+                              </span>
+                              <span className="block truncate text-[10.5px] text-fg-3">
+                                {row.workspaceName}
+                                {row.machineLabel ? ` · ${row.machineLabel}` : ""}
+                              </span>
                             </span>
-                            <span className="block truncate text-[10.5px] text-fg-3">
-                              {row.workspaceName}
-                              {row.machineLabel ? ` · ${row.machineLabel}` : ""}
-                            </span>
-                          </span>
-                          {row.elapsedLabel && (
-                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-fg-3">
-                              {row.elapsedLabel}
-                            </span>
+                            {row.elapsedLabel && (
+                              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-fg-3">
+                                {row.elapsedLabel}
+                              </span>
+                            )}
+                          </button>
+                          {row.isLocal && (
+                            <button
+                              type="button"
+                              disabled={trayActionKey === row.key}
+                              onClick={() => void runTrayQuickAction(row, "pause")}
+                              className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-2 hover:border-border-strong hover:text-fg-1 disabled:opacity-50"
+                            >
+                              暂停
+                            </button>
                           )}
-                        </button>
+                        </div>
                       ))}
                     </div>
                   </section>

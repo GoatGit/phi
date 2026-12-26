@@ -48,9 +48,29 @@ export function saveNotifyChimePrefs(prefs: NotifyChimePrefs): void {
   }
 }
 
+const COALESCE_WINDOW_MS: Record<NotifyEventKind, number> = {
+  done: 10_000,
+  needsYou: 3_000,
+  error: 3_000,
+};
+
+const lastPlayedAt: Partial<Record<NotifyEventKind, number>> = {};
+
+/** 测试辅助：清空提示音节流窗口状态。 */
+export function resetNotifyChimeCooldown(): void {
+  delete lastPlayedAt.done;
+  delete lastPlayedAt.needsYou;
+  delete lastPlayedAt.error;
+}
+
 export function playNotifyChime(kind: NotifyEventKind): boolean {
   const profile = loadNotifyChimePrefs()[kind];
   if (profile === "off") return false;
+  const nowMs = Date.now();
+  const prev = lastPlayedAt[kind] ?? 0;
+  if (nowMs >= prev && nowMs - prev < COALESCE_WINDOW_MS[kind]) {
+    return false;
+  }
   const AudioCtx =
     typeof window !== "undefined"
       ? window.AudioContext ||
@@ -60,6 +80,7 @@ export function playNotifyChime(kind: NotifyEventKind): boolean {
   if (!AudioCtx) return false;
   try {
     const ctx = new AudioCtx();
+    lastPlayedAt[kind] = nowMs;
     const freqs = PROFILE_FREQS[profile];
     const now = ctx.currentTime;
     freqs.forEach((freq, idx) => {

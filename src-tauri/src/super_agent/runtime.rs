@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::store::AppState;
 use crate::super_agent::episode::{Episode, FallbackEpisode, RuleEpisode};
@@ -59,12 +59,38 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
         "timer",
     )
     .await?;
+    let has_transitions = !report.report.dispatched.is_empty()
+        || !report.report.needs_you.is_empty()
+        || report
+            .report
+            .degraded
+            .iter()
+            .any(|d| d.starts_with("stalled:") || d.starts_with("reconciled:"));
+    if has_transitions {
+        emit_router_updated(app, "tick");
+        if !report.report.needs_you.is_empty() {
+            emit_wake_debounced(
+                app,
+                db.as_ref(),
+                crate::net::protocol::WakeEventKind::AwaitUser,
+            );
+        } else if report.report.degraded.iter().any(|d| {
+            d.starts_with("stalled:") || (d.starts_with("reconciled:") && d.ends_with(":failed"))
+        }) {
+            emit_wake_debounced(
+                app,
+                db.as_ref(),
+                crate::net::protocol::WakeEventKind::TaskFailed,
+            );
+        }
+    }
     // 事件轮询跟在同一拍上（R-EV-1）：新事件建出来的卡由下一拍的 tick 自然接走，
     // 这里不需要也不该另外推一把。
     let settings = db.router_settings().map_err(|error| error.to_string())?;
     if !settings.event_triggers.is_empty() {
         let outcomes = crate::super_agent::event::poll(db.as_ref(), &settings).await;
         if !outcomes.is_empty() {
+            emit_router_updated(app, "event-poll");
             log::info!(
                 "event poll candidates={}: {}",
                 report.report.candidates,
@@ -74,6 +100,38 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
+        }
+    }
+    // 定时自动生成每日 1 页纸日报（独立于 TICK_LOCK；放入 blocking 池避免阻塞 async runtime）。
+    let db_digest = db.clone();
+    let config_dir = crate::config::get_app_config_dir();
+    let now_digest = store::now_ms();
+    match tokio::task::spawn_blocking(move || {
+        crate::super_agent::governance::maybe_run_scheduled_digest(
+            db_digest.as_ref(),
+            &config_dir,
+            now_digest,
+        )
+    })
+    .await
+    {
+        Ok(Ok(Some((record, push_mobile)))) => {
+            log::info!("scheduled daily digest generated date={}", record.date);
+            emit_router_updated(app, "governance-digest");
+            if push_mobile {
+                emit_wake_debounced(
+                    app,
+                    db.as_ref(),
+                    crate::net::protocol::WakeEventKind::TaskDone,
+                );
+            }
+        }
+        Ok(Ok(None)) => {}
+        Ok(Err(error)) => {
+            log::warn!("scheduled daily digest failed: {error}");
+        }
+        Err(error) => {
+            log::warn!("scheduled daily digest task panicked: {error}");
         }
     }
     Ok(())
@@ -139,6 +197,58 @@ fn log_choice_once(choice: &str) {
 /// 里层会自己选 zellij 还是托管终端，命令层不需要知道。
 pub(crate) fn workers_for(app: &tauri::AppHandle) -> Workers {
     Workers::new(app.clone())
+}
+
+/// 向前端广播 `router:updated`，终结多视图 10s-30s 盲轮询。
+pub(crate) fn emit_router_updated(app: &tauri::AppHandle, reason: &str) {
+    let _ = app.emit(
+        "router:updated",
+        serde_json::json!({
+            "reason": reason,
+            "at": store::now_ms(),
+        }),
+    );
+}
+
+/// 带 30s 同类防抖的移动端零正文唤醒（防止百人并发时手机通知风暴）。
+pub(crate) fn emit_wake_debounced(
+    app: &tauri::AppHandle,
+    _db: &crate::Database,
+    kind: crate::net::protocol::WakeEventKind,
+) {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    const WAKE_COOLDOWN_MS: i64 = 30_000;
+    static LAST_WAKE: OnceLock<Mutex<HashMap<&'static str, i64>>> = OnceLock::new();
+    let bucket = match kind {
+        crate::net::protocol::WakeEventKind::AwaitUser => "await_user",
+        crate::net::protocol::WakeEventKind::TaskDone => "task_done",
+        crate::net::protocol::WakeEventKind::TaskFailed => "task_failed",
+        crate::net::protocol::WakeEventKind::GroupReply => "group_reply",
+    };
+    let now = store::now_ms();
+    let allow = {
+        let mut map = LAST_WAKE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = map.get(bucket).copied().unwrap_or(0);
+        if now >= prev && now.saturating_sub(prev) < WAKE_COOLDOWN_MS {
+            false
+        } else {
+            map.insert(bucket, now);
+            true
+        }
+    };
+    if !allow {
+        return;
+    }
+    let db_arc = app.state::<AppState>().db.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(from_id) = crate::net::transport::current_node_id().await {
+            crate::net::wake::emit_mobile_wake_async(db_arc.as_ref(), from_id, None, kind);
+        }
+    });
 }
 
 /// 任务开始跑时立刻 tick 一次，不用等下一个节拍。

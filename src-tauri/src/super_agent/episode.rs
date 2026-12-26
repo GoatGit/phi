@@ -128,15 +128,18 @@ impl RuleEpisode {
             );
         }
 
-        let Some(worker) = settings.default_worker() else {
-            steps.push("no-worker-configured".into());
-            return (
-                Decision::ask(
-                    candidate.task_id.clone(),
-                    "没有配置可派发的 worker，先在自动调度设置里选一个。",
-                ),
-                steps,
-            );
+        let (worker, matched_reason) = match pick_best_worker(candidate, settings) {
+            Some(found) => found,
+            None => {
+                steps.push("no-worker-configured".into());
+                return (
+                    Decision::ask(
+                        candidate.task_id.clone(),
+                        "没有配置可派发的 worker，先在自动调度设置里选一个。",
+                    ),
+                    steps,
+                );
+            }
         };
 
         // 上一次失败过：把失败原因带上，让接手的人不用翻日志。
@@ -160,14 +163,93 @@ impl RuleEpisode {
 
         steps.push(format!("nominate {worker}"));
         (
-            Decision::dispatch(
-                candidate.task_id.clone(),
-                worker,
-                "规则版：卡片位于触发列、依赖已满足、还有重试额度。",
-            ),
+            Decision::dispatch(candidate.task_id.clone(), worker, matched_reason),
             steps,
         )
     }
+}
+
+fn matches_keyword(haystack: &str, needle: &str) -> bool {
+    if haystack.is_empty() || needle.is_empty() {
+        return false;
+    }
+    if needle.is_ascii() && needle.len() <= 3 {
+        let mut search_from = 0;
+        while let Some(pos) = haystack[search_from..].find(needle) {
+            let abs = search_from + pos;
+            let end = abs + needle.len();
+            let left_ok = haystack[..abs]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_alphanumeric());
+            let right_ok = haystack[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric());
+            if left_ok && right_ok {
+                return true;
+            }
+            search_from = abs + needle.len();
+        }
+        return false;
+    }
+    haystack.contains(needle)
+}
+
+/// 零成本确定性路由：按标签与标题关键词匹配所有已启用智能体的名称/描述，
+/// 未命中时才回退到默认 worker，避免百人团队全部堆给第 1 个 Bot。
+fn pick_best_worker(candidate: &Candidate, settings: &RouterSettings) -> Option<(String, String)> {
+    let labels_lower: Vec<String> = candidate
+        .labels
+        .iter()
+        .map(|l| l.trim().to_lowercase())
+        .filter(|l| l.chars().count() >= 2)
+        .collect();
+    let title_lower = candidate.title.to_lowercase();
+
+    let mut best: Option<(i32, String, String)> = None;
+    let allowed = settings.allowed_agents();
+    for agent in &allowed {
+        if agent.id == crate::bots::model::LEAD_BOT_ID && allowed.len() > 1 {
+            continue;
+        }
+        let name_lower = agent.name.trim().to_lowercase();
+        let desc_lower = agent.description.trim().to_lowercase();
+        let mut score = 0i32;
+        let mut hit = String::new();
+        for label in &labels_lower {
+            if matches_keyword(&name_lower, label) {
+                score += 6;
+                if hit.is_empty() {
+                    hit = format!("标签「{label}」命中智能体名称");
+                }
+            } else if matches_keyword(&desc_lower, label) {
+                score += 4;
+                if hit.is_empty() {
+                    hit = format!("标签「{label}」命中智能体职责");
+                }
+            }
+        }
+        if name_lower.chars().count() >= 2 && matches_keyword(&title_lower, &name_lower) {
+            score += 5;
+            if hit.is_empty() {
+                hit = format!("标题命中智能体「{}」", agent.name);
+            }
+        }
+        if score > 0 && best.as_ref().is_none_or(|(s, _, _)| score > *s) {
+            best = Some((score, agent.id.clone(), format!("规则版：{hit}")));
+        }
+    }
+    if let Some((_, id, reason)) = best {
+        return Some((id, reason));
+    }
+    settings.default_worker().map(|w| {
+        (
+            w.to_string(),
+            "规则版：卡片位于触发列、依赖已满足、还有重试额度（未命中专长，使用默认 worker）。"
+                .to_string(),
+        )
+    })
 }
 
 impl Episode for RuleEpisode {

@@ -314,7 +314,10 @@ pub fn parse_git_remote_url(raw: &str) -> Option<(String, String)> {
         let authority = &rest[..auth_end];
         let rest_after_auth = &rest[auth_end..];
         let path = rest_after_auth.strip_prefix('/')?;
-        let host_port = authority.rsplit_once('@').map(|(_, r)| r).unwrap_or(authority);
+        let host_port = authority
+            .rsplit_once('@')
+            .map(|(_, r)| r)
+            .unwrap_or(authority);
         let host = host_port.split(':').next().unwrap_or(host_port);
         (host.to_ascii_lowercase(), path)
     } else if let Some((left, right)) = trimmed.split_once(':') {
@@ -338,9 +341,9 @@ pub fn parse_git_remote_url(raw: &str) -> Option<(String, String)> {
     let repo = segs.next()?;
     let valid_host = !host.is_empty()
         && !host.starts_with('-')
-        && !host
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | ';' | '@'));
+        && !host.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | ';' | '@')
+        });
     let valid_seg = |s: &str| {
         !s.is_empty()
             && !s.starts_with('-')

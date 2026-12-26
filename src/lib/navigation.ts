@@ -147,6 +147,7 @@ export function isBotChatView(
 
 export type GlobalPage =
   | "inbox"
+  | "governance"
   | "routingOverview"
   | "plugins"
   | "devices"
@@ -217,7 +218,7 @@ const APP_PAGES: AppPage[] = ["home", "providers", "workspace", "hermesMemory"];
 const GLOBAL_PAGES: Exclude<
   GlobalPage,
   PluginView | ToolboxView | WorkspaceView | BotView | GroupView
->[] = ["inbox", "routingOverview", "plugins", "devices", "usage"];
+>[] = ["inbox", "governance", "routingOverview", "plugins", "devices", "usage"];
 
 export const VIEW_STORAGE_KEY = "phi-last-view";
 export const APP_STORAGE_KEY = "phi-last-app";

@@ -55,7 +55,9 @@ export function WorkspaceGitPanel({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [stagedOnly, setStagedOnly] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [showFullDiff, setShowFullDiff] = useState(false);
   const [diffSelection, setDiffSelection] = useState("");
+  const MAX_INITIAL_DIFF_LINES = 400;
 
   const load = useCallback(
     async (path: string | null, staged: boolean) => {
@@ -79,11 +81,13 @@ export function WorkspaceGitPanel({
 
   useEffect(() => {
     setSelectedPath(null);
+    setShowFullDiff(false);
     void load(null, stagedOnly);
   }, [root, stagedOnly, load]);
 
   const handleSelectFile = (path: string | null) => {
     setSelectedPath(path);
+    setShowFullDiff(false);
     void load(path, stagedOnly);
   };
 
@@ -268,16 +272,37 @@ export function WorkspaceGitPanel({
                   : "当前筛选下无文本 Diff（点击未跟踪文件可查看新增内容）"}
             </div>
           ) : (
-            <div className="min-w-max py-2">
-              {data.diff.split("\n").map((line, idx) => (
-                <div
-                  key={idx}
-                  className={cn("whitespace-pre px-3", diffLineClass(line))}
-                >
-                  {line || " "}
+            (() => {
+              const allLines = data.diff.split("\n");
+              const limited =
+                !showFullDiff && allLines.length > MAX_INITIAL_DIFF_LINES;
+              const visibleLines = limited
+                ? allLines.slice(0, MAX_INITIAL_DIFF_LINES)
+                : allLines;
+              return (
+                <div className="min-w-max py-2">
+                  {visibleLines.map((line, idx) => (
+                    <div
+                      key={idx}
+                      className={cn("whitespace-pre px-3", diffLineClass(line))}
+                    >
+                      {line || " "}
+                    </div>
+                  ))}
+                  {limited && (
+                    <div className="px-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowFullDiff(true)}
+                        className="rounded-control border border-border bg-subtle px-2.5 py-1 text-[11px] text-fg-2 hover:border-border-strong hover:text-fg-1"
+                      >
+                        显示其余 {allLines.length - MAX_INITIAL_DIFF_LINES} 行 Diff
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
+              );
+            })()
           )}
         </div>
       </div>

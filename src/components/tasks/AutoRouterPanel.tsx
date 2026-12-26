@@ -504,6 +504,8 @@ export function AutoRouterPanel({
 }: AutoRouterPanelProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
+  const [tickDraft, setTickDraft] = useState("");
+  const [dayDraft, setDayDraft] = useState("");
   const [running, setRunning] = useState(false);
   const [lastRun, setLastRun] = useState<RouterTickReport | null>(null);
   const [open, setOpen] = useState(false);
@@ -534,6 +536,12 @@ export function AutoRouterPanel({
   }, [open, groups]);
 
   const settings = status?.settings ?? null;
+  useEffect(() => {
+    if (settings) setTickDraft(String(settings.dispatchesPerTick));
+  }, [settings?.dispatchesPerTick]);
+  useEffect(() => {
+    if (settings) setDayDraft(String(settings.dispatchesPerDay));
+  }, [settings?.dispatchesPerDay]);
   const enabled = settings?.enabled ?? false;
   const shadow = settings?.shadow ?? true;
   // 没读到设置时按默认开：这是新行为，默认开着才是「并行派活不会互相踩」的体验。
@@ -868,7 +876,7 @@ export function AutoRouterPanel({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {[1, 2, 3, 4].map((count) => (
+                      {[1, 2, 4, 8, 12, 16, 24, 32].map((count) => (
                         <SelectItem key={count} value={String(count)}>
                           {t("tasks.router.concurrencyUnit", { count })}
                         </SelectItem>
@@ -876,6 +884,126 @@ export function AutoRouterPanel({
                     </SelectContent>
                   </Select>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {[
+                    {
+                      label: "小团队",
+                      concurrency: 2,
+                      dispatchesPerTick: 2,
+                      dispatchesPerDay: 40,
+                    },
+                    {
+                      label: "中规模",
+                      concurrency: 8,
+                      dispatchesPerTick: 6,
+                      dispatchesPerDay: 200,
+                    },
+                    {
+                      label: "百人并发",
+                      concurrency: 24,
+                      dispatchesPerTick: 12,
+                      dispatchesPerDay: 600,
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void patch({
+                          concurrency: preset.concurrency,
+                          dispatchesPerTick: preset.dispatchesPerTick,
+                          dispatchesPerDay: preset.dispatchesPerDay,
+                        })
+                      }
+                      className={cn(
+                        "rounded border px-1.5 py-0.5 text-[10.5px] transition-colors",
+                        settings.concurrency === preset.concurrency &&
+                          settings.dispatchesPerTick ===
+                            preset.dispatchesPerTick &&
+                          settings.dispatchesPerDay === preset.dispatchesPerDay
+                          ? "border-action bg-action-soft text-action"
+                          : "border-border bg-surface text-fg-3 hover:text-fg-1",
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-0.5">
+                    <span className="block text-[10.5px] text-fg-3">
+                      每轮派发上限
+                    </span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={64}
+                      disabled={busy}
+                      value={tickDraft}
+                      onChange={(e) => setTickDraft(e.target.value)}
+                      onBlur={() => {
+                        const n = Math.trunc(Number(tickDraft));
+                        if (!Number.isFinite(n) || n < 1) {
+                          setTickDraft(String(settings.dispatchesPerTick));
+                          return;
+                        }
+                        const clamped = Math.min(64, n);
+                        setTickDraft(String(clamped));
+                        if (clamped !== settings.dispatchesPerTick) {
+                          void patch({ dispatchesPerTick: clamped });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      className="h-7 text-[11.5px]"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="block text-[10.5px] text-fg-3">
+                      每日派发上限
+                    </span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={2000}
+                      disabled={busy}
+                      value={dayDraft}
+                      onChange={(e) => setDayDraft(e.target.value)}
+                      onBlur={() => {
+                        const n = Math.trunc(Number(dayDraft));
+                        if (!Number.isFinite(n) || n < 1) {
+                          setDayDraft(String(settings.dispatchesPerDay));
+                          return;
+                        }
+                        const clamped = Math.min(2000, n);
+                        setDayDraft(String(clamped));
+                        if (clamped !== settings.dispatchesPerDay) {
+                          void patch({ dispatchesPerDay: clamped });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      className="h-7 text-[11.5px]"
+                    />
+                  </label>
+                </div>
+
+                <label className="flex items-center justify-between gap-2 text-[11.5px] text-fg-2">
+                  <span>退出码 0 且移入 Done 自动判完成</span>
+                  <Switch
+                    size="sm"
+                    checked={settings.trustExitZero}
+                    disabled={busy}
+                    onCheckedChange={(checked) =>
+                      void patch({ trustExitZero: checked })
+                    }
+                  />
+                </label>
 
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-caption text-fg-2">

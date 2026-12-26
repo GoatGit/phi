@@ -1109,7 +1109,13 @@ async fn webhook(
     }
     let now = crate::super_agent::store::now_ms();
     match crate::super_agent::event::handle_for_root(&db, &trigger_id, &payload, now) {
-        Ok(outcome) => axum::Json(outcome).into_response(),
+        Ok(outcome) => {
+            if outcome.action == "created" || outcome.action == "reused" {
+                crate::super_agent::runtime::emit_router_updated(&state.app, "webhook");
+                crate::super_agent::runtime::kick(&state.app);
+            }
+            axum::Json(outcome).into_response()
+        }
         Err(error) => (
             axum::http::StatusCode::BAD_REQUEST,
             axum::Json(json!({ "error": error })),

@@ -32,6 +32,7 @@ import {
 } from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { taskSpecsApi, type TaskSpec } from "@/lib/api/taskSpecs";
+import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { patternLabel, triggerLabel } from "@/components/bots/taskCommands";
 import { Button } from "@/components/ui/button";
 import {
@@ -171,6 +172,7 @@ export function TaskBoardPage({
   const [board, setBoard] = useState<TaskBoard | null>(null);
   const [allTaskSpecs, setAllTaskSpecs] = useState<TaskSpec[]>([]);
   const [specBusyId, setSpecBusyId] = useState<string | null>(null);
+  const [showAllSpecs, setShowAllSpecs] = useState(false);
   const [deleteSpecTarget, setDeleteSpecTarget] = useState<TaskSpec | null>(
     null,
   );
@@ -628,7 +630,7 @@ export function TaskBoardPage({
     if (!activeRoot) return;
     let alive = true;
     const root = activeRoot;
-    const timer = window.setInterval(() => {
+    const refreshBoard = () => {
       void tasksApi
         .board(root)
         .then((nextBoard) => {
@@ -648,10 +650,13 @@ export function TaskBoardPage({
           })
           .catch(() => {});
       }
-    }, BOARD_REFRESH_MS);
+    };
+    const timer = window.setInterval(refreshBoard, BOARD_REFRESH_MS);
+    const unsub = subscribeRouterUpdated(refreshBoard);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      unsub();
     };
   }, [activeRoot]);
 
@@ -780,7 +785,14 @@ export function TaskBoardPage({
           activeRoot={activeRoot}
           busy={busy}
           onOpenTask={(taskId) => void openTaskById(taskId)}
-          refreshKey={(router.status?.runs ?? []).length}
+          refreshKey={(router.status?.runs ?? []).reduce((acc, r) => {
+            const sig = `${r.taskId}:${r.state}:${r.updatedAt}`;
+            let h = acc;
+            for (let i = 0; i < sig.length; i += 1) {
+              h = (h * 31 + sig.charCodeAt(i)) | 0;
+            }
+            return h;
+          }, (router.status?.runs ?? []).length)}
         />
       );
     }
@@ -981,7 +993,7 @@ export function TaskBoardPage({
           <div
             className={cn("flex flex-wrap gap-2", embedded ? "px-0.5" : "px-4")}
           >
-            {visibleSpecs.map((spec) => {
+            {(showAllSpecs ? visibleSpecs : visibleSpecs.slice(0, 6)).map((spec) => {
               const busySpec = specBusyId === spec.id;
               const status = spec.activeRunId ? "running" : spec.lastStatus;
               const canResume =
@@ -1084,6 +1096,19 @@ export function TaskBoardPage({
                 </div>
               );
             })}
+            {visibleSpecs.length > 6 && (
+              <div className="flex items-center px-1 text-[11px] text-fg-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAllSpecs((v) => !v)}
+                  className="text-action hover:underline"
+                >
+                  {showAllSpecs
+                    ? "收起多余规则"
+                    : `展开全部规则（共 ${visibleSpecs.length} 条）`}
+                </button>
+              </div>
+            )}
           </div>
         )}
         <DndContext

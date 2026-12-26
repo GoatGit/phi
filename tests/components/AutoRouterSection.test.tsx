@@ -100,16 +100,15 @@ describe("AutoRouterSection", () => {
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
-  it("确认表单提交选择，不会通过开始按钮绕过确认", async () => {
+  it("确认按钮直接提交选择，不会通过开始按钮绕过确认", async () => {
     const user = userEvent.setup();
     const onResolve = vi.fn();
     renderSection({ run: { ...run, state: "needs-you" }, onResolve });
     expect(
       screen.queryByRole("button", { name: zh.tasks.router.start }),
     ).toBeNull();
-    await user.selectOptions(screen.getByRole("combobox"), "complete");
     await user.click(
-      screen.getByRole("button", { name: zh.tasks.router.confirmSubmit }),
+      screen.getByRole("button", { name: zh.tasks.router.confirmComplete }),
     );
     expect(onResolve).toHaveBeenCalledWith("complete");
   });
@@ -117,7 +116,10 @@ describe("AutoRouterSection", () => {
   it("忙碌时确认不可提交，已完成任务没有重复开始入口", () => {
     renderSection({ run: { ...run, state: "needs-you" }, busy: true });
     expect(
-      screen.getByRole("button", { name: zh.tasks.router.confirmSubmit }),
+      screen.getByRole("button", { name: zh.tasks.router.confirmContinue }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: zh.tasks.router.confirmComplete }),
     ).toBeDisabled();
   });
 

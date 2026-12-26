@@ -86,7 +86,7 @@
           </div>
           <div class="hero-shot-stage">
             <video class="hero-shot-media active" data-shot-panel="video" data-caption="Switch smoothly between warm-paper light, charcoal dark, and pure TUI — all in one app." src="../assets/shots/theme-showcase.mp4" poster="../assets/shots/tui-workbench.webp" autoplay muted loop playsinline preload="metadata" aria-label="PHI warm-paper light, charcoal dark, and pure TUI theme showcase"></video>
-            <img class="hero-shot-media" data-shot-panel="golden" data-caption="Press ⌘⇧T to open Golden Finger flash capture: no forms required — paste an error or speak one line, hit Enter, and a background bot starts in an isolated worktree." src="../assets/shots/golden-finger.webp" alt="PHI Golden Finger zero-form flash task capture" loading="lazy">
+            <img class="hero-shot-media" data-shot-panel="golden" data-caption="Press ⌘⇧T to open Golden Finger: no forms—paste an error or speak a line, hit Enter, and a bot runs it in an isolated worktree." src="../assets/shots/golden-finger.webp" alt="PHI Golden Finger zero-form quick capture UI" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="tui" data-caption="Flat obsidian planes, monospace typography, amber prompt, and a live h/l/j/k keyboard navigation bar." src="../assets/shots/tui-workbench.webp" alt="PHI pure TUI theme workbench" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="dark" data-caption="Layered liquid glass with subtle amber status accents, comfortable for long coding sessions." src="../assets/shots/dark-workbench.webp" alt="PHI charcoal dark theme workbench" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="light" data-caption="Crisp warm-paper light theme designed for comfortable daytime coding and review." src="../assets/shots/light-workbench.webp" alt="PHI warm-paper light theme workbench" loading="lazy">
@@ -112,41 +112,41 @@
     <section class="section reveal" id="features">
       <div class="section-head center">
         <p class="eyebrow">Capabilities</p>
-        <h2>One closed loop from spotting a problem to shipping across devices.</h2>
-        <p>Stop copying context between chats, terminals, boards, and web tabs. Five steps happen in one window.</p>
+        <h2>From spotting an issue to multi-device delivery,<br>one seamless loop from start to finish.</h2>
+        <p>Stop copying between chat, terminal, boards, and browsers—all five live in one window.</p>
       </div>
 
       <nav class="flow-strip" aria-label="Core workflow">
-        <a class="flow-step" href="#feat-golden"><b>01</b> Golden Finger</a>
+        <a class="flow-step" href="#feat-golden"><b>01</b> Golden Finger capture</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-group"><b>02</b> Group work</a>
+        <a class="flow-step" href="#feat-group"><b>02</b> Group collaboration</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-worktree"><b>03</b> Isolated review</a>
+        <a class="flow-step" href="#feat-worktree"><b>03</b> Isolated worktree review</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-gateway"><b>04</b> Local gateway</a>
+        <a class="flow-step" href="#feat-gateway"><b>04</b> Local gateway failover</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-devices"><b>05</b> Devices Hub</a>
+        <a class="flow-step" href="#feat-devices"><b>05</b> Direct multi-device link</a>
       </nav>
 
       <div class="split" id="feat-golden">
         <div class="split-copy">
-          <h3>01 · Golden Finger: point anywhere, launch a task</h3>
-          <p>Spot an issue in code, a terminal, an old CLI session, or a ticket? No copy-pasting or long forms. Summon Golden Finger with the exact context attached, press Enter, and a background bot starts right away.</p>
+          <h3>01 · Golden Finger: capture anywhere, become a task</h3>
+          <p>Spot an issue in code, terminals, external sessions, or tickets—no copy-pasting or long forms. Summon Golden Finger to attach context automatically and hit Enter to dispatch a background bot.</p>
           <ul>
-            <li>Capture straight from code/diff selections, terminal errors, GitHub Issues / PRs / failed CI, and external CLI history sessions</li>
-            <li>Tray popover and mobile app support clipboard &amp; voice flash-to-card without switching windows</li>
-            <li>Zero-form input by default; switch to <code>1→N</code> to split big plans into dependent or parallel worktree cards</li>
+            <li>One-click handoff from code/diff selections, terminal errors, GitHub Issues/PRs/failed CI, and external CLI sessions</li>
+            <li>Tray popup and mobile support clipboard and voice quick-capture without switching windows</li>
+            <li>Zero forms by default; for complex specs switch to <code>1→N</code> Automatically splits into sequential dependent or parallel worktree cards</li>
           </ul>
         </div>
         <figure class="gf-shot-frame">
-          <img src="../assets/shots/golden-finger-batch.webp" alt="PHI Golden Finger 1-to-N batch task split view" loading="lazy">
-          <figcaption>Split a multi-step plan into sub-task cards with chained dependencies or parallel worktrees.</figcaption>
+          <img src="../assets/shots/golden-finger-batch.webp" alt="PHI Golden Finger 1-to-N task breakdown UI" loading="lazy">
+          <figcaption>Split long plans into subtasks in one click, wiring dependencies sequentially or running isolated worktrees in parallel.</figcaption>
         </figure>
       </div>
 
       <div class="split rev" id="feat-group">
         <div class="split-copy">
-          <h3>02 · Group work: divide, race, relay</h3>
+          <h3>02 · Group collaboration: delegate, race, relay</h3>
           <p>Stuck on a design call or bug? Ask the group once. Different roles and models can race side by side or hand off step by step; you set direction, Lead breaks down the work.</p>
           <ul>
             <li>25 custom avatars make architects, reviewers, and writers easy to tell apart</li>
@@ -188,12 +188,12 @@
 
       <div class="compare-grid" style="margin-top: 22px;">
         <article class="bento-card" id="feat-gateway">
-          <h3>04 · Local gateway: auto-failover and clear costs</h3>
-          <p>Built-in 4-protocol local gateway automatically fails over when a provider throttles or drops, and tracks cost and cache savings per request. To plug in any other tool, run <code>phi gateway</code> and <code>eval "$(phi gateway env)"</code> to connect straight in.</p>
+          <h3>04 · Local gateway: auto-failover and clear cost tracking</h3>
+          <p>Built-in 4-protocol local gateway automatically fails over when a provider throttles or drops, and tracks cost and cache savings per request. To plug in any other tool, run  <code>phi gateway</code>  and  <code>eval "$(phi gateway env)"</code>  to connect straight in.</p>
         </article>
         <article class="bento-card" id="feat-devices">
-          <h3>05 · Devices Hub: connect computers and phones directly</h3>
-          <p>Enter a 6-digit one-time pairing code to link computers and iOS / Android phones over end-to-end encrypted P2P. Reach remote bot teams, projects, inbox, reviews, and terminals with no cloud storage; on servers run <code>phi daemon start --with-gateway</code> for headless background hosting.</p>
+          <h3>05 · Devices Hub: connect desktop and mobile directly</h3>
+          <p>Enter a 6-digit one-time pairing code to link computers and iOS / Android phones over end-to-end encrypted P2P. Reach remote bot teams, projects, inbox, reviews, and terminals with no cloud storage; on servers run  <code>phi daemon start --with-gateway</code>  for headless background hosting.</p>
         </article>
       </div>
     </section>
@@ -208,7 +208,7 @@
           <div><b>1,788</b><span>built-in apps</span></div>
           <div><b>23,306</b><span>ready actions</span></div>
         </div>
-        <p class="desc">Works with GitHub, Gmail, Notion, Feishu, Slack, Linear, Yuque, and more. Authorize once so your AI can look things up, create tasks, send messages, and react automatically to incoming events. Linear, Jira, and Sentry tickets can also be pulled directly from your machine into Golden Finger tasks with zero cloud relay.</p>
+        <p class="desc">Covers GitHub, Gmail, Notion, Feishu, Slack, Linear, Yuque, and more. Authorize once so AI can search, create todos, send messages, and react to external signals; Linear, Jira, and Sentry tickets can be pulled locally into Golden Finger tasks with zero cloud relay.</p>
       </div>
     </section>
 
@@ -281,7 +281,7 @@
       </div>
       <div class="faq">
         <details><summary>I already use Claude Code / Codex. Do I still need PHI?</summary><p>PHI doesn't replace them—it adds a resilient gateway and team workbench underneath. Keep your existing subscriptions and configs, get automatic failover, cache metrics, and a local cost ledger, and edit in parallel, review diffs, and connect 1,788 apps in one window.</p></details>
-        <details><summary>How is Golden Finger different from creating a normal task?</summary><p>Normally you switch to the board, type a title, paste logs, and pick an assignee. Golden Finger wires straight into code selections, terminal errors, GitHub / Linear / Jira / Sentry tickets, external CLI history sessions, and tray/mobile voice or clipboard capture — zero forms, context attached, Enter to launch in an isolated worktree, or split big plans into <code>1→N</code> dependent or parallel cards.</p></details>
+        <details><summary>How is Golden Finger different from normal task creation?</summary><p>Traditional task creation makes you switch boards, type titles, paste logs, and assign someone. Golden Finger bridges code selections, terminal errors, GitHub/Linear/Jira/Sentry tickets, external sessions, and tray/mobile voice or clipboard—no forms, automatic context, Enter runs in an isolated worktree; long specs split in one click into <code>1→N</code> multiple dependent or parallel task cards.</p></details>
         <details><summary>Can I run PHI as a standalone gateway or headless daemon without the GUI?</summary><p>Yes. Run  <code>phi gateway</code>  to start the full local gateway on loopback, then run  <code>eval "$(phi gateway env)"</code>  to attach any compatible CLI, IDE, or SDK to failover and cost tracking; on a server or Mac mini, run  <code>phi daemon start --with-gateway</code>  for headless hosting.</p></details>
         <details><summary>If multiple AIs edit the same project at once, will they overwrite each other?</summary><p>No. Each task edits inside its own separate copy without touching your work. When done, inspect every line, leave notes to revise, and merge back into your main branch when ready.</p></details>
         <details><summary>Will scheduled or event-driven tasks run wild or drain resources?</summary><p>No. Tasks fire only at your chosen schedule or when a matching event (like email or code commits) arrives. During multi-step relays, you can pause, stop, or steer at any step, with full execution history.</p></details>

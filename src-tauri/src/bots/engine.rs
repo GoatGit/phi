@@ -11,8 +11,7 @@ use crate::bots::commands::{ensure_lead_bot, normalize_group_with_lead_host};
 use crate::bots::domain::{local_node_identity, resolve_workspace_ref, LocalNodeIdentity};
 use crate::bots::model::{
     ArenaCandidateReply, BotAttachment, BotGroup, BotMessage, GroupMode, MessageSenderKind,
-    MessageStatus, SendMessageResult, ThreadTargetKind, MAX_ARENA_MEMBERS,
-    MAX_MESSAGE_CHARS,
+    MessageStatus, SendMessageResult, ThreadTargetKind, MAX_ARENA_MEMBERS, MAX_MESSAGE_CHARS,
 };
 use crate::bots::store::compose_dual_memory_prompt;
 use crate::bots::workspace_ctx::collect_workspace_context;
@@ -90,7 +89,10 @@ pub fn parse_mentions(
         let cap = crate::bots::model::MAX_DIRECT_FANOUT;
         let all_ids: Vec<String> = members.iter().take(cap).map(|m| m.id.clone()).collect();
         let note = if members.len() > cap {
-            format!("已 @all，为防扇出失控仅并发派发前 {cap} 位成员（共 {} 位）", members.len())
+            format!(
+                "已 @all，为防扇出失控仅并发派发前 {cap} 位成员（共 {} 位）",
+                members.len()
+            )
         } else {
             "已 @all，派发给群内全部成员".into()
         };
@@ -1281,7 +1283,8 @@ async fn invoke_antigravity_cli(
         .arg("--model")
         .arg(&normalized_model);
     if allow_writes {
-        if let Some((canonical_ws, settings_json)) = build_agy_write_allow_settings(workspace_root) {
+        if let Some((canonical_ws, settings_json)) = build_agy_write_allow_settings(workspace_root)
+        {
             cmd.current_dir(&canonical_ws);
             cmd.arg("--mode").arg("accept-edits");
             cmd.arg("--settings").arg(settings_json);

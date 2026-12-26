@@ -70,7 +70,6 @@ export function AutoRouterSection({
   onForceEnd,
 }: AutoRouterSectionProps) {
   const { t } = useTranslation();
-  const [decision, setDecision] = useState<RouterHumanDecision>("continue");
   const [reassignOpen, setReassignOpen] = useState(false);
 
   const state = run?.state ?? "idle";
@@ -193,36 +192,40 @@ export function AutoRouterSection({
       ) : null}
 
       {state === "needs-you" ? (
-        <form
-          className="space-y-2 rounded-control border border-warning bg-warning-soft/50 p-2.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onResolve(decision);
-          }}
-        >
-          <label className="block text-caption text-fg-1">
+        <div className="space-y-2 rounded-control border border-warning bg-warning-soft p-2.5">
+          <div className="text-caption font-medium text-fg-1">
             {t("tasks.router.confirmDecision")}
-            <select
-              className="mt-1.5 block w-full rounded-control border border-border bg-surface p-1.5 text-caption"
-              value={decision}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              variant="solid"
+              size="compact"
               disabled={busy}
-              onChange={(event) =>
-                setDecision(event.target.value as RouterHumanDecision)
-              }
+              onClick={() => onResolve("continue")}
             >
-              <option value="continue">
-                {t("tasks.router.confirmContinue")}
-              </option>
-              <option value="complete">
-                {t("tasks.router.confirmComplete")}
-              </option>
-              <option value="pause">{t("tasks.router.pause")}</option>
-            </select>
-          </label>
-          <Button type="submit" variant="solid" size="compact" disabled={busy}>
-            {t("tasks.router.confirmSubmit")}
-          </Button>
-        </form>
+              {t("tasks.router.confirmContinue")}
+            </Button>
+            <Button
+              type="button"
+              variant="neutral"
+              size="compact"
+              disabled={busy}
+              onClick={() => onResolve("complete")}
+            >
+              {t("tasks.router.confirmComplete")}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={busy}
+              onClick={() => onResolve("pause")}
+            >
+              {t("tasks.router.pause")}
+            </Button>
+          </div>
+        </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {running || state === "queued" ? (

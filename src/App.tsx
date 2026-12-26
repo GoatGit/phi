@@ -82,6 +82,12 @@ import {
 } from "@/hooks/useWorkspaces";
 import { WorkspacePage } from "@/components/workspace/WorkspacePage";
 import { TaskInboxPage } from "@/components/tasks/TaskInboxPage";
+import { GovernanceCenterPage } from "@/components/tasks/GovernanceCenterPage";
+import {
+  subscribeBotStatusChanged,
+  subscribeRouterUpdated,
+  type BotStatusChangedPayload,
+} from "@/lib/routerEvents";
 import { tasksApi } from "@/lib/api/tasks";
 import { useRemoteNodes } from "@/hooks/useRemoteNodes";
 import { DevicesHubPage } from "@/components/net/DevicesHubPage";
@@ -318,6 +324,9 @@ function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tuiHelpOpen, setTuiHelpOpen] = useState(false);
   const [inboxAttentionCount, setInboxAttentionCount] = useState(0);
+  const [liveBotStates, setLiveBotStates] = useState<
+    Record<string, BotStatusChangedPayload["state"]>
+  >({});
   useEffect(() => {
     if (!isTauri()) return;
     let cancelled = false;
@@ -330,12 +339,7 @@ function App() {
           const count = items.filter((it) => {
             const st = it.run?.state ?? "idle";
             return (
-              st === "needs-you" ||
-              it.task.discussionHold ||
-              st === "dispatched" ||
-              st === "working" ||
-              st === "queued" ||
-              st === "paused"
+              st === "failed" || st === "needs-you" || it.task.discussionHold
             );
           }).length;
           setInboxAttentionCount(count);
@@ -343,11 +347,32 @@ function App() {
         .catch(() => {});
     };
     const init = window.setTimeout(poll, 1200);
-    const timer = window.setInterval(poll, 30_000);
+    const timer = window.setInterval(poll, 60_000);
+    const unsubRouter = subscribeRouterUpdated(poll);
+    const unsubBot = subscribeBotStatusChanged((ev) => {
+      const key = `${ev.targetKind}:${ev.targetId}`;
+      setLiveBotStates((prev) => {
+        if (ev.state === "done" || ev.state === "cancelled") {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        }
+        if (prev[key] === ev.state) return prev;
+        return { ...prev, [key]: ev.state };
+      });
+    });
+    const onVisible = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearTimeout(init);
       window.clearInterval(timer);
+      unsubRouter();
+      unsubBot();
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
   const commandPaletteOpenRef = useRef(false);
@@ -2504,6 +2529,12 @@ function App() {
     }
 
     switch (currentView) {
+      case "governance":
+        return (
+          <GovernanceCenterPage
+            onOpenInbox={() => openPageFromNav("inbox")}
+          />
+        );
       case "inbox":
         return (
           <TaskInboxPage
@@ -2626,6 +2657,7 @@ function App() {
               view={currentView}
               bots={botsStore.bots}
               botGroups={botsStore.groups}
+              liveBotStates={liveBotStates}
               remoteBots={remoteNodes.bots}
               remoteGroups={remoteNodes.groups}
               remoteWorkspaces={remoteNodes.workspaces}
@@ -2989,7 +3021,9 @@ function App() {
           onOpenChange={setBotEditorOpen}
           onSave={async (draftBot) => {
             const saved = await botsStore.saveBot(draftBot);
+            const wasCloneOrCreate = saved.id !== editingBot?.id;
             if (
+              wasCloneOrCreate ||
               !(
                 editingBot?.id &&
                 workspaceTabFromView(currentViewRef.current) !== null

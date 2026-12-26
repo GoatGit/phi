@@ -156,24 +156,13 @@ export function App() {
     void mobileApi.status().then(setStatus).catch(() => undefined);
   }, []);
 
+  const nodesCountRef = useRef(0);
+  nodesCountRef.current = nodes.length;
+
   // App 从后台切回前台时并行重建 QUIC 连接并拉取签名唤醒收件箱（I-061 / I-064）
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState !== "visible" || visibilityInFlightRef.current) return;
-      visibilityInFlightRef.current = true;
-      const startedAt = Date.now();
-      const reconnectTask = mobileApi
-        .reconnectAll()
-        .then(() => {
-          try {
-            localStorage.setItem("phi-mobile-last-reconnect-ms", String(Date.now() - startedAt));
-          } catch {
-            // ignore storage errors
-          }
-          return refresh();
-        })
-        .catch(() => undefined);
-      const wakeTask = mobileApi
+    const pollWake = () =>
+      mobileApi
         .pollWakeInbox()
         .then((events) => {
           if (Array.isArray(events) && events.length > 0) {
@@ -192,12 +181,45 @@ export function App() {
           }
         })
         .catch(() => undefined);
-      void Promise.allSettled([reconnectTask, wakeTask]).finally(() => {
+
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible" || visibilityInFlightRef.current) return;
+      visibilityInFlightRef.current = true;
+      const startedAt = Date.now();
+      const reconnectTask = mobileApi
+        .reconnectAll()
+        .then(() => {
+          try {
+            localStorage.setItem("phi-mobile-last-reconnect-ms", String(Date.now() - startedAt));
+          } catch {
+            // ignore storage errors
+          }
+          return refresh();
+        })
+        .catch(() => undefined);
+      void Promise.allSettled([reconnectTask, pollWake()]).finally(() => {
         visibilityInFlightRef.current = false;
       });
     };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    // App 停留前台时轻量刷新唤醒收件箱，保证驻留页也能感知新异常与新回复（F-064）
+    const fgTimer = window.setInterval(() => {
+      if (
+        document.visibilityState !== "visible" ||
+        visibilityInFlightRef.current ||
+        nodesCountRef.current === 0
+      ) {
+        return;
+      }
+      visibilityInFlightRef.current = true;
+      void pollWake().finally(() => {
+        visibilityInFlightRef.current = false;
+      });
+    }, 20_000);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(fgTimer);
+    };
   }, [refresh]);
 
   const activeNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;

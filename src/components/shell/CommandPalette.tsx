@@ -207,6 +207,20 @@ export function CommandPalette({
         run: onAddWorkspace,
       },
       {
+        id: "act:inbox",
+        title: "收件箱（失败 / 待我确认优先）",
+        extraSearch: "inbox attention failed needs-you 异常 收件箱 审批",
+        icon: "routing",
+        run: () => onSelectPage("inbox"),
+      },
+      {
+        id: "act:governance",
+        title: "治理中心（Company Brain · 六大管理职能）",
+        extraSearch: "governance company brain scorecard digest rsi finops 治理 日报 记分卡 记忆",
+        icon: "routing",
+        run: () => onSelectPage("governance"),
+      },
+      {
         id: "act:routing",
         title: t("gateway.routing"),
         icon: "routing",

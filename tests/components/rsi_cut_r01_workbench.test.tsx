@@ -137,7 +137,7 @@ describe("RSI Cut R01: 工作区跨 CLI 分屏状态与侧栏活跃子项展开"
         workspaces={[wsPhi]}
         activeWorkspaceRoot="/Users/dev/phi"
         workspaceBadges={{
-          "/Users/dev/phi": { running: 1, review: 1, terminals: 1 },
+          "/Users/dev/phi": { running: 1, review: 1, failed: 0, needsYou: 0, terminals: 1 },
         }}
         onSelectWorkspace={vi.fn()}
         onSelectWorkspaceThread={onSelectThread}

@@ -19,6 +19,7 @@ pub(crate) mod control;
 pub(crate) mod discussion;
 pub(crate) mod episode;
 pub(crate) mod event;
+pub mod governance;
 pub(crate) mod judge;
 pub(crate) mod memory;
 pub mod model;

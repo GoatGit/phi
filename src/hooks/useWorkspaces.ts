@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isTauri } from "@tauri-apps/api/core";
+import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { tasksApi, type TaskWorkspace } from "@/lib/api/tasks";
 import { superAgentApi } from "@/lib/api/superAgent";
 import { settingsApi } from "@/lib/api/settings";
@@ -8,14 +9,18 @@ import { readStoredWorkspaceRoot, storeWorkspaceRoot } from "@/lib/navigation";
 import type { TerminalSession } from "@/lib/api/terminal";
 import { terminalAlive } from "@/components/terminal/useTerminalWorkspace";
 
-/** 侧栏工作区状态轮询节拍（毫秒）：与路由状态同档，轻量感知运行中与待审数量。 */
-const WORKSPACE_BADGE_POLL_MS = 10_000;
+/** 侧栏工作区状态兜底轮询节拍（毫秒）：实时更新优先由 `router:updated` 事件驱动。 */
+const WORKSPACE_BADGE_POLL_MS = 30_000;
 
 export interface WorkspaceBadgeCounts {
   /** 正在运行或已派发的 Agent 数。 */
   running: number;
   /** 审阅队列中等待处理的条目数。 */
   review: number;
+  /** 失败任务数。 */
+  failed: number;
+  /** 等待人工确认的任务数。 */
+  needsYou: number;
   /** 属于该工作区（含 `.worktrees/`）的活跃终端数。 */
   terminals: number;
 }
@@ -130,16 +135,34 @@ export function useWorkspaces(terminalSessions: readonly TerminalSession[]) {
     retry: false,
   });
 
+  useEffect(() => {
+    if (!isTauri() || workspaces.length === 0) return;
+    return subscribeRouterUpdated(() => {
+      void statusQuery.refetch();
+      void reviewQuery.refetch();
+    });
+  }, [workspaces.length, statusQuery.refetch, reviewQuery.refetch]);
+
   const { badgesByRoot, activitiesByRoot } = useMemo(() => {
     const map: Record<string, WorkspaceBadgeCounts> = {};
     const act: Record<string, WorkspaceActivityItem[]> = {};
     for (const ws of workspaces) {
-      map[ws.root] = { running: 0, review: 0, terminals: 0 };
+      map[ws.root] = {
+        running: 0,
+        review: 0,
+        failed: 0,
+        needsYou: 0,
+        terminals: 0,
+      };
       act[ws.root] = [];
     }
     for (const run of statusQuery.data?.runs ?? []) {
-      if (run.state === "working" || run.state === "dispatched") {
-        const bucket = map[run.root];
+      const bucket = map[run.root];
+      if (run.state === "failed" && bucket) {
+        bucket.failed += 1;
+      } else if (run.state === "needs-you" && bucket) {
+        bucket.needsYou += 1;
+      } else if (run.state === "working" || run.state === "dispatched") {
         if (bucket) bucket.running += 1;
         act[run.root]?.push({
           id: `run:${run.taskId}`,

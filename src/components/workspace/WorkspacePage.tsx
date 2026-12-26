@@ -787,6 +787,7 @@ export function WorkspacePage({
             onCreateBot={onCreateBot}
             onCreateGroup={onCreateGroup}
             onOpenBoardTab={() => onTabChange("board")}
+            onOpenFilesTab={() => onTabChange("files")}
             onOpenTerminal={(appId) => {
               void onStartSession(workspace.root, appId || "claude", "").catch(
                 (err) => toast.error(String(err)),

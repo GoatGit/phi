@@ -37,6 +37,7 @@ export function GroupEditorDialog({
   open,
   initialGroup,
   bots,
+  workspaces = [],
   onOpenChange,
   onSave,
 }: GroupEditorDialogProps) {
@@ -59,7 +60,7 @@ export function GroupEditorDialog({
         setDraft({
           ...initialGroup,
           leadBotId: LEAD_BOT_ID,
-          memberBotIds: [LEAD_BOT_ID, ...specialists].slice(0, 8),
+          memberBotIds: [LEAD_BOT_ID, ...specialists].slice(0, 32),
         });
       } else {
         const defaults = specialistBotsRef.current.slice(0, 2).map((b) => b.id);
@@ -77,10 +78,10 @@ export function GroupEditorDialog({
     setDraft((prev) => {
       const current = prev.memberBotIds.filter((id) => id !== LEAD_BOT_ID);
       const exists = current.includes(botId);
-      // Lead Bot 固定占 1 席作为群主，专家成员最多再选 7 位（合计 ≤ 8）
+      // Lead Bot 固定占 1 席作为群主，专家成员支持更大编制（最多 32 人，@all 并发扇出仍由后端限流保护）
       const nextSpecialists = exists
         ? current.filter((id) => id !== botId)
-        : [...current, botId].slice(0, 7);
+        : [...current, botId].slice(0, 31);
       return {
         ...prev,
         leadBotId: LEAD_BOT_ID,
@@ -98,7 +99,7 @@ export function GroupEditorDialog({
 
     const finalMembers = Array.from(
       new Set([LEAD_BOT_ID, ...selectedSpecialistIds]),
-    ).slice(0, 8);
+    ).slice(0, 32);
 
     setSaving(true);
     try {
@@ -180,7 +181,7 @@ export function GroupEditorDialog({
                   </span>
                 </div>
                 <span className="text-[11px] tabular-nums text-fg-3">
-                  {selectedSpecialistIds.length + 1} / 8
+                  {selectedSpecialistIds.length + 1} / 32
                 </span>
               </div>
               {specialistBots.length === 0 ? (
@@ -192,14 +193,14 @@ export function GroupEditorDialog({
                   {specialistBots.map((bot) => {
                     const selected = selectedSpecialistIds.includes(bot.id);
                     const atMax =
-                      !selected && selectedSpecialistIds.length >= 7;
+                      !selected && selectedSpecialistIds.length >= 31;
                     return (
                       <button
                         key={bot.id}
                         type="button"
                         aria-pressed={selected}
                         disabled={atMax}
-                        title={atMax ? "已达群成员上限 (8/8)" : undefined}
+                        title={atMax ? "已达群编制上限 (32/32)" : undefined}
                         onClick={() => toggleSpecialist(bot.id)}
                         className={cn(
                           "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-start transition-all disabled:cursor-not-allowed disabled:opacity-50",
@@ -235,6 +236,31 @@ export function GroupEditorDialog({
                 </div>
               )}
             </div>
+            {workspaces.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-caption font-medium text-fg-2">
+                  默认工作区（新建群话题自动挂载）
+                </span>
+                <select
+                  aria-label="群组默认工作区"
+                  value={draft.defaultWorkspace ?? ""}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      defaultWorkspace: e.target.value || null,
+                    }))
+                  }
+                  className="h-9 w-full rounded-xl border border-border bg-subtle px-3 text-caption text-fg-1 focus:border-border-strong focus:outline-none"
+                >
+                  <option value="">不自动挂载</option>
+                  {workspaces.map((ws) => (
+                    <option key={ws.root} value={ws.root}>
+                      {ws.name} ({ws.root})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </DialogBody>
 
           <DialogFooter className="gap-2 border-t border-border">

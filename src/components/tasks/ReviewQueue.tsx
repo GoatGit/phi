@@ -15,7 +15,10 @@ import { toast } from "sonner";
 
 import { ArenaComparePanel } from "@/components/tasks/ArenaComparePanel";
 import { RunDiffSection } from "@/components/tasks/RunDiffSection";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
+import { assessReviewDecision } from "@/lib/decisionCard";
+import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import {
   superAgentApi,
   type ArenaComparison,
@@ -60,6 +63,7 @@ export function ReviewQueue({
   const [notes, setNotes] = useState<ReviewNote[]>([]);
   const [working, setWorking] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
+  const [confirmBatchAccept, setConfirmBatchAccept] = useState(false);
   const [draftLoading, setDraftLoading] = useState(false);
   const [draftCommit, setDraftCommit] = useState("");
   const commitHistoryRef = useRef(createInputHistory());
@@ -81,11 +85,27 @@ export function ReviewQueue({
     void load();
   }, [load, refreshKey]);
 
+  useEffect(() => subscribeRouterUpdated(() => void load()), [load]);
+
   const visible = useMemo(
     () =>
       (items ?? []).filter((item) => !activeRoot || item.root === activeRoot),
     [items, activeRoot],
   );
+
+  // 仅允许批量「通过」完全无未合并分支、无改动文件、无未发批注的干净 done 项（放在 early return 之前遵守 Hooks 规则）
+  const safeAcceptItems = useMemo(
+    () =>
+      visible.filter(
+        (item) =>
+          item.state === "done" &&
+          !item.branch &&
+          item.files === 0 &&
+          item.unsentNotes === 0,
+      ),
+    [visible],
+  );
+  const skippedAcceptCount = visible.length - safeAcceptItems.length;
 
   const current = useMemo(
     () =>
@@ -104,6 +124,114 @@ export function ReviewQueue({
   const currentKeyRef = useRef<string | null>(currentKey);
   currentKeyRef.current = currentKey;
   const draftSeqRef = useRef(0);
+
+  // 键盘极速分诊：j/k 切换 · a 通过 · r 退回 · p 挂起 · o 打开卡片（输入框与弹窗打开时自动屏蔽）
+  const hotkeyStateRef = useRef<{
+    visible: typeof visible;
+    current: typeof current;
+    working: boolean;
+    busy: boolean;
+    confirmBatchAccept: boolean;
+    onOpenTask: typeof onOpenTask;
+    run: (action: () => Promise<unknown>, done: string) => Promise<void>;
+  }>({
+    visible,
+    current,
+    working,
+    busy,
+    confirmBatchAccept,
+    onOpenTask,
+    run: async () => {},
+  });
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) {
+        return;
+      }
+      const {
+        visible: vis,
+        current: cur,
+        working: isWorking,
+        busy: isBusy,
+        confirmBatchAccept: modalOpen,
+        onOpenTask: openTask,
+        run: runFn,
+      } = hotkeyStateRef.current;
+      if (
+        modalOpen ||
+        (typeof document !== "undefined" &&
+          document.querySelector('[role="dialog"], [role="alertdialog"]'))
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName?.toLowerCase() ?? "";
+        if (
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (vis.length === 0 || !cur) return;
+      const key = e.key.toLowerCase();
+      if (key === "j" || key === "k") {
+        e.preventDefault();
+        const idx = vis.findIndex(
+          (item) => `${item.root}\u0000${item.taskId}` === currentKeyRef.current,
+        );
+        const curIdx = idx >= 0 ? idx : 0;
+        const nextIdx =
+          key === "j"
+            ? Math.min(vis.length - 1, curIdx + 1)
+            : Math.max(0, curIdx - 1);
+        const next = vis[nextIdx];
+        if (next) setSelected(`${next.root}\u0000${next.taskId}`);
+      } else if (key === "o") {
+        e.preventDefault();
+        openTask(cur.taskId);
+      } else if ((key === "a" || key === "r" || key === "p") && !isWorking && !isBusy) {
+        e.preventDefault();
+        const hasFailedEvidence =
+          cur.evidence?.commands.some((c) => c.status === "fail") ?? false;
+        if (
+          key === "a" &&
+          (cur.state === "failed" ||
+            hasFailedEvidence ||
+            cur.unsentNotes > 0 ||
+            (cur.branch && cur.files > 0))
+        ) {
+          toast.warning(
+            cur.state === "failed" || hasFailedEvidence
+              ? "存在失败记录，请先退回（r）或开卡（o）确认，不支持单键通过"
+              : cur.unsentNotes > 0
+                ? "仍有未发送审阅批注，请先开卡（o）确认"
+                : "该任务含未合并分支，请点击交付按钮或开卡（o）确认",
+          );
+          return;
+        }
+        const action = key === "a" ? "accept" : key === "r" ? "reject" : "park";
+        const label =
+          action === "accept"
+            ? "已通过"
+            : action === "reject"
+              ? "已退回重排"
+              : "已挂起";
+        void runFn(
+          async () => {
+            await superAgentApi.resolveReview(cur.root, cur.taskId, action);
+            setSelected(null);
+          },
+          `${label}：${cur.taskId}`,
+        );
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // 选中项的批注与竞技场：仅在切换卡片 (root, taskId) 时重置草稿与重拉，后台刷新不破坏未保存草稿。
   useEffect(() => {
@@ -158,6 +286,15 @@ export function ReviewQueue({
     } finally {
       setWorking(false);
     }
+  };
+  hotkeyStateRef.current = {
+    visible,
+    current,
+    working,
+    busy,
+    confirmBatchAccept,
+    onOpenTask,
+    run,
   };
 
   /** 把批注发回去。三条路都先写卡片，区别只在「接下来谁接着干」。 */
@@ -304,6 +441,41 @@ export function ReviewQueue({
     ? Math.max(notes.filter((note) => !note.sent).length, current.unsentNotes)
     : 0;
 
+  const handleBatchAccept = async () => {
+    setConfirmBatchAccept(false);
+    if (safeAcceptItems.length === 0) return;
+    setWorking(true);
+    try {
+      const res = await superAgentApi.batchAction(
+        safeAcceptItems.map((item) => ({
+          root: item.root,
+          taskId: item.taskId,
+        })),
+        "accept",
+      );
+      setSelected(null);
+      await load();
+      if (res.failed.length > 0) {
+        toast.warning(
+          `已通过 ${res.okCount} 项，失败 ${res.failed.length} 项（${res.failed
+            .slice(0, 3)
+            .map((f) => f.taskId)
+            .join(", ")}）`,
+        );
+      } else if (skippedAcceptCount > 0) {
+        toast.success(
+          `已通过 ${res.okCount} 项安全完成任务，跳过 ${skippedAcceptCount} 项需人工审阅`,
+        );
+      } else {
+        toast.success(`已通过 ${res.okCount} 项`);
+      }
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setWorking(false);
+    }
+  };
+
   return (
     <div className="flex min-h-0 flex-1 gap-3 px-1">
       <div className="flex w-[300px] shrink-0 flex-col gap-2 overflow-y-auto">
@@ -312,26 +484,20 @@ export function ReviewQueue({
             {t("tasks.review.count", { count: visible.length })}
           </span>
           <div className="flex items-center gap-1">
-            {visible.length > 1 && (
+            {safeAcceptItems.length > 1 && (
               <Button
                 variant="ghost"
                 size="compact"
                 disabled={working || busy}
-                onClick={() =>
-                  void run(async () => {
-                    for (const item of visible) {
-                      await superAgentApi.resolveReview(
-                        item.root,
-                        item.taskId,
-                        "accept",
-                      );
-                    }
-                    setSelected(null);
-                  }, `已全部通过（${visible.length} 项）`)
+                onClick={() => setConfirmBatchAccept(true)}
+                title={
+                  skippedAcceptCount > 0
+                    ? `将跳过 ${skippedAcceptCount} 项含改动/待确认/失败任务`
+                    : undefined
                 }
               >
                 <Check data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                全部通过
+                批量过安全项（{safeAcceptItems.length}）
               </Button>
             )}
             <Button
@@ -351,6 +517,16 @@ export function ReviewQueue({
             const active =
               current !== null &&
               key === `${current.root}\u0000${current.taskId}`;
+            const summary = assessReviewDecision({
+              state: item.state,
+              files: item.files,
+              added: item.added,
+              deleted: item.deleted,
+              branch: item.branch,
+              unsentNotes: item.unsentNotes,
+              detail: item.detail,
+              evidenceCommands: item.evidence?.commands ?? null,
+            });
             return (
               <li key={key}>
                 <button
@@ -364,14 +540,47 @@ export function ReviewQueue({
                       : "border-border bg-canvas hover:bg-subtle",
                   )}
                 >
-                  <p className="m-0 truncate text-body text-fg-1">
-                    {item.title}
-                  </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="m-0 min-w-0 flex-1 truncate text-body text-fg-1">
+                      {item.title}
+                    </p>
+                    <span
+                      className={cn(
+                        "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium",
+                        summary.riskLevel === "high"
+                          ? "bg-danger-soft text-danger-text"
+                          : summary.riskLevel === "medium"
+                            ? "bg-warning-soft text-warning-text"
+                            : "bg-success-soft text-success-text",
+                      )}
+                    >
+                      {summary.riskLabel}
+                    </span>
+                  </div>
                   <p className="m-0 mt-0.5 truncate text-caption text-fg-3">
                     {item.agentName ?? t("tasks.review.noAgent")} ·{" "}
-                    {item.state === "needs-you"
-                      ? t("tasks.review.needYou")
-                      : t("tasks.review.done")}
+                    <span
+                      className={cn(
+                        item.state === "failed" && "font-medium text-danger-text",
+                        item.state === "needs-you" &&
+                          "font-medium text-warning-text",
+                      )}
+                    >
+                      {item.state === "failed"
+                        ? "失败"
+                        : item.state === "needs-you"
+                          ? t("tasks.review.needYou")
+                          : t("tasks.review.done")}
+                    </span>
+                    {" · "}
+                    <span
+                      className={cn(
+                        summary.light === "pass" && "text-success-text",
+                        summary.light === "fail" && "text-danger-text",
+                      )}
+                    >
+                      {summary.lightLabel}
+                    </span>
                     {item.notes > 0
                       ? ` · ${t("tasks.review.notes", { count: item.notes })}`
                       : ""}
@@ -396,6 +605,41 @@ export function ReviewQueue({
 
       {current ? (
         <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto rounded-[8px] border border-border bg-canvas p-3">
+          {(() => {
+            const card = assessReviewDecision({
+              state: current.state,
+              files: current.files,
+              added: current.added,
+              deleted: current.deleted,
+              branch: current.branch,
+              unsentNotes: current.unsentNotes,
+              detail: current.detail,
+              evidenceCommands: current.evidence?.commands ?? null,
+            });
+            return (
+              <div
+                data-testid="review-tldr-card"
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-2 rounded-[8px] border px-3 py-2 text-caption",
+                  card.riskLevel === "high"
+                    ? "border-danger bg-danger-soft text-danger-text"
+                    : card.riskLevel === "medium"
+                      ? "border-warning bg-warning-soft text-warning-text"
+                      : "border-success bg-success-soft text-success-text",
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-fg-1">
+                    {card.riskLabel}
+                  </span>
+                  <span className="min-w-0 truncate text-fg-1">{card.tldr}</span>
+                </div>
+                <span className="hidden shrink-0 font-mono text-[10px] text-fg-3 md:inline">
+                  j/k 切项 · a 通过 · r 退回 · p 挂起 · o 开卡
+                </span>
+              </div>
+            );
+          })()}
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <h2 className="m-0 truncate text-title text-fg-1">
@@ -876,6 +1120,19 @@ export function ReviewQueue({
           ) : null}
         </div>
       ) : null}
+      <ConfirmDialog
+        isOpen={confirmBatchAccept}
+        title="批量通过安全完成项？"
+        message={
+          skippedAcceptCount > 0
+            ? `将通过 ${safeAcceptItems.length} 项无分支、无改动、无未发批注的已完成任务，并自动跳过 ${skippedAcceptCount} 项需人工审阅/含改动/失败任务。`
+            : `将通过 ${safeAcceptItems.length} 项无分支、无改动、无未发批注的已完成任务。`
+        }
+        confirmText="确认批量通过"
+        cancelText="取消"
+        onConfirm={() => void handleBatchAccept()}
+        onCancel={() => setConfirmBatchAccept(false)}
+      />
     </div>
   );
 }

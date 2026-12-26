@@ -9,25 +9,23 @@ import {
 } from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { withAgentEnabled } from "./agentSettings";
 import { TaskDetailSheet } from "./TaskDetailSheet";
+import { BotCombobox } from "@/components/bots/BotCombobox";
 import {
   tasksApi,
   taskErrorMessage,
   type InboxTaskItem,
   type TaskDetail,
 } from "@/lib/api/tasks";
-import {
-  superAgentApi,
-  type RouterAgent,
-  type RouterHumanDecision,
-  type RouterTaskRun,
-} from "@/lib/api/superAgent";
+import { superAgentApi, type RouterAgent, type RouterHumanDecision, type RouterTaskRun } from "@/lib/api/superAgent";
+import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { netApi } from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
 import { cn } from "@/lib/utils";
 
-type BucketKey = "needsYou" | "running" | "done" | "todo";
+type BucketKey = "failed" | "needsYou" | "running" | "done" | "todo";
 
 interface UnifiedInboxItem extends InboxTaskItem {
   nodeId: string | null;
@@ -36,6 +34,7 @@ interface UnifiedInboxItem extends InboxTaskItem {
 
 function classifyItem(item: UnifiedInboxItem): BucketKey {
   const state = item.run?.state ?? "idle";
+  if (state === "failed") return "failed";
   if (state === "needs-you" || item.task.discussionHold) return "needsYou";
   if (
     state === "dispatched" ||
@@ -55,6 +54,11 @@ const BUCKET_META: Record<
   BucketKey,
   { label: string; dotClass: string; defaultOpen: boolean }
 > = {
+  failed: {
+    label: "执行失败",
+    dotClass: "bg-danger",
+    defaultOpen: true,
+  },
   needsYou: {
     label: "待我确认",
     dotClass: "bg-warning-text",
@@ -68,7 +72,7 @@ const BUCKET_META: Record<
   done: {
     label: "已完成待看",
     dotClass: "bg-fg-3",
-    defaultOpen: true,
+    defaultOpen: false,
   },
   todo: {
     label: "待办",
@@ -77,7 +81,13 @@ const BUCKET_META: Record<
   },
 };
 
-const BUCKET_ORDER: BucketKey[] = ["needsYou", "running", "done", "todo"];
+const BUCKET_ORDER: BucketKey[] = [
+  "failed",
+  "needsYou",
+  "running",
+  "done",
+  "todo",
+];
 
 function resolveOwnerLabel(
   item: UnifiedInboxItem,
@@ -118,6 +128,11 @@ export function TaskInboxPage({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [batchAssignBot, setBatchAssignBot] = useState<string | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [confirmBatchAccept, setConfirmBatchAccept] = useState(false);
   const [agentsByNode, setAgentsByNode] = useState<
     Record<string, RouterAgent[]>
   >({});
@@ -125,6 +140,7 @@ export function TaskInboxPage({
     {},
   );
   const [openBuckets, setOpenBuckets] = useState<Record<BucketKey, boolean>>({
+    failed: BUCKET_META.failed.defaultOpen,
     needsYou: BUCKET_META.needsYou.defaultOpen,
     running: BUCKET_META.running.defaultOpen,
     done: BUCKET_META.done.defaultOpen,
@@ -217,7 +233,7 @@ export function TaskInboxPage({
 
         const attention = unified.filter((it) => {
           const b = classifyItem(it);
-          return b === "needsYou" || b === "running";
+          return b === "failed" || b === "needsYou";
         }).length;
         onInboxChanged?.(attention);
       } catch (err) {
@@ -238,8 +254,14 @@ export function TaskInboxPage({
     void load(false);
     const timer = window.setInterval(() => {
       if (!document.hidden) void load(true);
-    }, 10_000);
-    return () => window.clearInterval(timer);
+    }, 30_000);
+    const unsub = subscribeRouterUpdated(() => {
+      if (!document.hidden) void load(true);
+    });
+    return () => {
+      window.clearInterval(timer);
+      unsub();
+    };
   }, [load]);
 
   const filterOptions = useMemo(() => {
@@ -255,14 +277,27 @@ export function TaskInboxPage({
   }, [items]);
 
   const filtered = useMemo(() => {
-    if (scopeFilter === "all") return items;
-    return items.filter(
-      (item) => `${item.nodeId ?? "local"}::${item.root}` === scopeFilter,
-    );
-  }, [items, scopeFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (
+        scopeFilter !== "all" &&
+        `${item.nodeId ?? "local"}::${item.root}` !== scopeFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.task.title.toLowerCase().includes(q) ||
+        item.task.id.toLowerCase().includes(q) ||
+        item.workspaceName.toLowerCase().includes(q) ||
+        (item.run?.detail ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [items, scopeFilter, searchQuery]);
 
   const grouped = useMemo(() => {
     const buckets: Record<BucketKey, UnifiedInboxItem[]> = {
+      failed: [],
       needsYou: [],
       running: [],
       done: [],
@@ -273,6 +308,137 @@ export function TaskInboxPage({
     }
     return buckets;
   }, [filtered]);
+
+  const visibleKeySet = useMemo(
+    () => new Set(filtered.filter((it) => !it.nodeId).map((it) => itemKey(it))),
+    [filtered],
+  );
+
+  const selectedLocalItems = useMemo(
+    () =>
+      filtered.filter(
+        (it) => !it.nodeId && selectedKeys.has(itemKey(it)),
+      ),
+    [filtered, selectedKeys],
+  );
+
+  const safeAcceptLocalItems = useMemo(
+    () => selectedLocalItems.filter((it) => it.run?.state === "done"),
+    [selectedLocalItems],
+  );
+
+  // 自动清理已消失/被筛选隐藏的旧选择，防止对不可见任务误操作
+  useEffect(() => {
+    setSelectedKeys((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (visibleKeySet.has(k)) next.add(k);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [visibleKeySet]);
+
+  const toggleSelectKey = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleSelectBucket = (list: UnifiedInboxItem[]) => {
+    const localKeys = list.filter((it) => !it.nodeId).map((it) => itemKey(it));
+    if (localKeys.length === 0) return;
+    setSelectedKeys((prev) => {
+      const allSelected = localKeys.every((k) => prev.has(k));
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const k of localKeys) next.delete(k);
+      } else {
+        for (const k of localKeys) next.add(k);
+      }
+      return next;
+    });
+  };
+
+  const runBatch = async (
+    action: "pause" | "requeue" | "accept" | "assign",
+    agentId?: string | null,
+  ) => {
+    const targets =
+      action === "accept" ? safeAcceptLocalItems : selectedLocalItems;
+    if (targets.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const res = await superAgentApi.batchAction(
+        targets.map((it) => ({
+          root: it.root,
+          taskId: it.task.id,
+        })),
+        action,
+        agentId,
+      );
+      if (res.failed.length > 0) {
+        const preview = res.failed
+          .slice(0, 3)
+          .map((f) => `${f.taskId}: ${f.error}`)
+          .join("；");
+        toast.warning(
+          `成功 ${res.okCount} 项，失败 ${res.failed.length} 项（${preview}）`,
+        );
+      } else if (
+        action === "accept" &&
+        selectedLocalItems.length > targets.length
+      ) {
+        toast.success(
+          `已通过 ${res.okCount} 项已完成任务，跳过 ${selectedLocalItems.length - targets.length} 项未完成/失败任务`,
+        );
+      } else {
+        toast.success(`已批量处理 ${res.okCount} 项任务`);
+      }
+      setSelectedKeys(new Set());
+      setBatchAssignBot(null);
+      await load(true);
+    } catch (err) {
+      toast.error(taskErrorMessage(err, t));
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const runQuickAction = async (
+    item: UnifiedInboxItem,
+    action: "pause" | "requeue" | "accept",
+  ) => {
+    if (item.nodeId || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const res = await superAgentApi.batchAction(
+        [{ root: item.root, taskId: item.task.id }],
+        action,
+      );
+      if (res.failed.length > 0) {
+        toast.error(res.failed[0].error);
+      } else {
+        toast.success(
+          action === "requeue"
+            ? `已重排 ${item.task.id}`
+            : action === "pause"
+              ? `已暂停 ${item.task.id}`
+              : `已通过 ${item.task.id}`,
+        );
+        await load(true);
+      }
+    } catch (err) {
+      toast.error(taskErrorMessage(err, t));
+    } finally {
+      setBatchBusy(false);
+    }
+  };
 
   const fetchDetail = async (item: UnifiedInboxItem): Promise<TaskDetail> => {
     if (!item.nodeId) return await tasksApi.detail(item.root, item.task.id);
@@ -377,6 +543,78 @@ export function TaskInboxPage({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         <div className="mx-auto max-w-4xl space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索任务 ID / 标题 / 失败原因 / 工作区…"
+              aria-label="搜索收件箱任务"
+              className="h-8 min-w-[220px] flex-1 rounded-control border border-border bg-surface px-2.5 text-[12px] text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
+            />
+            {selectedLocalItems.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-control border border-action bg-action-soft px-2 py-1 text-[11.5px]">
+                <span className="font-medium text-action">
+                  已选 {selectedLocalItems.length} 项
+                </span>
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  disabled={batchBusy}
+                  onClick={() => void runBatch("requeue")}
+                >
+                  批量重排
+                </Button>
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  disabled={batchBusy}
+                  onClick={() => void runBatch("pause")}
+                >
+                  批量暂停
+                </Button>
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  disabled={batchBusy || safeAcceptLocalItems.length === 0}
+                  title={
+                    safeAcceptLocalItems.length === 0
+                      ? "仅可批量通过已完成（done）任务"
+                      : undefined
+                  }
+                  onClick={() => setConfirmBatchAccept(true)}
+                >
+                  批量通过
+                  {safeAcceptLocalItems.length > 0 &&
+                  safeAcceptLocalItems.length < selectedLocalItems.length
+                    ? `（${safeAcceptLocalItems.length}）`
+                    : ""}
+                </Button>
+                <div className="w-36">
+                  <BotCombobox
+                    bots={agentsByNode.__local__ ?? []}
+                    value={batchAssignBot}
+                    placeholder="批量指派…"
+                    allowEmpty={false}
+                    className="h-6 text-[11px]"
+                    onChange={(aid) => {
+                      if (aid) {
+                        setBatchAssignBot(aid);
+                        void runBatch("assign", aid);
+                      }
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedKeys(new Set())}
+                  className="px-1 text-fg-3 hover:text-fg-1"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+          </div>
           {filterOptions.length > 1 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -461,13 +699,42 @@ export function TaskInboxPage({
 
                     {isOpen && (
                       <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">
+                        {list.some((it) => !it.nodeId) && (
+                          <li className="flex items-center justify-between bg-subtle px-3.5 py-1.5 text-[11px] text-fg-3">
+                            <label className="inline-flex cursor-pointer items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={list
+                                  .filter((it) => !it.nodeId)
+                                  .every((it) => selectedKeys.has(itemKey(it)))}
+                                onChange={() => toggleSelectBucket(list)}
+                                className="h-3.5 w-3.5 rounded border-border accent-action"
+                              />
+                              <span>全选本组本机任务</span>
+                            </label>
+                          </li>
+                        )}
                         {list.map((item) => {
                           const owner = resolveOwnerLabel(item, agentsByNode);
+                          const key = itemKey(item);
+                          const checked = selectedKeys.has(key);
                           return (
                             <li
-                              key={itemKey(item)}
-                              className="group flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-subtle/60"
+                              key={key}
+                              className={cn(
+                                "group flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-subtle",
+                                checked && "bg-action-soft",
+                              )}
                             >
+                              {!item.nodeId && (
+                                <input
+                                  type="checkbox"
+                                  aria-label={`选择 ${item.task.id}`}
+                                  checked={checked}
+                                  onChange={() => toggleSelectKey(key)}
+                                  className="h-3.5 w-3.5 shrink-0 accent-action"
+                                />
+                              )}
                               <button
                                 type="button"
                                 onClick={() => void openItem(item)}
@@ -476,8 +743,24 @@ export function TaskInboxPage({
                                 <span className="shrink-0 font-mono text-[11px] text-fg-3">
                                   {item.task.id}
                                 </span>
-                                <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
-                                  {item.task.title}
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-[13px] text-fg-1">
+                                    {item.task.title}
+                                  </span>
+                                  {item.run?.detail &&
+                                    (item.run.state === "failed" ||
+                                      item.run.state === "needs-you") && (
+                                      <span
+                                        className={cn(
+                                          "block truncate text-[11px]",
+                                          item.run.state === "failed"
+                                            ? "text-danger-text"
+                                            : "text-warning-text",
+                                        )}
+                                      >
+                                        {item.run.detail}
+                                      </span>
+                                    )}
                                 </span>
                                 <span className="shrink-0 rounded bg-subtle px-1.5 py-0.5 text-[10.5px] text-fg-3">
                                   {item.workspaceName}
@@ -493,6 +776,58 @@ export function TaskInboxPage({
                                   </span>
                                 )}
                               </button>
+                              {!item.nodeId && (
+                                <span className="flex shrink-0 items-center gap-1">
+                                  {(item.run?.state === "failed" ||
+                                    item.run?.state === "paused") && (
+                                    <button
+                                      type="button"
+                                      disabled={batchBusy}
+                                      onClick={() =>
+                                        void runQuickAction(item, "requeue")
+                                      }
+                                      className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-2 transition-colors hover:border-action hover:text-action disabled:opacity-50"
+                                    >
+                                      重试
+                                    </button>
+                                  )}
+                                  {(item.run?.state === "working" ||
+                                    item.run?.state === "dispatched" ||
+                                    item.run?.state === "queued") && (
+                                    <button
+                                      type="button"
+                                      disabled={batchBusy}
+                                      onClick={() =>
+                                        void runQuickAction(item, "pause")
+                                      }
+                                      className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-2 transition-colors hover:border-border-strong hover:text-fg-1 disabled:opacity-50"
+                                    >
+                                      暂停
+                                    </button>
+                                  )}
+                                  {item.run?.state === "done" && (
+                                    <button
+                                      type="button"
+                                      disabled={batchBusy}
+                                      onClick={() =>
+                                        void runQuickAction(item, "accept")
+                                      }
+                                      className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-success-text transition-colors hover:border-success disabled:opacity-50"
+                                    >
+                                      通过
+                                    </button>
+                                  )}
+                                  {item.run?.state === "needs-you" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void openItem(item)}
+                                      className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-warning-text transition-colors hover:border-border-strong"
+                                    >
+                                      审阅
+                                    </button>
+                                  )}
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -759,6 +1094,22 @@ export function TaskInboxPage({
             await reloadDetailAndList(selectedItem);
           });
         }}
+      />
+      <ConfirmDialog
+        isOpen={confirmBatchAccept}
+        title="批量通过已完成任务？"
+        message={
+          selectedLocalItems.length > safeAcceptLocalItems.length
+            ? `将通过 ${safeAcceptLocalItems.length} 项已完成（done）任务，并自动跳过 ${selectedLocalItems.length - safeAcceptLocalItems.length} 项失败/待确认/执行中任务。`
+            : `将通过 ${safeAcceptLocalItems.length} 项已完成（done）任务。`
+        }
+        confirmText="确认批量通过"
+        cancelText="取消"
+        onConfirm={() => {
+          setConfirmBatchAccept(false);
+          void runBatch("accept");
+        }}
+        onCancel={() => setConfirmBatchAccept(false)}
       />
     </div>
   );

@@ -644,6 +644,20 @@ export const superAgentApi = {
   /** 强制结束（R-LF-4）：连不上 worker 也要收尾，并把工作树清掉。 */
   forceEnd: (root: string, taskId: string) =>
     invoke<void>("router_force_end_task", { root, taskId }),
+  /** 批量调度动作（百人并发减负）：返回成功数与逐项失败清单。 */
+  batchAction: (
+    items: Array<{ root: string; taskId: string }>,
+    action: "pause" | "requeue" | "accept" | "assign",
+    agentId?: string | null,
+  ) =>
+    invoke<{
+      okCount: number;
+      failed: Array<{ root: string; taskId: string; error: string }>;
+    }>("router_batch_action", {
+      items,
+      action,
+      agentId: agentId ?? null,
+    }),
   /** 审阅队列（R-RV-5）。 */
   reviewQueue: () => invoke<ReviewItem[]>("router_review_queue"),
   reviewNotes: (root: string, taskId: string) =>

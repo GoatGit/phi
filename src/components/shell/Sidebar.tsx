@@ -8,6 +8,7 @@ import {
 } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   GoldenFinger,
@@ -156,6 +157,7 @@ interface SidebarProps {
   onSelectPage: (page: GlobalPage | "settings") => void;
   /** 在线已配对设备数（用于在左侧一级入口「设备」上显示绿色在线指示点）。 */
   onlineDeviceCount?: number;
+  liveBotStates?: Record<string, "running" | "done" | "awaiting_user" | "error" | "cancelled">;
   /** 全局收件箱待处理计数（待我确认 + 执行中）。 */
   inboxAttentionCount?: number;
   /** 打开了「启动时检查应用更新」并且查到了新版本 */
@@ -410,6 +412,7 @@ function MainDirectory({
   onSelectPage,
   onOpenCommandPalette,
   onlineDeviceCount = 0,
+  liveBotStates,
   inboxAttentionCount = 0,
   appsUpdateAvailable = false,
   pinnedPlugins = [],
@@ -430,6 +433,7 @@ function MainDirectory({
     {},
   );
   const [showAllBots, setShowAllBots] = useState(false);
+  const [botQuery, setBotQuery] = useState("");
   const toggleWorkspaceExpand = (root: string) =>
     setExpandedRoots((prev) => ({ ...prev, [root]: !prev[root] }));
   const toolboxTab = toolboxTabFromView(view);
@@ -459,13 +463,27 @@ function MainDirectory({
     return items;
   }, [botGroups, bots]);
 
+  const normalizedBotQuery = botQuery.trim().toLowerCase();
+  const filteredEntities = useMemo(() => {
+    if (!normalizedBotQuery) return orderedEntities;
+    return orderedEntities.filter((item) => {
+      const name = item.kind === "bot" ? item.bot.name : item.group.name;
+      const desc =
+        item.kind === "bot" ? item.bot.description : item.group.description;
+      return (
+        name.toLowerCase().includes(normalizedBotQuery) ||
+        desc.toLowerCase().includes(normalizedBotQuery)
+      );
+    });
+  }, [orderedEntities, normalizedBotQuery]);
+
   const visibleEntities =
-    showAllBots || orderedEntities.length <= BOTS_VISIBLE_CAP
-      ? orderedEntities
-      : orderedEntities.slice(0, BOTS_VISIBLE_CAP);
+    normalizedBotQuery || showAllBots || filteredEntities.length <= BOTS_VISIBLE_CAP
+      ? filteredEntities
+      : filteredEntities.slice(0, BOTS_VISIBLE_CAP);
   const hiddenBotCount = Math.max(
     0,
-    orderedEntities.length - visibleEntities.length,
+    filteredEntities.length - visibleEntities.length,
   );
 
   return (
@@ -515,6 +533,42 @@ function MainDirectory({
             </HoverTip>
           </div>
         )}
+
+        {/* ── 一屏全局舰队脉搏（Fleet Pulse，F-065）：有活跃/告警任务时置顶显示 ── */}
+        {!collapsed && (() => {
+          const totals = Object.values(workspaceBadges).reduce(
+            (acc, b) => ({
+              failed: acc.failed + (b.failed ?? 0),
+              needsYou: acc.needsYou + (b.needsYou ?? 0),
+              running: acc.running + (b.running ?? 0),
+            }),
+            { failed: 0, needsYou: 0, running: 0 },
+          );
+          if (totals.failed === 0 && totals.needsYou === 0 && totals.running === 0) {
+            return null;
+          }
+          return (
+            <button
+              type="button"
+              data-testid="fleet-pulse-strip"
+              onClick={() => onSelectPage("inbox")}
+              className="mx-2 mb-1.5 flex shrink-0 items-center justify-between gap-1.5 rounded-control border border-border bg-subtle px-2.5 py-1 text-[10.5px] transition-colors hover:border-border-strong"
+            >
+              <span className="truncate font-medium text-fg-2">舰队脉搏</span>
+              <span className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
+                {totals.failed > 0 && (
+                  <span className="text-danger-text">败 {totals.failed}</span>
+                )}
+                {totals.needsYou > 0 && (
+                  <span className="text-warning-text">等 {totals.needsYou}</span>
+                )}
+                {totals.running > 0 && (
+                  <span className="text-action">跑 {totals.running}</span>
+                )}
+              </span>
+            </button>
+          );
+        })()}
         {/* ── 全局任务收件箱（跨工作区聚合视图） ────────────────────── */}
         {collapsed ? (
           <div className="mb-1.5 flex shrink-0 flex-col items-center gap-1">
@@ -562,6 +616,22 @@ function MainDirectory({
                 )}
               </button>
             </HoverTip>
+            <HoverTip content="治理中心" side="right" disableHoverableContent>
+              <button
+                type="button"
+                onClick={() => onSelectPage("governance")}
+                aria-label="治理中心"
+                aria-current={view === "governance" ? "page" : undefined}
+                className={cn(
+                  "flex h-8 w-10 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+                  view === "governance"
+                    ? "phi-glass-pill text-fg-1"
+                    : "phi-glass-nav-item text-fg-2 hover:text-fg-1",
+                )}
+              >
+                <ShieldCheck aria-hidden className="h-4 w-4 shrink-0" />
+              </button>
+            </HoverTip>
           </div>
         ) : (
           <div className="mb-2 shrink-0 px-2">
@@ -583,6 +653,20 @@ function MainDirectory({
                   {inboxAttentionCount}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectPage("governance")}
+              aria-current={view === "governance" ? "page" : undefined}
+              className={cn(
+                "mt-0.5 flex h-7 w-full items-center gap-2 rounded-control px-2.5 text-[12px] transition-colors",
+                view === "governance"
+                  ? "bg-selected font-medium text-fg-1"
+                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+              )}
+            >
+              <ShieldCheck aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">治理中心</span>
             </button>
           </div>
         )}
@@ -635,6 +719,21 @@ function MainDirectory({
               {t("nav.botsEmptyHint")}
             </p>
           )}
+          {!collapsed && orderedEntities.length > BOTS_VISIBLE_CAP && (
+            <div className="px-2.5 pb-1">
+              <input
+                type="search"
+                value={botQuery}
+                onChange={(e) => setBotQuery(e.target.value)}
+                placeholder="筛选 Bot / 群组…"
+                aria-label="筛选 Bot 或群组"
+                className="h-6 w-full rounded-control border border-border bg-surface px-2 text-[11px] text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
+              />
+            </div>
+          )}
+          {!collapsed && normalizedBotQuery && filteredEntities.length === 0 && (
+            <p className="mx-3 py-1 text-[11px] text-fg-3">无匹配 Bot / 群组</p>
+          )}
           {visibleEntities.map((item) =>
             item.kind === "group" ? (
               <BotGroupNavItem
@@ -643,6 +742,7 @@ function MainDirectory({
                 bots={bots}
                 collapsed={collapsed}
                 selected={!selectedRemoteKey && activeGroupId === item.group.id}
+                liveState={liveBotStates?.[`group:${item.group.id}`]}
                 onSelect={() => onSelectGroup?.(item.group.id)}
                 onEdit={onEditGroup ? () => onEditGroup(item.group) : undefined}
                 onDelete={
@@ -655,6 +755,7 @@ function MainDirectory({
                 bot={item.bot}
                 collapsed={collapsed}
                 selected={!selectedRemoteKey && activeBotId === item.bot.id}
+                liveState={liveBotStates?.[`bot:${item.bot.id}`]}
                 onSelect={() => onSelectBot?.(item.bot.id)}
                 onEdit={onEditBot ? () => onEditBot(item.bot) : undefined}
                 onDelete={
@@ -665,7 +766,7 @@ function MainDirectory({
               />
             ),
           )}
-          {!collapsed && orderedEntities.length > BOTS_VISIBLE_CAP && (
+          {!collapsed && filteredEntities.length > BOTS_VISIBLE_CAP && !normalizedBotQuery && (
             <button
               type="button"
               onClick={() => setShowAllBots((v) => !v)}
@@ -1155,6 +1256,7 @@ function BotNavItem({
   bot,
   collapsed,
   selected,
+  liveState,
   onSelect,
   onEdit,
   onDelete,
@@ -1162,6 +1264,7 @@ function BotNavItem({
   bot: RouterAgent;
   collapsed: boolean;
   selected: boolean;
+  liveState?: "running" | "done" | "awaiting_user" | "error" | "cancelled";
   onSelect: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -1208,12 +1311,36 @@ function BotNavItem({
         className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
       >
         <span className="flex w-[38px] shrink-0 items-center">
-          <AgentAvatar
-            agentId={bot.id}
-            avatar={bot.avatar}
-            size={32}
-            className="shrink-0 rounded-[24%]"
-          />
+          <span className="relative">
+            <AgentAvatar
+              agentId={bot.id}
+              avatar={bot.avatar}
+              size={32}
+              className="shrink-0 rounded-[24%]"
+            />
+            {(liveState === "running" ||
+              liveState === "awaiting_user" ||
+              liveState === "error") && (
+              <span
+                role="img"
+                aria-label={
+                  liveState === "error"
+                    ? "执行失败"
+                    : liveState === "awaiting_user"
+                      ? "等待确认"
+                      : "运行中"
+                }
+                className={cn(
+                  "absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-sidebar",
+                  liveState === "error"
+                    ? "bg-danger"
+                    : liveState === "awaiting_user"
+                      ? "bg-warning"
+                      : "bg-action motion-safe:animate-pulse",
+                )}
+              />
+            )}
+          </span>
         </span>
         <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
           {bot.name}
@@ -1272,6 +1399,7 @@ function BotGroupNavItem({
   bots,
   collapsed,
   selected,
+  liveState,
   onSelect,
   onEdit,
   onDelete,
@@ -1280,6 +1408,7 @@ function BotGroupNavItem({
   bots: RouterAgent[];
   collapsed: boolean;
   selected: boolean;
+  liveState?: "running" | "done" | "awaiting_user" | "error" | "cancelled";
   onSelect: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -1349,6 +1478,28 @@ function BotGroupNavItem({
         <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
           {group.name}
         </span>
+        {(liveState === "running" ||
+          liveState === "awaiting_user" ||
+          liveState === "error") && (
+          <span
+            role="img"
+            aria-label={
+              liveState === "error"
+                ? "执行失败"
+                : liveState === "awaiting_user"
+                  ? "等待确认"
+                  : "运行中"
+            }
+            className={cn(
+              "h-2 w-2 shrink-0 rounded-full",
+              liveState === "error"
+                ? "bg-danger"
+                : liveState === "awaiting_user"
+                  ? "bg-warning"
+                  : "bg-action motion-safe:animate-pulse",
+            )}
+          />
+        )}
         <span
           className={cn(
             "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle px-1.5 text-[10px] font-medium tabular-nums text-fg-3 transition-opacity",
@@ -1486,6 +1637,8 @@ function WorkspaceNavItem({
     workspace.projectName?.trim() || workspace.name || workspace.root;
   const running = badges?.running ?? 0;
   const review = badges?.review ?? 0;
+  const failed = badges?.failed ?? 0;
+  const needsYou = badges?.needsYou ?? 0;
   const terminals = badges?.terminals ?? 0;
   const isMissing = Boolean(workspace.missing);
   const canExpand = !isMissing;
@@ -1546,15 +1699,15 @@ function WorkspaceNavItem({
         >
           <span className="relative flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-[11px] font-semibold text-fg-1">
             {initial}
-            {(isMissing || running > 0 || review > 0) && (
+            {(isMissing || failed > 0 || needsYou > 0 || running > 0 || review > 0) && (
               <span
                 aria-hidden="true"
                 className={cn(
                   "absolute -end-1 -top-1 h-2.5 w-2.5 rounded-full border-2",
                   selected ? "border-selected" : "border-sidebar",
-                  isMissing
+                  isMissing || failed > 0
                     ? "bg-danger"
-                    : review > 0
+                    : needsYou > 0 || review > 0
                       ? "bg-warning"
                       : "bg-success",
                 )}
@@ -1609,6 +1762,22 @@ function WorkspaceNavItem({
             {displayName}
           </span>
           <span className="flex shrink-0 items-center gap-1 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+            {failed > 0 && (
+              <span
+                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-danger-soft px-1.5 text-[10px] font-medium tabular-nums text-danger-text"
+                title={`失败任务：${failed}`}
+              >
+                {failed}
+              </span>
+            )}
+            {needsYou > 0 && (
+              <span
+                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-warning-soft px-1.5 text-[10px] font-medium tabular-nums text-warning-text"
+                title={`待确认：${needsYou}`}
+              >
+                !{needsYou}
+              </span>
+            )}
             {running > 0 && (
               <span
                 className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-success-text"

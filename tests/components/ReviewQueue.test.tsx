@@ -112,7 +112,9 @@ describe("ReviewQueue", () => {
     expect(
       (await screen.findAllByText("把导出重写成流式")).length,
     ).toBeGreaterThan(0);
-    expect(screen.getByText(/要跑起来得先在 CI 上装 ffmpeg/)).toBeTruthy();
+    expect(
+      screen.getAllByText(/要跑起来得先在 CI 上装 ffmpeg/).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("cargo test")).toBeTruthy();
 
     // 三条回传路径都要看得见（R-RV-4）：默认那条把未发条数写在按钮上。

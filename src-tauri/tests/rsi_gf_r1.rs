@@ -27,9 +27,20 @@ fn bridge_neutralizes_spoofed_untrusted_external_wrapper() {
     };
     let desc = format_structured_description(&input);
     let lower = desc.to_ascii_lowercase();
-    assert_eq!(lower.matches("<untrusted_external").count(), 1, "got:\n{desc}");
-    assert_eq!(lower.matches("</untrusted_external>").count(), 1, "got:\n{desc}");
-    assert!(lower.trim_end().ends_with("</untrusted_external>"), "got:\n{desc}");
+    assert_eq!(
+        lower.matches("<untrusted_external").count(),
+        1,
+        "got:\n{desc}"
+    );
+    assert_eq!(
+        lower.matches("</untrusted_external>").count(),
+        1,
+        "got:\n{desc}"
+    );
+    assert!(
+        lower.trim_end().ends_with("</untrusted_external>"),
+        "got:\n{desc}"
+    );
 }
 
 #[test]
@@ -59,13 +70,22 @@ fn bridge_balances_unclosed_untrusted_external_tag() {
 
 #[test]
 fn github_remote_parser_rejects_flag_like_segments_and_strips_query() {
-    assert_eq!(parse_git_remote_url("https://github.com/--bad/repo.git"), None);
-    assert_eq!(parse_git_remote_url("https://github.com/owner/-repo.git"), None);
+    assert_eq!(
+        parse_git_remote_url("https://github.com/--bad/repo.git"),
+        None
+    );
+    assert_eq!(
+        parse_git_remote_url("https://github.com/owner/-repo.git"),
+        None
+    );
     assert_eq!(
         parse_git_remote_url("https://github.com/owner/repo?foo=bar#frag"),
         Some(("github.com".into(), "owner/repo".into())),
     );
-    assert_eq!(parse_git_remote_url("https://github.com/owner/../evil.git"), None);
+    assert_eq!(
+        parse_git_remote_url("https://github.com/owner/../evil.git"),
+        None
+    );
 }
 
 #[test]
@@ -106,14 +126,13 @@ async fn github_detail_rejects_non_git_workspace_instead_of_running_gh() {
         p.set_mode(0o755);
         std::fs::set_permissions(&fake_gh, p).unwrap();
     }
-    let res = get_workspace_github_detail_with_bin(
-        dir.path(),
-        Some(fake_gh),
-        GithubItemKind::Issue,
-        1,
-    )
-    .await;
-    assert!(res.is_err(), "detail must refuse non-git directory: {res:?}");
+    let res =
+        get_workspace_github_detail_with_bin(dir.path(), Some(fake_gh), GithubItemKind::Issue, 1)
+            .await;
+    assert!(
+        res.is_err(),
+        "detail must refuse non-git directory: {res:?}"
+    );
 }
 
 #[test]
@@ -147,5 +166,8 @@ fn jira_adf_parser_survives_deeply_nested_document() {
             "fields": { "summary": "Deep ADF", "description": node }
         }]
     });
-    assert_eq!(parse_jira_issues(&payload, "https://example.atlassian.net").len(), 1);
+    assert_eq!(
+        parse_jira_issues(&payload, "https://example.atlassian.net").len(),
+        1
+    );
 }

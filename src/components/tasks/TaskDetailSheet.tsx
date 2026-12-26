@@ -253,6 +253,76 @@ export function TaskDetailSheet({
                 )}
               >
                 <div className="min-w-0 space-y-6">
+                  {task.kind !== "discussion" &&
+                  run &&
+                  (run.state === "failed" ||
+                    run.state === "needs-you" ||
+                    (run.evidence && run.evidence.commands.length > 0)) ? (
+                    <div
+                      data-testid="detail-verification-summary"
+                      className={cn(
+                        "space-y-1.5 rounded-[8px] border px-3 py-2 text-caption",
+                        run.state === "failed" ||
+                          run.evidence?.commands.some((c) => c.status === "fail")
+                          ? "border-danger bg-danger-soft text-danger-text"
+                          : run.state === "needs-you"
+                            ? "border-warning bg-warning-soft text-warning-text"
+                            : "border-success bg-success-soft text-success-text",
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-fg-1">
+                          {run.state === "failed"
+                            ? "执行失败"
+                            : run.state === "needs-you"
+                              ? "待人工确认"
+                              : "验证证据"}
+                        </span>
+                        {run.evidence && run.evidence.commands.length > 0 && (
+                          <span className="font-mono text-[11px] tabular-nums">
+                            {run.evidence.commands.every((c) => c.status === "pass")
+                              ? `验证全绿 (${run.evidence.commands.length})`
+                              : `${run.evidence.commands.filter((c) => c.status === "pass").length}/${run.evidence.commands.length} 通过`}
+                          </span>
+                        )}
+                      </div>
+                      {run.detail && (
+                        <p className="m-0 text-[12px] text-fg-1">
+                          {run.detail}
+                        </p>
+                      )}
+                      {run.evidence && run.evidence.commands.length > 0 && (
+                        <ul className="m-0 flex list-none flex-col gap-0.5 p-0 font-mono text-[11px] text-fg-2">
+                          {run.evidence.commands.slice(0, 5).map((cmd, idx) => (
+                            <li key={idx} className="truncate">
+                              <span
+                                className={
+                                  cmd.status === "pass"
+                                    ? "text-success-text"
+                                    : cmd.status === "fail"
+                                      ? "text-danger-text"
+                                      : "text-fg-3"
+                                }
+                              >
+                                {cmd.status === "pass"
+                                  ? "✓"
+                                  : cmd.status === "fail"
+                                    ? "✗"
+                                    : "?"}
+                              </span>{" "}
+                              {cmd.command}
+                            </li>
+                          ))}
+                          {run.evidence.commands.length > 5 && (
+                            <li className="text-[10.5px] text-fg-3">
+                              其余 {run.evidence.commands.length - 5} 条验证命令…
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                    </div>
+                  ) : null}
+
                   {/* 先回答「任务是什么」，再回答「做出了什么」。 */}
                   <DescriptionSection
                     description={description}

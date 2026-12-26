@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#fffdfa">
+  <title>2.0.6 — 更新日志 — PHI</title>
+  <meta name="description" content="PHI 每个版本改了什么：新功能、改进与修复。">
+  <link rel="canonical" href="https://usephi.dev/changelog/2.0.6/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/changelog/2.0.6/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/changelog/2.0.6/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/changelog/2.0.6/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/changelog/2.0.6/">
+  <meta property="og:title" content="2.0.6 — 更新日志 — PHI">
+  <meta property="og:description" content="PHI 每个版本改了什么：新功能、改进与修复。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usephi.dev/changelog/2.0.6/">
+  <meta property="og:locale" content="zh_CN">
+  <link rel="icon" type="image/svg+xml" href="/assets/phi-app.svg">
+  <link rel="stylesheet" href="/css/style.css?v=flow-5">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/" aria-label="PHI 首页"><img src="/assets/phi-app.svg" width="34" height="34" alt=""><span>PHI</span></a>
+      <nav class="language-switch" aria-label="切换语言">
+        <select aria-label="切换语言" onchange="switch (this.value) { case &quot;https://usephi.dev/changelog/2.0.6/&quot;: window.location.assign(&quot;https://usephi.dev/changelog/2.0.6/&quot;); break; case &quot;https://usephi.dev/en/changelog/2.0.6/&quot;: window.location.assign(&quot;https://usephi.dev/en/changelog/2.0.6/&quot;); break; case &quot;https://usephi.dev/ja/changelog/2.0.6/&quot;: window.location.assign(&quot;https://usephi.dev/ja/changelog/2.0.6/&quot;); break; }">
+          <option value="https://usephi.dev/changelog/2.0.6/" lang="zh-CN" selected>中文</option>
+          <option value="https://usephi.dev/en/changelog/2.0.6/" lang="en">English</option>
+          <option value="https://usephi.dev/ja/changelog/2.0.6/" lang="ja">日本語</option>
+        </select>
+        <noscript>
+          <a href="https://usephi.dev/changelog/2.0.6/" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a>
+          <a href="https://usephi.dev/en/changelog/2.0.6/" lang="en" hreflang="en">English</a>
+          <a href="https://usephi.dev/ja/changelog/2.0.6/" lang="ja" hreflang="ja">日本語</a>
+        </noscript>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="changelog">
+    <section class="chapter wrap" aria-labelledby="version-title">
+      <div class="chapter-intro">
+        <p class="changelog-kicker">更新日志</p>
+        <h1 id="version-title">2.0.6</h1>
+        <time class="changelog-date" datetime="2026-12-26">2026-12-26</time>
+      </div>
+      <ul class="changelog-items">
+
+          <li>新增治理中心（Company Brain）与 Lead 六大管理职能（巡检、质检、财务预算、复盘提案、Bot 记分卡、1 页纸日报），独立持久化于 company_brain.json，支持定时自动落盘与零正文移动端唤醒。</li>
+          <li>上线金手指全域任务提炼与执行链路，支持从多端输入及 GitHub Issue / PR 评审一键转入基于工作树的任务卡片，并加固 URL 解析、UTF-8 解码与跨标签保存边界。</li>
+          <li>面向百人级并发团队大幅降低注意力占用：收件箱按失败置顶与折叠已完成、审阅队列新增 3 行 TL;DR 与 j/k/a/r/p/o 键盘分诊、侧栏新增舰队脉搏与实时状态点、全面接入 router:updated 实时推送与 30s 防抖手机唤醒。</li>
+          <li>加固批量通过、托盘快捷操作与审阅快捷键安全门禁，阻止误通过失败或未合并任务，修复 company_brain.json 并发与损坏覆盖风险、Bot 克隆状态错位、后台定时器并发与移动端 Diff 重置问题。</li>
+          <li>优化侧栏 Bot 筛选置顶与折叠入口、数字输入草稿缓冲、空状态与无障碍标签，并补齐多项确定性单测。</li>
+      </ul>
+      <p class="changelog-back"><a href="../">← 全部版本</a> · <a href="../2.0.5/">2.0.5 →</a></p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div class="footer-main">
+      <a class="brand" href="/" aria-label="PHI 首页"><img src="/assets/phi-app.svg" width="26" height="26" alt=""><span>PHI</span></a>
+      <div class="footer-links"><a href="https://github.com/GoatGit/phi">查看源码变更记录</a><a href="https://github.com/GoatGit/phi/releases/latest">Releases</a></div>
+    </div>
+    <p class="credits">完整的逐条变更也记录在仓库的 CHANGELOG 里。</p>
+  </footer>
+</body>
+</html>

@@ -109,6 +109,7 @@ interface BotEditorDialogProps {
 export function BotEditorDialog({
   open,
   initialBot,
+  workspaces = [],
   onOpenChange,
   onSave,
 }: BotEditorDialogProps) {
@@ -319,7 +320,7 @@ export function BotEditorDialog({
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [avatarPickerOpen]);
 
-  const isEditing = Boolean(initialBot?.id);
+  const isEditing = Boolean(draft.id);
   const agentPresets = useMemo(() => (open ? loadAgentPresets() : []), [open]);
 
   const featuredTemplates = useMemo(
@@ -1082,6 +1083,34 @@ export function BotEditorDialog({
               </div>
             )}
 
+            {workspaces.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-caption font-medium text-fg-2">
+                  {i18n.language.toLowerCase().startsWith("zh")
+                    ? "默认工作区（新建话题自动挂载）"
+                    : "Default Workspace"}
+                </span>
+                <select
+                  aria-label="默认工作区"
+                  value={draft.defaultWorkspace ?? ""}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      defaultWorkspace: e.target.value || null,
+                    }))
+                  }
+                  className="h-9 w-full rounded-xl border border-border bg-subtle px-3 text-caption text-fg-1 focus:border-border-strong focus:outline-none"
+                >
+                  <option value="">不自动挂载</option>
+                  {workspaces.map((ws) => (
+                    <option key={ws.root} value={ws.root}>
+                      {ws.name} ({ws.root})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* 层级协作上报权限硬策略（I-003）：Lead Bot 始终允许直接上报 */}
             {!isLeadBot(draft.id) && (
               <label className="flex items-start justify-between gap-3 rounded-xl border border-border bg-subtle px-3 py-2.5">
@@ -1174,6 +1203,25 @@ export function BotEditorDialog({
               >
                 导入模板
               </Button>
+              {isEditing && !isLeadBot(draft.id) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  title="保留当前配置（含连接器、技能与默认工作区）另存为新 Bot"
+                  onClick={() => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      id: "",
+                      name: `${prev.name.trim() || "Bot"} 副本`,
+                    }));
+                    toast.success("已转为新建副本，修改名称后保存即可");
+                  }}
+                  className="rounded-full px-2.5 text-[11px] text-action hover:text-fg-1"
+                >
+                  克隆 Bot
+                </Button>
+              )}
             </div>
             <Button
               type="button"

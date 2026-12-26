@@ -6312,7 +6312,12 @@ mod tests {
                 "@kilocode/cli",
                 "npm i -g @kilocode/cli@latest",
             ),
-            ("amp", "Amp", "@sourcegraph/amp", "npm i -g @sourcegraph/amp@latest"),
+            (
+                "amp",
+                "Amp",
+                "@sourcegraph/amp",
+                "npm i -g @sourcegraph/amp@latest",
+            ),
             (
                 "auggie",
                 "Auggie",

@@ -86,7 +86,7 @@
           </div>
           <div class="hero-shot-stage">
             <video class="hero-shot-media active" data-shot-panel="video" data-caption="ウォームペーパーのライト、チャコールダーク、純 TUI の 3 テーマを滑らかに切り替え。" src="../assets/shots/theme-showcase.mp4" poster="../assets/shots/tui-workbench.webp" autoplay muted loop playsinline preload="metadata" aria-label="PHI ライト・ダーク・純 TUI テーマ切り替えデモ"></video>
-            <img class="hero-shot-media" data-shot-panel="golden" data-caption="⌘⇧T でゴールデンフィンガーを起動：フォーム入力不要、エラー貼り付けや一言の音声入力だけで独立ワークツリーへ即起動。" src="../assets/shots/golden-finger.webp" alt="PHI ゴールデンフィンガー ゼロフォーム起動画面" loading="lazy">
+            <img class="hero-shot-media" data-shot-panel="golden" data-caption="⌘⇧T で即座に起動：フォーム不要でエラー貼り付けや一言入力だけで、Enter を押すと独立ワークツリーで Bot が実行します。" src="../assets/shots/golden-finger.webp" alt="PHI ゴールデンフィンガー フォーム不要の即座タスク化画面" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="tui" data-caption="オブシディアンのフラット面、等幅タイポグラフィ、アンバープロンプト、h/l/j/k キーボード操作バー。" src="../assets/shots/tui-workbench.webp" alt="PHI 純 TUI テーマワークベンチ" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="dark" data-caption="柔らかなリキッドグラス階層とアンバーのステータス光。長時間の開発でも目に優しい設計です。" src="../assets/shots/dark-workbench.webp" alt="PHI チャコールダークテーマワークベンチ" loading="lazy">
             <img class="hero-shot-media" data-shot-panel="light" data-caption="日中の長時間開発・レビューでも見やすいウォームペーパーのライトテーマ。" src="../assets/shots/light-workbench.webp" alt="PHI ウォームペーパーライトテーマワークベンチ" loading="lazy">
@@ -112,41 +112,41 @@
     <section class="section reveal" id="features">
       <div class="section-head center">
         <p class="eyebrow">主な機能</p>
-        <h2>問題発見からマルチ端末納品まで、<br>ひとつの流れで完結。</h2>
-        <p>チャット・ターミナル・ボード・Web を行き来する手間を省き、5 つの工程を 1 ウィンドウにまとめました。</p>
+        <h2>課題の発見からマルチ端末での納品まで、<br>ひとつの流れで最後まで完結。</h2>
+        <p>チャット・ターミナル・ボード・ブラウザを行き来する必要はありません。5 つすべてが 1 つのウィンドウに揃います。</p>
       </div>
 
-      <nav class="flow-strip" aria-label="主要ワークフロー">
-        <a class="flow-step" href="#feat-golden"><b>01</b> ゴールデンフィンガー</a>
+      <nav class="flow-strip" aria-label="コアワークフロー">
+        <a class="flow-step" href="#feat-golden"><b>01</b> ゴールデンフィンガー取り込み</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-group"><b>02</b> グループ連携</a>
+        <a class="flow-step" href="#feat-group"><b>02</b> グループ協業</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-worktree"><b>03</b> 独立コピー確認</a>
+        <a class="flow-step" href="#feat-worktree"><b>03</b> 独立コピーでレビュー</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-gateway"><b>04</b> ローカルゲートウェイ</a>
+        <a class="flow-step" href="#feat-gateway"><b>04</b> ローカルゲートウェイ保護</a>
         <span class="flow-arrow" aria-hidden="true">→</span>
-        <a class="flow-step" href="#feat-devices"><b>05</b> デバイス直結</a>
+        <a class="flow-step" href="#feat-devices"><b>05</b> マルチ端末直結</a>
       </nav>
 
       <div class="split" id="feat-golden">
         <div class="split-copy">
-          <h3>01 · ゴールデンフィンガー：見つけた場所からそのままタスク化</h3>
-          <p>コード・ターミナル・外部の過去セッション・チケットで問題を見つけても、コピペや長いフォーム入力は不要です。元の文脈を自動で添え、Enter ひとつでバックグラウンド Bot が動き出します。</p>
+          <h3>01 · ゴールデンフィンガー：見た場所からそのままタスク化</h3>
+          <p>コード・ターミナル・外部履歴セッション・チケットで課題を見つけたら、コピペも面倒なフォーム入力も不要。そのまま文脈を取り込み、Enter でバックグラウンドの Bot に実行を任せられます。</p>
           <ul>
-            <li>コード／Diff 選択行、ターミナルエラー、GitHub Issue・PR・失敗 CI、外部 CLI 履歴からワンクリック引き継ぎ</li>
-            <li>トレイ小窓・スマホのクリップボード＆音声フラッシュ入力に対応し、ウィンドウ切替なしで起票</li>
-            <li>既定はフォームなしの即起動。大きな方針は <code>1→N</code> で依存関係付きや並列ワークツリーの子カードに自動分割</li>
+            <li>コードや Diff 選択行、ターミナルエラー、GitHub Issue / PR / 失敗 CI、外部 CLI 履歴セッションからワンクリックで引き継ぎ</li>
+            <li>トレイ小窓やスマホからクリップボード・音声で即座にタスク化でき、メイン画面を切替ずに依頼可能</li>
+            <li>標準はフォーム不要。複雑な計画では切替可能： <code>1→N</code> 直列依存または並列ワークツリーのタスクカードへ自動分割</li>
           </ul>
         </div>
         <figure class="gf-shot-frame">
-          <img src="../assets/shots/golden-finger-batch.webp" alt="PHI ゴールデンフィンガー 1→N 一括分割画面" loading="lazy">
-          <figcaption>長い方針を複数の子タスクカードへ一括分割し、直列依存や並列ワークツリーで実行。</figcaption>
+          <img src="../assets/shots/golden-finger-batch.webp" alt="PHI ゴールデンフィンガー 1→N 一括タスク分割画面" loading="lazy">
+          <figcaption>長い計画をワンクリックで複数サブタスクに分割し、依存関係の連結や独立ワークツリー並列実行を自動化します。</figcaption>
         </figure>
       </div>
 
       <div class="split rev" id="feat-group">
         <div class="split-copy">
-          <h3>02 · グループ連携：分担・競走・リレー</h3>
+          <h3>02 · グループ協業：分担・競走・リレー</h3>
           <p>迷う設計やバグも、グループで 1 回聞くだけ。異なる役割やモデルが並行で競い合うことも、バトンを渡すようにリレーすることもできます。方向性はあなたが決め、Lead が段取りを分解します。</p>
           <ul>
             <li>25 種のオリジナルアバターで役割が一目瞭然</li>
@@ -168,7 +168,7 @@
 
       <div class="split" id="feat-worktree">
         <div class="split-copy">
-          <h3>03 · 独立コピー：レビューしてからマージ</h3>
+          <h3>03 · 独立コピー：変更を確認し、納得してからマージ</h3>
           <p>複数の Bot が同じリポジトリを同時に編集しても衝突しません。各タスクは独立した Git worktree で動き、差分を分かりやすく提示します。</p>
           <ul>
             <li>任意の行にコメントし、担当 Bot にそのまま差し戻し</li>
@@ -188,12 +188,12 @@
 
       <div class="compare-grid" style="margin-top: 22px;">
         <article class="bento-card" id="feat-gateway">
-          <h3>04 · ローカルゲートウェイ：自動切替＆明朗コスト</h3>
-          <p>4 プロトコル対応ローカルゲートウェイを内蔵。制限や障害時は自動で予備へ切り替わり、コストとキャッシュ節約額をリアルタイム記録。他ツールから使うなら <code>phi gateway</code> と <code>eval "$(phi gateway env)"</code> を実行するだけです。</p>
+          <h3>04 · ローカルゲートウェイ：障害時に自動切替、コストも明確</h3>
+          <p>4 プロトコル対応ローカルゲートウェイを内蔵。制限や障害時は自動で予備へ切り替わり、コストとキャッシュ節約額をリアルタイム記録。他ツールから使うなら  <code>phi gateway</code>  と  <code>eval "$(phi gateway env)"</code>  を実行するだけです。</p>
         </article>
         <article class="bento-card" id="feat-devices">
-          <h3>05 · デバイスハブ：PC とスマホを直結</h3>
-          <p>6 桁のワンタイムコードで複数 PC と iOS / Android を E2E 暗号化直結。クラウド保存不要で遠隔チーム・プロジェクト・受信箱・レビュー・ターミナルへ接続でき、サーバーでは <code>phi daemon start --with-gateway</code> でヘッドレス常駐できます。</p>
+          <h3>05 · デバイスハブ：PC とスマホを直接接続</h3>
+          <p>6 桁のワンタイムコードで複数 PC と iOS / Android を E2E 暗号化直結。クラウド保存不要で遠隔チーム・プロジェクト・受信箱・レビュー・ターミナルへ接続でき、サーバーでは  <code>phi daemon start --with-gateway</code>  でヘッドレス常駐できます。</p>
         </article>
       </div>
     </section>
@@ -208,7 +208,7 @@
           <div><b>1,788</b><span>内蔵アプリ</span></div>
           <div><b>23,306</b><span>実行アクション</span></div>
         </div>
-        <p class="desc">GitHub、Gmail、Notion、Feishu、Slack、Linear、Yuque などに対応。一度認証すれば、検索・タスク作成・連絡だけでなく、イベント起動タスクとの自動連携も行えます。さらに Linear・Jira・Sentry のチケットをクラウド中継なしでローカルから直接引き込み、ゴールデンフィンガーでそのままタスク化できます。</p>
+        <p class="desc">GitHub、Gmail、Notion、Feishu、Slack、Linear、Yuque など主要ツールに対応。一度連携すれば会話内で検索・タスク作成・メッセージ送信や外部イベント応答が可能。Linear・Jira・Sentry チケットはクラウド中継なしでローカル直接取得しタスク化できます。</p>
       </div>
     </section>
 
@@ -281,7 +281,7 @@
       </div>
       <div class="faq">
         <details><summary>すでに Claude Code / Codex を使っていますが、PHI も必要ですか？</summary><p>PHI はそれらを置き換えるのではなく、安定したゲートウェイとチームワークベンチを足します。既存のサブスクと設定のまま、自動フェイルオーバー・キャッシュ指標・ローカルコスト台帳を使い、並列編集・差分レビュー・1,788 アプリ連携を 1 ウィンドウで完結できます。</p></details>
-        <details><summary>ゴールデンフィンガーは通常のタスク作成と何が違いますか？</summary><p>通常の起票ではボードへ移動し、タイトルを入力し、本文を貼って担当を選ぶ必要があります。ゴールデンフィンガーはコード選択行・ターミナルエラー・GitHub / Linear / Jira / Sentry のチケット・外部 CLI の過去セッション・トレイやスマホの音声/クリップボードに直結し、フォームなしで文脈ごと独立ワークツリーに即起動します。長い計画も <code>1→N</code> で依存付き・並列カードへ一括分割できます。</p></details>
+        <details><summary>ゴールデンフィンガーと通常のタスク作成の違いは？</summary><p>通常のタスク作成ではボード移動・タイトル入力・原文貼り付け・担当指定が必要です。ゴールデンフィンガーはコード選択・ターミナルエラー・GitHub / Linear / Jira / Sentry チケット・外部セッション・トレイやスマホの音声/クリップボードに直結。フォーム不要で文脈を自動添付し、Enter で独立ワークツリー実行、長文計画もワンクリックで分割できます： <code>1→N</code> 複数の依存・並列タスクカード。</p></details>
         <details><summary>デスクトップ画面を開かずに、ゲートウェイやヘッドレスノードとして使えますか？</summary><p>はい。 <code>phi gateway</code>  を実行するとループバック上でローカルゲートウェイが起動し、続いて  <code>eval "$(phi gateway env)"</code>  で対応 CLI / IDE / SDK をフェイルオーバーと台帳へ接続できます。サーバーや Mac mini では  <code>phi daemon start --with-gateway</code>  でヘッドレス運用できます。</p></details>
         <details><summary>複数の AI が同じプロジェクトを同時に編集して、上書きされませんか？</summary><p>いいえ。タスクごとに専用の別コピーで編集するため、お互い干渉しません。完了後に 1 行ずつ差分を確認し、コメントで差し戻して、納得してからメインへ統合できます。</p></details>
         <details><summary>定期実行やイベント起動のタスクが暴走し続けませんか？</summary><p>いいえ。指定した時刻や対象イベント（メールやコード更新など）のときだけ起動します。リレー協業中も各ステップで一時停止・中止・軌道修正でき、履歴も残ります。</p></details>

@@ -285,11 +285,6 @@
     "コネクタ連携"
   ],
   [
-    "覆盖 GitHub、Gmail、Notion、飞书、Slack、Linear、语雀等常用软件。授权一次，AI 就能在对话里查信息、建待办、发消息，也能配合信号任务自动响应外部变化。",
-    "Works with GitHub, Gmail, Notion, Feishu, Slack, Linear, Yuque, and more. Authorize once so your AI can look things up, create tasks, send messages, and react automatically to incoming events.",
-    "GitHub、Gmail、Notion、Feishu、Slack、Linear、Yuque などに対応。一度認証すれば、検索・タスク作成・連絡だけでなく、イベント起動タスクとの自動連携も行えます。"
-  ],
-  [
     "开始前，你可能想先确认这几件事。",
     "A few things you might want to know before starting.",
     "使い始める前に確認しておきたいこと。"
@@ -525,21 +520,6 @@
     "日中の長時間開発・レビューでも見やすいウォームペーパーのライトテーマ。"
   ],
   [
-    "一个人带团队，靠这四件事撑起来。",
-    "One person, a full team — built on four things.",
-    "ひとりでチームを動かす、4 つの柱。"
-  ],
-  [
-    "从派活、改代码、防断线到多端协同，每个环节都落在同一个窗口里。",
-    "Dispatching tasks, editing safely, staying online, and syncing devices all happen in one window.",
-    "タスク配分・安全な編集・障害回避・マルチ端末連携をすべて 1 つのウィンドウに。"
-  ],
-  [
-    "01 · 拉群协作：分工、赛马、接力",
-    "01 · Group work: divide, race, relay",
-    "01 · グループ連携：分担・競走・リレー"
-  ],
-  [
     "遇到拿不准的方案或 bug，不用开好几个网页来回复制。在群里问一句，不同角色和模型可以同时出方案赛马，也能一棒接一棒自动接力；你定方向，总管拆解分工。",
     "Stuck on a design call or bug? Ask the group once. Different roles and models can race side by side or hand off step by step; you set direction, Lead breaks down the work.",
     "迷う設計やバグも、グループで 1 回聞くだけ。異なる役割やモデルが並行で競い合うことも、バトンを渡すようにリレーすることもできます。方向性はあなたが決め、Lead が段取りを分解します。"
@@ -558,11 +538,6 @@
     "个人习惯和项目规矩分开记，开新话题直接照做",
     "Separates personal habits from project rules so new topics pick them up automatically",
     "個人の好みとプロジェクトのルールを分けて記憶し、新しい話題でも即適用"
-  ],
-  [
-    "02 · 独立副本：改完审阅，满意再合",
-    "02 · Isolated copies: review first, merge when ready",
-    "02 · 独立コピー：レビューしてからマージ"
   ],
   [
     "多个 AI 同时改同一个项目也不会互相覆盖。每个任务都在干净的独立 Git 副本里动手，改完把差异整整齐齐摆在你面前。",
@@ -585,11 +560,6 @@
     "問題なければワンクリックでマージまたは PR 作成"
   ],
   [
-    "03 · 本地网关：断线自动换，花销算清楚",
-    "03 · Local gateway: auto-failover and clear costs",
-    "03 · ローカルゲートウェイ：自動切替＆明朗コスト"
-  ],
-  [
     "内置四协议本地流量网关，哪家限流或挂了自动切到备用线路，每笔请求花多少钱、省下多少缓存都实时记账。想给其他工具用，运行",
     "Built-in 4-protocol local gateway automatically fails over when a provider throttles or drops, and tracks cost and cache savings per request. To plug in any other tool, run ",
     "4 プロトコル対応ローカルゲートウェイを内蔵。制限や障害時は自動で予備へ切り替わり、コストとキャッシュ節約額をリアルタイム記録。他ツールから使うなら "
@@ -603,11 +573,6 @@
     "就能直接挂上来。",
     " to connect straight in.",
     " を実行するだけです。"
-  ],
-  [
-    "04 · 多端中心：电脑和手机直接连起来",
-    "04 · Devices Hub: connect computers and phones directly",
-    "04 · デバイスハブ：PC とスマホを直結"
   ],
   [
     "输入 6 位一次性配对码，多台电脑与 iOS / Android 手机就能端到端加密直连。不用上传云端，直接呼叫远端 AI 团队、项目、收件箱、审阅与终端；服务器可用",
@@ -653,5 +618,145 @@
     "内置模型网关，断线自动换。多端协作，时时在线。",
     "a built-in gateway switches on failure automatically, keeping devices synced.",
     "内蔵モデルゲートウェイが障害時に自動切替し、マルチ端末でいつでもつながります。"
+  ],
+  [
+    "01 · 金手指：看到哪，直接变任务",
+    "01 · Golden Finger: capture anywhere, become a task",
+    "01 · ゴールデンフィンガー：見た場所からそのままタスク化"
+  ],
+  [
+    "02 · 拉群协作：分工、赛马、接力",
+    "02 · Group collaboration: delegate, race, relay",
+    "02 · グループ協業：分担・競走・リレー"
+  ],
+  [
+    "03 · 独立副本：改完审阅，满意再合",
+    "03 · Isolated copies: review first, merge when ready",
+    "03 · 独立コピー：変更を確認し、納得してからマージ"
+  ],
+  [
+    "04 · 本地网关：断线自动换，花销算清楚",
+    "04 · Local gateway: auto-failover and clear cost tracking",
+    "04 · ローカルゲートウェイ：障害時に自動切替、コストも明確"
+  ],
+  [
+    "05 · 多端中心：电脑和手机直接连起来",
+    "05 · Devices Hub: connect desktop and mobile directly",
+    "05 · デバイスハブ：PC とスマホを直接接続"
+  ],
+  [
+    "PHI 金手指 1→N 批量拆卡界面",
+    "PHI Golden Finger 1-to-N task breakdown UI",
+    "PHI ゴールデンフィンガー 1→N 一括タスク分割画面"
+  ],
+  [
+    "PHI 金手指零表单闪念成卡界面",
+    "PHI Golden Finger zero-form quick capture UI",
+    "PHI ゴールデンフィンガー フォーム不要の即座タスク化画面"
+  ],
+  [
+    "一条闭环走到底。",
+    "one seamless loop from start to finish.",
+    "ひとつの流れで最後まで完結。"
+  ],
+  [
+    "不用在聊天、终端、看板和网页之间反复搬运，五件事全部落在同一个窗口里。",
+    "Stop copying between chat, terminal, boards, and browsers—all five live in one window.",
+    "チャット・ターミナル・ボード・ブラウザを行き来する必要はありません。5 つすべてが 1 つのウィンドウに揃います。"
+  ],
+  [
+    "从看见问题到多端交付，",
+    "From spotting an issue to multi-device delivery,",
+    "課題の発見からマルチ端末での納品まで、"
+  ],
+  [
+    "在代码、终端、外部历史会话或工单里发现问题，不用重新复制粘贴、也不用填一堆表单。唤起金手指，自动带上现场原文，回车就派给后台 Bot 开跑。",
+    "Spot an issue in code, terminals, external sessions, or tickets—no copy-pasting or long forms. Summon Golden Finger to attach context automatically and hit Enter to dispatch a background bot.",
+    "コード・ターミナル・外部履歴セッション・チケットで課題を見つけたら、コピペも面倒なフォーム入力も不要。そのまま文脈を取り込み、Enter でバックグラウンドの Bot に実行を任せられます。"
+  ],
+  [
+    "多张依赖或并行任务卡。",
+    "multiple dependent or parallel task cards.",
+    "複数の依存・並列タスクカード。"
+  ],
+  [
+    "多端直连",
+    "Direct multi-device link",
+    "マルチ端末直結"
+  ],
+  [
+    "托盘小窗与手机端支持剪贴板和语音闪念成卡，不切主窗口就能派活",
+    "Tray popup and mobile support clipboard and voice quick-capture without switching windows",
+    "トレイ小窓やスマホからクリップボード・音声で即座にタスク化でき、メイン画面を切替ずに依頼可能"
+  ],
+  [
+    "拉群协作",
+    "Group collaboration",
+    "グループ協業"
+  ],
+  [
+    "按 ⌘⇧T 唤起金手指闪念成卡：无需填表，粘贴报错或说一句话，回车即派后台 Bot 在独立工作树执行。",
+    "Press ⌘⇧T to open Golden Finger: no forms—paste an error or speak a line, hit Enter, and a bot runs it in an isolated worktree.",
+    "⌘⇧T で即座に起動：フォーム不要でエラー貼り付けや一言入力だけで、Enter を押すと独立ワークツリーで Bot が実行します。"
+  ],
+  [
+    "支持代码与 Diff 选行、终端报错、GitHub Issue / PR / 失败 CI、外部 CLI 历史会话一键接棒",
+    "One-click handoff from code/diff selections, terminal errors, GitHub Issues/PRs/failed CI, and external CLI sessions",
+    "コードや Diff 選択行、ターミナルエラー、GitHub Issue / PR / 失敗 CI、外部 CLI 履歴セッションからワンクリックで引き継ぎ"
+  ],
+  [
+    "普通建任务要先切看板、填标题、粘原文、再派人。金手指直接打通代码选行、终端报错、GitHub / Linear / Jira / Sentry 工单、外部历史会话以及托盘/手机语音剪贴板：不填表，自动带上下文，回车即在独立工作树开跑；长方案还能一键拆成",
+    "Traditional task creation makes you switch boards, type titles, paste logs, and assign someone. Golden Finger bridges code selections, terminal errors, GitHub/Linear/Jira/Sentry tickets, external sessions, and tray/mobile voice or clipboard—no forms, automatic context, Enter runs in an isolated worktree; long specs split in one click into",
+    "通常のタスク作成ではボード移動・タイトル入力・原文貼り付け・担当指定が必要です。ゴールデンフィンガーはコード選択・ターミナルエラー・GitHub / Linear / Jira / Sentry チケット・外部セッション・トレイやスマホの音声/クリップボードに直結。フォーム不要で文脈を自動添付し、Enter で独立ワークツリー実行、長文計画もワンクリックで分割できます："
+  ],
+  [
+    "本地网关兜底",
+    "Local gateway failover",
+    "ローカルゲートウェイ保護"
+  ],
+  [
+    "核心工作流",
+    "Core workflow",
+    "コアワークフロー"
+  ],
+  [
+    "独立副本审阅",
+    "Isolated worktree review",
+    "独立コピーでレビュー"
+  ],
+  [
+    "自动拆出串行依赖或并行工作树任务卡",
+    "Automatically splits into sequential dependent or parallel worktree cards",
+    "直列依存または並列ワークツリーのタスクカードへ自動分割"
+  ],
+  [
+    "覆盖 GitHub、Gmail、Notion、飞书、Slack、Linear、语雀等常用软件。授权一次，AI 就能在对话里查信息、建待办、发消息，也能配合信号任务自动响应外部变化；Linear、Jira、Sentry 工单还支持纯本地直拉转成金手指任务，零云端中转。",
+    "Covers GitHub, Gmail, Notion, Feishu, Slack, Linear, Yuque, and more. Authorize once so AI can search, create todos, send messages, and react to external signals; Linear, Jira, and Sentry tickets can be pulled locally into Golden Finger tasks with zero cloud relay.",
+    "GitHub、Gmail、Notion、Feishu、Slack、Linear、Yuque など主要ツールに対応。一度連携すれば会話内で検索・タスク作成・メッセージ送信や外部イベント応答が可能。Linear・Jira・Sentry チケットはクラウド中継なしでローカル直接取得しタスク化できます。"
+  ],
+  [
+    "金手指",
+    "Golden Finger",
+    "ゴールデンフィンガー"
+  ],
+  [
+    "金手指和普通建任务有什么区别？",
+    "How is Golden Finger different from normal task creation?",
+    "ゴールデンフィンガーと通常のタスク作成の違いは？"
+  ],
+  [
+    "金手指捕获",
+    "Golden Finger capture",
+    "ゴールデンフィンガー取り込み"
+  ],
+  [
+    "长方案一键拆为多张子任务卡，自动串联前置依赖或并行开跑独立工作树。",
+    "Split long plans into subtasks in one click, wiring dependencies sequentially or running isolated worktrees in parallel.",
+    "長い計画をワンクリックで複数サブタスクに分割し、依存関係の連結や独立ワークツリー並列実行を自動化します。"
+  ],
+  [
+    "默认零表单输入；遇到复杂方案可切到",
+    "Zero forms by default; for complex specs switch to",
+    "標準はフォーム不要。複雑な計画では切替可能："
   ]
 ]

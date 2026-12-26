@@ -1,5 +1,32 @@
 [
   {
+    "version": "2.0.6",
+    "date": "2026-12-26",
+    "items": {
+      "zh": [
+        "新增治理中心（Company Brain）与 Lead 六大管理职能（巡检、质检、财务预算、复盘提案、Bot 记分卡、1 页纸日报），独立持久化于 company_brain.json，支持定时自动落盘与零正文移动端唤醒。",
+        "上线金手指全域任务提炼与执行链路，支持从多端输入及 GitHub Issue / PR 评审一键转入基于工作树的任务卡片，并加固 URL 解析、UTF-8 解码与跨标签保存边界。",
+        "面向百人级并发团队大幅降低注意力占用：收件箱按失败置顶与折叠已完成、审阅队列新增 3 行 TL;DR 与 j/k/a/r/p/o 键盘分诊、侧栏新增舰队脉搏与实时状态点、全面接入 router:updated 实时推送与 30s 防抖手机唤醒。",
+        "加固批量通过、托盘快捷操作与审阅快捷键安全门禁，阻止误通过失败或未合并任务，修复 company_brain.json 并发与损坏覆盖风险、Bot 克隆状态错位、后台定时器并发与移动端 Diff 重置问题。",
+        "优化侧栏 Bot 筛选置顶与折叠入口、数字输入草稿缓冲、空状态与无障碍标签，并补齐多项确定性单测。"
+      ],
+      "en": [
+        "Added Governance Center (Company Brain) with six Lead governance roles (patrol, quality audit, FinOps, postmortem proposals, bot scorecard, and daily 1-page digest), persisted independently with scheduled digest generation and zero-body mobile wake notifications.",
+        "Shipped Golden Finger universal task distillation across surfaces plus one-click GitHub Issue/PR conversion into worktree-based tasks, hardening URL authority parsing, UTF-8 decoding, and tab-switch save guards.",
+        "Reduced attention overhead for large agent fleets with failed-first inbox buckets, 3-line review TL;DR cards, j/k/a/r/p/o keyboard triage, sidebar Fleet Pulse and live status dots, router:updated push sync, and 30s debounced mobile wakes.",
+        "Hardened batch accept, tray quick actions, and review hotkeys against swallowing failed or unmerged items; fixed company_brain.json race/corruption safety, bot clone state, scheduler concurrency, and mobile diff reset bugs.",
+        "Improved sidebar bot filtering and collapsed Governance access, buffered numeric inputs, accessibility roles, empty states, and regression test coverage."
+      ],
+      "ja": [
+        "ガバナンスセンター（Company Brain）と 6 つの管理機能（巡回・品質監査・FinOps・振り返り提案・Bot スコアカード・1 ページ日報）を追加し、独立保存・定時日報生成・本文なしモバイル起動通知に対応しました。",
+        "どこからでもタスクを抽出・実行できる機能と GitHub Issue / PR のワークツリータスク化を追加し、URL 解析・UTF-8 デコード・タブ切替時の保存保護を強化しました。",
+        "大規模フリートの負荷を削減するため、失敗優先の受信箱・3 行 TL;DR カード・j/k/a/r/p/o キーボード仕分け・サイドバーのフリート脈拍と状態ドット・リアルタイム更新・30 秒デバウンス通知を導入しました。",
+        "一括承認・トレイ操作・仕分けショートカットの安全保護を強化し、company_brain.json の破損/競合リスク、Bot 複製状態、タイマー競合、モバイル Diff リセット不具合を修正しました。",
+        "サイドバー検索の配置改善、数値入力のバッファリング、アクセシビリティ、空状態表示、回帰テストを充実させました。"
+      ]
+    }
+  },
+  {
     "version": "2.0.5",
     "date": "2026-12-25",
     "items": {

@@ -563,6 +563,7 @@ pub fn router_review_resolve(
     action: ReviewAction,
 ) -> Result<(), String> {
     let kick = resolve_review(&state.db, &root, &task_id, action)?;
+    runtime::emit_router_updated(&app, "review-resolve");
     if kick {
         runtime::kick(&app);
     }
@@ -1115,7 +1116,9 @@ pub async fn router_pause_task(
     task_id: String,
 ) -> Result<(), String> {
     let _guard = tick::TICK_LOCK.lock().await;
-    pause_task_locked(&app, &state.db, &root, &task_id).await
+    pause_task_locked(&app, &state.db, &root, &task_id).await?;
+    runtime::emit_router_updated(&app, "pause");
+    Ok(())
 }
 
 /// 「暂停」的实际动作。调用方必须已经持有 [`tick::TICK_LOCK`]。
@@ -1721,6 +1724,228 @@ pub(crate) fn resolve_confirmation(
     }
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchTaskItem {
+    pub root: String,
+    pub task_id: String,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BatchTaskAction {
+    Pause,
+    Requeue,
+    Accept,
+    Assign,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchTaskFailure {
+    pub root: String,
+    pub task_id: String,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchTaskResult {
+    pub ok_count: usize,
+    pub failed: Vec<BatchTaskFailure>,
+}
+
+/// 批量调度操作（百人并发减负）：单次调用处理多张任务并返回逐项失败清单。
+#[tauri::command]
+pub async fn router_batch_action(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<BatchTaskItem>,
+    action: BatchTaskAction,
+    agent_id: Option<String>,
+) -> Result<BatchTaskResult, String> {
+    if items.is_empty() {
+        return Ok(BatchTaskResult {
+            ok_count: 0,
+            failed: Vec::new(),
+        });
+    }
+    if items.len() > 200 {
+        return Err("单次批量操作最多支持 200 项任务".into());
+    }
+    let _guard = tick::TICK_LOCK.lock().await;
+    let mut ok_count = 0usize;
+    let mut failed = Vec::new();
+    let mut should_kick = false;
+    let now = store::now_ms();
+    let assign_target: Option<String> = match action {
+        BatchTaskAction::Assign => {
+            let aid = agent_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "missing-agent-id".to_string())?;
+            let settings = crate::bots::commands::ensure_lead_bot(&state.db)?;
+            if !settings.worker_apps.iter().any(|allowed| allowed == aid) {
+                return Err(format!("agent-not-allowed:{aid}"));
+            }
+            let agent = settings
+                .agent(aid)
+                .ok_or_else(|| format!("unknown-router-agent:{aid}"))?;
+            agent.ready(&state.db)?;
+            Some(aid.to_string())
+        }
+        _ => None,
+    };
+
+    for item in items {
+        let root = item.root.trim().to_string();
+        let task_id = item.task_id.trim().to_string();
+        if root.is_empty() || task_id.is_empty() {
+            failed.push(BatchTaskFailure {
+                root,
+                task_id,
+                error: "invalid-task-ref".into(),
+            });
+            continue;
+        }
+        let res: Result<bool, String> = match action {
+            BatchTaskAction::Pause => pause_task_locked(&app, &state.db, &root, &task_id)
+                .await
+                .map(|()| false),
+            BatchTaskAction::Requeue => match state.db.router_run(&root, &task_id) {
+                Ok(None) => Err("run-not-found".into()),
+                Ok(Some(run)) if run.state.is_running() => Err("运行中请先暂停后再重排".into()),
+                Ok(Some(_)) => state
+                    .db
+                    .set_router_state(&root, &task_id, RunState::Queued, Some("批量重新排队"), now)
+                    .map(|()| true)
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            },
+            BatchTaskAction::Accept => match state.db.router_run(&root, &task_id) {
+                Ok(None) => Err("run-not-found".into()),
+                Ok(Some(run)) if !matches!(run.state, RunState::Done | RunState::NeedsYou) => {
+                    Err(format!("当前状态（{}）不可直接通过", run.state.as_str()))
+                }
+                Ok(Some(_)) => resolve_review(&state.db, &root, &task_id, ReviewAction::Accept),
+                Err(e) => Err(e.to_string()),
+            },
+            BatchTaskAction::Assign => {
+                let aid = assign_target.as_deref().unwrap_or_default();
+                (|| {
+                    let workspace = crate::tasks::commands::open_in(&state.db, &root)?;
+                    let detail = crate::tasks::repository::read(&workspace, &task_id)
+                        .map_err(|e| e.to_string())?;
+                    crate::tasks::repository::set_assignees(
+                        &workspace,
+                        &task_id,
+                        &[aid.to_string()],
+                        &detail.task.fingerprint,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok(false)
+                })()
+            }
+        };
+        match res {
+            Ok(kick) => {
+                ok_count += 1;
+                if kick {
+                    should_kick = true;
+                }
+            }
+            Err(error) => failed.push(BatchTaskFailure {
+                root,
+                task_id,
+                error,
+            }),
+        }
+    }
+    if ok_count > 0 {
+        runtime::emit_router_updated(&app, "batch-action");
+    }
+    if should_kick {
+        runtime::kick(&app);
+    }
+    Ok(BatchTaskResult { ok_count, failed })
+}
+
+/// 读取独立公司级治理大脑与 Lead Bot 六大管理职能实时快照。
+#[tauri::command]
+pub fn governance_snapshot(
+    state: State<'_, AppState>,
+) -> Result<crate::super_agent::governance::GovernanceSnapshot, String> {
+    let dir = crate::config::get_app_config_dir();
+    crate::super_agent::governance::collect_snapshot(&state.db, &dir, store::now_ms())
+}
+
+/// 生成并存档今日 1 页纸治理日报（TL;DR + 红灯例外 + 预算账单）。
+#[tauri::command]
+pub fn governance_generate_digest(
+    state: State<'_, AppState>,
+) -> Result<crate::super_agent::governance::DailyDigestRecord, String> {
+    let dir = crate::config::get_app_config_dir();
+    crate::super_agent::governance::generate_daily_digest(&state.db, &dir, store::now_ms())
+}
+
+/// 更新公司治理大脑策略（含定时自动生成日报开关、时间与移动端零正文唤醒开关）。
+#[tauri::command]
+pub fn governance_update_policy(
+    app: tauri::AppHandle,
+    policy: crate::super_agent::governance::OrgPolicy,
+) -> Result<crate::super_agent::governance::OrgPolicy, String> {
+    let dir = crate::config::get_app_config_dir();
+    let saved = crate::super_agent::governance::update_policy(&dir, policy)?;
+    runtime::emit_router_updated(&app, "governance-policy");
+    Ok(saved)
+}
+
+/// 将 RSI 治理提案显式晋升进独立公司级记忆库（L2）。
+#[tauri::command]
+pub fn governance_promote_proposal(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    proposal_id: String,
+) -> Result<crate::super_agent::governance::OrgMemoryEntry, String> {
+    let dir = crate::config::get_app_config_dir();
+    let entry = crate::super_agent::governance::promote_proposal(&state.db, &dir, &proposal_id)?;
+    runtime::emit_router_updated(&app, "governance-promote");
+    Ok(entry)
+}
+
+/// 忽略某条 RSI 治理提案，避免重复打扰。
+#[tauri::command]
+pub fn governance_dismiss_proposal(proposal_id: String) -> Result<(), String> {
+    let dir = crate::config::get_app_config_dir();
+    crate::super_agent::governance::dismiss_proposal(&dir, &proposal_id)
+}
+
+/// 手动新增一条独立公司级治理记忆（L2）。
+#[tauri::command]
+pub fn governance_add_memory(
+    category: crate::super_agent::governance::MemoryCategory,
+    title: String,
+    content: String,
+) -> Result<crate::super_agent::governance::OrgMemoryEntry, String> {
+    let dir = crate::config::get_app_config_dir();
+    crate::super_agent::governance::add_memory_entry(
+        &dir,
+        category,
+        title,
+        content,
+        "human".into(),
+        store::now_ms(),
+    )
+}
+
+/// 删除一条独立公司级治理记忆（L2）。
+#[tauri::command]
+pub fn governance_delete_memory(id: String) -> Result<bool, String> {
+    let dir = crate::config::get_app_config_dir();
+    crate::super_agent::governance::delete_memory_entry(&dir, &id)
+}
+
 #[tauri::command]
 pub async fn router_resolve_task(
     app: tauri::AppHandle,
@@ -1740,6 +1965,7 @@ pub async fn router_resolve_task(
         expected_updated_at,
         &fingerprint,
     )?;
+    runtime::emit_router_updated(&app, "resolve-task");
     runtime::kick(&app);
     Ok(())
 }

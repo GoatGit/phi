@@ -19,6 +19,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   GitBranch,
   Globe,
@@ -62,6 +63,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { BotMarkdown } from "./BotMarkdown";
 import { BotMemoryDialog } from "./BotMemoryDialog";
+import { TaskRulesSheet } from "./TaskRulesSheet";
 import { BOT_ENGINE_OPTIONS, botEngineLabel } from "./BotEditorDialog";
 import { AttachmentChipsRow, ComposerPlusMenu } from "./ComposerPlusMenu";
 import { VoiceInputButton } from "./VoiceInputButton";
@@ -127,8 +129,45 @@ interface CapturedThreadStep {
   durationMs?: number | null;
 }
 const inFlightThreads = new Map<string, InFlightThreadState>();
-/** 按 threadId 持久化未发送草稿，切换 Bot/群组/话题时不丢失输入内容。 */
-const draftsByThread = new Map<string, string>();
+/** 按 threadId 持久化未发送草稿与附件，切换 Bot/群组/话题时不丢失、不串发附件。 */
+const BOT_DRAFTS_STORAGE_KEY = "phi:bot-drafts:v1";
+const MAX_PERSISTED_DRAFTS = 50;
+const MAX_CACHED_ATTACHMENTS_THREADS = 20;
+let persistDraftsTimer: number | null = null;
+function loadPersistedDrafts(): Map<string, string> {
+  const map = new Map<string, string>();
+  try {
+    const raw = localStorage.getItem(BOT_DRAFTS_STORAGE_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return map;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string" && v) map.set(k, v);
+    }
+  } catch {
+    // 忽略存储异常
+  }
+  return map;
+}
+function persistDrafts(map: Map<string, string>): void {
+  if (persistDraftsTimer !== null) {
+    window.clearTimeout(persistDraftsTimer);
+  }
+  persistDraftsTimer = window.setTimeout(() => {
+    persistDraftsTimer = null;
+    try {
+      const entries = Array.from(map.entries()).slice(-MAX_PERSISTED_DRAFTS);
+      localStorage.setItem(
+        BOT_DRAFTS_STORAGE_KEY,
+        JSON.stringify(Object.fromEntries(entries)),
+      );
+    } catch {
+      // 忽略配额异常
+    }
+  }, 300);
+}
+const draftsByThread = loadPersistedDrafts();
+const attachmentsByThread = new Map<string, ComposerAttachment[]>();
 const pendingOptimisticByThread = new Map<string, BotMessage>();
 const stepsByThread = new Map<string, CapturedThreadStep[]>();
 const inFlightListeners = new Set<() => void>();
@@ -198,6 +237,7 @@ interface BotChatPageProps {
     chatModel?: string | null,
   ) => Promise<void> | void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
+  onOpenWorkspaceFiles?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
 }
 
@@ -294,6 +334,7 @@ export function BotChatPage({
   onEditGroup,
   onUpdateBotEngine,
   onOpenWorkspaceBoard,
+  onOpenWorkspaceFiles,
   onOpenWorkspaceTerminal,
 }: BotChatPageProps) {
   const { t } = useTranslation();
@@ -472,6 +513,7 @@ export function BotChatPage({
     };
   }, []);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -589,17 +631,38 @@ export function BotChatPage({
     const id = activeThreadIdRef.current;
     if (!id) return;
     if (draft) {
+      draftsByThread.delete(id);
       draftsByThread.set(id, draft);
     } else {
       draftsByThread.delete(id);
     }
+    persistDrafts(draftsByThread);
   }, [draft]);
+
+  useEffect(() => {
+    const id = activeThreadIdRef.current;
+    if (!id) return;
+    if (attachments.length > 0) {
+      attachmentsByThread.delete(id);
+      attachmentsByThread.set(id, attachments);
+      while (attachmentsByThread.size > MAX_CACHED_ATTACHMENTS_THREADS) {
+        const oldestKey = attachmentsByThread.keys().next().value;
+        if (oldestKey === undefined) break;
+        attachmentsByThread.delete(oldestKey);
+      }
+    } else {
+      attachmentsByThread.delete(id);
+    }
+  }, [attachments]);
 
   useEffect(() => {
     const restored = activeThreadId
       ? (draftsByThread.get(activeThreadId) ?? "")
       : "";
     setDraft(restored);
+    setAttachments(
+      activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : [],
+    );
   }, [activeThreadId]);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
@@ -1171,6 +1234,9 @@ export function BotChatPage({
     async (threadId: string) => {
       try {
         await botsApi.deleteThread(threadId);
+        draftsByThread.delete(threadId);
+        attachmentsByThread.delete(threadId);
+        persistDrafts(draftsByThread);
         const remaining = threadsRef.current.filter((th) => th.id !== threadId);
         setThreads((prev) => prev.filter((th) => th.id !== threadId));
         if (remaining.length > 0) {
@@ -1203,6 +1269,11 @@ export function BotChatPage({
     if (otherIds.length === 0) return;
     try {
       const deleted = await botsApi.deleteThreads(otherIds);
+      for (const id of otherIds) {
+        draftsByThread.delete(id);
+        attachmentsByThread.delete(id);
+      }
+      persistDrafts(draftsByThread);
       setThreads((prev) => prev.filter((th) => th.id === keepId));
       setConfirmClearOtherThreads(false);
       toast.success(`已清理 ${deleted} 个历史话题`);
@@ -1340,7 +1411,14 @@ export function BotChatPage({
           id: targetId,
           threadId: sentThreadId,
         });
-        playNotifyChime("done");
+        const hasErr = res.replies.some((r) => r.status === "error");
+        const hasAwait = res.replies.some(
+          (r) =>
+            r.status === "awaiting-user" ||
+            (typeof r.content === "string" &&
+              r.content.includes("[[AWAIT_USER]]")),
+        );
+        playNotifyChime(hasErr ? "error" : hasAwait ? "needsYou" : "done");
         // 即使组件在等待期间被卸载再切回，也通过 completedThreadListeners 通知当前视图拉取最新消息
         if (activeThreadIdRef.current === sentThreadId) {
           setMessages((prev) => {
@@ -2297,6 +2375,18 @@ export function BotChatPage({
         variant="ghost"
         size="sm"
         className="h-7 w-7 p-0"
+        aria-label="定时与信号规则"
+        title="定时与信号规则"
+        onClick={() => setRulesOpen(true)}
+      >
+        <Clock className="h-3.5 w-3.5" />
+      </Button>
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 w-7 p-0"
         aria-label={t("common.edit")}
         onClick={() => {
           if (targetKind === "bot" && bot) onEditBot(bot);
@@ -2315,20 +2405,41 @@ export function BotChatPage({
       liveStatus.openTasks > 0 ||
       liveStatus.dirtyCount > 0) ? (
       <div className="flex min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-[11px] text-fg-2">
-        {liveStatus.branch && (
-          <span
-            title={liveStatus.branch}
-            className="inline-flex max-w-[116px] shrink items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1"
-          >
-            <GitBranch className="h-3 w-3 shrink-0 text-fg-3" />
-            <span className="truncate">{liveStatus.branch}</span>
-          </span>
-        )}
-        {liveStatus.dirtyCount > 0 && (
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-warning-soft px-2 py-0.5 text-warning-text">
-            {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
-          </span>
-        )}
+        {liveStatus.branch &&
+          (onOpenWorkspaceFiles ? (
+            <button
+              type="button"
+              title={`${liveStatus.branch} · 点击查看文件与 Git 变更`}
+              onClick={() => onOpenWorkspaceFiles(activeThread.workspaceRoot!)}
+              className="inline-flex max-w-[280px] shrink items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1 transition-colors hover:border-action hover:text-fg-1"
+            >
+              <GitBranch className="h-3 w-3 shrink-0 text-fg-3" />
+              <span className="truncate">{liveStatus.branch}</span>
+            </button>
+          ) : (
+            <span
+              title={liveStatus.branch}
+              className="inline-flex max-w-[280px] shrink items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[11px] text-fg-1"
+            >
+              <GitBranch className="h-3 w-3 shrink-0 text-fg-3" />
+              <span className="truncate">{liveStatus.branch}</span>
+            </span>
+          ))}
+        {liveStatus.dirtyCount > 0 &&
+          (onOpenWorkspaceFiles ? (
+            <button
+              type="button"
+              title="点击查看变更文件与 Diff"
+              onClick={() => onOpenWorkspaceFiles(activeThread.workspaceRoot!)}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-warning-soft px-2 py-0.5 text-warning-text transition-opacity hover:opacity-85"
+            >
+              {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
+            </button>
+          ) : (
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-warning-soft px-2 py-0.5 text-warning-text">
+              {t("bots.liveStatus.dirty", { count: liveStatus.dirtyCount })}
+            </span>
+          ))}
         {!embedded && liveStatus.openTasks > 0 && (
           <button
             type="button"
@@ -2555,6 +2666,26 @@ export function BotChatPage({
                       onPromoteToTask={(content, botId) =>
                         void handlePromoteToTask(content, botId)
                       }
+                      onAppendMemory={(content, botId) => {
+                        const targetBotId =
+                          botId ?? (targetKind === "bot" ? targetId : null);
+                        if (!targetBotId) return;
+                        const summary = content
+                          .replace(/\s+/g, " ")
+                          .trim()
+                          .slice(0, 400);
+                        if (!summary) return;
+                        const wsRoot = activeThread?.workspaceRoot ?? null;
+                        void botsApi
+                          .appendMemory(
+                            targetBotId,
+                            wsRoot ? "workspace" : "global",
+                            wsRoot,
+                            summary,
+                          )
+                          .then(() => toast.success("已记入 Bot 记忆"))
+                          .catch((err) => toast.error(String(err)));
+                      }}
                       onQuoteReply={(content) => {
                         const excerpt =
                           content
@@ -3804,6 +3935,18 @@ export function BotChatPage({
         workspaceRoot={activeThread?.workspaceRoot ?? null}
         onOpenChange={setMemoryOpen}
       />
+
+      <TaskRulesSheet
+        open={rulesOpen}
+        onOpenChange={setRulesOpen}
+        targetKind={targetKind}
+        targetId={targetId}
+        targetName={
+          targetKind === "bot"
+            ? (bot?.name ?? targetId)
+            : (group?.name ?? targetId)
+        }
+      />
     </div>
   );
 }
@@ -3819,6 +3962,7 @@ function MessageBubble({
   onContinueRelay,
   onDismissRelay,
   onPromoteToTask,
+  onAppendMemory,
   onQuoteReply,
   onRetry,
   onOpenWorkspaceBoard,
@@ -3831,6 +3975,7 @@ function MessageBubble({
   onContinueRelay: (steering?: string) => void;
   onDismissRelay: () => void;
   onPromoteToTask: (content: string, assigneeBotId: string | null) => void;
+  onAppendMemory?: (content: string, botId: string | null) => void;
   onQuoteReply: (content: string) => void;
   onRetry: () => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
@@ -4069,6 +4214,17 @@ function MessageBubble({
               <Quote className="h-3 w-3" />
               <span>{t("bots.actions.quote")}</span>
             </button>
+
+            {onAppendMemory && (
+              <button
+                type="button"
+                onClick={() => onAppendMemory(actionableContent, actionableBotId)}
+                className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <BookOpen className="h-3 w-3" />
+                <span>记入记忆</span>
+              </button>
+            )}
 
             {mountedWorkspaceRoot && (
               <button

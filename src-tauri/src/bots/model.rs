@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 pub const LEAD_BOT_ID: &str = "lead";
 /// 默认 Lead Bot 的头像键（与看板 Lead 使用的 `router` 派生头像保持一致）。
 pub const LEAD_BOT_DEFAULT_AVATAR: &str = "avatar-05";
-/// 群组最大成员数上限，防止单轮扇出失控。
-pub const MAX_GROUP_MEMBERS: usize = 8;
+/// 群组最大逻辑编制上限（支持部门级大群按需点名/路由）。
+pub const MAX_GROUP_MEMBERS: usize = 32;
+/// `@all` 单轮直接并发扇出硬上限，防止大群误触同时烧光额度。
+pub const MAX_DIRECT_FANOUT: usize = 8;
 /// 同题竞跑（Arena）单轮并发候选上限。
 pub const MAX_ARENA_MEMBERS: usize = 4;
 /// 自动接力（Relay）最小跳数。

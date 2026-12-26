@@ -84,24 +84,28 @@ pub(crate) async fn run(ctx: TickContext<'_>, trigger: &str) -> Result<TickOutco
     // 会一直占着并发名额，看起来像「调度器停了」。
     // 这一步只读写自己的运行态，不派发、不调判官，所以调度器关着时也要跑：
     // 关掉/重启后没人收尾，卡片会永远挂着「运行中」。
-    reconcile(
+    let deferred_memories = reconcile_inner(
         ctx.db,
         &settings,
         ctx.now,
         &crate::exit_hook::journal_path(),
         ctx.workers,
-        ctx.judge,
         &mut report,
     )
     .await;
 
     if !settings.enabled {
         report.skipped = Some("disabled".into());
-        return finish(ctx.db, report, steps, started);
+        let outcome = finish(ctx.db, report, steps, started);
+        drop(_one_at_a_time);
+        for (run, state, body) in deferred_memories {
+            remember_outcome(ctx.judge, &settings, &run, state, body.as_deref()).await;
+        }
+        return outcome;
     }
 
-    // 成功保留的工作树到期清理（R-WT-4）：在取快照之前做，删树不影响本轮候选。
-    sweep_worktrees(ctx.db, &settings, ctx.now);
+    // 成功保留的工作树到期清理（R-WT-4）：节流至每 10 分钟最多扫一次，避免每轮持有 TICK_LOCK 全盘遍历 Git。
+    sweep_worktrees_if_due(ctx.db, &settings, ctx.now);
 
     // ---------------------------------------------------------------- 快照
     let mut scan = snapshot::collect(ctx.db)?;
@@ -110,7 +114,12 @@ pub(crate) async fn run(ctx: TickContext<'_>, trigger: &str) -> Result<TickOutco
     report.degraded.extend(scan.notes.clone());
     if scan.candidates.is_empty() {
         report.skipped = Some("no-tasks".into());
-        return finish(ctx.db, report, steps, started);
+        let outcome = finish(ctx.db, report, steps, started);
+        drop(_one_at_a_time);
+        for (run, state, body) in deferred_memories {
+            remember_outcome(ctx.judge, &settings, &run, state, body.as_deref()).await;
+        }
+        return outcome;
     }
     // 巡检：看板上的事实优先于运行记录。一张卡还挂在执行列上，运行记录却说它
     // 「完成 / 失败 / 等人确认」，那它既没在跑、也没完成——正是该被重新派发的那类。
@@ -332,7 +341,12 @@ pub(crate) async fn run(ctx: TickContext<'_>, trigger: &str) -> Result<TickOutco
         }
     }
 
-    finish(ctx.db, report, steps, started)
+    let outcome = finish(ctx.db, report, steps, started);
+    drop(_one_at_a_time);
+    for (run, state, body) in deferred_memories {
+        remember_outcome(ctx.judge, &settings, &run, state, body.as_deref()).await;
+    }
+    outcome
 }
 
 /// 按仓库分组，组内顺序与候选顺序一致。
@@ -949,6 +963,18 @@ pub(crate) fn drop_worktree(root: &str, task_id: &str, delete_branch: bool) -> O
 ///
 /// 按卡片记录的创建时刻算，不按目录 mtime：人在树里改过文件，mtime 早就不是
 /// 「什么时候开出来的」了。只动已经完成的卡；失败与等人的树由各自的分支处理。
+fn sweep_worktrees_if_due(db: &Database, settings: &RouterSettings, now: i64) {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    const SWEEP_INTERVAL_MS: i64 = 10 * 60 * 1000;
+    static LAST_SWEEP_MS: AtomicI64 = AtomicI64::new(0);
+    let prev = LAST_SWEEP_MS.load(Ordering::Relaxed);
+    if prev > 0 && now >= prev && now.saturating_sub(prev) < SWEEP_INTERVAL_MS {
+        return;
+    }
+    LAST_SWEEP_MS.store(now, Ordering::Relaxed);
+    sweep_worktrees(db, settings, now);
+}
+
 pub(crate) fn sweep_worktrees(db: &Database, settings: &RouterSettings, now: i64) {
     if settings.worktree_keep_days <= 0 {
         return;
@@ -997,6 +1023,7 @@ pub(crate) fn sweep_worktrees(db: &Database, settings: &RouterSettings, now: i64
 ///
 /// 「还在不在」问运行时（[`WorkerRuntime::probe`]），不问进程名也不问 pane：
 /// zellij 的 session 活着不等于任务在跑，pane 退出也不等于任务完成。
+#[cfg(test)]
 pub(crate) async fn reconcile(
     db: &Database,
     settings: &RouterSettings,
@@ -1006,7 +1033,24 @@ pub(crate) async fn reconcile(
     judge: &dyn Judge,
     report: &mut TickReport,
 ) {
-    let Ok(runs) = db.router_runs() else { return };
+    let deferred = reconcile_inner(db, settings, now, journal, workers, report).await;
+    for (run, state, body) in deferred {
+        remember_outcome(judge, settings, &run, state, body.as_deref()).await;
+    }
+}
+
+async fn reconcile_inner(
+    db: &Database,
+    settings: &RouterSettings,
+    now: i64,
+    journal: &std::path::Path,
+    workers: &dyn WorkerRuntime,
+    report: &mut TickReport,
+) -> Vec<(crate::super_agent::model::TaskRun, RunState, Option<String>)> {
+    let mut deferred_memories = Vec::new();
+    let Ok(runs) = db.router_runs() else {
+        return deferred_memories;
+    };
     for run in runs {
         if run.state == RunState::Failed && run.attempts >= settings.max_attempts {
             let detail =
@@ -1189,7 +1233,48 @@ pub(crate) async fn reconcile(
                     )
                 }
             }
-            Some(code) => (RunState::Failed, format!("worker 退出码 {code}")),
+            Some(code) => {
+                // 使用 exit_hook::classify 做基础退出码分类；当前尚未将代理错误与会话尾部标记
+                // 接入 reconcile_inner，故 proxy/session_markers 暂时留空。
+                let verdict =
+                    crate::exit_hook::classify::classify(&crate::exit_hook::classify::Evidence {
+                        exit_code: code,
+                        proxy: Vec::new(),
+                        session_markers: Vec::new(),
+                    });
+                match verdict {
+                    crate::exit_hook::classify::Verdict::Interrupted => (
+                        RunState::Failed,
+                        format!("worker 被外部中断（退出码 {code}），请按需重排"),
+                    ),
+                    crate::exit_hook::classify::Verdict::Failed { kind, reason } => {
+                        use crate::exit_hook::classify::FailureKind;
+                        let hint = match kind {
+                            FailureKind::Quota => "额度或限流异常，建议切换链路或延后重试",
+                            FailureKind::Context => "上下文超限，建议开新会话交接",
+                            FailureKind::Provider => "上游供应商波动，冷却后自动重试",
+                            FailureKind::Crash => "进程异常退出",
+                        };
+                        let state = if kind.worth_retrying() {
+                            RunState::Failed
+                        } else if matches!(kind, FailureKind::Quota | FailureKind::Context) {
+                            RunState::NeedsYou
+                        } else {
+                            RunState::Failed
+                        };
+                        (
+                            state,
+                            format!(
+                                "worker 退出码 {code}（{}：{reason}），{hint}",
+                                kind.as_str()
+                            ),
+                        )
+                    }
+                    crate::exit_hook::classify::Verdict::Completed => {
+                        (RunState::Failed, format!("worker 退出码 {code}"))
+                    }
+                }
+            }
             None => {
                 // 既没有退出记录，运行时也查不到它：worker 是被打断的（客户端重启、
                 // 机器重启、pane 没了），不是「跑完了」。卡片还挂在执行列时，这正是
@@ -1298,13 +1383,16 @@ pub(crate) async fn reconcile(
         if let Some(evidence) = evidence.as_ref() {
             append_evidence_to_card(&run.root, &run.task_id, evidence);
         }
-        // 成功的那一轮问一句「这条值得记吗」，值得才记（R-MEM-3）。
-        remember_outcome(judge, settings, &run, state, body.as_deref()).await;
+        // 成功的那一轮延后到 TICK_LOCK 释放后再问 LLM 判官是否值得写入记忆（R-MEM-3 / F-061）。
+        if settings.memory_enabled && state == RunState::Done {
+            deferred_memories.push((run.clone(), state, body));
+        }
         let _ = db.release_router_lease(&run.root, &run.task_id);
         report
             .degraded
             .push(format!("reconciled:{}:{}", run.task_id, state.as_str()));
     }
+    deferred_memories
 }
 
 /// 用一次调用同时问「哪几张现在值得动」：每张卡一个问题，noul 概率过阈值才算数。

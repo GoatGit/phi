@@ -334,6 +334,13 @@ describe("routing flow model", () => {
       "kirocli",
       "goose",
       "aider",
+      "qodercli",
+      "workbuddy",
+      "qwencode",
+      "deepseekcli",
+      "kilocode",
+      "ampcli",
+      "auggie",
       "customcli",
     ]);
     expect(apps[0]).toMatchObject({
@@ -425,6 +432,13 @@ describe("routing flow model", () => {
       "kirocli",
       "goose",
       "aider",
+      "qodercli",
+      "workbuddy",
+      "qwencode",
+      "deepseekcli",
+      "kilocode",
+      "ampcli",
+      "auggie",
       "customcli",
     ]);
   });
