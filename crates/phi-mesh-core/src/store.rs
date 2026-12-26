@@ -64,10 +64,28 @@ impl JsonFileTrustStore {
         }
         let raw = serde_json::to_string_pretty(nodes)
             .map_err(|e| format!("序列化设备列表失败：{e}"))?;
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, raw).map_err(|e| format!("写入临时设备列表失败：{e}"))?;
-        fs::rename(&tmp, &self.path).map_err(|e| format!("提交设备列表失败：{e}"))?;
-        Ok(())
+        let tmp = self.path.with_file_name(format!(
+            "{}.{}.tmp",
+            self.path.file_name().and_then(|n| n.to_str()).unwrap_or("nodes.json"),
+            std::process::id()
+        ));
+        let write_res: Result<(), String> = (|| {
+            use std::io::Write;
+            let mut file = fs::File::create(&tmp).map_err(|e| format!("创建临时设备列表失败：{e}"))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+            }
+            file.write_all(raw.as_bytes()).map_err(|e| format!("写入临时设备列表失败：{e}"))?;
+            file.sync_all().map_err(|e| format!("刷盘临时设备列表失败：{e}"))?;
+            drop(file);
+            fs::rename(&tmp, &self.path).map_err(|e| format!("提交设备列表失败：{e}"))
+        })();
+        if write_res.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        write_res
     }
 }
 

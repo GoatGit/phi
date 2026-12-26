@@ -1309,79 +1309,54 @@ fn read_embedded_secrets(data_dir: &Path) -> Option<EmbeddedSecrets> {
     })
 }
 
+fn embedded_spawn_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecrets), String> {
-    let data_dir = dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".phi")
-        .join("open-connector");
+    let data_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join(".phi").join("open-connector");
     let port = EMBEDDED_OPENCONNECTOR_PORT;
     let health_url = format!("http://127.0.0.1:{port}/health");
-
-    // 1. 若已在运行且健康，直接复用
-    let already_alive = probe_http_url(&health_url).await.reachable;
-    if already_alive {
+    let _spawn_guard = embedded_spawn_lock().lock().await;
+    if probe_http_url(&health_url).await.reachable {
         if let Some(secrets) = read_embedded_secrets(&data_dir) {
             if let Ok(mut slot) = embedded_slot().lock() {
                 slot.data_dir = Some(data_dir);
-                slot.secrets = Some(EmbeddedSecrets {
-                    admin_token: secrets.admin_token.clone(),
-                    runtime_token: secrets.runtime_token.clone(),
-                });
+                slot.secrets = Some(EmbeddedSecrets { admin_token: secrets.admin_token.clone(), runtime_token: secrets.runtime_token.clone() });
             }
             return Ok((port, secrets));
         }
     }
-
-    let node_bin =
-        resolve_phi_node_binary(app).ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
-    let script = resolve_embedded_sidecar_script(app)
-        .ok_or_else(|| "未找到内嵌 sidecar-connectors/src/server.mjs".to_string())?;
-
+    let node_bin = resolve_phi_node_binary(app).ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
+    let script = resolve_embedded_sidecar_script(app).ok_or_else(|| "未找到内嵌 sidecar-connectors/src/server.mjs".to_string())?;
     let _ = std::fs::create_dir_all(&data_dir);
-
     let need_spawn = {
-        let Ok(mut slot) = embedded_slot().lock() else {
-            return Err("内嵌 OpenConnector 状态锁异常".into());
-        };
-        match slot.child.as_mut() {
-            Some(c) => !matches!(c.try_wait(), Ok(None)),
-            None => true,
-        }
+        let Ok(mut slot) = embedded_slot().lock() else { return Err("内嵌 OpenConnector 状态锁异常".into()); };
+        slot.child.as_mut().map_or(true, |c| !matches!(c.try_wait(), Ok(None)))
     };
-
     if need_spawn {
-        let child = Command::new(&node_bin)
-            .arg(&script)
-            .env("PHI_OC_DATA_DIR", &data_dir)
-            .env("PHI_OC_PORT", port.to_string())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("拉起内嵌 OpenConnector 失败：{e}"))?;
+        let child = Command::new(&node_bin).arg(&script).env("PHI_OC_DATA_DIR", &data_dir).env("PHI_OC_PORT", port.to_string()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("拉起内嵌 OpenConnector 失败：{e}"))?;
         if let Ok(mut slot) = embedded_slot().lock() {
             slot.child = Some(child);
             slot.port = port;
             slot.data_dir = Some(data_dir.clone());
         }
     }
-
-    // 最多等待 ~6 秒直到健康检查通过
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(300)).await;
         if probe_http_url(&health_url).await.reachable {
             if let Some(secrets) = read_embedded_secrets(&data_dir) {
                 if let Ok(mut slot) = embedded_slot().lock() {
-                    slot.secrets = Some(EmbeddedSecrets {
-                        admin_token: secrets.admin_token.clone(),
-                        runtime_token: secrets.runtime_token.clone(),
-                    });
+                    slot.secrets = Some(EmbeddedSecrets { admin_token: secrets.admin_token.clone(), runtime_token: secrets.runtime_token.clone() });
                 }
                 return Ok((port, secrets));
             }
         }
     }
-
+    if let Ok(mut slot) = embedded_slot().lock() {
+        if let Some(mut stale) = slot.child.take() { let _ = stale.kill(); let _ = stale.wait(); }
+    }
     Err("内嵌 OpenConnector 启动超时，请重试".into())
 }
 

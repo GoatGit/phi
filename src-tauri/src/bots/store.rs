@@ -882,20 +882,24 @@ impl Database {
 
     /// 解除线程中所有处于 `awaiting-user` 状态的 Relay 挂起标记，供用户手动结束接力或继续前清理旧横幅。
     pub fn dismiss_relay_awaiting(&self, thread_id: &str) -> Result<usize, AppError> {
-        let messages = self.list_bot_messages(thread_id)?;
-        let mut updated = 0usize;
         let conn = lock_conn!(self.conn);
-        for mut msg in messages {
-            let mut changed = msg.status == MessageStatus::AwaitingUser;
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        let rows: Vec<(String, String, String)> = {
+            let mut stmt = tx.prepare("SELECT id, status, attachments_json FROM bot_messages WHERE thread_id = ?1").map_err(db_err)?;
+            let mapped = stmt.query_map(params![thread_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db_err)?;
+            mapped.collect::<Result<Vec<_>, _>>().map_err(db_err)?
+        };
+        let mut updated = 0usize;
+        for (id, status_str, attach_raw) in rows {
+            let mut status = MessageStatus::parse(&status_str);
+            let mut attachments: Vec<BotAttachment> =
+                serde_json::from_str(&attach_raw).unwrap_or_default();
+            let mut changed = status == MessageStatus::AwaitingUser;
             if changed {
-                msg.status = MessageStatus::Done;
+                status = MessageStatus::Done;
             }
-            for att in &mut msg.attachments {
-                if let BotAttachment::RelayHandoff {
-                    awaiting_user: ref mut flag,
-                    ..
-                } = att
-                {
+            for att in &mut attachments {
+                if let BotAttachment::RelayHandoff { awaiting_user: ref mut flag, .. } = att {
                     if *flag {
                         *flag = false;
                         changed = true;
@@ -903,17 +907,16 @@ impl Database {
                 }
             }
             if changed {
-                let attach_json = serde_json::to_string(&msg.attachments).map_err(db_err)?;
-                conn.execute(
-                    "UPDATE bot_messages
-                     SET status = ?1, attachments_json = ?2
-                     WHERE id = ?3",
-                    params![msg.status.as_str(), attach_json, msg.id],
+                let attach_json = serde_json::to_string(&attachments).map_err(db_err)?;
+                tx.execute(
+                    "UPDATE bot_messages SET status = ?1, attachments_json = ?2 WHERE id = ?3",
+                    params![status.as_str(), attach_json, id],
                 )
                 .map_err(db_err)?;
                 updated += 1;
             }
         }
+        tx.commit().map_err(db_err)?;
         Ok(updated)
     }
 

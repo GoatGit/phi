@@ -1465,7 +1465,14 @@ async fn invoke_antigravity_cli(
         })?
         .map_err(|e| format!("agy-wait-failed: {e}"))?;
     let stderr = match stderr_handle.take() {
-        Some(h) => h.await.unwrap_or_default().trim().to_string(),
+        Some(mut h) => match tokio::time::timeout(std::time::Duration::from_secs(2), &mut h).await {
+            Ok(Ok(s)) => s.trim().to_string(),
+            Ok(Err(_)) => String::new(),
+            Err(_) => {
+                h.abort();
+                String::new()
+            }
+        },
         None => String::new(),
     };
     let elapsed_ms = started.elapsed().as_millis() as i64;
@@ -1629,7 +1636,7 @@ pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
         .with_model(model.clone())
         .with_reasoning_effort(bot.reasoning_effort.clone())
         .with_mcp_servers(mcp_servers)
-        .without_deadline();
+        .with_deadline(std::time::Duration::from_secs(600));
     let started = Instant::now();
     let text = if let Some(tid) = thread_id {
         use tauri::Emitter;

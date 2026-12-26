@@ -223,7 +223,10 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         other => {
             let group = other;
             let action = args.get(1).map(String::as_str).unwrap_or("list");
-            let options = Options::parse(&args[2..]);
+            let options = match Options::parse(&args[2..]) {
+                Ok(opts) => opts,
+                Err(msg) => return Some(report(Err(msg))),
+            };
             match (group, action) {
                 ("task", "list") => report(call("board.list", options.args(json!({})))),
                 ("task", "show") => report(call("task.get", options.args(json!({})))),
@@ -450,7 +453,7 @@ struct Options {
 }
 
 impl Options {
-    fn parse(args: &[String]) -> Self {
+    fn parse(args: &[String]) -> Result<Self, String> {
         let mut options = Options {
             root: None,
             task: None,
@@ -461,18 +464,21 @@ impl Options {
         let mut index = 0;
         while index < args.len() {
             let key = args[index].as_str();
-            let value = args.get(index + 1).cloned().unwrap_or_default();
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| format!("参数 {key} 缺少取值"))?
+                .clone();
             match key {
                 "--root" => options.root = Some(value),
                 "--task" | "--task-id" => options.task = Some(value),
                 "--status" => options.status = Some(value),
                 "--title" => options.title = value,
                 "--description" => options.description = Some(value),
-                _ => {}
+                _ => return Err(format!("未知参数: {key}")),
             }
             index += 2;
         }
-        options
+        Ok(options)
     }
 
     /// 把公共参数合进具体工具的参数里。值为 `None` 的键直接去掉：
@@ -682,7 +688,7 @@ mod tests {
 
     #[test]
     fn options_fold_into_tool_arguments() {
-        let options = Options::parse(&args(&["--root", "/r", "--task", "TASK-1"]));
+        let options = Options::parse(&args(&["--root", "/r", "--task", "TASK-1"])).unwrap();
         let merged = options.args(json!({"status": "Done"}));
         assert_eq!(merged["root"], json!("/r"));
         assert_eq!(merged["taskId"], json!("TASK-1"));
@@ -691,7 +697,7 @@ mod tests {
 
     #[test]
     fn empty_title_is_dropped_instead_of_becoming_a_blank_card() {
-        let options = Options::parse(&args(&["--root", "/r", "--title", ""]));
+        let options = Options::parse(&args(&["--root", "/r", "--title", ""])).unwrap();
         let merged = options.args(json!({"title": ""}));
         assert!(merged.get("title").is_none());
     }
