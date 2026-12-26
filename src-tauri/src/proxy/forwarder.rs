@@ -2702,6 +2702,13 @@ impl RequestForwarder {
                 key_str,
                 "content-length"
                     | "transfer-encoding"
+                    | "connection"
+                    | "keep-alive"
+                    | "te"
+                    | "trailer"
+                    | "upgrade"
+                    | "proxy-authorization"
+                    | "cookie"
                     | "x-forwarded-host"
                     | "x-forwarded-port"
                     | "x-forwarded-proto"
@@ -3254,6 +3261,13 @@ impl RequestForwarder {
         &self,
         response: ProxyResponse,
     ) -> Result<ProxyResponse, ProxyError> {
+        self.prime_responses_stream_start(response).await
+    }
+
+    async fn prime_responses_stream_start(
+        &self,
+        response: ProxyResponse,
+    ) -> Result<ProxyResponse, ProxyError> {
         const MAX_PRIME_BYTES: usize = 256 * 1024;
 
         let status = response.status();
@@ -3263,11 +3277,12 @@ impl RequestForwarder {
         let mut parse_buffer = String::new();
         let mut utf8_remainder = Vec::new();
 
+        let deadline = tokio::time::Instant::now() + self.streaming_first_byte_timeout;
         loop {
             let next = if self.streaming_first_byte_timeout.is_zero() {
                 stream.next().await
             } else {
-                tokio::time::timeout(self.streaming_first_byte_timeout, stream.next())
+                tokio::time::timeout_at(deadline, stream.next())
                     .await
                     .map_err(|_| {
                         ProxyError::Timeout(format!(

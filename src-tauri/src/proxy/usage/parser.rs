@@ -403,12 +403,13 @@ impl TokenUsage {
             if let Some(usage) = event.get("usage") {
                 if !usage.is_null() {
                     log::debug!("[Codex] 找到 usage: {usage:?}");
-                    let mut parsed = Self::from_openai_response(event)?;
-                    if parsed.message_id.is_none() {
-                        parsed.message_id =
-                            events.iter().find_map(|chunk| response_id(chunk, "id"));
+                    if let Some(mut parsed) = Self::from_openai_response(event) {
+                        if parsed.message_id.is_none() {
+                            parsed.message_id =
+                                events.iter().find_map(|chunk| response_id(chunk, "id"));
+                        }
+                        return Some(parsed);
                     }
-                    return Some(parsed);
                 }
             }
         }
@@ -457,23 +458,15 @@ impl TokenUsage {
 
         for chunk in chunks {
             if let Some(usage) = chunk.get("usageMetadata") {
-                // 输入 tokens (通常在所有 chunk 中保持不变)
-                total_input = usage
-                    .get("promptTokenCount")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32;
-
-                // 总 tokens (包含输入 + 输出 + 思考)
-                total_tokens = usage
-                    .get("totalTokenCount")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32;
-
-                // 缓存读取 tokens
-                total_cache_read = usage
-                    .get("cachedContentTokenCount")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32;
+                if let Some(v) = usage.get("promptTokenCount").and_then(|v| v.as_u64()) {
+                    total_input = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
+                    total_tokens = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage.get("cachedContentTokenCount").and_then(|v| v.as_u64()) {
+                    total_cache_read = u32::try_from(v).unwrap_or(u32::MAX);
+                }
             }
 
             // 提取实际使用的模型名称（modelVersion 字段）

@@ -317,7 +317,8 @@ fn voice_start_recording_blocking(app: tauri::AppHandle) -> Result<(), String> {
         }
         Err(_) => {
             let _ = stop_tx.send(());
-            let _ = join.join();
+            // 不要在持有 recorder_slot() 全局锁时阻塞 join()，交给后台线程收尾避免死锁
+            let _ = std::thread::spawn(move || { let _ = join.join(); });
             Err("麦克风初始化超时，请在系统设置中检查麦克风权限".to_string())
         }
     }
@@ -498,18 +499,43 @@ pub fn voice_get_settings() -> Result<VoiceSettings, String> {
     Ok(s)
 }
 
+fn has_crlf(s: &str) -> bool {
+    s.contains('\r') || s.contains('\n') || s.contains('\0')
+}
+
+async fn read_voice_response_limited(mut resp: reqwest::Response) -> String {
+    const MAX_BYTES: usize = 2 * 1024 * 1024;
+    let mut buf = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        if buf.len().saturating_add(chunk.len()) > MAX_BYTES {
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 #[tauri::command]
 pub async fn voice_transcribe(
     req: VoiceTranscribeRequest,
 ) -> Result<VoiceTranscribeResponse, String> {
+    let trimmed_b64 = req.audio_base64.trim();
+    if trimmed_b64.len() > MAX_AUDIO_BYTES * 4 / 3 + 4 {
+        return Err("audio_too_large".to_string());
+    }
     let audio_bytes = base64::engine::general_purpose::STANDARD
-        .decode(req.audio_base64.trim())
+        .decode(trimmed_b64)
         .map_err(|_| "invalid_audio_base64".to_string())?;
     if audio_bytes.is_empty() {
         return Err("empty_audio".to_string());
     }
     if audio_bytes.len() > MAX_AUDIO_BYTES {
         return Err("audio_too_large".to_string());
+    }
+    if has_crlf(&req.mime_type)
+        || req.language.as_deref().is_some_and(has_crlf)
+    {
+        return Err("invalid_voice_header_field".to_string());
     }
 
     // 1. 优先走用户自有 STT 端点（OpenAI / Groq / 硅基流动 / 本地 whisper.cpp）
@@ -528,6 +554,9 @@ pub async fn voice_transcribe(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("whisper-large-v3-turbo");
+        if has_crlf(model) {
+            return Err("invalid_voice_header_field".to_string());
+        }
         let ext = if req.mime_type.contains("mp4") {
             "m4a"
         } else if req.mime_type.contains("webm") {
@@ -583,7 +612,7 @@ pub async fn voice_transcribe(
             .await
             .map_err(|e| format!("network_error:{e}"))?;
         let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
+        let body = read_voice_response_limited(resp).await;
         if !status.is_success() {
             return Err(format!("custom_stt_error:{status}:{body}"));
         }
@@ -624,7 +653,7 @@ pub async fn voice_transcribe(
         .map_err(|e| format!("network_error:{e}"))?;
 
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_voice_response_limited(resp).await;
     if status.as_u16() == 402 {
         return Err("quota_exhausted".to_string());
     }
