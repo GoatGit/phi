@@ -893,7 +893,7 @@ pub(crate) fn save_temp_attachment_sync(
         .map_err(|e| format!("attachment-write-failed: {e}"))?;
     file.write_all(&decoded)
         .map_err(|e| format!("attachment-write-failed: {e}"))?;
-    Ok((target.to_string_lossy().into_owned(), unique_name))
+    Ok((target.to_string_lossy().into_owned(), clean_name))
 }
 
 /// 将剪贴板粘贴的图片写入系统临时附件目录，返回绝对路径供聊天附件引用（`I-051` / `I-059`）。

@@ -91,6 +91,9 @@ export function WorkspaceGitPanel({
     setSelectedPath(null);
     setShowFullDiff(false);
     void load(null, stagedOnly);
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [root, stagedOnly, load]);
 
   const handleSelectFile = (path: string | null) => {

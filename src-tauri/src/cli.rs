@@ -617,6 +617,9 @@ fn serve_stdio() -> i32 {
                 .send()
                 .await
         });
+        let req_id = serde_json::from_str::<Value>(&line)
+            .ok()
+            .and_then(|v| v.get("id").cloned());
         let mut out = stdout.lock();
         match response {
             Ok(response) => {
@@ -627,11 +630,7 @@ fn serve_stdio() -> i32 {
                     if !body.trim().is_empty() {
                         let _ = writeln!(out, "{body}");
                     }
-                } else {
-                    let req_id = serde_json::from_str::<Value>(&line)
-                        .ok()
-                        .and_then(|v| v.get("id").cloned())
-                        .unwrap_or(Value::Null);
+                } else if let Some(id) = req_id {
                     let detail = if body.trim().is_empty() {
                         format!("control-http-{}", status.as_u16())
                     } else {
@@ -642,22 +641,24 @@ fn serve_stdio() -> i32 {
                         "{}",
                         json!({
                             "jsonrpc": "2.0",
-                            "id": req_id,
+                            "id": id,
                             "error": { "code": -32000, "message": detail }
                         })
                     );
                 }
             }
             Err(error) => {
-                let _ = writeln!(
-                    out,
-                    "{}",
-                    json!({
-                        "jsonrpc": "2.0",
-                        "id": Value::Null,
-                        "error": { "code": -32000, "message": format!("phi 控制面不可达：{error}") }
-                    })
-                );
+                if let Some(id) = req_id {
+                    let _ = writeln!(
+                        out,
+                        "{}",
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": { "code": -32000, "message": format!("phi 控制面不可达：{error}") }
+                        })
+                    );
+                }
             }
         }
         let _ = out.flush();

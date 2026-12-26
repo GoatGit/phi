@@ -4157,7 +4157,9 @@ pub async fn call_peer(
         let resp = read_frame::<MeshResponse>(&mut recv)
             .await
             .map_err(SendError::AfterSend)?;
-        drain_recv_eof(&mut recv).await;
+        tokio::spawn(async move {
+            drain_recv_eof(&mut recv).await;
+        });
         Ok(resp)
     })
     .await;
@@ -4175,7 +4177,9 @@ pub async fn call_peer(
                 write_frame(&mut send, &req).await?;
                 let _ = send.finish();
                 let resp = read_frame::<MeshResponse>(&mut recv).await?;
-                drain_recv_eof(&mut recv).await;
+                tokio::spawn(async move {
+                    drain_recv_eof(&mut recv).await;
+                });
                 Ok::<_, String>(resp)
             })
             .await
@@ -4184,10 +4188,11 @@ pub async fn call_peer(
             Ok((resp, retry_start.elapsed().as_millis() as u64))
         }
         Ok(Err(SendError::AfterSend(err))) => {
-            if conn.close_reason().is_some() {
+            let safe_retry = is_safe_retry_op(op);
+            if conn.close_reason().is_some() || safe_retry {
                 evict_peer_if_same(target_clean, &conn).await;
             }
-            if is_safe_retry_op(op) {
+            if safe_retry {
                 let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
                 let retry_start = Instant::now();
                 let resp = tokio::time::timeout(timeout, async {
@@ -4198,7 +4203,9 @@ pub async fn call_peer(
                     write_frame(&mut send, &req).await?;
                     let _ = send.finish();
                     let resp = read_frame::<MeshResponse>(&mut recv).await?;
-                    drain_recv_eof(&mut recv).await;
+                    tokio::spawn(async move {
+                        drain_recv_eof(&mut recv).await;
+                    });
                     Ok::<_, String>(resp)
                 })
                 .await
@@ -4269,7 +4276,9 @@ where
                 .is_some_and(|s| s == "exit");
             on_chunk(&chunk);
             if is_exit {
-                drain_recv_eof(&mut recv).await;
+                tokio::spawn(async move {
+                    drain_recv_eof(&mut recv).await;
+                });
                 return Ok::<MeshResponse, String>(chunk);
             }
         }

@@ -182,24 +182,27 @@ export function ChatTab({
     Array<{ id: string; label?: string; activeModel?: string | null; configured?: boolean }>
   >([]);
   const draftDirtyRef = useRef<{ key: string; value: string } | null>(null);
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
   const loadedDraftKeyRef = useRef<string | null>(null);
+  loadedDraftKeyRef.current = loadedDraftKey;
   const draftCacheKey = selected
     ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}`
     : null;
 
-  // I-065：切换目标时恢复草稿，无保存草稿时清空旧草稿，避免跨 Bot/群组残留
+  // I-065：切换目标时恢复草稿；用 React state 标记已提交的目标 key，
+  // 避免同一 commit 内 sibling effect 把上一目标的旧草稿写入新目标 key
   useEffect(() => {
     if (!draftCacheKey) {
-      loadedDraftKeyRef.current = null;
+      setLoadedDraftKey(null);
       setDraft("");
       return;
     }
     try {
       const saved = localStorage.getItem(draftCacheKey);
-      loadedDraftKeyRef.current = draftCacheKey;
+      setLoadedDraftKey(draftCacheKey);
       setDraft(saved ?? "");
     } catch {
-      loadedDraftKeyRef.current = draftCacheKey;
+      setLoadedDraftKey(draftCacheKey);
       setDraft("");
     }
   }, [draftCacheKey]);
@@ -211,7 +214,7 @@ export function ChatTab({
   }, [node.nodeId]);
 
   useEffect(() => {
-    if (!draftCacheKey || loadedDraftKeyRef.current !== draftCacheKey) return;
+    if (!draftCacheKey || loadedDraftKey !== draftCacheKey) return;
     const flush = () => {
       const pending = draftDirtyRef.current;
       if (!pending) return;

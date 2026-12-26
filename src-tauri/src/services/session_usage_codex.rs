@@ -1527,36 +1527,40 @@ fn sync_single_codex_file(
         return Ok(CodexFileSyncResult::default());
     }
 
-    if let Ok(mut caches) = replay_caches().lock() {
-        if let Some(pending) = caches.pending.get(file_path).cloned() {
-            if pending.modified == file_modified && pending.size == file_size {
-                match &pending.reason {
-                    PendingReason::MissingParent(parent) if !rollout_index.contains_key(parent) => {
+    let cached_pending = replay_caches()
+        .lock()
+        .ok()
+        .and_then(|caches| caches.pending.get(file_path).cloned());
+    if let Some(pending) = cached_pending {
+        if pending.modified == file_modified && pending.size == file_size {
+            match &pending.reason {
+                PendingReason::MissingParent(parent) if !rollout_index.contains_key(parent) => {
+                    return Ok(CodexFileSyncResult {
+                        deferred: true,
+                        ..CodexFileSyncResult::default()
+                    });
+                }
+                PendingReason::Stable(_) => {
+                    return Ok(CodexFileSyncResult {
+                        deferred: true,
+                        ..CodexFileSyncResult::default()
+                    });
+                }
+                PendingReason::Retryable {
+                    parent_id,
+                    parent_stamps,
+                    ..
+                } => {
+                    if collect_parent_stamps(rollout_index, parent_id) == *parent_stamps {
                         return Ok(CodexFileSyncResult {
                             deferred: true,
                             ..CodexFileSyncResult::default()
                         });
                     }
-                    PendingReason::Stable(_) => {
-                        return Ok(CodexFileSyncResult {
-                            deferred: true,
-                            ..CodexFileSyncResult::default()
-                        });
-                    }
-                    PendingReason::Retryable {
-                        parent_id,
-                        parent_stamps,
-                        ..
-                    } => {
-                        if collect_parent_stamps(rollout_index, parent_id) == *parent_stamps {
-                            return Ok(CodexFileSyncResult {
-                                deferred: true,
-                                ..CodexFileSyncResult::default()
-                            });
-                        }
-                        // 父文件发生变化：先重算，不要在 retry 前提前 remove 去重条目
-                    }
-                    _ => {
+                    // 父文件发生变化：先重算，不要在 retry 前提前 remove 去重条目
+                }
+                _ => {
+                    if let Ok(mut caches) = replay_caches().lock() {
                         caches.pending.remove(file_path);
                     }
                 }

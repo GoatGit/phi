@@ -52,6 +52,8 @@ export function TasksTab({
   const [statusTask, setStatusTask] = useState<RemoteTask | null>(null);
   const [flashOpen, setFlashOpen] = useState(false);
   const [flashText, setFlashText] = useState("");
+  const flashTextRef = useRef(flashText);
+  flashTextRef.current = flashText;
   const [flashBusy, setFlashBusy] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [flashNotice, setFlashNotice] = useState<string | null>(null);
@@ -179,10 +181,11 @@ export function TasksTab({
     try {
       const text = (await transcribeMobileAudio(audio, node.nodeId, controller.signal)).trim();
       if (!text) return;
-      let merged = text;
+      const base = flashTextRef.current.trim();
+      const merged = base ? `${base}\n${text}` : text;
       setFlashText((prev) => {
-        merged = prev.trim() ? `${prev.trim()}\n${text}` : text;
-        return merged;
+        const cur = prev.trim();
+        return cur ? `${cur}\n${text}` : text;
       });
       if (autoSubmit) {
         await handleFlashPromote(merged);

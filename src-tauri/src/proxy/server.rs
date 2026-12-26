@@ -148,9 +148,11 @@ async fn run_listener(
                         continue;
                     }
                 };
-                let permit = match conn_limit.clone().acquire_owned().await {
-                    Ok(permit) => permit,
-                    Err(_) => return Ok(()),
+                // 非阻塞获取并发许可：达上限时立即丢弃新连接，绝不阻塞 heartbeat 或 join_next 回收
+                let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
+                    log::warn!("代理入站连接达到上限（256），已拒绝新连接");
+                    drop(stream);
+                    continue;
                 };
                 let app_cloned = app.clone();
                 connections.spawn(async move {

@@ -295,9 +295,11 @@ fn runtime_log_allows(target: &str, level: log::Level, max_level: log::LevelFilt
         "h2",
         "rustls",
     ];
-    let is_noisy = NOISY_PREFIXES
-        .iter()
-        .any(|prefix| target == *prefix || target.starts_with(&format!("{prefix}::")));
+    let is_noisy = NOISY_PREFIXES.iter().any(|prefix| {
+        target
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+    });
     if is_noisy && level > log::Level::Warn {
         return false;
     }

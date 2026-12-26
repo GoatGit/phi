@@ -1368,10 +1368,14 @@ async fn invoke_antigravity_cli(
     let mut tool_steps_seen: usize = 0;
     let mut last_tool_name = String::new();
     let stdout_pipe = child.stdout.take();
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(ANTIGRAVITY_CLI_TIMEOUT_SECS + 15);
+    let mut timed_out = false;
     if let Some(stdout) = stdout_pipe {
         let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            match parse_agy_stream_event(&line) {
+        loop {
+            match tokio::time::timeout_at(deadline, lines.next_line()).await {
+                Ok(Ok(Some(line))) => match parse_agy_stream_event(&line) {
                 Some(AgyStreamEvent::Delta(delta)) => {
                     accumulated.push_str(&delta);
                     if let Some((app, thread_id, bot)) = stream_ctx {
@@ -1437,20 +1441,29 @@ async fn invoke_antigravity_cli(
                         denied_actions = denied;
                     }
                 }
-                None => {}
+                    None => {}
+                },
+                Ok(Ok(None)) | Ok(Err(_)) => break,
+                Err(_) => {
+                    timed_out = true;
+                    let _ = child.start_kill();
+                    break;
+                }
             }
         }
     }
-    let status = tokio::time::timeout(
-        std::time::Duration::from_secs(ANTIGRAVITY_CLI_TIMEOUT_SECS + 15),
-        child.wait(),
-    )
-    .await
-    .map_err(|_| {
-        let _ = child.start_kill();
-        format!("agy-timeout: 超过 {ANTIGRAVITY_CLI_TIMEOUT_SECS}s 未返回")
-    })?
-    .map_err(|e| format!("agy-wait-failed: {e}"))?;
+    if timed_out {
+        return Err(format!(
+            "agy-timeout: 超过 {ANTIGRAVITY_CLI_TIMEOUT_SECS}s 未返回"
+        ));
+    }
+    let status = tokio::time::timeout_at(deadline, child.wait())
+        .await
+        .map_err(|_| {
+            let _ = child.start_kill();
+            format!("agy-timeout: 超过 {ANTIGRAVITY_CLI_TIMEOUT_SECS}s 未返回")
+        })?
+        .map_err(|e| format!("agy-wait-failed: {e}"))?;
     let stderr = match stderr_handle.take() {
         Some(h) => h.await.unwrap_or_default().trim().to_string(),
         None => String::new(),

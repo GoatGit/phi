@@ -30,8 +30,19 @@ function write(frame) {
 function writeAndFlush(frame) {
   return new Promise((resolve) => {
     const line = `${JSON.stringify(frame)}\n`;
+    const cleanup = () => {
+      process.stdout.off("drain", onDone);
+      process.stdout.off("error", onDone);
+      process.stdout.off("close", onDone);
+    };
+    const onDone = () => {
+      cleanup();
+      resolve();
+    };
     if (!process.stdout.write(line)) {
-      process.stdout.once("drain", resolve);
+      process.stdout.once("drain", onDone);
+      process.stdout.once("error", onDone);
+      process.stdout.once("close", onDone);
     } else {
       resolve();
     }

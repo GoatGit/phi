@@ -1467,8 +1467,11 @@ fn run_hook_command(
                     );
                     #[cfg(unix)]
                     {
-                        unsafe {
-                            libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+                        let pid = child.id() as libc::pid_t;
+                        if pid > 0 {
+                            unsafe {
+                                libc::killpg(pid, libc::SIGKILL);
+                            }
                         }
                     }
                     let _ = child.kill();
