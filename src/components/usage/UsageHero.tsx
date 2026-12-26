@@ -302,11 +302,6 @@ export function UsageHero({
                   : undefined
               }
             />
-            <MiniMetric
-              label={t("usage.cacheRead")}
-              value={formatTokensCompact(cacheRead, locale)}
-              title={fmtInt(cacheRead, locale)}
-            />
           </div>
         )}
         {/* 指标区自己占满整行：左侧展示网关韧性三项实测摘要（可靠性 / Failover 救回 / 缓存读取），

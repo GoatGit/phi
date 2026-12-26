@@ -185,7 +185,7 @@ export function TuiKeybindLayer({
       if (event.key === "/") {
         event.preventDefault();
         const searchInput = document.querySelector<HTMLInputElement>(
-          "main input[type='search'], main input[placeholder*='搜索'], main input[placeholder*='过滤']",
+          "main input[data-search-input], main input[type='search'], main input[placeholder*='搜索'], main input[placeholder*='过滤'], main input[placeholder*='搜尋'], main input[placeholder*='Search'], main input[placeholder*='Filter'], main input[placeholder*='検索']",
         );
         resetCursor();
         if (searchInput) {

@@ -432,12 +432,13 @@ export function TaskInboxPage({
       if (res.failed.length > 0) {
         toast.error(res.failed[0].error);
       } else {
+        const label = item.task.title.trim() || item.task.id;
         toast.success(
           action === "requeue"
-            ? `已重排 ${item.task.id}`
+            ? `已重排「${label}」`
             : action === "pause"
-              ? `已暂停 ${item.task.id}`
-              : `已通过 ${item.task.id}`,
+              ? `已暂停「${label}」`
+              : `已通过「${label}」`,
         );
         await load(true);
       }
@@ -472,7 +473,7 @@ export function TaskInboxPage({
       if (seq !== detailSeqRef.current || selectedKeyRef.current !== key)
         return;
       toast.error(taskErrorMessage(err, t));
-      setSelectedItem(null);
+      // 保留抽屉状态以便用户重试或手动关闭，避免点开即闪退。
       setDetail(null);
     }
   };

@@ -229,6 +229,20 @@ export function CommandPalette({
         run: () => onSelectPage("routingOverview"),
       },
       {
+        id: "act:usage",
+        title: t("usage.title"),
+        extraSearch: "usage cost ledger billing token 用量 账本 花费 成本",
+        icon: "routing",
+        run: () => onSelectPage("usage"),
+      },
+      {
+        id: "act:devices",
+        title: "多端中心（P2P 直连设备与手机）",
+        extraSearch: "devices hub mesh p2p mobile phone 多端 设备 手机 直连",
+        icon: "routing",
+        run: () => onSelectPage("devices"),
+      },
+      {
         id: "act:plugins",
         title: t("pluginCenter.title"),
         icon: "plugins",

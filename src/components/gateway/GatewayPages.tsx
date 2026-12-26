@@ -27,15 +27,24 @@ function GatewayCatalogGate({
   const query = useGatewayCatalog();
   if (query.isPending) {
     return (
-      <p role="status" className="text-sm text-fg-2">
-        {t("gateway.loading")}
-      </p>
+      <div role="status" aria-label={t("gateway.loading")} className="space-y-2.5">
+        <div className="h-10 animate-pulse rounded-panel bg-subtle" />
+        <div className="h-24 animate-pulse rounded-panel bg-subtle" />
+      </div>
     );
   }
   if (query.isError || !query.data) {
     return (
-      <div role="alert" className="flex items-center gap-3 text-sm text-fg-2">
-        {describeError(query.error)}
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-danger bg-danger-soft px-4 py-3 text-sm text-danger-text"
+      >
+        <div className="space-y-0.5">
+          <div className="font-medium">{describeError(query.error)}</div>
+          <div className="text-caption text-fg-2">
+            已启动的本地网关与现有路由不受界面加载失败影响。
+          </div>
+        </div>
         <Button
           variant="ghost"
           size="sm"
