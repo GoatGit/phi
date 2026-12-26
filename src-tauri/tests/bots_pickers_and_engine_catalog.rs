@@ -46,7 +46,7 @@ fn engine_catalog_reads_antigravity_native_model_and_never_fakes_unconfigured_en
         .find(|e| e.id == "antigravity")
         .expect("antigravity entry");
     assert!(agy.configured, "Antigravity 配置了原生模型应标记为已配置");
-    assert_eq!(agy.active_model.as_deref(), Some("Gemini 4 Neon (High)"));
+    assert_eq!(agy.active_model.as_deref(), Some("Gemini Neon (High)"));
 
     let gemini = catalog
         .iter()
@@ -71,7 +71,7 @@ fn engine_catalog_reads_antigravity_native_model_and_never_fakes_unconfigured_en
     // 验证 Antigravity Bot 在无网关目录限制时直接解析为自身真实模型
     let lead = make_bot("lead", "Lead", "antigravity");
     let resolved = resolve_bot_model_for_db(&db, &lead).expect("resolve agy model");
-    assert_eq!(resolved, "Gemini 4 Neon (High)");
+    assert_eq!(resolved, "Gemini Neon (High)");
 }
 
 #[test]

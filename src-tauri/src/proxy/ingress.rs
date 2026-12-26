@@ -12,7 +12,7 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
-const APPS: [&str; 18] = [
+const APPS: [&str; 32] = [
     "claude",
     "codex",
     "gemini",
@@ -31,6 +31,20 @@ const APPS: [&str; 18] = [
     "kimi",
     "atomcode",
     "omo",
+    "cursorcli",
+    "cline",
+    "copilotcli",
+    "kirocli",
+    "goose",
+    "aider",
+    "qodercli",
+    "workbuddy",
+    "qwencode",
+    "deepseekcli",
+    "kilocode",
+    "ampcli",
+    "auggie",
+    "customcli",
     // System One 虚拟应用：只经 /typesafe/v1/systemone 进入决策组。
     "typesafe",
 ];

@@ -454,13 +454,9 @@ pub fn extract_provider_models(app: &AppType, provider: &crate::provider::Provid
 
 /// 只读查找某引擎当前启用的供应商行（绝不产生修改本地 settings.json 的副作用）。
 fn current_provider_readonly(db: &Database, app: &AppType) -> Option<crate::provider::Provider> {
-    if let Some(local_id) = crate::settings::get_current_provider(app) {
-        if let Ok(Some(provider)) = db.get_provider_by_id(&local_id, app.as_str()) {
-            return Some(provider);
-        }
-    }
-    let db_id = db.get_current_provider(app.as_str()).ok()??;
-    db.get_provider_by_id(&db_id, app.as_str()).ok().flatten()
+    crate::mode::current::provider_in_use(db, app)
+        .ok()
+        .flatten()
 }
 
 /// 采集单个底层引擎在当前数据库中的真实已配置模型（SSOT）：
@@ -585,15 +581,20 @@ pub fn list_engine_catalog_in(
             }
         }
 
-        // 与执行链路 resolve_bot_model_for_db 保持单一来源（SSOT），避免输入框与消息气泡模型不一致
-        let probe_bot = crate::super_agent::model::RouterAgent {
-            app_id: (*id).to_string(),
-            ..Default::default()
+        // 与执行链路 resolve_bot_model_for_db 保持单一来源（SSOT），但绝不拿全局 episode_model
+        // 把未配置任何模型的引擎伪造成「已配置」。
+        let active_model = if models.is_empty() {
+            None
+        } else {
+            let probe_bot = crate::super_agent::model::RouterAgent {
+                app_id: (*id).to_string(),
+                ..Default::default()
+            };
+            crate::bots::engine::resolve_bot_model_for_db(db, &probe_bot)
+                .ok()
+                .or_else(|| models.first().cloned())
         };
-        let active_model = crate::bots::engine::resolve_bot_model_for_db(db, &probe_bot)
-            .ok()
-            .or_else(|| models.first().cloned());
-        let configured = !models.is_empty() || active_model.is_some();
+        let configured = !models.is_empty();
 
         entries.push(EngineCatalogEntry {
             id: (*id).to_string(),
