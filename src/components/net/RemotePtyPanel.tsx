@@ -176,7 +176,7 @@ export function RemotePtyPanel({
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
-    });
+    }).catch(() => {});
     return () => {
       disposed = true;
       mountedRef.current = false;

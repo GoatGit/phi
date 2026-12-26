@@ -83,6 +83,8 @@ async function handleConfigLoadError(
 try {
   void listen("configLoadError", async (evt) => {
     await handleConfigLoadError(evt.payload as ConfigLoadErrorPayload | null);
+  }).catch((e) => {
+    reportFrontendError("config_load_error_listener", e);
   });
 } catch (e) {
   // 忽略事件订阅异常（例如在非 Tauri 环境下）

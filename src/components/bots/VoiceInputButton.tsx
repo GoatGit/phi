@@ -203,7 +203,7 @@ export function VoiceInputButton({
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
-    });
+    }).catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();

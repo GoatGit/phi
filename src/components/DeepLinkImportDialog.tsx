@@ -96,14 +96,14 @@ export function DeepLinkImportDialog() {
       async (event) => {
         await processIncomingRequest(event.payload);
       },
-    );
+    ).catch(() => () => {});
 
     const unlistenError = listen<DeeplinkError>("deeplink-error", (event) => {
       console.error("Deep link error:", event.payload.error);
       toast.error(t("deeplink.parseError"), {
         description: event.payload.error,
       });
-    });
+    }).catch(() => () => {});
 
     return () => {
       unlistenImport.then((fn) => fn());

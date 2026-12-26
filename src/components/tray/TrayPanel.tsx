@@ -713,7 +713,7 @@ export function TrayPanel() {
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
     const off = isTauri()
-      ? listen("tray-panel-shown", focus)
+      ? listen("tray-panel-shown", focus).catch(() => () => {})
       : Promise.resolve(() => {});
     return () => {
       window.removeEventListener("keydown", key);

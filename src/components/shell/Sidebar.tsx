@@ -1645,7 +1645,7 @@ function WorkspaceNavItem({
       }).then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
-      });
+      }).catch(() => {});
     }
     return () => {
       cancelled = true;

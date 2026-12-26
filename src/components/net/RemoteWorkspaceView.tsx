@@ -224,7 +224,7 @@ export function RemoteWorkspaceView({
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
-    });
+    }).catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
