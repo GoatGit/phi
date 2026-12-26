@@ -250,8 +250,12 @@ export function BotEditorDialog({
     );
   }, [connectedConnectors, connectorQuery]);
 
+  const openSessionRef = useRef(0);
+
   useEffect(() => {
     if (!open) {
+      openSessionRef.current += 1;
+      setSaving(false);
       setAvatarPickerOpen(false);
       setTemplateLibraryOpen(false);
       setTemplateCategory("all");
@@ -259,6 +263,8 @@ export function BotEditorDialog({
       setConnectorQuery("");
       return;
     }
+    openSessionRef.current += 1;
+    setSaving(false);
     if (initialBot) {
       setDraft({
         ...initialBot,
@@ -364,6 +370,7 @@ export function BotEditorDialog({
         .find((line) => line.length > 0)
         ?.slice(0, 120) ?? "";
 
+    const sessionAtSubmit = openSessionRef.current;
     setSaving(true);
     try {
       // 模型严格跟随底层引擎配置，清空独立 model 覆盖
@@ -377,14 +384,16 @@ export function BotEditorDialog({
         boundary: "",
         pinned: true,
       });
+      if (sessionAtSubmit !== openSessionRef.current) return;
       toast.success(
         isEditing ? t("bots.editor.updated") : t("bots.editor.created"),
       );
       onOpenChange(false);
     } catch (error) {
+      if (sessionAtSubmit !== openSessionRef.current) return;
       toast.error(String(error));
     } finally {
-      setSaving(false);
+      if (sessionAtSubmit === openSessionRef.current) setSaving(false);
     }
   };
 
@@ -394,7 +403,7 @@ export function BotEditorDialog({
   const resolvedEngineModel = engineModels[0] ?? null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next && saving) return; onOpenChange(next); }}>
       <DialogContent
         className="max-w-[540px] overflow-hidden"
         onEscapeKeyDown={(e) => {
@@ -1226,6 +1235,7 @@ export function BotEditorDialog({
             <Button
               type="button"
               variant="ghost"
+              disabled={saving}
               onClick={() => onOpenChange(false)}
               className="rounded-full px-4"
             >

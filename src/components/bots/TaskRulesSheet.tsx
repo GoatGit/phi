@@ -76,8 +76,15 @@ export function TaskRulesSheet({
   const [expandedSpecId, setExpandedSpecId] = useState<string | null>(null);
   const expandedSpecIdRef = useRef<string | null>(null);
   expandedSpecIdRef.current = expandedSpecId;
+  const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  openRef.current = open;
   const loadSeqRef = useRef(0);
   const runsSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [runsBySpec, setRunsBySpec] = useState<Record<string, TaskSpecRun[]>>(
     {},
   );
@@ -87,13 +94,13 @@ export function TaskRulesSheet({
     setLoading(true);
     try {
       const list = await taskSpecsApi.list({ nodeId, targetKind, targetId });
-      if (seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
       setSpecs(list);
     } catch (e) {
-      if (seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      if (seq === loadSeqRef.current) setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current) setLoading(false);
     }
   }, [nodeId, targetId, targetKind]);
 
@@ -102,10 +109,10 @@ export function TaskRulesSheet({
       const seq = ++runsSeqRef.current;
       try {
         const list = await taskSpecsApi.runs(specId, 12, nodeId);
-        if (seq !== runsSeqRef.current) return;
+        if (!mountedRef.current || !openRef.current || seq !== runsSeqRef.current) return;
         setRunsBySpec((prev) => ({ ...prev, [specId]: list }));
       } catch (e) {
-        if (seq !== runsSeqRef.current) return;
+        if (!mountedRef.current || !openRef.current || seq !== runsSeqRef.current) return;
         toast.error(e instanceof Error ? e.message : String(e));
       }
     },
@@ -113,7 +120,11 @@ export function TaskRulesSheet({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      loadSeqRef.current += 1;
+      runsSeqRef.current += 1;
+      return;
+    }
     void load();
   }, [open, load]);
 
@@ -133,10 +144,9 @@ export function TaskRulesSheet({
       if (disposed) return;
       void load();
       if (expandedSpecIdRef.current) void loadRuns(expandedSpecIdRef.current);
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
+    })
+      .then((fn) => { if (disposed) fn(); else unlisten = fn; })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
@@ -179,11 +189,11 @@ export function TaskRulesSheet({
         toast.error(run.error || "执行失败");
       }
       await load();
-      if (expandedSpecId === spec.id) await loadRuns(spec.id);
+      if (expandedSpecIdRef.current === spec.id) await loadRuns(spec.id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      if (mountedRef.current) toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setRunningId(null);
+      if (mountedRef.current) setRunningId(null);
     }
   };
 

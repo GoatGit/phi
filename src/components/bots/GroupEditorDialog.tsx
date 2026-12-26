@@ -75,6 +75,9 @@ export function GroupEditorDialog({
         const defaults = specialistBotsRef.current.slice(0, 2).map((b) => b.id);
         setDraft(createEmptyGroup(defaults));
       }
+    } else {
+      openSessionRef.current += 1;
+      setSaving(false);
     }
   }, [open, initialGroup]);
 
@@ -287,6 +290,7 @@ export function GroupEditorDialog({
             <Button
               type="button"
               variant="ghost"
+              disabled={saving}
               onClick={() => onOpenChange(false)}
               className="rounded-full px-4"
             >

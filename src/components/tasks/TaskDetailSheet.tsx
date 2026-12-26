@@ -941,6 +941,15 @@ function ScheduleSection({
       ? splitMoment(schedule?.at).date || todayDate()
       : todayDate(),
   );
+  useEffect(() => {
+    const p = intervalParts(schedule?.minutes ?? null);
+    const m = splitMoment(schedule?.at);
+    setMode(current);
+    setAmount(current === "interval" ? p.amount : 30);
+    setUnit(current === "interval" ? p.unit : "m");
+    setTime(current === "daily" ? (schedule?.time ?? "") : m.time);
+    setDate(current === "once" ? m.date || todayDate() : todayDate());
+  }, [schedule, current]);
 
   const interval =
     mode === "interval" ? Number(amount) * UNIT_MINUTES[unit] : null;
@@ -1613,7 +1622,7 @@ function DiscussionEditor({
 
   const send = async () => {
     const text = message.trim();
-    if (!text || waiting || busy) return;
+    if (!text || waiting || busy || committing) return;
     // 成功才清空：失败（模型没配、网关没起来）时这句话还在，按一次重发即可
     if (await say(text)) setMessage("");
   };
@@ -1861,6 +1870,16 @@ function DiscussionFormCard({
       ]),
     ),
   );
+  useEffect(() => {
+    setValues(
+      Object.fromEntries(
+        form.fields.map((field) => [
+          field.id,
+          field.type === "choice" ? (field.options[0] ?? "") : "",
+        ]),
+      ),
+    );
+  }, [form]);
   const [sending, setSending] = useState(false);
   const missing = form.fields.some(
     (field) => field.required && !(values[field.id] ?? "").trim(),
