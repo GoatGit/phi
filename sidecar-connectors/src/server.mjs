@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { createConnectorRuntime } from "@oomol-lab/open-connector";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 
 const dataDir = process.env.PHI_OC_DATA_DIR || path.join(process.env.HOME || ".", ".phi", "open-connector");
@@ -15,7 +16,16 @@ const secretsPath = path.join(dataDir, ".phi-secrets.json");
 let secrets;
 try {
   secrets = JSON.parse(fs.readFileSync(secretsPath, "utf8"));
-  if (!secrets || typeof secrets !== "object" || !secrets.encryptionKey) {
+  if (
+    !secrets ||
+    typeof secrets !== "object" ||
+    typeof secrets.encryptionKey !== "string" ||
+    !secrets.encryptionKey.trim() ||
+    typeof secrets.adminToken !== "string" ||
+    !secrets.adminToken.trim() ||
+    typeof secrets.runtimeToken !== "string" ||
+    !secrets.runtimeToken.trim()
+  ) {
     throw new Error("invalid .phi-secrets.json payload");
   }
 } catch (err) {
@@ -39,14 +49,33 @@ try {
 
 const envPort = process.env.PHI_OC_PORT;
 const requestedPort =
-  envPort !== undefined && envPort !== "" && Number.isFinite(port) && port >= 0
+  envPort !== undefined &&
+  envPort !== "" &&
+  Number.isInteger(port) &&
+  port >= 0 &&
+  port <= 65535
     ? port
     : 38910;
 
-// 先占位确定监听端口，再创建 runtime
+async function resolvePort(preferred) {
+  if (preferred > 0) return preferred;
+  return await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, hostname, () => {
+      const addr = probe.address();
+      const chosen = typeof addr === "object" && addr ? addr.port : 38910;
+      probe.close((err) => (err ? reject(err) : resolve(chosen)));
+    });
+  });
+}
+
+const actualPort = await resolvePort(requestedPort);
+
+// 确定真实监听端口后再创建 runtime，避免 publicOrigin 出现 :0
 const runtime = await createConnectorRuntime({
   dataDir,
-  publicOrigin: `http://${hostname}:${requestedPort}`,
+  publicOrigin: `http://${hostname}:${actualPort}`,
   encryptionKey: secrets.encryptionKey,
   adminToken: secrets.adminToken,
   runtimeToken: secrets.runtimeToken,
@@ -56,7 +85,7 @@ const server = serve(
   {
     fetch: (request) => runtime.fetch(request),
     hostname,
-    port: requestedPort,
+    port: actualPort,
   },
   (info) => {
     const line = JSON.stringify({

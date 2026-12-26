@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, createWriteStream, existsSync, mkdirSync, rmSync, createReadStream } from "node:fs";
+import { chmodSync, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, createReadStream } from "node:fs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
@@ -50,7 +50,10 @@ mkdirSync(output, { recursive: true });
 const archive = `node-${NODE_VERSION}-${platform.dist}.${platform.archive}`;
 const url = `https://nodejs.org/dist/${NODE_VERSION}/${archive}`;
 const tmp = path.join(os.tmpdir(), `phi-${archive}`);
+const staging = path.join(os.tmpdir(), `phi-node-${NODE_VERSION}-${platform.dist}-${process.pid}`);
+const tmpBinary = `${binaryPath}.${process.pid}.tmp`;
 
+try {
 console.log(`下载 node 运行时：${url}`);
 const response = await fetch(url);
 if (!response.ok) throw new Error(`下载失败 ${response.status}：${url}`);
@@ -59,7 +62,6 @@ await pipeline(Readable.fromWeb(response.body), createWriteStream(tmp));
 const shasumsUrl = `https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt`;
 const shasumsResp = await fetch(shasumsUrl);
 if (!shasumsResp.ok) {
-  rmSync(tmp, { force: true });
   throw new Error(`获取 SHASUMS256.txt 失败 ${shasumsResp.status}：${shasumsUrl}`);
 }
 const shasumsText = await shasumsResp.text();
@@ -68,19 +70,16 @@ const expectedLine = shasumsText
   .find((line) => line.trim().endsWith(`  ${archive}`));
 const expectedHash = expectedLine?.trim().split(/\s+/)[0]?.toLowerCase();
 if (!expectedHash || !/^[0-9a-f]{64}$/.test(expectedHash)) {
-  rmSync(tmp, { force: true });
   throw new Error(`SHASUMS256.txt 中未找到合法校验和：${archive}`);
 }
-const actualHash = createHash("sha256").update(readFileSync(tmp)).digest("hex");
+const actualHash = createHash("sha256").update(readFileSync(tmp)).digest("hex").toLowerCase();
 if (actualHash !== expectedHash) {
-  rmSync(tmp, { force: true });
   throw new Error(
     `node 运行时 SHA256 校验失败（${archive}）：期望 ${expectedHash}，实际 ${actualHash}`,
   );
 }
 console.log(`SHA256 校验通过：${archive}`);
 
-const staging = path.join(os.tmpdir(), `phi-node-${NODE_VERSION}-${platform.dist}`);
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(staging, { recursive: true });
 
@@ -103,12 +102,15 @@ if (!existsSync(extracted) && !existsSync(path.join(staging, platform.binary))) 
 }
 const source = existsSync(extracted) ? extracted : path.join(staging, platform.binary);
 
-// 复制而不是移动：Windows 上还在用的文件不能直接改名。
-await pipeline(createReadStream(source), createWriteStream(binaryPath));
-chmodSync(binaryPath, 0o755);
-
-rmSync(tmp, { force: true });
-rmSync(staging, { recursive: true, force: true });
+// 复制到临时文件后原子替换，避免中断留下半截二进制。
+await pipeline(createReadStream(source), createWriteStream(tmpBinary));
+chmodSync(tmpBinary, 0o755);
+renameSync(tmpBinary, binaryPath);
+} finally {
+  rmSync(tmp, { force: true });
+  rmSync(staging, { recursive: true, force: true });
+  rmSync(tmpBinary, { force: true });
+}
 
 const size = readFileSync(binaryPath).byteLength;
 console.log(`node 运行时就绪：${path.relative(root, binaryPath)}（${(size / 1024 / 1024).toFixed(0)} MB）`);

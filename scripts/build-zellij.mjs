@@ -24,6 +24,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -101,11 +102,14 @@ function extractBinary(archive, destination, name) {
   const staging = path.join(os.tmpdir(), `phi-zellij-${process.pid}`);
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
-  execFileSync("tar", ["-xzf", archive, "-C", staging, name], {
-    stdio: "inherit",
-  });
-  copyFileSync(path.join(staging, name), destination);
-  rmSync(staging, { recursive: true, force: true });
+  try {
+    execFileSync("tar", ["-xzf", archive, "-C", staging, name], {
+      stdio: "inherit",
+    });
+    copyFileSync(path.join(staging, name), destination);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 async function fetchArch(triple) {
@@ -120,32 +124,35 @@ async function fetchArch(triple) {
 
   const asset = `zellij-no-web-${arch}-apple-darwin`;
   const base = `https://github.com/zellij-org/zellij/releases/download/${ZELLIJ_VERSION}`;
-  const archive = path.join(os.tmpdir(), `phi-${asset}.tar.gz`);
-  const checksumFile = path.join(os.tmpdir(), `phi-${asset}.sha256sum`);
+  const archive = path.join(os.tmpdir(), `phi-${asset}-${process.pid}.tar.gz`);
+  const checksumFile = path.join(os.tmpdir(), `phi-${asset}-${process.pid}.sha256sum`);
+  const extractedBin = `${destination}.${process.pid}.tmp`;
 
-  console.log(`下载 zellij：${base}/${asset}.tar.gz`);
-  await download(`${base}/${asset}.tar.gz`, archive);
-  await download(`${base}/${asset}.sha256sum`, checksumFile);
+  try {
+    console.log(`下载 zellij：${base}/${asset}.tar.gz`);
+    await download(`${base}/${asset}.tar.gz`, archive);
+    await download(`${base}/${asset}.sha256sum`, checksumFile);
 
-  // 官方的 sha256sum 描述的是**解包后的二进制**（行里写的是 target/.../zellij），
-  // 不是 tarball 本身——所以先解包再比，比错了这个文件才不落地。
-  extractBinary(archive, destination, "zellij");
-  const expected = readFileSync(checksumFile, "utf8").trim().split(/\s+/)[0];
-  const actual = sha256(destination);
-  if (!expected || expected !== actual) {
-    rmSync(destination, { force: true });
+    // 官方的 sha256sum 描述的是解包后的二进制，先解包到临时文件并校验通过再原子替换目标文件。
+    extractBinary(archive, extractedBin, "zellij");
+    const expected = readFileSync(checksumFile, "utf8").trim().split(/\s+/)[0]?.toLowerCase();
+    const actual = sha256(extractedBin).toLowerCase();
+    if (!expected || expected !== actual) {
+      throw new Error(`zellij 校验失败：期望 ${expected}，实际 ${actual}`);
+    }
+
+    chmodSync(extractedBin, 0o755);
+    renameSync(extractedBin, destination);
+    const size = readFileSync(destination).byteLength;
+    console.log(
+      `zellij 就绪：${path.relative(root, destination)}（${(size / 1024 / 1024).toFixed(0)} MB，${ZELLIJ_VERSION}）`,
+    );
+    return destination;
+  } finally {
     rmSync(archive, { force: true });
-    throw new Error(`zellij 校验失败：期望 ${expected}，实际 ${actual}`);
+    rmSync(checksumFile, { force: true });
+    rmSync(extractedBin, { force: true });
   }
-
-  chmodSync(destination, 0o755);
-  rmSync(archive, { force: true });
-  rmSync(checksumFile, { force: true });
-  const size = readFileSync(destination).byteLength;
-  console.log(
-    `zellij 就绪：${path.relative(root, destination)}（${(size / 1024 / 1024).toFixed(0)} MB，${ZELLIJ_VERSION}）`,
-  );
-  return destination;
 }
 
 const triples = targetTriples();
