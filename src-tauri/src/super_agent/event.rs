@@ -573,6 +573,16 @@ pub(crate) fn parse_remote(url: &str) -> Option<String> {
     if parts.len() < 2 {
         return None;
     }
+    let is_valid_slug_part = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if !is_valid_slug_part(parts[0]) || !is_valid_slug_part(parts[1]) {
+        return None;
+    }
     Some(format!("{}/{}", parts[0], parts[1]))
 }
 
@@ -588,6 +598,8 @@ fn github_token() -> Option<String> {
         }
     }
     let output = std::process::Command::new("gh")
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null())
         .args(["auth", "token"])
         .output()
         .ok()?;

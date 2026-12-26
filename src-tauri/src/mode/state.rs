@@ -310,8 +310,11 @@ pub fn load(store: &DeviceStore) -> Result<LiveState, AppError> {
     match serde_json::from_slice::<LiveState>(&bytes) {
         Ok(state) => Ok(state),
         Err(err) => {
-            let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
-            let aside = path.with_file_name(format!("live-state.json.corrupt-{stamp}"));
+            let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+            let aside = path.with_file_name(format!(
+                "live-state.json.corrupt-{stamp}-{}",
+                std::process::id()
+            ));
             log::warn!(
                 "live-state.json 无法解析（{err}），已移到 {} 并从空状态开始",
                 aside.display()
@@ -328,12 +331,33 @@ fn save(store: &DeviceStore, state: &LiveState) -> Result<(), AppError> {
     stage_write(&store.state_path(), &bytes, Some(0o600), true)?.commit()
 }
 
+struct FileLockGuard(std::path::PathBuf);
+impl Drop for FileLockGuard {
+    fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
+}
+
+fn acquire_file_lock(store: &DeviceStore) -> Result<FileLockGuard, AppError> {
+    let lock_path = store.state_path().with_file_name("live-state.json.lock");
+    if let Some(parent) = lock_path.parent() { fs::create_dir_all(parent).map_err(|s| AppError::io(parent, s))?; }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match fs::OpenOptions::new().write(true).create_new(true).open(&lock_path) {
+            Ok(_) => return Ok(FileLockGuard(lock_path)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(source) => return Err(AppError::io(&lock_path, source)),
+        }
+    }
+}
+
 /// 读改写状态文件。
 pub fn update<R>(
     store: &DeviceStore,
     change: impl FnOnce(&mut LiveState) -> R,
 ) -> Result<R, AppError> {
     let _guard = state_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _file_guard = acquire_file_lock(store)?;
     let mut state = load(store)?;
     let result = change(&mut state);
     state.apps.retain(|_, app| !app.is_empty());

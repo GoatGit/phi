@@ -736,8 +736,17 @@ fn conflicted_files(repo_dir: &Path) -> String {
         .join(", ")
 }
 
+fn validate_safe_branch_name(branch: &str) -> Result<(), String> {
+    let b = branch.trim();
+    if b.is_empty() || b.starts_with('-') || b.contains("..") || b.contains('\0') {
+        return Err(format!("invalid-branch-name:{branch}"));
+    }
+    Ok(())
+}
+
 fn merge_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<String, String> {
-    let output = git(repo_dir, &["merge", "--no-ff", "-m", message, branch])?;
+    validate_safe_branch_name(branch)?;
+    let output = git(repo_dir, &["merge", "--no-ff", "-m", message, "--", branch])?;
     if !output.status.success() {
         let conflicts = conflicted_files(repo_dir);
         let _ = git(repo_dir, &["merge", "--abort"]);
@@ -750,7 +759,8 @@ fn merge_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<Strin
 }
 
 fn squash_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<String, String> {
-    let output = git(repo_dir, &["merge", "--squash", branch])?;
+    validate_safe_branch_name(branch)?;
+    let output = git(repo_dir, &["merge", "--squash", "--", branch])?;
     if !output.status.success() {
         let conflicts = conflicted_files(repo_dir);
         // squash 失败不产生 MERGE_HEAD，用 `reset --merge` 安全还原工作区和暂存区。
@@ -778,8 +788,11 @@ fn create_or_find_pr(
     title: &str,
     body: &str,
 ) -> Result<String, String> {
+    validate_safe_branch_name(branch)?;
     let create = Command::new("gh")
         .current_dir(tree_dir)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null())
         .args([
             "pr", "create", "--head", branch, "--title", title, "--body", body,
         ])
@@ -797,6 +810,8 @@ fn create_or_find_pr(
     // 幂等兜底：同分支已存在 PR 时查回已有链接。
     if let Ok(view) = Command::new("gh")
         .current_dir(tree_dir)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null())
         .args(["pr", "view", branch, "--json", "url"])
         .output()
     {
@@ -1312,8 +1327,20 @@ fn context_snippet(
     if around == 0 || note.line <= 0 {
         return None;
     }
-    let path = tree.join(&note.file);
-    let content = std::fs::read_to_string(path).ok()?;
+    let rel = Path::new(&note.file);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
+    {
+        return None;
+    }
+    let real_tree = std::fs::canonicalize(tree).ok()?;
+    let real_path = std::fs::canonicalize(tree.join(rel)).ok()?;
+    if !real_path.starts_with(&real_tree) {
+        return None;
+    }
+    let content = std::fs::read_to_string(real_path).ok()?;
     let lines: Vec<&str> = content.lines().collect();
     let target = usize::try_from(note.line).ok()?;
     if target == 0 || target > lines.len() {

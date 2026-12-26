@@ -183,7 +183,7 @@ pub(crate) fn spawn_process(
         command.env(key, value);
     }
 
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|error| format!("process-spawn-failed:{error}"))?;
     let pid = child.id();
@@ -200,13 +200,19 @@ pub(crate) fn spawn_process(
         prune_registry(&mut map);
     }
 
+    let child_slot = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+    let watcher_child = child_slot.clone();
     let wait_session = session_id.to_string();
     let wait_app = app_id.to_string();
     let wait_cwd = cwd.to_path_buf();
     let wait_journal = journal.to_path_buf();
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name(format!("phi-worker-{pid}"))
         .spawn(move || {
+            let mut child = match watcher_child.lock().ok().and_then(|mut g| g.take()) {
+                Some(c) => c,
+                None => return,
+            };
             let code = match child.wait() {
                 Ok(status) => normalize_exit_code(status.code()),
                 Err(error) => {
@@ -215,19 +221,21 @@ pub(crate) fn spawn_process(
                 }
             };
             if let Ok(mut map) = registry().lock() {
-                map.insert(
-                    wait_session.clone(),
-                    TrackedProcess {
-                        pid,
-                        exited: Some(code),
-                        updated_at: crate::super_agent::store::now_ms(),
-                    },
-                );
+                map.insert(wait_session.clone(), TrackedProcess { pid, exited: Some(code), updated_at: crate::super_agent::store::now_ms() });
                 prune_registry(&mut map);
             }
             append_journal(&wait_journal, &wait_session, code, &wait_app, &wait_cwd);
         })
-        .map_err(|error| format!("process-watcher-spawn:{error}"))?;
+    {
+        if let Some(mut child) = child_slot.lock().ok().and_then(|mut g| g.take()) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Ok(mut map) = registry().lock() {
+            map.remove(session_id);
+        }
+        return Err(format!("process-watcher-spawn:{error}"));
+    }
 
     Ok(pid)
 }
@@ -277,11 +285,19 @@ pub(crate) fn probe_process(session_id: &str, recorded_pid: Option<u32>) -> Work
 }
 
 pub(crate) fn cancel_process(session_id: &str, recorded_pid: Option<u32>) -> Result<(), String> {
-    let pid = registry()
+    let tracked = registry()
         .lock()
         .ok()
-        .and_then(|map| map.get(session_id).map(|entry| entry.pid))
-        .or(recorded_pid);
+        .and_then(|map| map.get(session_id).cloned());
+    let pid = match tracked {
+        Some(entry) => {
+            if entry.exited.is_some() {
+                return Ok(());
+            }
+            Some(entry.pid)
+        }
+        None => recorded_pid,
+    };
     if let Some(pid) = pid {
         kill_pid(pid)?;
     }

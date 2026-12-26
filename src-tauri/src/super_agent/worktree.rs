@@ -391,14 +391,29 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output, Str
     cmd.arg("-C")
         .arg(dir)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    cmd.output()
-        .map_err(|error| format!("git-unavailable:{error}"))
+    let mut child = cmd.spawn().map_err(|error| format!("git-unavailable:{error}"))?;
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_t = std::thread::spawn(move || { let mut v = Vec::new(); if let Some(ref mut p) = out_pipe { let _ = std::io::Read::read_to_end(p, &mut v); } v });
+    let err_t = std::thread::spawn(move || { let mut v = Vec::new(); if let Some(ref mut p) = err_pipe { let _ = std::io::Read::read_to_end(p, &mut v); } v });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let status = loop {
+        match child.try_wait().map_err(|error| format!("git-wait:{error}"))? {
+            Some(s) => break s,
+            None if std::time::Instant::now() >= deadline => { let _ = child.kill(); let _ = child.wait(); return Err("git-timeout".into()); }
+            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+        }
+    };
+    Ok(std::process::Output { status, stdout: out_t.join().unwrap_or_default(), stderr: err_t.join().unwrap_or_default() })
 }
 
 fn stderr(output: &std::process::Output) -> String {

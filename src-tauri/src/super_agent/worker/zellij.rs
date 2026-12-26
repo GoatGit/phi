@@ -103,7 +103,12 @@ impl ZellijWorkers {
         let path = directory.join("config.kdl");
         let current = std::fs::read_to_string(&path).ok();
         if current.as_deref() != Some(CONFIG) {
-            std::fs::write(&path, CONFIG).map_err(|e| format!("zellij-config-write:{e}"))?;
+            let tmp = directory.join(format!("config.kdl.{}.tmp", std::process::id()));
+            std::fs::write(&tmp, CONFIG).map_err(|e| format!("zellij-config-write:{e}"))?;
+            if let Err(e) = std::fs::rename(&tmp, &path) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("zellij-config-write:{e}"));
+            }
         }
         Ok(directory)
     }
@@ -138,7 +143,20 @@ impl ZellijWorkers {
     fn run(&self, args: &[&str]) -> Result<std::process::Output, String> {
         let mut command = self.client()?;
         command.args(args);
-        command.output().map_err(|e| format!("zellij-spawn:{e}"))
+        let mut child = command.spawn().map_err(|e| format!("zellij-spawn:{e}"))?;
+        let mut out_pipe = child.stdout.take();
+        let mut err_pipe = child.stderr.take();
+        let out_t = std::thread::spawn(move || { let mut v = Vec::new(); if let Some(ref mut p) = out_pipe { let _ = std::io::Read::read_to_end(p, &mut v); } v });
+        let err_t = std::thread::spawn(move || { let mut v = Vec::new(); if let Some(ref mut p) = err_pipe { let _ = std::io::Read::read_to_end(p, &mut v); } v });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let status = loop {
+            match child.try_wait().map_err(|e| format!("zellij-wait:{e}"))? {
+                Some(s) => break s,
+                None if std::time::Instant::now() >= deadline => { let _ = child.kill(); let _ = child.wait(); return Err("zellij-timeout".into()); }
+                None => std::thread::sleep(std::time::Duration::from_millis(25)),
+            }
+        };
+        Ok(std::process::Output { status, stdout: out_t.join().unwrap_or_default(), stderr: err_t.join().unwrap_or_default() })
     }
 
     /// 会话是不是**真在跑**。
