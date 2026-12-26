@@ -1088,7 +1088,7 @@ export function TaskBoardPage({
                         type="button"
                         disabled={busySpec || Boolean(spec.activeRunId)}
                         onClick={() => void handleSpecRunNow(spec)}
-                        className="rounded border border-border bg-subtle px-2 py-0.5 text-[10.5px] text-fg-1 hover:bg-surface-alt disabled:opacity-50"
+                        className="rounded border border-border bg-subtle px-2 py-0.5 text-[10.5px] text-fg-1 hover:bg-selected disabled:opacity-50"
                       >
                         立即触发
                       </button>

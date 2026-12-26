@@ -794,7 +794,7 @@ export function RemoteWorkspaceView({
                   加载中…
                 </div>
               ) : loadError && tasks === null ? (
-                <div className="flex flex-col items-center gap-2 rounded-panel border border-danger/30 bg-danger-soft py-10 text-center">
+                <div className="flex flex-col items-center gap-2 rounded-panel border border-danger bg-danger-soft py-10 text-center">
                   <p className="text-[12.5px] text-danger-text">{loadError}</p>
                   <Button
                     type="button"
@@ -1356,7 +1356,7 @@ export function RemoteWorkspaceView({
                         {deliverTasks.map((dt) => (
                           <div
                             key={dt.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-subtle/40 px-3 py-2 text-[12px]"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-2 text-[12px]"
                           >
                             <div className="flex min-w-0 items-center gap-2">
                               <span className="font-mono text-[11px] text-fg-3">

@@ -132,7 +132,7 @@ export function AutoRouterSection({
       run?.workerApp ||
       run?.agentModel ||
       (run?.startedAt !== null && run?.endedAt !== null) ? (
-        <div className="space-y-1 rounded-control border border-border bg-subtle/40 px-2.5 py-2 text-caption">
+        <div className="space-y-1 rounded-control border border-border bg-subtle px-2.5 py-2 text-caption">
           {displayOwner ? (
             <div className="flex items-center justify-between gap-2">
               <span className="text-fg-3">负责</span>

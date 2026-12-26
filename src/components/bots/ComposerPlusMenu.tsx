@@ -111,7 +111,7 @@ export function ComposerPlusMenu({
             type="button"
             disabled={disabled}
             aria-label="添加文件、文件夹、技能或图片"
-            className="flex h-7 w-7 items-center justify-center rounded-control border border-border/80 bg-surface-alt/50 text-fg-2 transition-colors hover:bg-surface-alt hover:text-fg-1 disabled:opacity-50"
+            className="flex h-7 w-7 items-center justify-center rounded-control border border-border/80 bg-subtle text-fg-2 transition-colors hover:bg-selected hover:text-fg-1 disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -181,7 +181,7 @@ export function ComposerPlusMenu({
                       ]);
                       setSkillDialogOpen(false);
                     }}
-                    className="flex w-full flex-col items-start rounded-control px-2.5 py-2 text-start transition-colors hover:bg-surface-alt"
+                    className="flex w-full flex-col items-start rounded-control px-2.5 py-2 text-start transition-colors hover:bg-subtle"
                   >
                     <span className="text-[12.5px] font-medium text-fg-1">
                       {s.name}
@@ -226,7 +226,7 @@ export function AttachmentChipsRow({
         <span
           key={att.id}
           title={att.value}
-          className="inline-flex max-w-[220px] items-center gap-1 rounded-full border border-border bg-surface-alt/70 px-2 py-0.5 text-[11px] text-fg-2"
+          className="inline-flex max-w-[220px] items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2"
         >
           {att.kind === "file" ? (
             <FileText className="h-3 w-3 shrink-0" />

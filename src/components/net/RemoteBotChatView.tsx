@@ -986,7 +986,7 @@ export function RemoteBotChatView({
                     m.role === "user"
                       ? "max-w-[78%] whitespace-pre-wrap rounded-2xl bg-selected px-4 py-2.5 text-[13.5px] text-fg-1"
                       : m.role === "error"
-                        ? "max-w-[85%] rounded-panel border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-[12.5px] text-danger-text"
+                        ? "max-w-[85%] rounded-panel border border-danger bg-danger-soft px-3.5 py-2.5 text-[12.5px] text-danger-text"
                         : "min-w-0 max-w-[88%] flex-1 text-[13.5px] text-fg-1"
                   }
                 >
@@ -1067,7 +1067,7 @@ export function RemoteBotChatView({
 
       <div
         data-tui-dock
-        className="border-t border-border bg-surface/60 px-6 py-3"
+        className="border-t border-border bg-surface px-6 py-3"
       >
         <div
           data-tui-dock-inner

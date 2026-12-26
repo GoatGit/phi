@@ -318,7 +318,7 @@ function RouteChoice({
         "flex w-full items-center gap-2.5 rounded-control border px-2.5 py-2 text-start transition-colors",
         "hover:bg-subtle",
         selected && option.disabled
-          ? "border-warning/40 bg-warning-soft/50 opacity-90 cursor-not-allowed"
+          ? "border-warning bg-warning-soft opacity-90 cursor-not-allowed"
           : selected
             ? "border-transparent bg-subtle"
             : "border-transparent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent",

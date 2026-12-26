@@ -98,7 +98,7 @@ export function TaskConfirmCard({
         <button
           type="button"
           onClick={onCancel}
-          className="rounded p-1 text-fg-3 hover:bg-surface-alt hover:text-fg-1"
+          className="rounded p-1 text-fg-3 hover:bg-subtle hover:text-fg-1"
           aria-label="取消"
         >
           <X className="h-3.5 w-3.5" />
@@ -119,7 +119,7 @@ export function TaskConfirmCard({
                     "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
                     triggerKind === tk
                       ? "border-action bg-action-soft font-medium text-action"
-                      : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
+                      : "border-border bg-subtle text-fg-2 hover:text-fg-1",
                   )}
                 >
                   {triggerLabel(tk)}
@@ -143,7 +143,7 @@ export function TaskConfirmCard({
                       "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
                       pattern === pt
                         ? "border-action bg-action-soft font-medium text-action"
-                        : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
+                        : "border-border bg-subtle text-fg-2 hover:text-fg-1",
                       blocked && "cursor-not-allowed opacity-40",
                     )}
                   >
@@ -236,7 +236,7 @@ export function TaskConfirmCard({
                       "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
                       selected
                         ? "border-action bg-action-soft text-action"
-                        : "border-border bg-surface-alt/40 text-fg-2",
+                        : "border-border bg-subtle text-fg-2",
                     )}
                   >
                     {selected ? "✓ " : ""}

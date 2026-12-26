@@ -853,7 +853,7 @@ export function RemoteGroupChatView({
                       )}
                     </div>
                     {m.role === "error" ? (
-                      <div className="flex items-center justify-between gap-3 rounded-card border border-danger/40 bg-danger-soft px-3.5 py-2.5 text-body text-danger-text">
+                      <div className="flex items-center justify-between gap-3 rounded-card border border-danger bg-danger-soft px-3.5 py-2.5 text-body text-danger-text">
                         <span className="min-w-0 flex-1 break-words">
                           {m.content}
                         </span>
@@ -892,7 +892,7 @@ export function RemoteGroupChatView({
           )}
 
           {awaitingUser && !sending && (
-            <div className="flex items-center justify-between gap-3 rounded-card border border-action/30 bg-action-soft px-3.5 py-2.5 text-[12.5px] text-fg-1">
+            <div className="flex items-center justify-between gap-3 rounded-card border border-action bg-action-soft px-3.5 py-2.5 text-[12.5px] text-fg-1">
               <span>接力已暂停，等待你的确认或补充。</span>
               <Button
                 type="button"

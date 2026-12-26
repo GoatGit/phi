@@ -642,7 +642,7 @@ export function AutoRouterPanel({
             "flex h-8 items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 text-caption text-fg-1 transition-colors hover:bg-subtle",
             enabled &&
               !shadow &&
-              "border-action/40 bg-action-soft text-action-text",
+              "border-action bg-action-soft text-action-text",
           )}
         >
           <Zap aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />
