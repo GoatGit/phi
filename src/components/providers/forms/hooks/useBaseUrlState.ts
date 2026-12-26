@@ -31,6 +31,17 @@ export function useBaseUrlState({
   const [codexBaseUrl, setCodexBaseUrl] = useState("");
   const [geminiBaseUrl, setGeminiBaseUrl] = useState("");
   const isUpdatingRef = useRef(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleReset = useCallback(() => {
+    if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
+      resetTimerRef.current = null;
+      isUpdatingRef.current = false;
+    }, 0);
+  }, []);
+  useEffect(() => () => {
+    if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current);
+  }, []);
 
   // 从配置同步到 state（Claude / Claude Desktop）
   useEffect(() => {
@@ -100,12 +111,10 @@ export function useBaseUrlState({
       } catch {
         // ignore
       } finally {
-        setTimeout(() => {
-          isUpdatingRef.current = false;
-        }, 0);
+        scheduleReset();
       }
     },
-    [settingsConfig, onSettingsConfigChange],
+    [settingsConfig, onSettingsConfigChange, scheduleReset],
   );
 
   // 处理 Codex Base URL 变化
@@ -125,11 +134,9 @@ export function useBaseUrlState({
       );
       onCodexConfigChange(updatedConfig);
 
-      setTimeout(() => {
-        isUpdatingRef.current = false;
-      }, 0);
+      scheduleReset();
     },
-    [codexConfig, onCodexConfigChange],
+    [codexConfig, onCodexConfigChange, scheduleReset],
   );
 
   // 处理 Gemini Base URL 变化
@@ -150,12 +157,10 @@ export function useBaseUrlState({
       } catch {
         // ignore
       } finally {
-        setTimeout(() => {
-          isUpdatingRef.current = false;
-        }, 0);
+        scheduleReset();
       }
     },
-    [settingsConfig, onSettingsConfigChange],
+    [settingsConfig, onSettingsConfigChange, scheduleReset],
   );
 
   return {

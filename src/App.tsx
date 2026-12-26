@@ -858,10 +858,12 @@ function App() {
   }, [t, queryClient]);
 
   useEffect(() => {
+    let cancelled = false;
     const checkEnvOnSwitch = async () => {
       try {
         if (activeApp === "mcode") return;
         const conflicts = await checkEnvConflicts(activeApp);
+        if (cancelled) return;
 
         if (Array.isArray(conflicts) && conflicts.length > 0) {
           setEnvConflicts((prev) => {
@@ -879,14 +881,15 @@ function App() {
           }
         }
       } catch (error) {
-        console.error(
+        if (!cancelled) console.error(
           "[App] Failed to check environment conflicts on app switch:",
           error,
         );
       }
     };
 
-    checkEnvOnSwitch();
+    void checkEnvOnSwitch();
+    return () => { cancelled = true; };
   }, [activeApp]);
 
   const currentViewRef = useRef(currentView);
