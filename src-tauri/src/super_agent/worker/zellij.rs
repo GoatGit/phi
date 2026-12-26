@@ -470,7 +470,13 @@ impl ZellijWorkers {
         // `Session` 的错误，等于把 zellij 的真实失败（连不上 server、参数不认）
         // 也当成已关闭——取消会假装成功，worker 其实还在后台跑。
         let reason = String::from_utf8_lossy(&output.stderr);
-        if reason.contains("not found") || reason.contains("no active session") {
+        let lower = reason.to_ascii_lowercase();
+        if lower.contains("no active session")
+            || lower.contains("session not found")
+            || lower.contains("pane not found")
+            || lower.contains("pane_id not found")
+            || lower.contains("no pane with id")
+        {
             return Ok(());
         }
         Err(format!("zellij-close-pane-failed:{}", reason.trim()))

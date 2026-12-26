@@ -1114,6 +1114,9 @@ async fn reconcile_inner(
                     "router exhausted state write failed task={}: {error}",
                     run.task_id
                 );
+            } else {
+                report.needs_you.push(run.task_id.clone());
+                report.degraded.push(format!("{}:exhausted", run.task_id));
             }
             continue;
         }

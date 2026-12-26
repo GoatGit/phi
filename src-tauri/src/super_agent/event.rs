@@ -719,7 +719,7 @@ async fn poll_trigger(
                     fingerprint: format!(
                         "pr:{}:checks:{}:{}",
                         pull.number,
-                        &pull.sha[..pull.sha.len().min(12)],
+                        pull.sha.chars().take(12).collect::<String>(),
                         names.join(",")
                     ),
                 }

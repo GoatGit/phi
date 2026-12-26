@@ -706,11 +706,8 @@ pub(crate) fn ensure_allowed(
         return Ok(());
     }
     let workspace = crate::tasks::commands::open_in(db, root)?;
-    let detail = match crate::tasks::repository::read(&workspace, task_id) {
-        Ok(detail) => detail,
-        // 卡片读不出来交给后面的真实操作去报错。
-        Err(_) => return Ok(()),
-    };
+    let detail = crate::tasks::repository::read(&workspace, task_id)
+        .map_err(|err| format!("card-unreadable:{err}"))?;
     let settings: RouterSettings = db.router_settings().map_err(|error| error.to_string())?;
     let claimed: Vec<String> = detail
         .task

@@ -777,6 +777,12 @@ pub fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(), String
         return Err("worktree-foreign-path".into());
     }
     let base = repo.join(WORKTREES_DIR);
+    // 防止 `.worktrees` 目录本身被替换成指向仓外的软链接
+    if let Ok(base_meta) = std::fs::symlink_metadata(&base) {
+        if base_meta.file_type().is_symlink() {
+            return Err("worktree-foreign-path".into());
+        }
+    }
     // 禁止传入 `.worktrees` 目录本身或 `.worktrees/.`：必须是 `.worktrees/<name>` 直接子目录，
     // 否则 `git worktree remove` 失败后的 `remove_dir_all` 会把整个 `.worktrees/` 连活跃树一并删光。
     if !dir.starts_with(&base) || dir == base || dir.parent() != Some(base.as_path()) {
@@ -904,6 +910,12 @@ pub fn scan_usage(root: &str) -> Result<Vec<WorktreeUsage>, String> {
         return Ok(Vec::new());
     };
     let base = repo.join(WORKTREES_DIR);
+    // 防止 `.worktrees` 目录本身被替换成指向仓外的软链接
+    if let Ok(base_meta) = std::fs::symlink_metadata(&base) {
+        if base_meta.file_type().is_symlink() {
+            return Err("worktree-foreign-path".into());
+        }
+    }
     if !base.is_dir() {
         return Ok(Vec::new());
     }
@@ -1093,16 +1105,12 @@ pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String
     if !repo.is_dir() {
         return Err("workspace-not-dir".into());
     }
-    let clean_branch = branch.trim();
-    if clean_branch.is_empty()
-        || clean_branch.starts_with('-')
-        || clean_branch.contains("..")
-        || clean_branch.contains('\0')
-        || clean_branch.chars().any(char::is_whitespace)
-    {
-        return Err("invalid-branch-name".into());
+    let clean_branch = validate_branch_ref(branch).map_err(|_| "invalid-branch-name".to_string())?;
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err("invalid-worktree-name".into());
     }
-    let folder = slug(name.trim());
+    let folder = slug(trimmed_name);
     if folder.is_empty() {
         return Err("invalid-worktree-name".into());
     }
@@ -1114,7 +1122,7 @@ pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String
         std::fs::create_dir_all(parent).map_err(|e| format!("worktree-parent-failed:{e}"))?;
     }
     let target_str = target_dir.to_string_lossy().into_owned();
-    let output = git(repo, &["worktree", "add", "--", &target_str, clean_branch])?;
+    let output = git(repo, &["worktree", "add", "--", &target_str, &clean_branch])?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("worktree-add-failed:{}", stderr.trim()));

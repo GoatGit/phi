@@ -350,9 +350,10 @@ impl SidecarEpisode {
     /// 从环境变量读命令。没配就是 `None`。
     fn from_env() -> Option<Self> {
         let raw = std::env::var(SIDECAR_ENV).ok()?;
-        let mut parts = raw.split_whitespace();
-        let program = parts.next()?.to_string();
-        let args: Vec<String> = parts.map(str::to_string).collect();
+        let parts = shlex::split(&raw)?;
+        let mut iter = parts.into_iter();
+        let program = iter.next()?;
+        let args: Vec<String> = iter.collect();
         Some(Self::new(program, args, DEFAULT_DEADLINE))
     }
 
@@ -700,13 +701,15 @@ impl<'a> Session<'a> {
     }
 
     async fn call(&mut self, name: &str, args: &Value) -> Result<Value, ToolError> {
-        if self.steps_left == 0 {
-            return Err(ToolError::new(
-                "step-budget-exhausted",
-                "这一步的步数用完了，直接 finish",
-            ));
+        if name != "finish" {
+            if self.steps_left == 0 {
+                return Err(ToolError::new(
+                    "step-budget-exhausted",
+                    "这一步的步数用完了，直接 finish",
+                ));
+            }
+            self.steps_left -= 1;
         }
-        self.steps_left -= 1;
         self.note(name);
 
         match name {
