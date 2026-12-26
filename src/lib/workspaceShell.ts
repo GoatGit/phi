@@ -22,7 +22,11 @@ const VALID_SHELLS = new Set<ShellOverride>([
 const WSL_DISTRO_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 function normalizeRoot(root: string): string {
-  return root.trim().replace(/[\\/]+$/, "");
+  const trimmed = root.trim();
+  if (/^[A-Za-z]:[\\/]+$/.test(trimmed)) {
+    return `${trimmed[0]}:\\`;
+  }
+  return trimmed.replace(/[\\/]+$/, "");
 }
 
 export function isValidWslDistro(distro: string): boolean {

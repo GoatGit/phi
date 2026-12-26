@@ -447,15 +447,20 @@ export function IssueTrackerImportPanel() {
                     variant="ghost"
                     disabled={savingConfig}
                     onClick={() => {
+                      const targetProvider = provider;
+                      const targetMeta = activeMeta;
+                      setSavingConfig(true);
                       void issueConnectorsApi
-                        .saveConfig({ provider, clear: true })
+                        .saveConfig({ provider: targetProvider, clear: true })
                         .then(() => {
-                          toast.success(`已清除本机 ${activeMeta.label} 凭证`);
-                          setEndpointDraft("");
-                          setOrgDraft("");
-                          setTokenDraft("");
+                          toast.success(`已清除本机 ${targetMeta.label} 凭证`);
+                          if (activeProviderRef.current === targetProvider) {
+                            setEndpointDraft("");
+                            setOrgDraft("");
+                            setTokenDraft("");
+                            void loadItems(targetProvider, "");
+                          }
                           void loadStatus();
-                          void loadItems(provider, "");
                         })
                         .catch((err) => {
                           reportFrontendError(
@@ -465,6 +470,9 @@ export function IssueTrackerImportPanel() {
                           toast.error(
                             err instanceof Error ? err.message : String(err),
                           );
+                        })
+                        .finally(() => {
+                          setSavingConfig(false);
                         });
                     }}
                     className="h-7 px-2.5 text-[11.5px] text-danger-text hover:text-danger-text"

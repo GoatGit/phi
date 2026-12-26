@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -27,14 +27,19 @@ export function AgentMemorySection({
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const loadSeqRef = useRef(0);
+
   const load = useCallback(async () => {
     if (!root || !agentId) return;
+    const seq = ++loadSeqRef.current;
     try {
       const value = await superAgentApi.agentMemory(root, agentId);
+      if (seq !== loadSeqRef.current) return;
       setMemory(value);
       setPersona(value.persona);
       setNotes(value.memory);
     } catch {
+      if (seq !== loadSeqRef.current) return;
       // 读不到记忆不该打断看卡片：给一个空编辑区，人想写就能写。
       setMemory(null);
     }
@@ -42,6 +47,9 @@ export function AgentMemorySection({
 
   useEffect(() => {
     void load();
+    return () => {
+      loadSeqRef.current += 1;
+    };
   }, [load]);
 
   if (!root || !agentId) return null;

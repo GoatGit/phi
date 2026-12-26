@@ -37,18 +37,25 @@ const WorkspaceFileEditor: React.FC<WorkspaceFileEditorProps> = ({
 
   useEffect(() => {
     if (!isOpen || !filename) return;
+    let cancelled = false;
 
     setLoading(true);
     workspaceApi
       .readFile(filename)
       .then((data) => {
-        setContent(data ?? "");
+        if (!cancelled) setContent(data ?? "");
       })
       .catch((err) => {
+        if (cancelled) return;
         console.error("Failed to read workspace file:", err);
         toast.error(t("workspace.loadFailed"));
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, filename, t]);
 
   const handleSave = useCallback(async () => {

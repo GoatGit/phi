@@ -196,39 +196,51 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
   }, []);
 
   // Load file list
+  const listSeqRef = useRef(0);
+  const openSeqRef = useRef(0);
+
   const loadFiles = useCallback(async () => {
+    const seq = ++listSeqRef.current;
     setLoadingList(true);
     try {
       const list = await workspaceApi.listDailyMemoryFiles();
+      if (seq !== listSeqRef.current) return;
       setFiles(list);
     } catch (err) {
+      if (seq !== listSeqRef.current) return;
       console.error("Failed to load daily memory files:", err);
       toast.error(t("workspace.dailyMemory.loadFailed"));
     } finally {
-      setLoadingList(false);
+      if (seq === listSeqRef.current) setLoadingList(false);
     }
   }, [t]);
 
   useEffect(() => {
     if (isOpen) {
       void loadFiles();
+    } else {
+      listSeqRef.current += 1;
+      openSeqRef.current += 1;
     }
   }, [isOpen, loadFiles]);
 
   // Open file for editing
   const openFile = useCallback(
     async (filename: string) => {
+      const seq = ++openSeqRef.current;
       setLoadingContent(true);
       setEditingFile(filename);
       try {
         const data = await workspaceApi.readDailyMemoryFile(filename);
+        if (seq !== openSeqRef.current) return;
         setContent(data ?? "");
       } catch (err) {
+        if (seq !== openSeqRef.current) return;
         console.error("Failed to read daily memory file:", err);
         toast.error(t("workspace.dailyMemory.loadFailed"));
         setEditingFile(null);
       } finally {
-        setLoadingContent(false);
+        if (seq === openSeqRef.current) setLoadingContent(false);
       }
     },
     [t],

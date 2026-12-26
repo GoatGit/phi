@@ -254,6 +254,7 @@ export const connectorsApi = {
 const CONNECTOR_CACHE_TTL_MS = 15_000;
 const connectorCache = new Map<string, { expiresAt: number; value: unknown }>();
 const connectorInFlight = new Map<string, Promise<unknown>>();
+let cacheGeneration = 0;
 
 function cachedConnectorCall<T>(
   key: string,
@@ -266,21 +267,28 @@ function cachedConnectorCall<T>(
   }
   const pending = connectorInFlight.get(key);
   if (pending) return pending as Promise<T>;
+  const gen = cacheGeneration;
   const promise = loader()
     .then((value) => {
-      connectorCache.set(key, {
-        expiresAt: Date.now() + CONNECTOR_CACHE_TTL_MS,
-        value,
-      });
+      if (gen === cacheGeneration) {
+        connectorCache.set(key, {
+          expiresAt: Date.now() + CONNECTOR_CACHE_TTL_MS,
+          value,
+        });
+      }
       return value;
     })
     .finally(() => {
-      connectorInFlight.delete(key);
+      if (connectorInFlight.get(key) === promise) {
+        connectorInFlight.delete(key);
+      }
     });
   connectorInFlight.set(key, promise);
   return promise;
 }
 
 function invalidateConnectorCache(): void {
+  cacheGeneration += 1;
   connectorCache.clear();
+  connectorInFlight.clear();
 }
