@@ -145,7 +145,13 @@ export function ReviewQueue({
   });
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) {
+      if (
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.isComposing
+      ) {
         return;
       }
       const {
@@ -181,7 +187,8 @@ export function ReviewQueue({
       if (key === "j" || key === "k") {
         e.preventDefault();
         const idx = vis.findIndex(
-          (item) => `${item.root}\u0000${item.taskId}` === currentKeyRef.current,
+          (item) =>
+            `${item.root}\u0000${item.taskId}` === currentKeyRef.current,
         );
         const curIdx = idx >= 0 ? idx : 0;
         const nextIdx =
@@ -193,7 +200,11 @@ export function ReviewQueue({
       } else if (key === "o") {
         e.preventDefault();
         openTask(cur.taskId);
-      } else if ((key === "a" || key === "r" || key === "p") && !isWorking && !isBusy) {
+      } else if (
+        (key === "a" || key === "r" || key === "p") &&
+        !isWorking &&
+        !isBusy
+      ) {
         e.preventDefault();
         const hasFailedEvidence =
           cur.evidence?.commands.some((c) => c.status === "fail") ?? false;
@@ -220,13 +231,10 @@ export function ReviewQueue({
             : action === "reject"
               ? "已退回重排"
               : "已挂起";
-        void runFn(
-          async () => {
-            await superAgentApi.resolveReview(cur.root, cur.taskId, action);
-            setSelected(null);
-          },
-          `${label}：${cur.taskId}`,
-        );
+        void runFn(async () => {
+          await superAgentApi.resolveReview(cur.root, cur.taskId, action);
+          setSelected(null);
+        }, `${label}：${cur.taskId}`);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -561,7 +569,8 @@ export function ReviewQueue({
                     {item.agentName ?? t("tasks.review.noAgent")} ·{" "}
                     <span
                       className={cn(
-                        item.state === "failed" && "font-medium text-danger-text",
+                        item.state === "failed" &&
+                          "font-medium text-danger-text",
                         item.state === "needs-you" &&
                           "font-medium text-warning-text",
                       )}
@@ -632,7 +641,9 @@ export function ReviewQueue({
                   <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-fg-1">
                     {card.riskLabel}
                   </span>
-                  <span className="min-w-0 truncate text-fg-1">{card.tldr}</span>
+                  <span className="min-w-0 truncate text-fg-1">
+                    {card.tldr}
+                  </span>
                 </div>
                 <span className="hidden shrink-0 font-mono text-[10px] text-fg-3 md:inline">
                   j/k 切项 · a 通过 · r 退回 · p 挂起 · o 开卡

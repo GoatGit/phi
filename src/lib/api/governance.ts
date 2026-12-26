@@ -127,8 +127,7 @@ export interface GovernanceSnapshot {
 
 export const governanceApi = {
   snapshot: () => invoke<GovernanceSnapshot>("governance_snapshot"),
-  generateDigest: () =>
-    invoke<DailyDigestRecord>("governance_generate_digest"),
+  generateDigest: () => invoke<DailyDigestRecord>("governance_generate_digest"),
   updatePolicy: (policy: OrgPolicy) =>
     invoke<OrgPolicy>("governance_update_policy", { policy }),
   promoteProposal: (proposalId: string) =>

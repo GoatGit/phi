@@ -263,7 +263,9 @@ export function TaskDetailSheet({
                       className={cn(
                         "space-y-1.5 rounded-[8px] border px-3 py-2 text-caption",
                         run.state === "failed" ||
-                          run.evidence?.commands.some((c) => c.status === "fail")
+                          run.evidence?.commands.some(
+                            (c) => c.status === "fail",
+                          )
                           ? "border-danger bg-danger-soft text-danger-text"
                           : run.state === "needs-you"
                             ? "border-warning bg-warning-soft text-warning-text"
@@ -280,7 +282,9 @@ export function TaskDetailSheet({
                         </span>
                         {run.evidence && run.evidence.commands.length > 0 && (
                           <span className="font-mono text-[11px] tabular-nums">
-                            {run.evidence.commands.every((c) => c.status === "pass")
+                            {run.evidence.commands.every(
+                              (c) => c.status === "pass",
+                            )
                               ? `验证全绿 (${run.evidence.commands.length})`
                               : `${run.evidence.commands.filter((c) => c.status === "pass").length}/${run.evidence.commands.length} 通过`}
                           </span>
@@ -315,7 +319,8 @@ export function TaskDetailSheet({
                           ))}
                           {run.evidence.commands.length > 5 && (
                             <li className="text-[10.5px] text-fg-3">
-                              其余 {run.evidence.commands.length - 5} 条验证命令…
+                              其余 {run.evidence.commands.length - 5}{" "}
+                              条验证命令…
                             </li>
                           )}
                         </ul>

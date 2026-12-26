@@ -216,7 +216,8 @@ export function CommandPalette({
       {
         id: "act:governance",
         title: "治理中心（Company Brain · 六大管理职能）",
-        extraSearch: "governance company brain scorecard digest rsi finops 治理 日报 记分卡 记忆",
+        extraSearch:
+          "governance company brain scorecard digest rsi finops 治理 日报 记分卡 记忆",
         icon: "routing",
         run: () => onSelectPage("governance"),
       },

@@ -72,6 +72,8 @@ fn daemon_self_heals_stale_pid_on_status_stop_and_start() {
         started_at: 1,
         version: "1.3.0".into(),
         headless: true,
+        gateway_port: None,
+        gateway_url: None,
     };
     fs::write(
         state_dir.join(DAEMON_STATE_FILENAME),
@@ -137,6 +139,8 @@ fn cli_parses_daemon_subcommands_and_rejects_invalid_args() {
         DaemonCommand::Start {
             port: DEFAULT_DAEMON_PORT,
             foreground: false,
+            with_gateway: false,
+            gateway_port: None,
         }
     );
     assert_eq!(
@@ -145,6 +149,8 @@ fn cli_parses_daemon_subcommands_and_rejects_invalid_args() {
         DaemonCommand::Start {
             port: 40123,
             foreground: true,
+            with_gateway: false,
+            gateway_port: None,
         }
     );
     assert_eq!(

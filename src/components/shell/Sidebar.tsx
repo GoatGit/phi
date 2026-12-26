@@ -157,7 +157,10 @@ interface SidebarProps {
   onSelectPage: (page: GlobalPage | "settings") => void;
   /** 在线已配对设备数（用于在左侧一级入口「设备」上显示绿色在线指示点）。 */
   onlineDeviceCount?: number;
-  liveBotStates?: Record<string, "running" | "done" | "awaiting_user" | "error" | "cancelled">;
+  liveBotStates?: Record<
+    string,
+    "running" | "done" | "awaiting_user" | "error" | "cancelled"
+  >;
   /** 全局收件箱待处理计数（待我确认 + 执行中）。 */
   inboxAttentionCount?: number;
   /** 打开了「启动时检查应用更新」并且查到了新版本 */
@@ -478,7 +481,9 @@ function MainDirectory({
   }, [orderedEntities, normalizedBotQuery]);
 
   const visibleEntities =
-    normalizedBotQuery || showAllBots || filteredEntities.length <= BOTS_VISIBLE_CAP
+    normalizedBotQuery ||
+    showAllBots ||
+    filteredEntities.length <= BOTS_VISIBLE_CAP
       ? filteredEntities
       : filteredEntities.slice(0, BOTS_VISIBLE_CAP);
   const hiddenBotCount = Math.max(
@@ -535,40 +540,47 @@ function MainDirectory({
         )}
 
         {/* ── 一屏全局舰队脉搏（Fleet Pulse，F-065）：有活跃/告警任务时置顶显示 ── */}
-        {!collapsed && (() => {
-          const totals = Object.values(workspaceBadges).reduce(
-            (acc, b) => ({
-              failed: acc.failed + (b.failed ?? 0),
-              needsYou: acc.needsYou + (b.needsYou ?? 0),
-              running: acc.running + (b.running ?? 0),
-            }),
-            { failed: 0, needsYou: 0, running: 0 },
-          );
-          if (totals.failed === 0 && totals.needsYou === 0 && totals.running === 0) {
-            return null;
-          }
-          return (
-            <button
-              type="button"
-              data-testid="fleet-pulse-strip"
-              onClick={() => onSelectPage("inbox")}
-              className="mx-2 mb-1.5 flex shrink-0 items-center justify-between gap-1.5 rounded-control border border-border bg-subtle px-2.5 py-1 text-[10.5px] transition-colors hover:border-border-strong"
-            >
-              <span className="truncate font-medium text-fg-2">舰队脉搏</span>
-              <span className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
-                {totals.failed > 0 && (
-                  <span className="text-danger-text">败 {totals.failed}</span>
-                )}
-                {totals.needsYou > 0 && (
-                  <span className="text-warning-text">等 {totals.needsYou}</span>
-                )}
-                {totals.running > 0 && (
-                  <span className="text-action">跑 {totals.running}</span>
-                )}
-              </span>
-            </button>
-          );
-        })()}
+        {!collapsed &&
+          (() => {
+            const totals = Object.values(workspaceBadges).reduce(
+              (acc, b) => ({
+                failed: acc.failed + (b.failed ?? 0),
+                needsYou: acc.needsYou + (b.needsYou ?? 0),
+                running: acc.running + (b.running ?? 0),
+              }),
+              { failed: 0, needsYou: 0, running: 0 },
+            );
+            if (
+              totals.failed === 0 &&
+              totals.needsYou === 0 &&
+              totals.running === 0
+            ) {
+              return null;
+            }
+            return (
+              <button
+                type="button"
+                data-testid="fleet-pulse-strip"
+                onClick={() => onSelectPage("inbox")}
+                className="mx-2 mb-1.5 flex shrink-0 items-center justify-between gap-1.5 rounded-control border border-border bg-subtle px-2.5 py-1 text-[10.5px] transition-colors hover:border-border-strong"
+              >
+                <span className="truncate font-medium text-fg-2">舰队脉搏</span>
+                <span className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
+                  {totals.failed > 0 && (
+                    <span className="text-danger-text">败 {totals.failed}</span>
+                  )}
+                  {totals.needsYou > 0 && (
+                    <span className="text-warning-text">
+                      等 {totals.needsYou}
+                    </span>
+                  )}
+                  {totals.running > 0 && (
+                    <span className="text-action">跑 {totals.running}</span>
+                  )}
+                </span>
+              </button>
+            );
+          })()}
         {/* ── 全局任务收件箱（跨工作区聚合视图） ────────────────────── */}
         {collapsed ? (
           <div className="mb-1.5 flex shrink-0 flex-col items-center gap-1">
@@ -731,9 +743,13 @@ function MainDirectory({
               />
             </div>
           )}
-          {!collapsed && normalizedBotQuery && filteredEntities.length === 0 && (
-            <p className="mx-3 py-1 text-[11px] text-fg-3">无匹配 Bot / 群组</p>
-          )}
+          {!collapsed &&
+            normalizedBotQuery &&
+            filteredEntities.length === 0 && (
+              <p className="mx-3 py-1 text-[11px] text-fg-3">
+                无匹配 Bot / 群组
+              </p>
+            )}
           {visibleEntities.map((item) =>
             item.kind === "group" ? (
               <BotGroupNavItem
@@ -766,26 +782,28 @@ function MainDirectory({
               />
             ),
           )}
-          {!collapsed && filteredEntities.length > BOTS_VISIBLE_CAP && !normalizedBotQuery && (
-            <button
-              type="button"
-              onClick={() => setShowAllBots((v) => !v)}
-              className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            >
-              <ChevronDown
-                aria-hidden
-                className={cn(
-                  "h-3 w-3 transition-transform",
-                  showAllBots && "rotate-180",
-                )}
-              />
-              <span className="truncate">
-                {showAllBots
-                  ? t("bots.showLess")
-                  : t("bots.showMore", { count: hiddenBotCount })}
-              </span>
-            </button>
-          )}
+          {!collapsed &&
+            filteredEntities.length > BOTS_VISIBLE_CAP &&
+            !normalizedBotQuery && (
+              <button
+                type="button"
+                onClick={() => setShowAllBots((v) => !v)}
+                className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <ChevronDown
+                  aria-hidden
+                  className={cn(
+                    "h-3 w-3 transition-transform",
+                    showAllBots && "rotate-180",
+                  )}
+                />
+                <span className="truncate">
+                  {showAllBots
+                    ? t("bots.showLess")
+                    : t("bots.showMore", { count: hiddenBotCount })}
+                </span>
+              </button>
+            )}
           {remoteBots.map((rb) => {
             const key = `bot:${rb.nodeId}:${rb.id}`;
             const machine = shortMachineName(rb.nodeName);
@@ -1699,7 +1717,11 @@ function WorkspaceNavItem({
         >
           <span className="relative flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-[11px] font-semibold text-fg-1">
             {initial}
-            {(isMissing || failed > 0 || needsYou > 0 || running > 0 || review > 0) && (
+            {(isMissing ||
+              failed > 0 ||
+              needsYou > 0 ||
+              running > 0 ||
+              review > 0) && (
               <span
                 aria-hidden="true"
                 className={cn(

@@ -126,7 +126,9 @@ export function BotCombobox({
                       </span>
                     )}
                   </span>
-                  {active && <Check className="h-3.5 w-3.5 shrink-0 text-action" />}
+                  {active && (
+                    <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                  )}
                 </button>
               );
             })

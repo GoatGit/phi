@@ -203,7 +203,9 @@ export function TaskConfirmCard({
                 </select>
               </div>
               <div className="space-y-1">
-                <span className="text-[11px] text-fg-3">匹配关键字（可选）</span>
+                <span className="text-[11px] text-fg-3">
+                  匹配关键字（可选）
+                </span>
                 <Input
                   value={signalFilter}
                   onChange={(e) => setSignalFilter(e.target.value)}
@@ -213,7 +215,8 @@ export function TaskConfirmCard({
               </div>
             </div>
             <p className="m-0 rounded-control bg-warning-soft px-2 py-1 text-[10.5px] text-warning-text">
-              提示：外部连接器自动监听尚未接入，当前信号规则需通过手动或 Webhook 触发。
+              提示：外部连接器自动监听尚未接入，当前信号规则需通过手动或 Webhook
+              触发。
             </p>
           </div>
         )}

@@ -19,7 +19,12 @@ import {
   type InboxTaskItem,
   type TaskDetail,
 } from "@/lib/api/tasks";
-import { superAgentApi, type RouterAgent, type RouterHumanDecision, type RouterTaskRun } from "@/lib/api/superAgent";
+import {
+  superAgentApi,
+  type RouterAgent,
+  type RouterHumanDecision,
+  type RouterTaskRun,
+} from "@/lib/api/superAgent";
 import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { netApi } from "@/lib/api/net";
 import { shortMachineName } from "@/hooks/useRemoteNodes";
@@ -129,7 +134,9 @@ export function TaskInboxPage({
   const [refreshing, setRefreshing] = useState(false);
   const [scopeFilter, setScopeFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [batchAssignBot, setBatchAssignBot] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [confirmBatchAccept, setConfirmBatchAccept] = useState(false);
@@ -315,10 +322,7 @@ export function TaskInboxPage({
   );
 
   const selectedLocalItems = useMemo(
-    () =>
-      filtered.filter(
-        (it) => !it.nodeId && selectedKeys.has(itemKey(it)),
-      ),
+    () => filtered.filter((it) => !it.nodeId && selectedKeys.has(itemKey(it))),
     [filtered, selectedKeys],
   );
 

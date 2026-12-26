@@ -44,7 +44,12 @@ export function assessReviewDecision(item: {
 
   const churn = item.added + item.deleted;
   let riskLevel: DecisionRiskLevel = "low";
-  if (item.state === "failed" || light === "fail" || churn >= 500 || item.files >= 15) {
+  if (
+    item.state === "failed" ||
+    light === "fail" ||
+    churn >= 500 ||
+    item.files >= 15
+  ) {
     riskLevel = "high";
   } else if (
     item.state === "needs-you" ||
@@ -66,7 +71,8 @@ export function assessReviewDecision(item: {
   if (item.state === "failed") parts.push("执行失败");
   else if (item.state === "needs-you") parts.push("待人工确认");
   else parts.push("已完成");
-  if (item.files > 0) parts.push(`${item.files} 文件 (+${item.added}/−${item.deleted})`);
+  if (item.files > 0)
+    parts.push(`${item.files} 文件 (+${item.added}/−${item.deleted})`);
   else parts.push("无文件改动");
   parts.push(lightLabel);
   if (item.detail?.trim()) {

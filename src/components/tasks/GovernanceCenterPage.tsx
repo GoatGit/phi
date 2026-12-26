@@ -175,11 +175,7 @@ export function GovernanceCenterPage({
     const [rawH, rawM] = timeDraft.split(":");
     const h = Number(rawH);
     const m = Number(rawM);
-    if (
-      !Number.isFinite(h) ||
-      !Number.isFinite(m) ||
-      timeDraft.trim() === ""
-    ) {
+    if (!Number.isFinite(h) || !Number.isFinite(m) || timeDraft.trim() === "") {
       setTimeDraft(
         fmtDigestTime(
           snap.brain.policy.digestHour,
@@ -318,7 +314,11 @@ export function GovernanceCenterPage({
       />
 
       <div className="border-b border-border px-6 pt-2">
-        <div role="tablist" aria-label="治理中心视图" className="flex flex-wrap items-center gap-1">
+        <div
+          role="tablist"
+          aria-label="治理中心视图"
+          className="flex flex-wrap items-center gap-1"
+        >
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -365,7 +365,9 @@ export function GovernanceCenterPage({
             <>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div className="rounded-panel border border-border bg-surface p-4">
-                  <div className="text-[11px] text-fg-3">① 巡检调度官 · 健康分</div>
+                  <div className="text-[11px] text-fg-3">
+                    ① 巡检调度官 · 健康分
+                  </div>
                   <div className="mt-1 flex items-baseline gap-2">
                     <span
                       className={cn(
@@ -470,7 +472,8 @@ export function GovernanceCenterPage({
                         (r) => r.rating === "retire_candidate",
                       ).length
                     }{" "}
-                    · 明星 {snap.scorecard.filter((r) => r.rating === "star").length}
+                    · 明星{" "}
+                    {snap.scorecard.filter((r) => r.rating === "star").length}
                   </div>
                 </button>
 
@@ -486,7 +489,8 @@ export function GovernanceCenterPage({
                     {snap.brain.memories.length}
                   </div>
                   <div className="mt-1 text-[11.5px] text-fg-2">
-                    已存档日报 {snap.brain.digests.length} 天（独立于 Lead 模型）
+                    已存档日报 {snap.brain.digests.length} 天（独立于 Lead
+                    模型）
                   </div>
                 </button>
               </div>

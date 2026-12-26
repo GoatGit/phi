@@ -1172,7 +1172,9 @@ export function TrayPanel() {
                               </span>
                               <span className="block truncate text-[10.5px] text-fg-3">
                                 {row.workspaceName}
-                                {row.machineLabel ? ` · ${row.machineLabel}` : ""}
+                                {row.machineLabel
+                                  ? ` · ${row.machineLabel}`
+                                  : ""}
                                 {" · "}
                                 {row.stateLabel}
                               </span>
@@ -1184,7 +1186,9 @@ export function TrayPanel() {
                                 <button
                                   type="button"
                                   disabled={trayActionKey === row.key}
-                                  onClick={() => void runTrayQuickAction(row, "requeue")}
+                                  onClick={() =>
+                                    void runTrayQuickAction(row, "requeue")
+                                  }
                                   className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-1 hover:border-action hover:text-action disabled:opacity-50"
                                 >
                                   重试
@@ -1193,7 +1197,9 @@ export function TrayPanel() {
                                 <button
                                   type="button"
                                   disabled={trayActionKey === row.key}
-                                  onClick={() => void runTrayQuickAction(row, "accept")}
+                                  onClick={() =>
+                                    void runTrayQuickAction(row, "accept")
+                                  }
                                   className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-success-text hover:border-success disabled:opacity-50"
                                 >
                                   通过
@@ -1238,7 +1244,9 @@ export function TrayPanel() {
                               </span>
                               <span className="block truncate text-[10.5px] text-fg-3">
                                 {row.workspaceName}
-                                {row.machineLabel ? ` · ${row.machineLabel}` : ""}
+                                {row.machineLabel
+                                  ? ` · ${row.machineLabel}`
+                                  : ""}
                               </span>
                             </span>
                             {row.elapsedLabel && (
@@ -1251,7 +1259,9 @@ export function TrayPanel() {
                             <button
                               type="button"
                               disabled={trayActionKey === row.key}
-                              onClick={() => void runTrayQuickAction(row, "pause")}
+                              onClick={() =>
+                                void runTrayQuickAction(row, "pause")
+                              }
                               className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-2 hover:border-border-strong hover:text-fg-1 disabled:opacity-50"
                             >
                               暂停

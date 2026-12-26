@@ -2531,9 +2531,7 @@ function App() {
     switch (currentView) {
       case "governance":
         return (
-          <GovernanceCenterPage
-            onOpenInbox={() => openPageFromNav("inbox")}
-          />
+          <GovernanceCenterPage onOpenInbox={() => openPageFromNav("inbox")} />
         );
       case "inbox":
         return (

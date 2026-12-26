@@ -785,14 +785,17 @@ export function TaskBoardPage({
           activeRoot={activeRoot}
           busy={busy}
           onOpenTask={(taskId) => void openTaskById(taskId)}
-          refreshKey={(router.status?.runs ?? []).reduce((acc, r) => {
-            const sig = `${r.taskId}:${r.state}:${r.updatedAt}`;
-            let h = acc;
-            for (let i = 0; i < sig.length; i += 1) {
-              h = (h * 31 + sig.charCodeAt(i)) | 0;
-            }
-            return h;
-          }, (router.status?.runs ?? []).length)}
+          refreshKey={(router.status?.runs ?? []).reduce(
+            (acc, r) => {
+              const sig = `${r.taskId}:${r.state}:${r.updatedAt}`;
+              let h = acc;
+              for (let i = 0; i < sig.length; i += 1) {
+                h = (h * 31 + sig.charCodeAt(i)) | 0;
+              }
+              return h;
+            },
+            (router.status?.runs ?? []).length,
+          )}
         />
       );
     }
@@ -993,109 +996,111 @@ export function TaskBoardPage({
           <div
             className={cn("flex flex-wrap gap-2", embedded ? "px-0.5" : "px-4")}
           >
-            {(showAllSpecs ? visibleSpecs : visibleSpecs.slice(0, 6)).map((spec) => {
-              const busySpec = specBusyId === spec.id;
-              const status = spec.activeRunId ? "running" : spec.lastStatus;
-              const canResume =
-                status === "interrupted" ||
-                status === "awaiting_user" ||
-                status === "error" ||
-                status === "cancelled";
-              return (
-                <div
-                  key={spec.id}
-                  className="flex min-w-[240px] max-w-[360px] flex-1 flex-col gap-1.5 rounded-control border border-border bg-surface p-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-body font-medium text-fg-1">
-                        {spec.title}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-fg-3">
-                        <span className="rounded bg-action-soft px-1.5 py-0.5 text-action">
-                          {triggerLabel(spec.triggerKind)} ·{" "}
-                          {patternLabel(spec.pattern)}
-                        </span>
-                        {spec.scheduleExpr && (
-                          <span className="font-mono text-fg-2">
-                            {spec.scheduleExpr}
+            {(showAllSpecs ? visibleSpecs : visibleSpecs.slice(0, 6)).map(
+              (spec) => {
+                const busySpec = specBusyId === spec.id;
+                const status = spec.activeRunId ? "running" : spec.lastStatus;
+                const canResume =
+                  status === "interrupted" ||
+                  status === "awaiting_user" ||
+                  status === "error" ||
+                  status === "cancelled";
+                return (
+                  <div
+                    key={spec.id}
+                    className="flex min-w-[240px] max-w-[360px] flex-1 flex-col gap-1.5 rounded-control border border-border bg-surface p-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-body font-medium text-fg-1">
+                          {spec.title}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-fg-3">
+                          <span className="rounded bg-action-soft px-1.5 py-0.5 text-action">
+                            {triggerLabel(spec.triggerKind)} ·{" "}
+                            {patternLabel(spec.pattern)}
                           </span>
-                        )}
-                        {spec.signalSource && (
-                          <span className="font-mono text-fg-2">
-                            {spec.signalSource}
-                            {spec.signalFilter ? `:${spec.signalFilter}` : ""}
-                          </span>
-                        )}
-                        <span>{spec.runCount} 次</span>
+                          {spec.scheduleExpr && (
+                            <span className="font-mono text-fg-2">
+                              {spec.scheduleExpr}
+                            </span>
+                          )}
+                          {spec.signalSource && (
+                            <span className="font-mono text-fg-2">
+                              {spec.signalSource}
+                              {spec.signalFilter ? `:${spec.signalFilter}` : ""}
+                            </span>
+                          )}
+                          <span>{spec.runCount} 次</span>
+                        </div>
                       </div>
-                    </div>
-                    <span
-                      className={cn(
-                        "shrink-0 rounded px-1.5 py-0.5 text-[10px]",
-                        status === "running"
-                          ? "bg-action-soft text-accent"
+                      <span
+                        className={cn(
+                          "shrink-0 rounded px-1.5 py-0.5 text-[10px]",
+                          status === "running"
+                            ? "bg-action-soft text-accent"
+                            : status === "awaiting_user"
+                              ? "bg-warning-soft text-warning"
+                              : status === "interrupted" || status === "error"
+                                ? "bg-danger-soft text-danger-text"
+                                : spec.enabled
+                                  ? "bg-success-soft text-success"
+                                  : "bg-subtle text-fg-3",
+                        )}
+                      >
+                        {status === "running"
+                          ? "运行中"
                           : status === "awaiting_user"
-                            ? "bg-warning-soft text-warning"
-                            : status === "interrupted" || status === "error"
-                              ? "bg-danger-soft text-danger-text"
-                              : spec.enabled
-                                ? "bg-success-soft text-success"
-                                : "bg-subtle text-fg-3",
+                            ? "待确认"
+                            : status === "interrupted"
+                              ? "已中断"
+                              : status === "error"
+                                ? "失败"
+                                : spec.enabled
+                                  ? "启用"
+                                  : "暂停"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busySpec || Boolean(spec.activeRunId)}
+                        onClick={() => void handleSpecRunNow(spec)}
+                        className="rounded border border-border bg-subtle px-2 py-0.5 text-[10.5px] text-fg-1 hover:bg-surface-alt disabled:opacity-50"
+                      >
+                        立即触发
+                      </button>
+                      {canResume && (
+                        <button
+                          type="button"
+                          disabled={busySpec}
+                          onClick={() => void handleSpecResume(spec)}
+                          className="rounded border border-action bg-action-soft px-2 py-0.5 text-[10.5px] text-action hover:bg-action-soft disabled:opacity-50"
+                        >
+                          续做
+                        </button>
                       )}
-                    >
-                      {status === "running"
-                        ? "运行中"
-                        : status === "awaiting_user"
-                          ? "待确认"
-                          : status === "interrupted"
-                            ? "已中断"
-                            : status === "error"
-                              ? "失败"
-                              : spec.enabled
-                                ? "启用"
-                                : "暂停"}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busySpec || Boolean(spec.activeRunId)}
-                      onClick={() => void handleSpecRunNow(spec)}
-                      className="rounded border border-border bg-subtle px-2 py-0.5 text-[10.5px] text-fg-1 hover:bg-surface-alt disabled:opacity-50"
-                    >
-                      立即触发
-                    </button>
-                    {canResume && (
                       <button
                         type="button"
                         disabled={busySpec}
-                        onClick={() => void handleSpecResume(spec)}
-                        className="rounded border border-action bg-action-soft px-2 py-0.5 text-[10.5px] text-action hover:bg-action-soft disabled:opacity-50"
+                        onClick={() => void handleSpecToggle(spec)}
+                        className="rounded px-2 py-0.5 text-[10.5px] text-fg-2 hover:bg-subtle disabled:opacity-50"
                       >
-                        续做
+                        {spec.enabled ? "暂停" : "启用"}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busySpec}
-                      onClick={() => void handleSpecToggle(spec)}
-                      className="rounded px-2 py-0.5 text-[10.5px] text-fg-2 hover:bg-subtle disabled:opacity-50"
-                    >
-                      {spec.enabled ? "暂停" : "启用"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busySpec}
-                      onClick={() => setDeleteSpecTarget(spec)}
-                      className="ms-auto rounded px-1.5 py-0.5 text-[10.5px] text-danger-text hover:bg-subtle disabled:opacity-50"
-                    >
-                      删除
-                    </button>
+                      <button
+                        type="button"
+                        disabled={busySpec}
+                        onClick={() => setDeleteSpecTarget(spec)}
+                        className="ms-auto rounded px-1.5 py-0.5 text-[10.5px] text-danger-text hover:bg-subtle disabled:opacity-50"
+                      >
+                        删除
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              },
+            )}
             {visibleSpecs.length > 6 && (
               <div className="flex items-center px-1 text-[11px] text-fg-3">
                 <button

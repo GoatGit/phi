@@ -296,7 +296,8 @@ export function WorkspaceGitPanel({
                         onClick={() => setShowFullDiff(true)}
                         className="rounded-control border border-border bg-subtle px-2.5 py-1 text-[11px] text-fg-2 hover:border-border-strong hover:text-fg-1"
                       >
-                        显示其余 {allLines.length - MAX_INITIAL_DIFF_LINES} 行 Diff
+                        显示其余 {allLines.length - MAX_INITIAL_DIFF_LINES} 行
+                        Diff
                       </button>
                     </div>
                   )}

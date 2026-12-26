@@ -4218,7 +4218,9 @@ function MessageBubble({
             {onAppendMemory && (
               <button
                 type="button"
-                onClick={() => onAppendMemory(actionableContent, actionableBotId)}
+                onClick={() =>
+                  onAppendMemory(actionableContent, actionableBotId)
+                }
                 className="inline-flex items-center gap-1 rounded-control px-2 py-0.5 transition-colors hover:bg-subtle hover:text-fg-1"
               >
                 <BookOpen className="h-3 w-3" />
