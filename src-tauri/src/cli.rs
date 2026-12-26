@@ -315,7 +315,12 @@ fn run_gateway_cli(args: &[String]) -> i32 {
                         .timeout(std::time::Duration::from_secs(2))
                         .build()
                         .map_err(|e| format!("http-client:{e}"))?;
-                    match http.get(format!("{origin}/status")).send().await {
+                    match http
+                        .get(format!("{origin}/status"))
+                        .header("x-phi-token", crate::proxy::ingress::token("codex"))
+                        .send()
+                        .await
+                    {
                         Ok(resp) if resp.status().is_success() => {
                             let body = resp.text().await.unwrap_or_default();
                             let status: Value =

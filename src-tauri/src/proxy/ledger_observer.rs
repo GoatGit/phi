@@ -396,6 +396,8 @@ fn log_external_usage(
         cost_multiplier: multiplier_text,
         binding_id: binding.id.clone(),
         binding_name: binding.name.clone(),
+        // `normalized()` 已在进入此路径前扣除缓存 token，显式声明 fresh 语义避免查询侧双重扣减。
+        input_token_semantics: Some(crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH),
     };
     UsageLogger::new(&active.db).log_request(&log)
 }
@@ -512,7 +514,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         .and_then(|value| value.parse::<usize>().ok());
     let mut stream = body.into_data_stream();
     let output = async_stream::stream! {
-        let mut buffer=String::new();let mut remainder=vec![];let mut events=vec![];
+        let mut buffer=String::new();let mut remainder=vec![];let mut events: Vec<Value>=vec![];
         let mut terminal=false;let mut oversized=false;let mut failed=false;let mut delivered=0usize;
         while let Some(item)=stream.next().await{
             match item{
@@ -530,7 +532,11 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                                     if matches!(kind,"message_stop"|"response.completed"|"image_generation.completed")||v.pointer("/candidates/0/finishReason").is_some(){terminal=true;}
                                     if matches!(kind,"error"|"response.failed"|"response.incomplete")||v.get("error").is_some(){failed=true;}
                                     if v.get("usage").is_some()||v.get("usageMetadata").is_some()||v.pointer("/message/usage").is_some()||v.pointer("/response/usage").is_some(){
-                                        if events.len()==128{events.remove(0);}
+                                        // 淘汰窗口时保留首个 `message_start`，防止长流式响应挤掉 Claude input/cache token。
+                                        if events.len()==128{
+                                            let evict = if events[0].get("type").and_then(Value::as_str)==Some("message_start"){1}else{0};
+                                            events.remove(evict);
+                                        }
                                         events.push(serde_json::json!({"type":v.get("type"),"usage":v.get("usage"),"usageMetadata":v.get("usageMetadata"),"message":{"usage":v.pointer("/message/usage"),"model":v.pointer("/message/model")},"response":{"usage":v.pointer("/response/usage"),"model":v.pointer("/response/model")}}));
                                     }
                                 }

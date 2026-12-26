@@ -372,7 +372,7 @@ impl ProxyServer {
     }
 
     fn build_router(&self) -> Router {
-        Router::new()
+        let mut router = Router::new()
             // 健康检查
             .route("/health", get(handlers::health_check))
             .route("/status", get(handlers::get_status))
@@ -468,43 +468,7 @@ impl ProxyServer {
                 "/typesafe/v1/systemone",
                 post(handlers::handle_typesafe_systemone),
             )
-            // 路由专用应用：只写应用原生配置指向网关，不进入侧栏的应用管理。
-            .route(
-                "/commandcode/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/crush/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/droid/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/kimi/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/atomcode/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/omo/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/commandcode/v1/models",
-                get(handlers::handle_route_app_models),
-            )
-            .route("/crush/v1/models", get(handlers::handle_route_app_models))
-            .route("/droid/v1/models", get(handlers::handle_route_app_models))
-            .route("/kimi/v1/models", get(handlers::handle_route_app_models))
-            .route(
-                "/atomcode/v1/models",
-                get(handlers::handle_route_app_models),
-            )
-            .route("/omo/v1/models", get(handlers::handle_route_app_models))
+            // 路由专用应用：统一从 LOCAL_APPS 单一来源动态注册，避免新增 CLI 路由遗漏 404。
             // OpenAI Responses Compact API (Codex CLI 远程压缩，透传)
             .route(
                 "/responses/compact",
@@ -575,7 +539,19 @@ impl ProxyServer {
                 "/antigravity/v1beta/*path",
                 any(handlers::handle_antigravity),
             )
-            .route("/antigravity/v1/*path", any(handlers::handle_antigravity))
+            .route("/antigravity/v1/*path", any(handlers::handle_antigravity));
+        for app in crate::gateway::local_apps::LOCAL_APPS {
+            router = router
+                .route(
+                    &format!("{}/v1/chat/completions", app.ingress),
+                    post(handlers::handle_local_app_chat_completions),
+                )
+                .route(
+                    &format!("{}/v1/models", app.ingress),
+                    get(handlers::handle_route_app_models),
+                );
+        }
+        router
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(200 * 1024 * 1024))
             .layer(axum::middleware::from_fn_with_state(

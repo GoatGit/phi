@@ -147,7 +147,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
     let output = async_stream::stream! {
         let mut buffer = String::new();
         let mut remainder = Vec::new();
-        let mut events = Vec::new();
+        let mut events: Vec<Value> = Vec::new();
         let mut terminal = false;
         let mut oversized = false;
         let mut upstream_error = false;
@@ -169,7 +169,11 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                                         if matches!(kind, "error" | "response.failed" | "response.incomplete") || value.get("error").is_some() { upstream_error = true; }
                                         // Keep only usage envelopes, never accumulate ordinary text deltas.
                                         if value.get("usage").is_some() || value.get("usageMetadata").is_some() || value.pointer("/message/usage").is_some() || value.pointer("/response/usage").is_some() {
-                                            if events.len() == 128 { events.remove(0); }
+                                            // 保留首包 `message_start`，避免长流式响应驱逐 Claude input/cache token。
+                                            if events.len() == 128 {
+                                                let evict = if events[0].get("type").and_then(Value::as_str) == Some("message_start") { 1 } else { 0 };
+                                                events.remove(evict);
+                                            }
                                             // Retain only metadata needed by the usage parser, not content.
                                             events.push(serde_json::json!({
                                                 "type": value.get("type"), "usage": value.get("usage"),
@@ -198,7 +202,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                                 )
                         });
                         let usage = json.as_ref().and_then(|value| match app.as_str() {
-                            "claude" => TokenUsage::from_claude_response(value),
+                            "claude" | "claude-desktop" => TokenUsage::from_claude_response(value),
                             "gemini" | "antigravity" => TokenUsage::from_gemini_response(value),
                             _ => TokenUsage::from_codex_response_auto(value),
                         });
@@ -222,12 +226,12 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         if json.as_ref().is_some_and(|value| value.get("error").is_some() || matches!(value.get("status").and_then(Value::as_str), Some("failed" | "incomplete"))) { upstream_error = true; }
         let usage = if oversized || (streaming && !terminal) { None } else if streaming {
             match app.as_str() {
-                "claude" => TokenUsage::from_claude_stream_events(&events),
+                "claude" | "claude-desktop" => TokenUsage::from_claude_stream_events(&events),
                 "gemini" | "antigravity" => TokenUsage::from_gemini_stream_chunks(&events),
                 _ => TokenUsage::from_codex_stream_events_auto(&events),
             }
         } else { json.and_then(|value| match app.as_str() {
-            "claude" => TokenUsage::from_claude_response(&value),
+            "claude" | "claude-desktop" => TokenUsage::from_claude_response(&value),
             "gemini" | "antigravity" => TokenUsage::from_gemini_response(&value),
             _ => TokenUsage::from_codex_response_auto(&value),
         }) };

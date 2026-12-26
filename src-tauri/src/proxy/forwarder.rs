@@ -3055,6 +3055,11 @@ impl RequestForwarder {
             let uri: http::Uri = url.parse().map_err(|e| {
                 ProxyError::ForwardFailed(format!("Invalid upstream URL ({target_for_log}): {e}"))
             })?;
+            let header_timeout = if request_is_streaming && !self.streaming_first_byte_timeout.is_zero() {
+                self.streaming_first_byte_timeout
+            } else {
+                timeout
+            };
             super::hyper_client::send_request(
                 uri,
                 &target_for_log,
@@ -3062,7 +3067,7 @@ impl RequestForwarder {
                 ordered_headers,
                 extensions.clone(),
                 body_bytes,
-                timeout,
+                header_timeout,
                 upstream_proxy_url.as_deref(),
             )
             .await?
@@ -3117,7 +3122,21 @@ impl RequestForwarder {
             // 自动解压 feature，这里拿到的是原始字节；不解压的话，压缩过的错误体会
             // 在 from_utf8 处变成非 UTF-8 而被丢弃，隐藏掉上游的限流/鉴权等详情。
             let encoding = get_content_encoding(response.headers());
-            let raw = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?;
+            let raw = if !self.non_streaming_timeout.is_zero() {
+                tokio::time::timeout(
+                    self.non_streaming_timeout,
+                    response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES),
+                )
+                .await
+                .map_err(|_| {
+                    ProxyError::Timeout(format!(
+                        "上游错误体读取超时: {}s",
+                        self.non_streaming_timeout.as_secs()
+                    ))
+                })??
+            } else {
+                response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?
+            };
             let decoded = match encoding {
                 Some(encoding) => {
                     match decompress_body_with_limit(&encoding, &raw, MAX_RESPONSE_BODY_BYTES) {

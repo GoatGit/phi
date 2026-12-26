@@ -87,6 +87,8 @@ pub struct RequestLog {
     /// 外部接入密钥归属；非密钥流量为空。
     pub binding_id: String,
     pub binding_name: String,
+    /// 可选显式输入 token 语义；`None` 时按 `is_cache_inclusive_app(app_type)` 推断。
+    pub input_token_semantics: Option<i64>,
 }
 
 /// 使用量记录器
@@ -123,12 +125,13 @@ impl<'a> UsageLogger<'a> {
             };
 
         let created_at = chrono::Utc::now().timestamp();
-        let input_token_semantics =
+        let input_token_semantics = log.input_token_semantics.unwrap_or_else(|| {
             if crate::services::sql_helpers::is_cache_inclusive_app(log.app_type.as_str()) {
                 INPUT_TOKEN_SEMANTICS_TOTAL
             } else {
                 INPUT_TOKEN_SEMANTICS_FRESH
-            };
+            }
+        });
         let semantic = UsageSemantic::from_log(log, input_token_semantics);
         let existing = Self::load_existing_semantic(&conn, &log.request_id)?;
 
@@ -298,6 +301,7 @@ impl<'a> UsageLogger<'a> {
             cost_multiplier: "1.0".to_string(),
             binding_id: String::new(),
             binding_name: String::new(),
+            input_token_semantics: None,
         };
 
         self.log_request(&log)
@@ -343,6 +347,7 @@ impl<'a> UsageLogger<'a> {
             cost_multiplier: "1.0".to_string(),
             binding_id: String::new(),
             binding_name: String::new(),
+            input_token_semantics: None,
         };
 
         self.log_request(&log)
@@ -441,6 +446,7 @@ impl<'a> UsageLogger<'a> {
             cost_multiplier: "1".to_string(),
             binding_id: String::new(),
             binding_name: String::new(),
+            input_token_semantics: None,
         };
 
         self.log_request(&log)
@@ -479,6 +485,7 @@ mod tests {
             cost_multiplier: "1".to_string(),
             binding_id: String::new(),
             binding_name: String::new(),
+            input_token_semantics: None,
         }
     }
 
@@ -740,6 +747,7 @@ mod tests {
             cost_multiplier: "1".to_string(),
             binding_id: String::new(),
             binding_name: String::new(),
+            input_token_semantics: None,
         };
 
         logger.log_request(&log)?;

@@ -295,8 +295,8 @@ pub async fn send_request(
         match result {
             Ok(resp) => return Ok(resp),
             Err(e) => {
-                if proxy_url.is_some() {
-                    // Don't bypass configured proxy with direct connect fallback
+                if proxy_url.is_some() || !(method == http::Method::GET || method == http::Method::HEAD) {
+                    // Don't bypass configured proxy or silently replay non-idempotent POST requests
                     return Err(e);
                 }
                 log::warn!("[HyperClient] Raw write failed, falling back to hyper-util: {e}");
