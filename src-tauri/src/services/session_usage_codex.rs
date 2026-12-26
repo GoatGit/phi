@@ -427,7 +427,31 @@ struct ParsedCodexFile {
 enum PendingReason {
     MissingParent(String),
     Stable(String),
-    Retryable(String),
+    Retryable {
+        parent_id: String,
+        parent_stamps: Vec<(PathBuf, Option<ParentFileStamp>)>,
+        reason: String,
+    },
+}
+
+fn collect_parent_stamps(
+    rollout_index: &RolloutIndex,
+    parent_id: &str,
+) -> Vec<(PathBuf, Option<ParentFileStamp>)> {
+    rollout_index
+        .get(parent_id)
+        .map(|paths| {
+            paths
+                .iter()
+                .map(|path| {
+                    let stamp = fs::File::open(path)
+                        .ok()
+                        .and_then(|file| ParentFileStamp::from_file(&file));
+                    (path.clone(), stamp)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1435,7 +1459,8 @@ fn mark_deferred(
     if should_warn {
         let reason = match &entry.reason {
             PendingReason::MissingParent(parent) => format!("找不到父 rollout {parent}"),
-            PendingReason::Stable(reason) | PendingReason::Retryable(reason) => reason.clone(),
+            PendingReason::Stable(reason) => reason.clone(),
+            PendingReason::Retryable { reason, .. } => reason.clone(),
         };
         log::warn!("[CODEX-SYNC] deferred {}: {reason}", file_path.display());
     }
@@ -1518,8 +1543,18 @@ fn sync_single_codex_file(
                             ..CodexFileSyncResult::default()
                         });
                     }
-                    PendingReason::Retryable(_) => {
-                        caches.pending.remove(file_path);
+                    PendingReason::Retryable {
+                        parent_id,
+                        parent_stamps,
+                        ..
+                    } => {
+                        if collect_parent_stamps(rollout_index, parent_id) == *parent_stamps {
+                            return Ok(CodexFileSyncResult {
+                                deferred: true,
+                                ..CodexFileSyncResult::default()
+                            });
+                        }
+                        // 父文件发生变化：先重算，不要在 retry 前提前 remove 去重条目
                     }
                     _ => {
                         caches.pending.remove(file_path);
@@ -1590,7 +1625,14 @@ fn sync_single_codex_file(
                             Ok(signatures) => signatures,
                             Err(reason) => {
                                 let pending_reason = if rollout_index.contains_key(parent_id) {
-                                    PendingReason::Retryable(reason)
+                                    PendingReason::Retryable {
+                                        parent_id: parent_id.clone(),
+                                        parent_stamps: collect_parent_stamps(
+                                            rollout_index,
+                                            parent_id,
+                                        ),
+                                        reason,
+                                    }
                                 } else {
                                     PendingReason::MissingParent(parent_id.clone())
                                 };

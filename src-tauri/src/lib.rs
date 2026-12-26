@@ -277,6 +277,33 @@ pub(crate) fn error_for_log(error: &str) -> String {
         .join("\n")
 }
 
+fn runtime_log_allows(target: &str, level: log::Level, max_level: log::LevelFilter) -> bool {
+    if !runtime_log_level_allows(level, max_level) {
+        return false;
+    }
+    if target == "tracing::span" {
+        return false;
+    }
+    const NOISY_PREFIXES: &[&str] = &[
+        "iroh",
+        "iroh_relay",
+        "noq",
+        "noq_proto",
+        "quinn",
+        "quinn_proto",
+        "hyper",
+        "h2",
+        "rustls",
+    ];
+    let is_noisy = NOISY_PREFIXES
+        .iter()
+        .any(|prefix| target == *prefix || target.starts_with(&format!("{prefix}::")));
+    if is_noisy && level > log::Level::Warn {
+        return false;
+    }
+    true
+}
+
 fn runtime_log_level_allows(level: log::Level, max_level: log::LevelFilter) -> bool {
     max_level.to_level().is_some_and(|maximum| level <= maximum)
 }
@@ -607,7 +634,7 @@ pub fn run() {
                         // plugin-log 的前端 command 会直达 logger，绕过 log 宏的全局
                         // max_level；在分发层补一次过滤，确保动态总开关同样约束前端日志。
                         .filter(|metadata| {
-                            runtime_log_level_allows(metadata.level(), log::max_level())
+                            runtime_log_allows(metadata.target(), metadata.level(), log::max_level())
                         })
                         .targets([
                             Target::new(TargetKind::Stdout),
