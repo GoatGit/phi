@@ -763,31 +763,28 @@ fn write_endpoint(path: &std::path::Path, contents: &str) -> Result<(), String> 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    // 先建文件时就带 0600：这个文件里是控制面的令牌，等价于同机通行证。
-    // 「先按默认权限写、写完再 chmod」会留下一个短暂的空档，同机其它账号
-    // 恰好在这个窗口里就能读到它。
-    #[cfg(unix)]
+    let tmp = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
     {
         use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|error| error.to_string())?;
-        // `mode` 只在新建时生效：文件若已存在且是 0644（老版本写的、或用户自己
-        // 拷过来的），上面这行不会把它收回来，令牌会一直可被同机其它账号读。
-        // 覆盖写的同时按 0600 重设一遍，两种来源都收口。
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|error| error.to_string())?;
-        file.write_all(contents.as_bytes())
-            .map_err(|error| error.to_string())?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp).map_err(|error| error.to_string())?;
+        if let Err(error) = file
+            .write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error.to_string());
+        }
     }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, contents).map_err(|error| error.to_string())?;
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.to_string());
     }
     Ok(())
 }

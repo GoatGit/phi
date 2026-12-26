@@ -466,31 +466,20 @@ impl Database {
         detail: Option<&str>,
         at: i64,
     ) -> Result<(), AppError> {
-        let existing = self.router_run(root, task_id)?;
-        let (worker, session, attempts, fingerprint, shadow) = match &existing {
-            Some(run) => (
-                run.worker_app.as_deref(),
-                run.session_id.as_deref(),
-                run.attempts,
-                run.card_fingerprint.as_deref(),
-                run.shadow,
-            ),
-            None => (None, None, 0, None, false),
-        };
-        self.put_router_run(
-            root,
-            task_id,
-            RunWrite {
-                state,
-                worker_app: worker,
-                session_id: session,
-                attempts,
-                detail,
-                card_fingerprint: fingerprint,
-                shadow,
-            },
-            at,
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO router_task_runs
+                (task_id, root, state, worker_app, session_id, attempts, detail,
+                 card_fingerprint, shadow, updated_at)
+             VALUES (?1, ?2, ?3, NULL, NULL, 0, ?4, NULL, 0, ?5)
+             ON CONFLICT(root, task_id) DO UPDATE SET
+                state = excluded.state,
+                detail = excluded.detail,
+                updated_at = excluded.updated_at",
+            params![task_id, root, state.as_str(), detail, at],
         )
+        .map_err(error)?;
+        Ok(())
     }
 
     // --------------------------------------------------------------- leases
@@ -709,14 +698,15 @@ impl Database {
         nodes: &[crate::super_agent::model::PlanNode],
     ) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(error)?;
+        tx.execute(
             "DELETE FROM router_plan_nodes WHERE task_id = ?1",
             params![task_id],
         )
         .map_err(error)?;
         for node in nodes {
             let depends_on = serde_json::to_string(&node.depends_on).map_err(error)?;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO router_plan_nodes
                     (task_id, node_id, title, worker_app, depends_on, state)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -731,6 +721,7 @@ impl Database {
             )
             .map_err(error)?;
         }
+        tx.commit().map_err(error)?;
         Ok(())
     }
 

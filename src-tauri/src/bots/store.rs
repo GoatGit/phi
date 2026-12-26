@@ -584,13 +584,15 @@ impl Database {
 
     pub fn delete_bot_thread(&self, thread_id: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        tx.execute(
             "DELETE FROM bot_messages WHERE thread_id = ?1",
             params![thread_id],
         )
         .map_err(db_err)?;
-        conn.execute("DELETE FROM bot_threads WHERE id = ?1", params![thread_id])
+        tx.execute("DELETE FROM bot_threads WHERE id = ?1", params![thread_id])
             .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 

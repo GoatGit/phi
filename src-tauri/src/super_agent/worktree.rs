@@ -548,7 +548,8 @@ fn ensure_named(
                     return Err(format!("worktree-owned-by-other-task:{previous}"));
                 }
             }
-            let _ = std::fs::write(&owner, owner_label);
+            std::fs::write(&owner, owner_label)
+                .map_err(|error| format!("worktree-owner-write-failed:{error}"))?;
             let tree_head = head_commit(&dir);
             let reused_base = if tree_head.is_empty() {
                 default_base
@@ -602,7 +603,10 @@ fn ensure_named(
     if !output.status.success() {
         return Err(format!("worktree-create-failed:{}", stderr(&output)));
     }
-    let _ = std::fs::write(&owner, owner_label);
+    if let Err(error) = std::fs::write(&owner, owner_label) {
+        rollback_created_worktree(&repo, &dir, branch, !branch_exists);
+        return Err(format!("worktree-owner-write-failed:{error}"));
+    }
     if let Err(error) = setup_env(&repo, &dir, branch, owner_label) {
         log::warn!(
             "router worktree setup_env failed owner={} path={}: {error}",
@@ -1415,8 +1419,9 @@ fn run_hook_command(
 
     #[cfg(unix)]
     let mut cmd = {
+        use std::os::unix::process::CommandExt;
         let mut c = Command::new("/bin/sh");
-        c.arg("-c").arg(trimmed);
+        c.arg("-c").arg(trimmed).process_group(0);
         c
     };
     #[cfg(windows)]
@@ -1460,6 +1465,12 @@ fn run_hook_command(
                         timeout.as_secs(),
                         trimmed
                     );
+                    #[cfg(unix)]
+                    {
+                        unsafe {
+                            libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+                        }
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!("hook-timeout:{}s:{trimmed}", timeout.as_secs()));
