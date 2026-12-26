@@ -55,6 +55,7 @@ export function GroupEditorDialog({
   useEffect(() => {
     if (open) {
       openSessionRef.current += 1;
+      setSaving(false);
       if (initialGroup) {
         const hasLoadedBots = specialistBotsRef.current.length > 0;
         const validIds = new Set(specialistBotsRef.current.map((b) => b.id));
