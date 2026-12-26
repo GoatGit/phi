@@ -281,19 +281,32 @@ fn runtime_log_allows(target: &str, level: log::Level, max_level: log::LevelFilt
     if !runtime_log_level_allows(level, max_level) {
         return false;
     }
-    if target == "tracing::span" {
+    if target.starts_with("tracing::span") {
         return false;
     }
     const NOISY_PREFIXES: &[&str] = &[
         "iroh",
         "iroh_relay",
+        "iroh_net",
+        "iroh_metrics",
+        "iroh_dns",
+        "iroh_quinn",
+        "netwatch",
+        "portmapper",
+        "pkarr",
+        "mainline",
+        "hickory_proto",
+        "hickory_resolver",
         "noq",
         "noq_proto",
         "quinn",
         "quinn_proto",
         "hyper",
+        "hyper_util",
         "h2",
         "rustls",
+        "tokio_rustls",
+        "tower_http",
     ];
     let is_noisy = NOISY_PREFIXES.iter().any(|prefix| {
         target

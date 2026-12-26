@@ -123,6 +123,7 @@ pub fn sync_opencode_usage(db: &Database) -> Result<SessionSyncResult, AppError>
     let opencode_conn =
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| AppError::Database(format!("无法打开 opencode.db: {e}")))?;
+    let _ = opencode_conn.busy_timeout(std::time::Duration::from_secs(3));
 
     let mut result = SessionSyncResult {
         imported: 0,

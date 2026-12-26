@@ -127,7 +127,11 @@ impl MeshClient {
         let ep = self.endpoint.lock().await;
         let node_id = self.node_id.lock().await;
         let last_error = self.last_error.lock().await;
-        (ep.is_some(), node_id.clone(), last_error.clone())
+        (
+            ep.as_ref().is_some_and(|e| !e.is_closed()),
+            node_id.clone(),
+            last_error.clone(),
+        )
     }
 
     pub async fn ensure_started(&self, config_root: &Path) -> Result<String, String> {
@@ -217,7 +221,11 @@ impl MeshClient {
         .await
         .map_err(|_| "连接超时（请确认对方 PHI 已开启）".to_string())?
         .map_err(|e| format!("连接对方失败：{e}"))?;
-        self.pool.lock().await.insert(target_clean, conn.clone());
+        if let Some(old) = self.pool.lock().await.insert(target_clean, conn.clone()) {
+            if old.stable_id() != conn.stable_id() {
+                old.close(0u32.into(), b"replaced");
+            }
+        }
         Ok((conn, false))
     }
 

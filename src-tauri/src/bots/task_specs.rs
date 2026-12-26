@@ -1315,6 +1315,7 @@ pub fn spawn_scheduler(app: tauri::AppHandle, db: Arc<Database>) {
         }
 
         let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
             let now = now_ms();

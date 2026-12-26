@@ -543,6 +543,7 @@ pub fn is_user_paused() -> bool {
 
 /// 用户主动暂停 P2P 直连：关闭活跃端点、清理连接池与活跃 PTY 会话，并抑制后台自动重拉。
 pub async fn stop_runtime() -> Result<String, String> {
+    let _start_guard = startup_lock().lock().await;
     set_user_paused(true);
     let node_id = current_node_id().await?;
     let endpoint = {
@@ -679,15 +680,21 @@ async fn handle_connection(
     remote_id: String,
     db: Arc<Database>,
 ) -> Result<(), String> {
+    let stream_limit = Arc::new(tokio::sync::Semaphore::new(16));
     loop {
         let (mut send, mut recv) = conn
             .accept_bi()
             .await
             .map_err(|e| format!("accept_bi 结束：{e}"))?;
+        let Ok(permit) = stream_limit.clone().try_acquire_owned() else {
+            let _ = send.finish();
+            continue;
+        };
         let remote_owned = remote_id.clone();
         let db_inner = db.clone();
         // 每个流独立处理，防止慢请求（如 180s 群聊）队头阻塞 ping / 任务查询
         tokio::spawn(async move {
+            let _permit = permit;
             let Ok(req) = read_frame::<MeshRequest>(&mut recv).await else {
                 let _ = send.finish();
                 return;
@@ -4173,6 +4180,9 @@ fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path
         matches!(
             lower.as_str(),
             ".git"
+                | ".github"
+                | ".husky"
+                | ".cargo"
                 | ".worktrees"
                 | ".vscode"
                 | "backlog"
@@ -4180,6 +4190,11 @@ fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path
                 | "backlog.config.yml"
                 | "backlog.config.yaml"
                 | ".env"
+                | ".npmrc"
+                | "build.rs"
+                | "cargo.toml"
+                | "package.json"
+                | "makefile"
         ) || lower.starts_with(".env.")
     })
 }
@@ -4191,6 +4206,9 @@ async fn get_or_connect_peer(
     connect_timeout: Duration,
     bypass_backoff: bool,
 ) -> Result<Connection, String> {
+    if is_user_paused() {
+        return Err("p2p-paused".to_string());
+    }
     {
         let mut pool = connection_pool().lock().await;
         if let Some(conn) = pool.get(target_clean) {
@@ -4272,6 +4290,8 @@ pub async fn evict_peer_connection(target_clean: &str) {
     if let Some(conn) = pool.remove(target_clean) {
         conn.close(0u32.into(), b"evicted");
     }
+    drop(pool);
+    dial_backoffs().lock().await.remove(target_clean);
 }
 
 fn is_safe_retry_op(op: &str) -> bool {
