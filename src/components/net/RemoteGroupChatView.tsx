@@ -251,6 +251,7 @@ export function RemoteGroupChatView({
 
   const handleNewTopic = () => {
     if (sending) return;
+    mountActionSeqRef.current += 1;
     patchGroupState(storeKey, () => ({
       messages: [],
       threadId: null,
@@ -292,25 +293,31 @@ export function RemoteGroupChatView({
     tid: string,
     explicitWorkspaceRoot?: string | null,
   ) => {
+    if (sending && activeRequestId) {
+      void netApi.remoteRunCancel(group.nodeId, activeRequestId).catch(() => {});
+    }
+    mountActionSeqRef.current += 1;
     const seq = ++threadReqRef.current;
     try {
       const rows = await netApi.remoteThreadMessages(group.nodeId, tid);
       if (seq !== threadReqRef.current) return;
-      const turns: RemoteGroupTurn[] = (Array.isArray(rows) ? rows : []).map(
-        (r) => ({
-          id: r.id,
-          role:
-            r.senderKind === "user"
-              ? "user"
-              : r.status === "error"
-                ? "error"
-                : "assistant",
-          senderBotId: r.senderBotId,
-          senderName: r.senderName || "Bot",
-          content: r.content,
-          durationMs: r.durationMs,
-        }),
-      );
+      const safeRows = Array.isArray(rows) ? rows : [];
+      const lastBot = [...safeRows]
+        .reverse()
+        .find((r) => r.senderKind !== "user");
+      const turns: RemoteGroupTurn[] = safeRows.map((r) => ({
+        id: r.id,
+        role:
+          r.senderKind === "user"
+            ? "user"
+            : r.status === "error"
+              ? "error"
+              : "assistant",
+        senderBotId: r.senderBotId,
+        senderName: r.senderName || "Bot",
+        content: r.content,
+        durationMs: r.durationMs,
+      }));
       const matched = remoteThreadsRef.current.find((t) => t.id === tid);
       const nextWsRoot =
         explicitWorkspaceRoot !== undefined
@@ -323,7 +330,7 @@ export function RemoteGroupChatView({
         threadId: tid,
         workspaceRoot:
           nextWsRoot !== undefined ? nextWsRoot : (prev.workspaceRoot ?? null),
-        awaitingUser: false,
+        awaitingUser: lastBot?.status === "awaiting_user",
         sending: false,
         activeRequestId: null,
       }));
@@ -458,7 +465,7 @@ export function RemoteGroupChatView({
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      if (errMsg === "cancelled") {
+      if (errMsg === "cancelled" || errMsg.endsWith(": cancelled")) {
         patchGroupState(storeKey, (prev) => {
           if (prev.activeRequestId !== reqId) return prev;
           return {
@@ -470,6 +477,9 @@ export function RemoteGroupChatView({
         });
         toast("已停止协作");
         return;
+      }
+      if (/timeout|超时/i.test(errMsg)) {
+        void netApi.remoteRunCancel(group.nodeId, reqId).catch(() => {});
       }
       toast.error(errMsg);
       patchGroupState(storeKey, (prev) => {

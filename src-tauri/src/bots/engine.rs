@@ -212,13 +212,31 @@ pub enum RelayDirective {
     Done,
 }
 
-/// 从 Bot 回复文本中解析接力控制指令，同时返回去掉控制标记后的干净正文。
+/// 从 Bot 回复文本中解析接力控制指令，同时返回去掉控制标记后的干净正文（忽略围栏代码块内的示例指令）。
 pub fn parse_relay_directive(raw: &str) -> (String, RelayDirective) {
     let mut cleaned_lines: Vec<&str> = Vec::new();
     let mut directive = RelayDirective::Done;
+    let mut fence_char: Option<char> = None;
 
     for line in raw.lines() {
         let trimmed = line.trim();
+        let first_char = trimmed.chars().next();
+        if let Some(ch @ ('`' | '~')) = first_char {
+            let run_len = trimmed.chars().take_while(|&c| c == ch).count();
+            if run_len >= 3 {
+                match fence_char {
+                    None => fence_char = Some(ch),
+                    Some(open) if open == ch => fence_char = None,
+                    _ => {}
+                }
+                cleaned_lines.push(line);
+                continue;
+            }
+        }
+        if fence_char.is_some() {
+            cleaned_lines.push(line);
+            continue;
+        }
         if let Some(rest) = trimmed.strip_prefix("[[HANDOFF:") {
             if let Some(end_idx) = rest.find("]]") {
                 let target_raw = rest[..end_idx].trim().trim_start_matches('@').trim();
@@ -1707,12 +1725,29 @@ pub async fn send_message(
     }
     impl Drop for ActiveBotRunGuard {
         fn drop(&mut self) {
-            if let Ok(mut runs) = active_bot_runs().try_lock() {
-                if let Some(list) = runs.get_mut(&self.thread_key) {
-                    list.retain(|(id, _)| *id != self.run_id);
+            let remove = |runs: &mut std::collections::HashMap<
+                String,
+                Vec<(u64, tokio::sync::oneshot::Sender<()>)>,
+            >,
+                          key: &str,
+                          rid: u64| {
+                if let Some(list) = runs.get_mut(key) {
+                    list.retain(|(id, _)| *id != rid);
                     if list.is_empty() {
-                        runs.remove(&self.thread_key);
+                        runs.remove(key);
                     }
+                }
+            };
+            if let Ok(mut runs) = active_bot_runs().try_lock() {
+                remove(&mut runs, &self.thread_key, self.run_id);
+            } else {
+                let key = self.thread_key.clone();
+                let rid = self.run_id;
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move {
+                        let mut runs = active_bot_runs().lock().await;
+                        remove(&mut runs, &key, rid);
+                    });
                 }
             }
         }
@@ -1854,6 +1889,7 @@ pub async fn send_message(
                         let mut set = JoinSet::new();
                         for (idx, bot) in targets.into_iter().enumerate() {
                             let app_clone = app.clone();
+                            let thread_id_owned = thread.id.clone();
                             let ws_owned = workspace_root.map(str::to_string);
                             let snap_owned = workspace_snapshot.clone();
                             let group_clone = effective_group.clone();
@@ -1868,16 +1904,24 @@ pub async fn send_message(
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
-                                let res =
-                                    invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                                let res = invoke_bot_chat_with_stream_and_workspace(
+                                    &app_clone,
+                                    &bot,
+                                    &sys,
+                                    &prompt_clone,
+                                    Some(&thread_id_owned),
+                                    ws_owned.as_deref(),
+                                )
+                                .await;
                                 (idx, bot, res)
                             });
                         }
 
                         let mut ordered = Vec::new();
                         while let Some(joined) = set.join_next().await {
-                            if let Ok(item) = joined {
-                                ordered.push(item);
+                            match joined {
+                                Ok(item) => ordered.push(item),
+                                Err(err) => log::warn!("group mention task join error: {err}"),
                             }
                         }
                         ordered.sort_by_key(|(idx, _, _)| *idx);
@@ -1892,7 +1936,7 @@ pub async fn send_message(
                                 }
                             }
                             let msg = match res {
-                                Ok((text, duration_ms, model)) => {
+                                Ok((text, duration_ms, model)) if !text.trim().is_empty() => {
                                     if let Some(node) = &node_ident {
                                         attachments.push(BotAttachment::ExecutionMeta {
                                             node_id: node.node_id.clone(),
@@ -1916,6 +1960,19 @@ pub async fn send_message(
                                         created_at: now_ms(),
                                     }
                                 }
+                                Ok((_, duration_ms, _)) => BotMessage {
+                                    id: String::new(),
+                                    thread_id: thread.id.clone(),
+                                    sender_kind: MessageSenderKind::Bot,
+                                    sender_bot_id: Some(bot.id.clone()),
+                                    sender_name: bot.name.clone(),
+                                    content: "empty-bot-reply".into(),
+                                    attachments,
+                                    status: MessageStatus::Error,
+                                    hop_index: 0,
+                                    duration_ms: Some(duration_ms),
+                                    created_at: now_ms(),
+                                },
                                 Err(err) => BotMessage {
                                     id: String::new(),
                                     thread_id: thread.id.clone(),
@@ -1941,6 +1998,7 @@ pub async fn send_message(
                         let mut set = JoinSet::new();
                         for (idx, bot) in contenders.into_iter().enumerate() {
                             let app_clone = app.clone();
+                            let thread_id_owned = thread.id.clone();
                             let ws_owned = workspace_root.map(str::to_string);
                             let snap_owned = workspace_snapshot.clone();
                             let group_clone = effective_group.clone();
@@ -1955,16 +2013,24 @@ pub async fn send_message(
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
-                                let res =
-                                    invoke_bot_chat(&app_clone, &bot, &sys, &prompt_clone).await;
+                                let res = invoke_bot_chat_with_stream_and_workspace(
+                                    &app_clone,
+                                    &bot,
+                                    &sys,
+                                    &prompt_clone,
+                                    Some(&thread_id_owned),
+                                    ws_owned.as_deref(),
+                                )
+                                .await;
                                 (idx, bot, res)
                             });
                         }
 
                         let mut ordered = Vec::new();
                         while let Some(joined) = set.join_next().await {
-                            if let Ok(item) = joined {
-                                ordered.push(item);
+                            match joined {
+                                Ok(item) => ordered.push(item),
+                                Err(err) => log::warn!("group arena task join error: {err}"),
                             }
                         }
                         ordered.sort_by_key(|(idx, _, _)| *idx);
@@ -2095,6 +2161,7 @@ pub async fn send_message(
                                 let group_clone = group_ref.clone();
                                 let members_owned = members_ref.to_vec();
                                 let app_clone = app_ref.clone();
+                                let thread_id_owned = thread.id.clone();
                                 async move {
                                     let mem = compose_dual_memory_prompt(
                                         &bot_clone.id,
@@ -2107,8 +2174,15 @@ pub async fn send_message(
                                         mem.as_deref(),
                                         Some((&group_clone, &members_owned)),
                                     );
-                                    invoke_bot_chat(&app_clone, &bot_clone, &sys, &prompt_owned)
-                                        .await
+                                    invoke_bot_chat_with_stream_and_workspace(
+                                        &app_clone,
+                                        &bot_clone,
+                                        &sys,
+                                        &prompt_owned,
+                                        Some(&thread_id_owned),
+                                        ws_owned.as_deref(),
+                                    )
+                                    .await
                                 }
                             },
                             |step| {

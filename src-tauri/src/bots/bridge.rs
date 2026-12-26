@@ -743,6 +743,7 @@ pub fn parse_distill_batch_response(raw: &str, source_content: &str) -> TaskDist
         return fallback_distill_batch(source_content);
     };
     let mut items: Vec<TaskDistillBatchItem> = Vec::new();
+    let mut used_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (idx, item) in arr.iter().take(MAX_BATCH_TASKS).enumerate() {
         let raw_title = item
             .get("title")
@@ -752,13 +753,19 @@ pub fn parse_distill_batch_response(raw: &str, source_content: &str) -> TaskDist
         if raw_title.is_empty() {
             continue;
         }
-        let key = item
+        let base_key: String = item
             .get("key")
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| s.chars().take(32).collect())
+            .map(|s| s.chars().take(28).collect())
             .unwrap_or_else(|| format!("step-{}", idx + 1));
+        let mut key = base_key.clone();
+        let mut suffix = 2usize;
+        while !used_keys.insert(key.clone()) {
+            key = format!("{base_key}-{suffix}");
+            suffix += 1;
+        }
         let goal = item
             .get("goal")
             .and_then(|v| v.as_str())

@@ -50,12 +50,21 @@ export function GroupEditorDialog({
 
   const specialistBotsRef = useRef(specialistBots);
   specialistBotsRef.current = specialistBots;
+  const openSessionRef = useRef(0);
 
   useEffect(() => {
     if (open) {
+      openSessionRef.current += 1;
       if (initialGroup) {
-        const specialists = initialGroup.memberBotIds.filter(
-          (id) => id !== LEAD_BOT_ID,
+        const validIds = new Set(
+          specialistBotsRef.current.map((b) => b.id),
+        );
+        const specialists = Array.from(
+          new Set(
+            initialGroup.memberBotIds.filter(
+              (id) => id !== LEAD_BOT_ID && validIds.has(id),
+            ),
+          ),
         );
         setDraft({
           ...initialGroup,
@@ -70,8 +79,8 @@ export function GroupEditorDialog({
   }, [open, initialGroup]);
 
   const isEditing = Boolean(initialGroup?.id);
-  const selectedSpecialistIds = draft.memberBotIds.filter(
-    (id) => id !== LEAD_BOT_ID,
+  const selectedSpecialistIds = Array.from(
+    new Set(draft.memberBotIds.filter((id) => id !== LEAD_BOT_ID)),
   );
 
   const toggleSpecialist = (botId: string) => {
@@ -101,6 +110,7 @@ export function GroupEditorDialog({
       new Set([LEAD_BOT_ID, ...selectedSpecialistIds]),
     ).slice(0, 32);
 
+    const sessionAtSubmit = openSessionRef.current;
     setSaving(true);
     try {
       // 所有群组统一由 Lead Bot 担任群主（主持人），协作模式由输入框按次动态选择
@@ -111,6 +121,7 @@ export function GroupEditorDialog({
         memberBotIds: finalMembers,
         mode: finalMembers.length < 2 ? "mention" : draft.mode,
       });
+      if (sessionAtSubmit !== openSessionRef.current) return;
       toast.success(
         isEditing
           ? t("bots.groupEditor.updated")
@@ -118,6 +129,7 @@ export function GroupEditorDialog({
       );
       onOpenChange(false);
     } catch (error) {
+      if (sessionAtSubmit !== openSessionRef.current) return;
       toast.error(String(error));
     } finally {
       setSaving(false);
@@ -125,7 +137,13 @@ export function GroupEditorDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && saving) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-[480px] overflow-hidden">
         <DialogHeader>
           <DialogTitle className="text-[16px] font-semibold tracking-tight text-fg-1">
