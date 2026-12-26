@@ -74,7 +74,7 @@ pub(crate) trait Channel: Send {
 pub(crate) struct StdioChannel {
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
-    stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
 }
 
 impl StdioChannel {
@@ -106,7 +106,7 @@ impl StdioChannel {
         Ok(Self {
             child,
             stdin,
-            stdout: tokio::io::BufReader::new(stdout).lines(),
+            stdout: tokio::io::BufReader::new(stdout),
         })
     }
 }
@@ -131,18 +131,24 @@ impl Channel for StdioChannel {
 
     fn recv<'a>(&'a mut self) -> BoxFuture<'a, Result<Option<String>, String>> {
         Box::pin(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncReadExt};
             loop {
-                match self.stdout.next_line().await {
-                    Ok(Some(line)) => {
-                        if line.trim().is_empty() {
-                            continue; // 空行不是帧，跳过比判协议错更宽容。
-                        }
-                        if line.len() > MAX_LINE {
+                let mut buf = Vec::new();
+                let mut limited = (&mut self.stdout).take((MAX_LINE + 1) as u64);
+                match limited.read_until(b'\n', &mut buf).await {
+                    Ok(0) => return Ok(None),
+                    Ok(_) => {
+                        if buf.len() > MAX_LINE {
                             return Err("frame too large".into());
                         }
-                        return Ok(Some(line));
+                        let line = String::from_utf8(buf)
+                            .map_err(|error| format!("read-utf8: {error}"))?;
+                        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+                        if trimmed.trim().is_empty() {
+                            continue; // 空行不是帧，跳过比判协议错更宽容。
+                        }
+                        return Ok(Some(trimmed.to_string()));
                     }
-                    Ok(None) => return Ok(None),
                     Err(error) => return Err(format!("read: {error}")),
                 }
             }

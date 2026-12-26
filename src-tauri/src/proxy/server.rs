@@ -132,6 +132,7 @@ async fn run_listener(
 ) -> std::io::Result<()> {
     let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(5));
     let mut connections = tokio::task::JoinSet::new();
+    let conn_limit = Arc::new(tokio::sync::Semaphore::new(256));
     let mut accept_errors = 0;
     loop {
         tokio::select! {
@@ -147,7 +148,15 @@ async fn run_listener(
                         continue;
                     }
                 };
-                connections.spawn(serve_connection(stream, app.clone()));
+                let permit = match conn_limit.clone().acquire_owned().await {
+                    Ok(permit) => permit,
+                    Err(_) => return Ok(()),
+                };
+                let app_cloned = app.clone();
+                connections.spawn(async move {
+                    let _permit = permit;
+                    serve_connection(stream, app_cloned).await;
+                });
             }
         }
     }

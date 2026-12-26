@@ -283,6 +283,10 @@ async fn download_update_bytes(
     update: &tauri_plugin_updater::Update,
 ) -> Result<Vec<u8>, String> {
     log::info!("开始下载应用更新: {}", update.version);
+    // 先注册并 enable Notify，再清空取消标志，避免 cancel 落在窗口内丢失唤醒
+    let cancel_notified = update_cancel_notify().notified();
+    tokio::pin!(cancel_notified);
+    cancel_notified.as_mut().enable();
     update_cancel_flag().store(false, Ordering::SeqCst);
     let version = update.version.clone();
     let progress_handle = app.clone();
@@ -340,7 +344,7 @@ async fn download_update_bytes(
 
     let bytes = tokio::select! {
         res = download_fut => res.map_err(|e| format!("下载更新失败: {e}"))?,
-        _ = update_cancel_notify().notified() => {
+        _ = &mut cancel_notified => {
             return Err("download_cancelled".to_string());
         }
     };
