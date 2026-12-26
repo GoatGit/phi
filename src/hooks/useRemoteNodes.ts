@@ -67,22 +67,16 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
         const okLists = botRes.value.filter((g) => g.ok);
         okLists.forEach((g) => online.add(g.nodeId));
         setBots(okLists.flatMap((g) => g.bots));
-      } else {
-        setBots([]);
       }
       if (grpRes.status === "fulfilled") {
         const okLists = grpRes.value.filter((g) => g.ok);
         okLists.forEach((g) => online.add(g.nodeId));
         setGroups(okLists.flatMap((g) => g.groups));
-      } else {
-        setGroups([]);
       }
       if (wsRes.status === "fulfilled") {
         const okLists = wsRes.value.filter((g) => g.ok);
         okLists.forEach((g) => online.add(g.nodeId));
         setWorkspaces(okLists.flatMap((g) => g.workspaces));
-      } else {
-        setWorkspaces([]);
       }
 
       setOnlineNodeIds(Array.from(online));

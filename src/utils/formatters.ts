@@ -33,23 +33,32 @@ export function parseSmartMcpJson(jsonText: string): {
     return { config: {}, formattedConfig: "" };
   }
 
-  // 如果是键值对片段（"key": {...}），包装成完整对象
-  if (trimmed.startsWith('"') && !trimmed.startsWith("{")) {
-    trimmed = `{${trimmed}}`;
+  // 如果是键值对片段（"key": {...}），先尝试直接解析，失败后再包装成完整对象
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    if (trimmed.startsWith('"') && !trimmed.startsWith("{")) {
+      parsed = JSON.parse(`{${trimmed}}`);
+    } else {
+      throw new Error("MCP config must be a valid JSON object");
+    }
   }
-
-  const parsed = JSON.parse(trimmed);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("MCP config must be a JSON object");
+  }
+  const obj = parsed as Record<string, any>;
 
   // 如果是单键对象且值是对象，提取键名和配置
-  const keys = Object.keys(parsed);
+  const keys = Object.keys(obj);
   if (
     keys.length === 1 &&
-    parsed[keys[0]] &&
-    typeof parsed[keys[0]] === "object" &&
-    !Array.isArray(parsed[keys[0]])
+    obj[keys[0]] &&
+    typeof obj[keys[0]] === "object" &&
+    !Array.isArray(obj[keys[0]])
   ) {
     const id = keys[0];
-    const config = parsed[id];
+    const config = obj[id];
     return {
       id,
       config,
@@ -59,8 +68,8 @@ export function parseSmartMcpJson(jsonText: string): {
 
   // 否则直接使用
   return {
-    config: parsed,
-    formattedConfig: JSON.stringify(parsed, null, 2),
+    config: obj,
+    formattedConfig: JSON.stringify(obj, null, 2),
   };
 }
 

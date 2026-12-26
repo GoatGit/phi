@@ -119,15 +119,23 @@ export function useVoiceRecorder() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
+  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const procRef = useRef<ScriptProcessorNode | null>(null);
   const chunksRef = useRef<Float32Array[]>([]);
   const timerRef = useRef<number | null>(null);
   const sampleRateRef = useRef(TARGET_SAMPLE_RATE);
+  const startingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const cleanup = useCallback(() => {
+    startingRef.current = false;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (sourceRef.current) {
+      sourceRef.current.disconnect();
+      sourceRef.current = null;
     }
     if (procRef.current) {
       procRef.current.disconnect();
@@ -144,7 +152,13 @@ export function useVoiceRecorder() {
     }
   }, []);
 
-  useEffect(() => cleanup, [cleanup]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cleanup();
+    };
+  }, [cleanup]);
 
   const stop = useCallback((): RecordedAudio | null => {
     const chunks = chunksRef.current;
@@ -166,32 +180,54 @@ export function useVoiceRecorder() {
 
   const start = useCallback(
     async (onAutoStop?: (audio: RecordedAudio) => void) => {
-      if (recording) return;
+      if (startingRef.current || streamRef.current) return;
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("microphone_unavailable");
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      const ctx = new AudioCtx();
-      sampleRateRef.current = ctx.sampleRate || TARGET_SAMPLE_RATE;
-      const source = ctx.createMediaStreamSource(stream);
-      const processor = ctx.createScriptProcessor(4096, 1, 1);
-      chunksRef.current = [];
-      processor.onaudioprocess = (event) => {
-        const channel = event.inputBuffer.getChannelData(0);
-        chunksRef.current.push(new Float32Array(channel));
-      };
-      source.connect(processor);
-      processor.connect(ctx.destination);
+      startingRef.current = true;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        startingRef.current = false;
+        throw err;
+      }
+      if (!mountedRef.current || !startingRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        startingRef.current = false;
+        return;
+      }
+      let ctx: AudioContext | null = null;
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        ctx = new AudioCtx();
+        sampleRateRef.current = ctx.sampleRate || TARGET_SAMPLE_RATE;
+        const source = ctx.createMediaStreamSource(stream);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        chunksRef.current = [];
+        processor.onaudioprocess = (event) => {
+          const channel = event.inputBuffer.getChannelData(0);
+          chunksRef.current.push(new Float32Array(channel));
+        };
+        source.connect(processor);
+        processor.connect(ctx.destination);
 
-      streamRef.current = stream;
-      ctxRef.current = ctx;
-      procRef.current = processor;
-      setRecording(true);
-      setElapsedSeconds(0);
+        streamRef.current = stream;
+        ctxRef.current = ctx;
+        sourceRef.current = source;
+        procRef.current = processor;
+        startingRef.current = false;
+        setRecording(true);
+        setElapsedSeconds(0);
+      } catch (err) {
+        if (ctx) void ctx.close().catch(() => undefined);
+        stream.getTracks().forEach((t) => t.stop());
+        startingRef.current = false;
+        throw err;
+      }
 
       const startedAt = Date.now();
       timerRef.current = window.setInterval(() => {
@@ -203,7 +239,7 @@ export function useVoiceRecorder() {
         }
       }, 250);
     },
-    [recording, stop],
+    [stop],
   );
 
   return { recording, elapsedSeconds, start, stop, cancel };

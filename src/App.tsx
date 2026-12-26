@@ -1177,7 +1177,9 @@ function App() {
         });
       }
     };
-    if (managementBusyRef.current || !confirmLeave(navigate)) navigate();
+    if (managementBusyRef.current) return;
+    if (confirmLeave(navigate)) return;
+    navigate();
   });
 
   // 侧栏、⌘K 进用量统计看全部应用；只有应用页 ⋯ 进来时带应用筛选
@@ -1541,10 +1543,7 @@ function App() {
 
   const handleImportSuccess = async () => {
     try {
-      await queryClient.invalidateQueries({
-        queryKey: ["providers"],
-        refetchType: "all",
-      });
+      await queryClient.invalidateQueries();
       await queryClient.refetchQueries({
         queryKey: ["providers"],
         type: "all",
