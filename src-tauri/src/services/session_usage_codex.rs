@@ -963,7 +963,7 @@ pub fn sync_codex_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
         }
     }
 
-    if result.imported > 0 || result.deferred_files > 0 {
+    if result.imported > 0 {
         log::info!(
             "[CODEX-SYNC] 同步完成: 导入 {} 条, 跳过 {} 条, deferred {} 个, 扫描 {} 个文件",
             result.imported,
@@ -971,6 +971,27 @@ pub fn sync_codex_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
             result.deferred_files,
             result.files_scanned
         );
+    } else if result.deferred_files > 0 {
+        static LAST_DEFERRED_SUMMARY: OnceLock<Mutex<Option<(u32, u32)>>> = OnceLock::new();
+        let state = LAST_DEFERRED_SUMMARY.get_or_init(|| Mutex::new(None));
+        let key = (result.deferred_files, result.files_scanned);
+        let should_log = {
+            let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+            if *guard == Some(key) {
+                false
+            } else {
+                *guard = Some(key);
+                true
+            }
+        };
+        if should_log {
+            log::info!(
+                "[CODEX-SYNC] 同步完成: 导入 0 条, 跳过 {} 条, deferred {} 个, 扫描 {} 个文件",
+                result.skipped,
+                result.deferred_files,
+                result.files_scanned
+            );
+        }
     }
 
     Ok(result)

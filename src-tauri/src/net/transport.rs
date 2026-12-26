@@ -461,12 +461,19 @@ pub fn start_background_supervisor(db: Arc<Database>) {
                 Ok(_) => {
                     retry_delay_secs = 2;
                     let nodes = list_trusted_nodes(db.as_ref());
-                    for node in nodes {
-                        let db_ping = db.clone();
-                        let nid = node.node_id;
-                        tokio::spawn(async move {
-                            let _ = ping_peer(db_ping, &nid).await;
-                        });
+                    if !nodes.is_empty() {
+                        // 错峰探测已配对节点，避免启动并发触发 relay 限流
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        for (idx, node) in nodes.into_iter().enumerate() {
+                            if idx > 0 {
+                                tokio::time::sleep(Duration::from_millis(900)).await;
+                            }
+                            let db_ping = db.clone();
+                            let nid = node.node_id;
+                            tokio::spawn(async move {
+                                let _ = ping_peer(db_ping, &nid).await;
+                            });
+                        }
                     }
                     tokio::time::sleep(Duration::from_secs(45)).await;
                 }
