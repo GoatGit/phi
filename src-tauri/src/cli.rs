@@ -208,10 +208,16 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         }
         "control" => {
             let tool = args.get(1).cloned().unwrap_or_default();
-            let arguments = args
-                .get(2)
-                .map(|raw| serde_json::from_str(raw).unwrap_or_else(|_| json!({})))
-                .unwrap_or_else(|| json!({}));
+            let arguments = match args.get(2) {
+                Some(raw) => match serde_json::from_str::<Value>(raw) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        eprintln!("JSON 参数解析失败：{err}");
+                        return Some(2);
+                    }
+                },
+                None => json!({}),
+            };
             report(call(&tool, arguments))
         }
         other => {
@@ -282,10 +288,17 @@ fn run_gateway_cli(args: &[String]) -> i32 {
         },
         GatewayCommand::Env { host, port, app } => {
             let resolved = (|| {
-                let (cfg_host, cfg_port) = read_configured_gateway_endpoint()?;
-                let h = host.as_deref().unwrap_or(&cfg_host);
-                let p = port.unwrap_or(cfg_port);
-                let origin = gateway_origin(h, p)?;
+                let (h, p) = match (host.as_deref(), port) {
+                    (Some(h), Some(p)) => (h.to_string(), p),
+                    (h_opt, p_opt) => {
+                        let (cfg_host, cfg_port) = read_configured_gateway_endpoint()?;
+                        (
+                            h_opt.unwrap_or(&cfg_host).to_string(),
+                            p_opt.unwrap_or(cfg_port),
+                        )
+                    }
+                };
+                let origin = gateway_origin(&h, p)?;
                 format_gateway_env(&origin, app.as_deref())
             })();
             match resolved {
@@ -301,10 +314,17 @@ fn run_gateway_cli(args: &[String]) -> i32 {
         }
         GatewayCommand::Status { host, port } => {
             let resolved = (|| {
-                let (cfg_host, cfg_port) = read_configured_gateway_endpoint()?;
-                let h = host.as_deref().unwrap_or(&cfg_host);
-                let p = port.unwrap_or(cfg_port);
-                let origin = gateway_origin(h, p)?;
+                let (h, p) = match (host.as_deref(), port) {
+                    (Some(h), Some(p)) => (h.to_string(), p),
+                    (h_opt, p_opt) => {
+                        let (cfg_host, cfg_port) = read_configured_gateway_endpoint()?;
+                        (
+                            h_opt.unwrap_or(&cfg_host).to_string(),
+                            p_opt.unwrap_or(cfg_port),
+                        )
+                    }
+                };
+                let origin = gateway_origin(&h, p)?;
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -315,9 +335,11 @@ fn run_gateway_cli(args: &[String]) -> i32 {
                         .timeout(std::time::Duration::from_secs(2))
                         .build()
                         .map_err(|e| format!("http-client:{e}"))?;
-                    match http
-                        .get(format!("{origin}/status"))
-                        .header("x-phi-token", crate::proxy::ingress::token("codex"))
+                    let mut req = http.get(format!("{origin}/status"));
+                    if let Some(tok) = crate::proxy::ingress::try_read_token("codex") {
+                        req = req.header("x-phi-token", tok);
+                    }
+                    match req
                         .send()
                         .await
                     {
@@ -502,6 +524,7 @@ fn client() -> Result<(String, String, reqwest::Client, tokio::runtime::Runtime)
         .map_err(|error| format!("runtime:{error}"))?;
     let client = reqwest::Client::builder()
         .no_proxy()
+        .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|error| format!("http-client:{error}"))?;
     Ok((format!("http://127.0.0.1:{port}"), token, client, runtime))
@@ -600,8 +623,29 @@ fn serve_stdio() -> i32 {
                 // 通知请求服务端回 202 无 body：那就什么都不写，MCP 客户端看得懂。
                 let status = response.status();
                 let body = runtime.block_on(response.text()).unwrap_or_default();
-                if status.is_success() && !body.trim().is_empty() {
-                    let _ = writeln!(out, "{body}");
+                if status.is_success() {
+                    if !body.trim().is_empty() {
+                        let _ = writeln!(out, "{body}");
+                    }
+                } else {
+                    let req_id = serde_json::from_str::<Value>(&line)
+                        .ok()
+                        .and_then(|v| v.get("id").cloned())
+                        .unwrap_or(Value::Null);
+                    let detail = if body.trim().is_empty() {
+                        format!("control-http-{}", status.as_u16())
+                    } else {
+                        body.trim().to_string()
+                    };
+                    let _ = writeln!(
+                        out,
+                        "{}",
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": { "code": -32000, "message": detail }
+                        })
+                    );
                 }
             }
             Err(error) => {

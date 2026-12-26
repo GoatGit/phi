@@ -68,6 +68,17 @@ fn token_path() -> std::path::PathBuf {
     crate::config::get_app_config_dir().join(TOKEN_FILE)
 }
 
+/// Read-only token lookup for CLI diagnostics. Never generates or rewrites the token file.
+pub(crate) fn try_read_token(app: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(token_path()).ok()?;
+    let stored: std::collections::HashMap<String, String> = serde_json::from_str(&raw).ok()?;
+    let prefix = format!("phi-local-v1:{app}:");
+    stored
+        .get(app)
+        .filter(|value| value.starts_with(&prefix))
+        .cloned()
+}
+
 /// Reads the stored identities, keeping the ones that still look like our own and
 /// minting the rest. A missing, unreadable or damaged file falls back to fresh
 /// tokens instead of failing the gateway.
@@ -119,7 +130,11 @@ fn store_tokens(tokens: &[String]) {
 /// The file grants local gateway access, so it is owner-only and replaced atomically.
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let temporary = path.with_extension("json.tmp");
+    let temporary = path.with_extension(format!(
+        "json.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
