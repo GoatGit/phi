@@ -1329,9 +1329,10 @@ async fn invoke_antigravity_cli(
             cmd.arg("--effort").arg(effort);
         }
     }
+    const ANTIGRAVITY_CLI_TIMEOUT_SECS: u64 = 600;
     let mut child = cmd
         .arg("--print-timeout")
-        .arg("0s")
+        .arg(format!("{ANTIGRAVITY_CLI_TIMEOUT_SECS}s"))
         .arg(format!("--print={full_prompt}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -1440,10 +1441,16 @@ async fn invoke_antigravity_cli(
             }
         }
     }
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("agy-wait-failed: {e}"))?;
+    let status = tokio::time::timeout(
+        std::time::Duration::from_secs(ANTIGRAVITY_CLI_TIMEOUT_SECS + 15),
+        child.wait(),
+    )
+    .await
+    .map_err(|_| {
+        let _ = child.start_kill();
+        format!("agy-timeout: 超过 {ANTIGRAVITY_CLI_TIMEOUT_SECS}s 未返回")
+    })?
+    .map_err(|e| format!("agy-wait-failed: {e}"))?;
     let stderr = match stderr_handle.take() {
         Some(h) => h.await.unwrap_or_default().trim().to_string(),
         None => String::new(),
