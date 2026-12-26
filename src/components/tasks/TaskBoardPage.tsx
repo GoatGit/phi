@@ -229,16 +229,29 @@ export function TaskBoardPage({
 
   const active = workspaces.find((entry) => entry.root === activeRoot) ?? null;
 
+  const mountedRef = useRef(true);
+  const activeRootRef = useRef<string | null>(activeRoot);
+  activeRootRef.current = activeRoot;
+  const boardSeqRef = useRef(0);
+  const taskSpecsSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const loadWorkspaces = useCallback(async () => {
     const list = await tasksApi.workspaces();
-    setWorkspaces(list);
+    if (mountedRef.current) setWorkspaces(list);
     return list;
   }, []);
 
   const refreshTaskSpecs = useCallback(() => {
+    const seq = ++taskSpecsSeqRef.current;
     void taskSpecsApi
       .list()
       .then((specs) => {
+        if (!mountedRef.current || seq !== taskSpecsSeqRef.current) return;
         setAllTaskSpecs(specs);
         const map = new Map<string, TaskSpec>();
         for (const s of specs) {
@@ -251,7 +264,9 @@ export function TaskBoardPage({
 
   const loadBoard = useCallback(
     async (root: string) => {
+      const seq = ++boardSeqRef.current;
       const next = await tasksApi.board(root);
+      if (!mountedRef.current || seq !== boardSeqRef.current || activeRootRef.current !== root) return next;
       setBoard(next);
       refreshTaskSpecs();
       return next;
@@ -263,12 +278,9 @@ export function TaskBoardPage({
     if (!isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    void listen("taskspec:updated", () => {
-      if (!disposed) refreshTaskSpecs();
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
+    void listen("taskspec:updated", () => { if (!disposed) refreshTaskSpecs(); })
+      .then((fn) => { if (disposed) fn(); else unlisten = fn; })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
@@ -288,6 +300,7 @@ export function TaskBoardPage({
         const list = await loadWorkspaces();
         if (disposed) return;
         if (controlledRoot !== undefined) {
+          activeRootRef.current = controlledRoot;
           setActiveRoot(controlledRoot);
           const target = list.find((entry) => entry.root === controlledRoot);
           const canAutoOpen =
@@ -317,6 +330,7 @@ export function TaskBoardPage({
           list.find((entry) => entry.valid) ??
           null;
         if (preferred) {
+          activeRootRef.current = preferred.root;
           setActiveRoot(preferred.root);
           await loadBoard(preferred.root);
         }
@@ -332,8 +346,10 @@ export function TaskBoardPage({
   }, [controlledRoot, loadWorkspaces, loadBoard, t]);
 
   const selectWorkspace = async (root: string) => {
+    activeRootRef.current = root;
     setActiveRoot(root);
     setDetail(null);
+    detailSeqRef.current += 1;
     try {
       localStorage.setItem(ROOT_STORAGE_KEY, root);
     } catch {
@@ -341,13 +357,15 @@ export function TaskBoardPage({
     }
     try {
       await loadBoard(root);
-      if (workspaces.some((entry) => entry.root === root && !entry.valid)) {
+      if (mountedRef.current && activeRootRef.current === root && workspaces.some((entry) => entry.root === root && !entry.valid)) {
         await loadWorkspaces();
-        onWorkspacesChangedRef.current?.();
+        if (mountedRef.current && activeRootRef.current === root) onWorkspacesChangedRef.current?.();
       }
     } catch (error) {
-      setBoard(null);
-      toast.error(taskErrorMessage(error, t));
+      if (mountedRef.current && activeRootRef.current === root) {
+        setBoard(null);
+        toast.error(taskErrorMessage(error, t));
+      }
     }
   };
 
@@ -356,10 +374,14 @@ export function TaskBoardPage({
     if (!root) return;
     try {
       await loadBoard(root);
-      if (detail) {
-        setDetail(await tasksApi.detail(root, detail.task.id));
+      const currentTaskId = openTaskIdRef.current;
+      if (currentTaskId && activeRootRef.current === root) {
+        const seq = ++detailSeqRef.current;
+        const nextDetail = await tasksApi.detail(root, currentTaskId);
+        if (mountedRef.current && seq === detailSeqRef.current && activeRootRef.current === root && openTaskIdRef.current === currentTaskId) setDetail(nextDetail);
       }
     } catch (error) {
+      if (!mountedRef.current || activeRootRef.current !== root) return;
       if (String(error) === "stale-fingerprint") {
         toast.info(t("tasks.errors.stale"));
         await loadBoard(root);
@@ -631,22 +653,22 @@ export function TaskBoardPage({
     let alive = true;
     const root = activeRoot;
     const refreshBoard = () => {
+      const bSeq = ++boardSeqRef.current;
       void tasksApi
         .board(root)
         .then((nextBoard) => {
-          if (alive) setBoard(nextBoard);
+          if (alive && mountedRef.current && bSeq === boardSeqRef.current && activeRootRef.current === root) setBoard(nextBoard);
         })
         .catch(() => {
           // 轮询失败不打扰用户：下一次刷新会再试，手动刷新仍有明确报错。
         });
       const currentTaskId = openTaskIdRef.current;
       if (currentTaskId) {
+        const dSeq = ++detailSeqRef.current;
         void tasksApi
           .detail(root, currentTaskId)
           .then((nextDetail) => {
-            if (alive && openTaskIdRef.current === currentTaskId) {
-              setDetail(nextDetail);
-            }
+            if (alive && mountedRef.current && dSeq === detailSeqRef.current && activeRootRef.current === root && openTaskIdRef.current === currentTaskId) setDetail(nextDetail);
           })
           .catch(() => {});
       }
@@ -1166,37 +1188,46 @@ export function TaskBoardPage({
   };
 
   const openDetail = async (task: TaskCard) => {
-    if (!activeRoot) return;
+    const root = activeRootRef.current;
+    if (!root) return;
+    const seq = ++detailSeqRef.current;
     try {
       setFocusDiscussion(false);
-      setDetail(await tasksApi.detail(activeRoot, task.id));
+      const next = await tasksApi.detail(root, task.id);
+      if (!mountedRef.current || seq !== detailSeqRef.current || activeRootRef.current !== root) return;
+      setDetail(next);
       // 运行态一起带出来：抽屉开着时不该等下一次轮询才看到状态。
       void router.refresh();
     } catch (error) {
-      toast.error(taskErrorMessage(error, t));
+      if (mountedRef.current && seq === detailSeqRef.current) {
+        toast.error(taskErrorMessage(error, t));
+      }
     }
   };
 
   /** 调度动作统一反馈；开始/确认完成可能同步更新任务列。 */
   const runRouterAction = async (action: () => Promise<void>) => {
     if (busy) return;
+    const rootAtStart = activeRootRef.current;
+    const taskIdAtStart = openTaskIdRef.current;
     setBusy(true);
     try {
       await action();
     } catch (error) {
-      toast.error(
-        t("tasks.router.actionFailed", {
-          error: taskErrorMessage(error, t),
-        }),
-      );
-    } finally {
-      setBusy(false);
-      await router.refresh();
-      if (activeRoot && detail) {
-        const taskId = detail.task.id;
-        setDetail(
-          await tasksApi.detail(activeRoot, taskId).catch(() => detail),
+      if (mountedRef.current) {
+        toast.error(
+          t("tasks.router.actionFailed", {
+            error: taskErrorMessage(error, t),
+          }),
         );
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+      await router.refresh();
+      if (mountedRef.current && rootAtStart && taskIdAtStart && activeRootRef.current === rootAtStart && openTaskIdRef.current === taskIdAtStart) {
+        const seq = ++detailSeqRef.current;
+        const next = await tasksApi.detail(rootAtStart, taskIdAtStart).catch(() => null);
+        if (next && mountedRef.current && seq === detailSeqRef.current && activeRootRef.current === rootAtStart && openTaskIdRef.current === taskIdAtStart) setDetail(next);
       }
     }
   };
@@ -1371,12 +1402,16 @@ export function TaskBoardPage({
 
   /** 从原任务跳到它派生出的某一轮讨论。 */
   const openTaskById = async (taskId: string) => {
-    if (!activeRoot) return;
+    const root = activeRootRef.current;
+    if (!root) return;
+    const seq = ++detailSeqRef.current;
     try {
       setFocusDiscussion(false);
-      setDetail(await tasksApi.detail(activeRoot, taskId));
+      const next = await tasksApi.detail(root, taskId);
+      if (!mountedRef.current || seq !== detailSeqRef.current || activeRootRef.current !== root) return;
+      setDetail(next);
     } catch (error) {
-      toast.error(taskErrorMessage(error, t));
+      if (mountedRef.current && seq === detailSeqRef.current) toast.error(taskErrorMessage(error, t));
     }
   };
 

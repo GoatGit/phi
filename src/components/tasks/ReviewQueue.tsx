@@ -71,12 +71,23 @@ export function ReviewQueue({
   const [draftPrBody, setDraftPrBody] = useState("");
   const [arena, setArena] = useState<ArenaComparison | null>(null);
 
+  const mountedRef = useRef(true);
+  const queueSeqRef = useRef(0);
+  const notesSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++queueSeqRef.current;
     try {
       const queue = await superAgentApi.reviewQueue();
+      if (!mountedRef.current || seq !== queueSeqRef.current) return;
       setItems(queue);
       setError(null);
     } catch (reason: unknown) {
+      if (!mountedRef.current || seq !== queueSeqRef.current) return;
       setError(String(reason));
     }
   }, []);
@@ -254,22 +265,23 @@ export function ReviewQueue({
       return;
     }
     let alive = true;
+    const seq = ++notesSeqRef.current;
     superAgentApi
       .reviewNotes(currentRoot, currentTaskId)
       .then((value) => {
-        if (alive) setNotes(value);
+        if (alive && mountedRef.current && seq === notesSeqRef.current) setNotes(value);
       })
       .catch(() => {
-        if (alive) setNotes([]);
+        if (alive && mountedRef.current && seq === notesSeqRef.current) setNotes([]);
       });
     superAgentApi
       .arenaCompare?.(currentRoot, currentTaskId)
       .then((value) => {
-        if (alive) setArena(value);
+        if (alive && mountedRef.current && seq === notesSeqRef.current) setArena(value);
       })
       .catch((error: unknown) => {
         console.warn("[ReviewQueue] arenaCompare failed:", error);
-        if (alive) setArena(null);
+        if (alive && mountedRef.current && seq === notesSeqRef.current) setArena(null);
       });
     return () => {
       alive = false;
@@ -277,10 +289,14 @@ export function ReviewQueue({
   }, [currentRoot, currentTaskId]);
 
   const reloadItem = async () => {
+    const requestKey = currentKeyRef.current;
     await load();
-    if (current) {
-      setNotes(await superAgentApi.reviewNotes(current.root, current.taskId));
-    }
+    if (!mountedRef.current || !requestKey || currentKeyRef.current !== requestKey) return;
+    const [root, taskId] = requestKey.split("\u0000");
+    if (!root || !taskId) return;
+    const seq = ++notesSeqRef.current;
+    const nextNotes = await superAgentApi.reviewNotes(root, taskId);
+    if (mountedRef.current && seq === notesSeqRef.current && currentKeyRef.current === requestKey) setNotes(nextNotes);
   };
 
   const run = async (action: () => Promise<unknown>, done: string) => {
@@ -288,11 +304,11 @@ export function ReviewQueue({
     try {
       await action();
       await reloadItem();
-      toast.success(done);
+      if (mountedRef.current) toast.success(done);
     } catch (reason: unknown) {
-      toast.error(String(reason));
+      if (mountedRef.current) toast.error(String(reason));
     } finally {
-      setWorking(false);
+      if (mountedRef.current) setWorking(false);
     }
   };
   hotkeyStateRef.current = {
@@ -325,18 +341,16 @@ export function ReviewQueue({
   /** 采纳同卡多模型竞技场胜出方案，并自动清理落选工作树与分支。 */
   const pickArenaWinner = async (candidateId: string) => {
     if (!current) return;
+    const root = current.root;
+    const taskId = current.taskId;
+    const requestKey = `${root}\u0000${taskId}`;
     await run(
       async () => {
-        await superAgentApi.arenaPick(
-          current.root,
-          current.taskId,
-          candidateId,
-        );
-        const refreshed = await superAgentApi.arenaCompare(
-          current.root,
-          current.taskId,
-        );
-        setArena(refreshed);
+        await superAgentApi.arenaPick(root, taskId, candidateId);
+        const refreshed = await superAgentApi.arenaCompare(root, taskId);
+        if (mountedRef.current && currentKeyRef.current === requestKey) {
+          setArena(refreshed);
+        }
       },
       t("tasks.review.arenaPickDone", { candidate: candidateId }),
     );
@@ -374,6 +388,7 @@ export function ReviewQueue({
   /** 直接交付工作树分支（压缩合入 / 合并分支 / 推送提 PR，G3）。 */
   const deliver = async (mode: DeliverMode, useDraft = false) => {
     if (!current) return;
+    const requestKey = `${current.root}\u0000${current.taskId}`;
     setWorking(true);
     const trimmedDraftCommit = draftCommit.trim();
     if (useDraft && trimmedDraftCommit) {
@@ -399,14 +414,19 @@ export function ReviewQueue({
         (result.targetBranch && result.commit
           ? `${result.targetBranch} (${result.commit})`
           : result.branch);
-      setDraftOpen(false);
-      setSelected(null);
+      if (!mountedRef.current) return;
+      if (currentKeyRef.current === requestKey) {
+        setDraftOpen(false);
+        setSelected(null);
+      }
       await load();
-      toast.success(t("tasks.review.deliverDone", { summary }));
+      if (mountedRef.current) {
+        toast.success(t("tasks.review.deliverDone", { summary }));
+      }
     } catch (reason: unknown) {
-      toast.error(String(reason));
+      if (mountedRef.current) toast.error(String(reason));
     } finally {
-      setWorking(false);
+      if (mountedRef.current) setWorking(false);
     }
   };
 
