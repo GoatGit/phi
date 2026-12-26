@@ -341,7 +341,8 @@ fn rewrap_untrusted_external_block(raw: &str) -> String {
     let lower = trimmed.to_ascii_lowercase();
     let (source, inner) =
         if lower.starts_with("<untrusted_external") && lower.ends_with("</untrusted_external>") {
-            if let Some(gt_idx) = trimmed.find('>') {
+            let body_end = trimmed.len() - "</untrusted_external>".len();
+            if let Some(gt_idx) = trimmed[..body_end].find('>') {
                 let open_tag = &trimmed[..gt_idx];
                 let parsed_src = open_tag
                     .split_whitespace()
@@ -356,7 +357,6 @@ fn rewrap_untrusted_external_block(raw: &str) -> String {
                                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
                     })
                     .unwrap_or("captured-context");
-                let body_end = trimmed.len() - "</untrusted_external>".len();
                 let body = &trimmed[gt_idx + 1..body_end];
                 (parsed_src, body.trim())
             } else {

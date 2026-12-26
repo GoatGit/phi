@@ -156,7 +156,10 @@ pub async fn get_config_status(
             let file = crate::mcode_config::config_path();
             Ok(ConfigStatus {
                 exists: file.exists(),
-                path: file.parent().unwrap().to_string_lossy().into_owned(),
+                path: file
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
             })
         }
         AppType::Pi => {
