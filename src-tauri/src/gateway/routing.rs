@@ -491,7 +491,7 @@ pub fn validate(catalog: &Catalog) -> Result<(), AppError> {
                 m.enabled
                     && (g.strategy != Strategy::Manual
                         || Some(&m.id) == g.manual_member_id.as_ref())
-                    && member_load(catalog, &RuntimeState::default(), m, 0) < f64::MAX
+                    && member_load_at(catalog, &RuntimeState::default(), m, 0, now()) < f64::MAX
             })
         {
             return Err(invalid("gateway.emptyGroup"));
@@ -1006,12 +1006,13 @@ fn expand(
     path.push(id.into());
     let start = decision.candidates.len();
     let mut entries: Vec<_> = g.members.iter().filter(|m| m.enabled).collect();
+    let partition_at = now();
     let skipped: Vec<_> = entries
         .iter()
         .copied()
-        .filter(|m| member_load(catalog, state, m, 0) == f64::MAX)
+        .filter(|m| member_load_at(catalog, state, m, 0, partition_at) == f64::MAX)
         .collect();
-    entries.retain(|m| member_load(catalog, state, m, 0) < f64::MAX);
+    entries.retain(|m| member_load_at(catalog, state, m, 0, partition_at) < f64::MAX);
     let key = format!("{}:{}:{}", catalog.revision, policy.app_id, id);
     let reason = match g.strategy {
         Strategy::Ordered => "ordered",
@@ -1051,9 +1052,8 @@ fn expand(
             "weighted"
         }
         Strategy::LeastUsed => {
-            entries.sort_by(|a, b| {
-                member_load(catalog, state, a, 0).total_cmp(&member_load(catalog, state, b, 0))
-            });
+            let at = now();
+            entries.sort_by_cached_key(|a| member_load_at(catalog, state, a, 0, at).to_bits());
             "least_used"
         }
     };
@@ -1182,7 +1182,13 @@ fn expand(
     }
     Ok(())
 }
-fn member_load(catalog: &Catalog, state: &RuntimeState, m: &GroupMember, depth: usize) -> f64 {
+fn member_load_at(
+    catalog: &Catalog,
+    state: &RuntimeState,
+    m: &GroupMember,
+    depth: usize,
+    at_ms: i64,
+) -> f64 {
     if depth > 8 {
         return f64::MAX;
     }
@@ -1191,10 +1197,10 @@ fn member_load(catalog: &Catalog, state: &RuntimeState, m: &GroupMember, depth: 
             .members
             .get(&candidate_key(s, &m.model))
             .map(|s| {
-                if s.cooldown_until.is_some_and(|at| at > now()) {
+                if s.cooldown_until.is_some_and(|at| at > at_ms) {
                     f64::MAX
                 } else {
-                    decay(s, now()) + f64::from(s.active) * 1024. + s.unknown_usage as f64
+                    decay(s, at_ms) + f64::from(s.active) * 1024. + s.unknown_usage as f64
                 }
             })
             .unwrap_or(0.);
@@ -1211,7 +1217,7 @@ fn member_load(catalog: &Catalog, state: &RuntimeState, m: &GroupMember, depth: 
                         && (g.strategy != Strategy::Manual
                             || Some(&m.id) == g.manual_member_id.as_ref())
                 })
-                .map(|m| member_load(catalog, state, m, depth + 1))
+                .map(|m| member_load_at(catalog, state, m, depth + 1, at_ms))
                 .fold(f64::MAX, f64::min)
         })
         .unwrap_or(f64::MAX)

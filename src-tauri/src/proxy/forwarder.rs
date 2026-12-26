@@ -3002,7 +3002,10 @@ impl RequestForwarder {
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_url
             .as_deref()
-            .map(|u| u.starts_with("socks5"))
+            .map(|u| {
+                u.get(..6)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("socks5"))
+            })
             .unwrap_or(false);
 
         let preserve_exact_header_case = should_preserve_exact_header_case(

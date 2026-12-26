@@ -76,9 +76,29 @@ pub async fn handle(
     // 升级信息在请求扩展里，请求体用不上。
     drop(body);
 
+    let identity = parts.extensions.get::<super::ingress::Identity>().cloned();
     let app_type = app_type_from_query(&params);
+    if let Some(ref id) = identity {
+        let query_app = match app_type {
+            AppType::GrokBuild => "grokbuild",
+            _ => "codex",
+        };
+        if id.app != query_app && !(id.app == "codex" && !params.contains_key("app")) {
+            return (
+                StatusCode::FORBIDDEN,
+                axum::Json(json!({
+                    "error": {
+                        "type": "invalid_request_error",
+                        "code": "app_namespace_mismatch",
+                        "message": "Token namespace does not match requested ?app= parameter"
+                    }
+                })),
+            )
+                .into_response();
+        }
+    }
     ws.on_upgrade(move |socket| async move {
-        if let Err(err) = serve(socket, state, app_type, connection_headers, uri).await {
+        if let Err(err) = serve(socket, state, app_type, connection_headers, uri, identity).await {
             log::debug!("[WebSocket] Responses 连接结束: {err}");
         }
     })
@@ -131,12 +151,13 @@ async fn serve(
     app_type: AppType,
     connection_headers: HeaderMap,
     uri: Uri,
+    identity: Option<super::ingress::Identity>,
 ) -> Result<(), String> {
     let (tag, app_type_str) = match app_type {
         AppType::GrokBuild => ("Grok Build", "grokbuild"),
         _ => ("Codex", "codex"),
     };
-    let mut session = WsSession::new(socket, connection_headers, uri);
+    let mut session = WsSession::new(socket, connection_headers, uri, identity);
 
     while let Some(message) = session.next_message().await? {
         let Message::Text(text) = message else {
@@ -258,15 +279,22 @@ struct WsSession {
     socket: WebSocket,
     headers: HeaderMap,
     uri: Uri,
+    identity: Option<super::ingress::Identity>,
     sequence: usize,
 }
 
 impl WsSession {
-    fn new(socket: WebSocket, headers: HeaderMap, uri: Uri) -> Self {
+    fn new(
+        socket: WebSocket,
+        headers: HeaderMap,
+        uri: Uri,
+        identity: Option<super::ingress::Identity>,
+    ) -> Self {
         Self {
             socket,
             headers,
             uri,
+            identity,
             sequence: 0,
         }
     }
@@ -326,12 +354,16 @@ impl WsSession {
             "application/json".parse().expect("static header"),
         );
 
+        let mut extensions = axum::http::Extensions::new();
+        if let Some(identity) = self.identity.clone() {
+            extensions.insert(identity);
+        }
         let result = responses_http_response(
             state.clone(),
             Method::POST,
             self.uri.clone(),
             headers,
-            axum::http::Extensions::new(),
+            extensions,
             axum::body::Bytes::from(body),
             app_type,
             tag,
@@ -417,6 +449,11 @@ async fn read_body_bytes(body: Body) -> Result<Vec<u8>, String> {
     let mut collected: Vec<u8> = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|err| format!("读取响应体失败: {err}"))?;
+        if collected.len().saturating_add(chunk.len())
+            > super::hyper_client::MAX_RESPONSE_BODY_BYTES
+        {
+            return Err("上游响应体超过大小上限".into());
+        }
         collected.extend_from_slice(&chunk);
     }
     Ok(collected)

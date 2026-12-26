@@ -77,8 +77,10 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
     // before hyper parses (and lowercases) the header names.
     let original_cases = {
         let mut peek_buf = vec![0u8; 8192];
-        match stream.peek(&mut peek_buf).await {
-            Ok(n) => {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), stream.peek(&mut peek_buf))
+            .await
+        {
+            Ok(Ok(n)) => {
                 let cases =
                     super::hyper_client::OriginalHeaderCases::from_raw_bytes(&peek_buf[..n]);
                 log::debug!(
@@ -88,8 +90,12 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
                 );
                 cases
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 log::debug!("[ProxyServer] peek failed (non-fatal): {e}");
+                super::hyper_client::OriginalHeaderCases::default()
+            }
+            Err(_) => {
+                log::debug!("[ProxyServer] peek timed out after 5s");
                 super::hyper_client::OriginalHeaderCases::default()
             }
         }

@@ -229,11 +229,16 @@ impl CircuitBreaker {
     /// 记录失败
     pub async fn record_failure(&self, used_half_open_permit: bool) {
         let state = *self.state.read().await;
-        let config = self.config.read().await;
 
         if used_half_open_permit {
             self.release_half_open_permit();
         }
+        // 已处于 Open 状态时不再累加失败计数或延长冷却窗口。
+        if state == CircuitState::Open {
+            return;
+        }
+
+        let config = self.config.read().await;
 
         // 更新计数器
         let failures = self.consecutive_failures.fetch_add(1, Ordering::SeqCst) + 1;
