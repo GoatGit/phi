@@ -293,14 +293,17 @@ export function RemoteGroupChatView({
     tid: string,
     explicitWorkspaceRoot?: string | null,
   ) => {
-    if (sending && activeRequestId) {
-      void netApi.remoteRunCancel(group.nodeId, activeRequestId).catch(() => {});
-    }
     mountActionSeqRef.current += 1;
     const seq = ++threadReqRef.current;
     try {
       const rows = await netApi.remoteThreadMessages(group.nodeId, tid);
       if (seq !== threadReqRef.current) return;
+      const liveState = getGroupState(storeKey);
+      if (liveState.sending && liveState.activeRequestId) {
+        void netApi
+          .remoteRunCancel(group.nodeId, liveState.activeRequestId)
+          .catch(() => {});
+      }
       const safeRows = Array.isArray(rows) ? rows : [];
       const lastBot = [...safeRows]
         .reverse()
@@ -330,7 +333,7 @@ export function RemoteGroupChatView({
         threadId: tid,
         workspaceRoot:
           nextWsRoot !== undefined ? nextWsRoot : (prev.workspaceRoot ?? null),
-        awaitingUser: lastBot?.status === "awaiting_user",
+        awaitingUser: lastBot?.status === "awaiting-user",
         sending: false,
         activeRequestId: null,
       }));
@@ -465,22 +468,26 @@ export function RemoteGroupChatView({
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
+      const isActive = getGroupState(storeKey).activeRequestId === reqId;
       if (errMsg === "cancelled" || errMsg.endsWith(": cancelled")) {
-        patchGroupState(storeKey, (prev) => {
-          if (prev.activeRequestId !== reqId) return prev;
-          return {
-            ...prev,
-            sending: false,
-            activeRequestId: null,
-            awaitingUser: isContinue ? true : prev.awaitingUser,
-          };
-        });
-        toast("已停止协作");
+        if (isActive) {
+          patchGroupState(storeKey, (prev) => {
+            if (prev.activeRequestId !== reqId) return prev;
+            return {
+              ...prev,
+              sending: false,
+              activeRequestId: null,
+              awaitingUser: isContinue ? true : prev.awaitingUser,
+            };
+          });
+          toast("已停止协作");
+        }
         return;
       }
       if (/timeout|超时/i.test(errMsg)) {
         void netApi.remoteRunCancel(group.nodeId, reqId).catch(() => {});
       }
+      if (!isActive) return;
       toast.error(errMsg);
       patchGroupState(storeKey, (prev) => {
         if (prev.activeRequestId !== reqId) return prev;

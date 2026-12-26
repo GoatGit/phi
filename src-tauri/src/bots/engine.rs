@@ -212,11 +212,11 @@ pub enum RelayDirective {
     Done,
 }
 
-/// 从 Bot 回复文本中解析接力控制指令，同时返回去掉控制标记后的干净正文（忽略围栏代码块内的示例指令）。
+/// 从 Bot 回复文本中解析接力控制指令，同时返回去掉控制标记后的干净正文（按 CommonMark 规则忽略围栏代码块内的示例指令）。
 pub fn parse_relay_directive(raw: &str) -> (String, RelayDirective) {
     let mut cleaned_lines: Vec<&str> = Vec::new();
     let mut directive = RelayDirective::Done;
-    let mut fence_char: Option<char> = None;
+    let mut fence: Option<(char, usize)> = None;
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -224,16 +224,28 @@ pub fn parse_relay_directive(raw: &str) -> (String, RelayDirective) {
         if let Some(ch @ ('`' | '~')) = first_char {
             let run_len = trimmed.chars().take_while(|&c| c == ch).count();
             if run_len >= 3 {
-                match fence_char {
-                    None => fence_char = Some(ch),
-                    Some(open) if open == ch => fence_char = None,
-                    _ => {}
+                let rest = &trimmed[run_len..];
+                match fence {
+                    None => {
+                        // 反引号围栏若同行包含反引号（如 ```inline```）则视为行内代码，不开启跨行围栏
+                        if ch == '~' || !rest.contains('`') {
+                            fence = Some((ch, run_len));
+                        }
+                        cleaned_lines.push(line);
+                        continue;
+                    }
+                    Some((open_ch, open_len)) => {
+                        // 仅同字符、长度 >= 开启长度、且行尾无 info string 时才闭合围栏
+                        if open_ch == ch && run_len >= open_len && rest.trim().is_empty() {
+                            fence = None;
+                        }
+                        cleaned_lines.push(line);
+                        continue;
+                    }
                 }
-                cleaned_lines.push(line);
-                continue;
             }
         }
-        if fence_char.is_some() {
+        if fence.is_some() {
             cleaned_lines.push(line);
             continue;
         }
@@ -1885,11 +1897,12 @@ pub async fn send_message(
                             .iter()
                             .filter_map(|id| members.iter().find(|m| &m.id == id).cloned())
                             .collect();
+                        let allow_stream = targets.len() == 1;
 
                         let mut set = JoinSet::new();
                         for (idx, bot) in targets.into_iter().enumerate() {
                             let app_clone = app.clone();
-                            let thread_id_owned = thread.id.clone();
+                            let thread_id_owned = allow_stream.then(|| thread.id.clone());
                             let ws_owned = workspace_root.map(str::to_string);
                             let snap_owned = workspace_snapshot.clone();
                             let group_clone = effective_group.clone();
@@ -1904,12 +1917,13 @@ pub async fn send_message(
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
+                                // 多 Bot 并发扇出时不传 thread_id，避免共用单槽 streamingReply/streamSteps 互相覆盖；仍透传 workspace_root。
                                 let res = invoke_bot_chat_with_stream_and_workspace(
                                     &app_clone,
                                     &bot,
                                     &sys,
                                     &prompt_clone,
-                                    Some(&thread_id_owned),
+                                    thread_id_owned.as_deref(),
                                     ws_owned.as_deref(),
                                 )
                                 .await;
@@ -1998,7 +2012,6 @@ pub async fn send_message(
                         let mut set = JoinSet::new();
                         for (idx, bot) in contenders.into_iter().enumerate() {
                             let app_clone = app.clone();
-                            let thread_id_owned = thread.id.clone();
                             let ws_owned = workspace_root.map(str::to_string);
                             let snap_owned = workspace_snapshot.clone();
                             let group_clone = effective_group.clone();
@@ -2013,12 +2026,13 @@ pub async fn send_message(
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
+                                // Arena 并发竞跑不传 thread_id，防止多个候选流式输出互相覆盖；保留 workspace_root 权限与 cwd。
                                 let res = invoke_bot_chat_with_stream_and_workspace(
                                     &app_clone,
                                     &bot,
                                     &sys,
                                     &prompt_clone,
-                                    Some(&thread_id_owned),
+                                    None,
                                     ws_owned.as_deref(),
                                 )
                                 .await;

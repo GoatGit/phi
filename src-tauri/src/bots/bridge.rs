@@ -802,8 +802,8 @@ pub fn parse_distill_batch_response(raw: &str, source_content: &str) -> TaskDist
                 a.iter()
                     .filter_map(|x| x.as_str())
                     .map(str::trim)
-                    .filter(|s| !s.is_empty() && *s != key)
-                    .map(str::to_string)
+                    .map(|s| s.chars().take(28).collect::<String>())
+                    .filter(|s| !s.is_empty() && s != &key)
                     .collect()
             })
             .unwrap_or_default();

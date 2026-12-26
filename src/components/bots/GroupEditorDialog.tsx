@@ -56,13 +56,12 @@ export function GroupEditorDialog({
     if (open) {
       openSessionRef.current += 1;
       if (initialGroup) {
-        const validIds = new Set(
-          specialistBotsRef.current.map((b) => b.id),
-        );
+        const hasLoadedBots = specialistBotsRef.current.length > 0;
+        const validIds = new Set(specialistBotsRef.current.map((b) => b.id));
         const specialists = Array.from(
           new Set(
             initialGroup.memberBotIds.filter(
-              (id) => id !== LEAD_BOT_ID && validIds.has(id),
+              (id) => id !== LEAD_BOT_ID && (!hasLoadedBots || validIds.has(id)),
             ),
           ),
         );
@@ -132,7 +131,9 @@ export function GroupEditorDialog({
       if (sessionAtSubmit !== openSessionRef.current) return;
       toast.error(String(error));
     } finally {
-      setSaving(false);
+      if (sessionAtSubmit === openSessionRef.current) {
+        setSaving(false);
+      }
     }
   };
 
