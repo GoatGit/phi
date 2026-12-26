@@ -420,7 +420,7 @@ function CodeCard({ lang, code }: { lang: string; code: string }) {
         <iframe
           title={`${lang}-sandbox-preview`}
           sandbox=""
-          srcDoc={code}
+          srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">${code}`}
           className="h-72 w-full border-0 bg-white"
         />
       ) : isDiff ? (

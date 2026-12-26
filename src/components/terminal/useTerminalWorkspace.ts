@@ -356,50 +356,67 @@ export function useTerminalWorkspace(
         seen.add(v.id);
         return true;
       });
+      const closedIds = new Set<string>();
+      let closeError: unknown = null;
       for (const victim of victims) {
-        await terminalApi.close(victim, confirmed);
-        tombstones.current.add(victim.id);
-      }
-      const victimIds = new Set(victims.map((victim) => victim.id));
-      const nextTrees: TreeMap = {};
-      let collapsedRootId: string | undefined;
-      let rerootTo: string | undefined;
-      for (const [key, tree] of Object.entries(treesRef.current)) {
-        if (!contains(tree, session.id)) {
-          nextTrees[key] = tree;
-          continue;
+        try {
+          await terminalApi.close(victim, confirmed);
+          tombstones.current.add(victim.id);
+          closedIds.add(victim.id);
+        } catch (err) {
+          closeError = err;
+          break;
         }
-        const appId = key.split(":")[0] as AppId;
-        const updated = removePane(tree, session.id);
-        if (!updated) continue;
-        if (updated.kind === "pane") {
-          // 只剩一个窗格：回到普通标签页，选中它
-          collapsedRootId = updated.id;
-          continue;
-        }
-        rerootTo = paneIds(updated)[0];
-        nextTrees[treeKey(appId, rerootTo)] = updated;
       }
-      setTrees(nextTrees);
-      const group = sessions.filter((item) => item.appId === session.appId);
-      const left = group[group.findIndex((item) => item.id === session.id) - 1];
-      setSessions((previous) =>
-        previous.filter((item) => !victimIds.has(item.id)),
-      );
-      setSelected((previous) => {
-        if (previous[session.appId] !== session.id) return previous;
-        if (collapsedRootId && !victimIds.has(collapsedRootId))
-          return { ...previous, [session.appId]: collapsedRootId };
-        if (rerootTo && !victimIds.has(rerootTo))
-          return { ...previous, [session.appId]: rerootTo };
-        const fallback = left && !victimIds.has(left.id) ? left.id : undefined;
-        return { ...previous, [session.appId]: fallback };
-      });
-      setActivePanes((previous) =>
-        previous[session.appId] && victimIds.has(previous[session.appId]!)
-          ? { ...previous, [session.appId]: undefined }
-          : previous,
-      );
+      if (closedIds.size > 0) {
+        const nextTrees: TreeMap = {};
+        let collapsedRootId: string | undefined;
+        let rerootTo: string | undefined;
+        for (const [key, tree] of Object.entries(treesRef.current)) {
+          let updated: SplitNode | null = tree;
+          let changed = false;
+          for (const cid of closedIds) {
+            if (updated && contains(updated, cid)) {
+              updated = removePane(updated, cid);
+              changed = true;
+            }
+          }
+          if (!changed) {
+            nextTrees[key] = tree;
+            continue;
+          }
+          if (!updated) continue;
+          if (updated.kind === "pane") {
+            collapsedRootId = updated.id;
+            continue;
+          }
+          const appId = key.split(":")[0] as AppId;
+          rerootTo = paneIds(updated)[0];
+          nextTrees[treeKey(appId, rerootTo)] = updated;
+        }
+        setTrees(nextTrees);
+        const group = sessions.filter((item) => item.appId === session.appId);
+        const left = group[group.findIndex((item) => item.id === session.id) - 1];
+        setSessions((previous) => previous.filter((item) => !closedIds.has(item.id)));
+        setSelected((previous) => {
+          if (!previous[session.appId] || !closedIds.has(previous[session.appId]!)) return previous;
+          if (collapsedRootId && !closedIds.has(collapsedRootId))
+            return { ...previous, [session.appId]: collapsedRootId };
+          if (rerootTo && !closedIds.has(rerootTo))
+            return { ...previous, [session.appId]: rerootTo };
+          const fallback = left && !closedIds.has(left.id) ? left.id : undefined;
+          return { ...previous, [session.appId]: fallback };
+        });
+        setActivePanes((previous) =>
+          previous[session.appId] && closedIds.has(previous[session.appId]!)
+            ? { ...previous, [session.appId]: undefined }
+            : previous,
+        );
+      }
+      if (closeError) {
+        closeTargetExtras.current = closeTargetExtras.current.filter((e) => !closedIds.has(e.id));
+        throw closeError;
+      }
       setCloseTarget(null);
       closeTargetExtras.current = [];
     } catch (error) {
@@ -535,6 +552,15 @@ export function useTerminalWorkspace(
       },
     );
     const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      )
+        return;
       if (
         !event.metaKey ||
         !handlers.current.visible ||

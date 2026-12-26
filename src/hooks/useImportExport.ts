@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { settingsApi } from "@/lib/api";
@@ -41,6 +41,8 @@ export function useImportExport(
   const [backupId, setBackupId] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const importingRef = useRef(false);
+  const exportingRef = useRef(false);
 
   const clearSelection = useCallback(() => {
     setSelectedFile("");
@@ -77,8 +79,8 @@ export function useImportExport(
       return;
     }
 
-    if (isImporting) return;
-
+    if (importingRef.current || isImporting) return;
+    importingRef.current = true;
     setIsImporting(true);
     setStatus("importing");
     setErrorMessage(null);
@@ -138,12 +140,14 @@ export function useImportExport(
         }),
       );
     } finally {
+      importingRef.current = false;
       setIsImporting(false);
     }
   }, [isImporting, onImportSuccess, selectedFile, t]);
 
   const exportConfig = useCallback(async () => {
-    if (isExporting) return;
+    if (exportingRef.current || isExporting) return;
+    exportingRef.current = true;
     setIsExporting(true);
     try {
       const now = new Date();
@@ -180,6 +184,7 @@ export function useImportExport(
         }),
       );
     } finally {
+      exportingRef.current = false;
       setIsExporting(false);
     }
   }, [isExporting, t]);

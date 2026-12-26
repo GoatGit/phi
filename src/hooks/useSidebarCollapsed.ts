@@ -159,7 +159,16 @@ export function useSidebarCollapsed(navRef: RefObject<HTMLElement | null>) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.repeat) return;
       if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+        const el = event.target as HTMLElement | null;
+        const isEditableOrTerminal =
+          Boolean(el) &&
+          (el!.tagName === "INPUT" ||
+            el!.tagName === "TEXTAREA" ||
+            el!.isContentEditable ||
+            Boolean(el!.closest?.(".xterm, [data-terminal-surface]")));
+        if (event.ctrlKey && !event.metaKey && isEditableOrTerminal) return;
         event.preventDefault();
         toggle();
       }
