@@ -551,13 +551,24 @@ pub(crate) fn repository_slug(root: &str, configured: &str) -> Option<String> {
     parse_remote(&url)
 }
 
-/// `git@github.com:o/n.git` / `https://github.com/o/n.git` → `o/n`。
+/// `git@github.com:o/n.git` / `https://github.com/o/n.git` / `ssh://git@github.com:22/o/n.git` → `o/n`。
 pub(crate) fn parse_remote(url: &str) -> Option<String> {
     let cleaned = url.trim().trim_end_matches(".git");
-    let path = cleaned
-        .split("github.com:")
-        .nth(1)
-        .or_else(|| cleaned.split("github.com/").nth(1))?;
+    let path = if let Ok(parsed) = url::Url::parse(cleaned) {
+        let host = parsed.host_str()?;
+        if !host.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        parsed.path().to_string()
+    } else if let Some(rest) = cleaned.strip_prefix("git@") {
+        let (host, path) = rest.split_once(':')?;
+        if !host.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        path.to_string()
+    } else {
+        return None;
+    };
     let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     if parts.len() < 2 {
         return None;

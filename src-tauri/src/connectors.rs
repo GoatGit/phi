@@ -215,8 +215,11 @@ fn validate_http_url(raw: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("URL 不能为空".into());
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+    if trimmed.chars().any(char::is_control) {
+        return Err("URL 含非法控制字符".into());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "URL 格式无效".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return Err("仅支持 http:// 或 https:// 协议".into());
     }
     Ok(trimmed.to_string())
@@ -277,18 +280,16 @@ fn refresh_managed_child() -> (bool, Option<u32>, u16) {
 }
 
 fn is_loopback_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("http://")
-        .or_else(|| lower.strip_prefix("https://"))
-        .unwrap_or(&lower);
-    let host = rest.split('/').next().unwrap_or(rest);
-    let host_only = if let Some(after_open) = host.strip_prefix('[') {
-        after_open.split(']').next().unwrap_or(host)
-    } else {
-        host.split(':').next().unwrap_or(host)
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
     };
-    matches!(host_only, "127.0.0.1" | "localhost" | "::1")
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    matches!(
+        parsed.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+    )
 }
 
 fn build_connector_http_client(
@@ -2045,8 +2046,9 @@ fn open_system_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", url])
+        let _ = validate_http_url(url)?;
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
             .spawn()
             .map_err(|e| format!("打开浏览器失败：{e}"))?;
         Ok(())
@@ -2421,14 +2423,15 @@ pub async fn connector_mcp_dcr_oauth_start(
     apps: Option<McpApps>,
 ) -> Result<OAuthStartResult, String> {
     let checked = validate_http_url(&mcp_url)?;
-    let origin = checked
-        .find("://")
-        .map(|idx| {
-            let rest = &checked[idx + 3..];
-            let end = rest.find('/').unwrap_or(rest.len());
-            format!("{}{}", &checked[..idx + 3], &rest[..end])
-        })
+    let parsed_origin = url::Url::parse(&checked)
+        .map_err(|_| "无法解析 MCP URL 域名".to_string())?;
+    let host = parsed_origin
+        .host_str()
         .ok_or_else(|| "无法解析 MCP URL 域名".to_string())?;
+    let origin = match parsed_origin.port() {
+        Some(port) => format!("{}://{host}:{port}", parsed_origin.scheme()),
+        None => format!("{}://{host}", parsed_origin.scheme()),
+    };
 
     let client = build_connector_http_client(&checked, Duration::from_secs(6))
         .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;

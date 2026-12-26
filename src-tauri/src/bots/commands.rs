@@ -871,11 +871,29 @@ pub(crate) fn save_temp_attachment_sync(
     if decoded.len() > max_bytes {
         return Err("attachment-too-large".into());
     }
+    use std::io::Write;
     let dir = std::env::temp_dir().join("phi-attachments");
     std::fs::create_dir_all(&dir).map_err(|e| format!("attachment-dir-failed: {e}"))?;
-    let target = dir.join(&clean_name);
-    std::fs::write(&target, decoded).map_err(|e| format!("attachment-write-failed: {e}"))?;
-    Ok((target.to_string_lossy().into_owned(), clean_name))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let unique_name = format!("{}-{clean_name}", uuid::Uuid::new_v4());
+    let target = dir.join(&unique_name);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&target)
+        .map_err(|e| format!("attachment-write-failed: {e}"))?;
+    file.write_all(&decoded)
+        .map_err(|e| format!("attachment-write-failed: {e}"))?;
+    Ok((target.to_string_lossy().into_owned(), unique_name))
 }
 
 /// 将剪贴板粘贴的图片写入系统临时附件目录，返回绝对路径供聊天附件引用（`I-051` / `I-059`）。
