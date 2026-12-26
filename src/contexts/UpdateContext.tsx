@@ -9,6 +9,7 @@ import React, {
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
+import { UpdateReadyDialog } from "@/components/UpdateReadyDialog";
 import type {
   UpdateDownloadProgress,
   UpdateDownloadStatus,
@@ -465,7 +466,10 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <UpdateContext.Provider value={value}>{children}</UpdateContext.Provider>
+    <UpdateContext.Provider value={value}>
+      {children}
+      <UpdateReadyDialog />
+    </UpdateContext.Provider>
   );
 }
 
