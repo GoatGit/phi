@@ -218,6 +218,8 @@ describe("Sidebar Fleet Pulse strip (F-065)", () => {
             "/a": { running: 2, review: 0, failed: 1, needsYou: 3, terminals: 0 },
             "/b": { running: 4, review: 1, failed: 2, needsYou: 0, terminals: 0 },
           }}
+          inboxAttentionCount={6}
+          inboxBreakdown={{ failed: 3, needsYou: 3, running: 6 }}
           activeWorkspaceRoot={null}
           onSelectWorkspace={() => {}}
           onAddWorkspace={() => {}}
@@ -226,11 +228,13 @@ describe("Sidebar Fleet Pulse strip (F-065)", () => {
         />
       </QueryClientProvider>,
     );
-    const pulse = await screen.findByTestId("fleet-pulse-strip");
-    expect(pulse.textContent).toContain("败 3");
-    expect(pulse.textContent).toContain("等 3");
-    expect(pulse.textContent).toContain("跑 6");
-    fireEvent.click(pulse);
+    expect(screen.queryByTestId("fleet-pulse-strip")).toBeNull();
+    expect(screen.queryByRole("button", { name: "治理中心" })).toBeNull();
+    const centerBtn = await screen.findByTestId("sidebar-inbox-button");
+    expect(centerBtn.textContent).toContain("指挥中心");
+    expect(centerBtn.textContent).toContain("6");
+    expect(centerBtn.getAttribute("title")).toBe("失败 3 · 待处理 3 · 运行中 6");
+    fireEvent.click(centerBtn);
     expect(onSelectPage).toHaveBeenCalledWith("inbox");
   });
 });

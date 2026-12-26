@@ -323,7 +323,12 @@ function App() {
   const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tuiHelpOpen, setTuiHelpOpen] = useState(false);
-  const [inboxAttentionCount, setInboxAttentionCount] = useState(0);
+  const [inboxSummary, setInboxSummary] = useState<{
+    attention: number;
+    failed: number;
+    needsYou: number;
+    running: number;
+  }>({ attention: 0, failed: 0, needsYou: 0, running: 0 });
   const [liveBotStates, setLiveBotStates] = useState<
     Record<string, BotStatusChangedPayload["state"]>
   >({});
@@ -336,13 +341,24 @@ function App() {
         .inbox()
         .then((items) => {
           if (cancelled) return;
-          const count = items.filter((it) => {
+          let failed = 0;
+          let needsYou = 0;
+          let running = 0;
+          for (const it of items) {
             const st = it.run?.state ?? "idle";
-            return (
-              st === "failed" || st === "needs-you" || it.task.discussionHold
-            );
-          }).length;
-          setInboxAttentionCount(count);
+            if (st === "failed") failed += 1;
+            else if (st === "needs-you" || it.task.discussionHold) {
+              needsYou += 1;
+            } else if (st === "working" || st === "dispatched") {
+              running += 1;
+            }
+          }
+          setInboxSummary({
+            attention: failed + needsYou,
+            failed,
+            needsYou,
+            running,
+          });
         })
         .catch(() => {});
     };
@@ -2528,14 +2544,63 @@ function App() {
       );
     }
 
+    const renderCommandCenterHeader = (active: "inbox" | "governance") => (
+      <span
+        role="tablist"
+        aria-label="指挥中心"
+        className="inline-flex items-center gap-1 rounded-control bg-subtle p-0.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={active === "inbox"}
+          onClick={() => openPageFromNav("inbox")}
+          className={
+            active === "inbox"
+              ? "inline-flex items-center gap-1.5 rounded-[5px] bg-surface px-2.5 py-1 text-[12.5px] font-medium text-fg-1 shadow-sm"
+              : "inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12.5px] font-normal text-fg-3 transition-colors hover:text-fg-1"
+          }
+        >
+          <span>收件箱</span>
+          {inboxSummary.attention > 0 && (
+            <span
+              className={
+                inboxSummary.failed > 0
+                  ? "rounded-full bg-danger-soft px-1.5 py-0 text-[10px] font-medium tabular-nums text-danger-text"
+                  : "rounded-full bg-action-soft px-1.5 py-0 text-[10px] font-medium tabular-nums text-action-text"
+              }
+            >
+              {inboxSummary.attention}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={active === "governance"}
+          onClick={() => openPageFromNav("governance")}
+          className={
+            active === "governance"
+              ? "inline-flex items-center gap-1.5 rounded-[5px] bg-surface px-2.5 py-1 text-[12.5px] font-medium text-fg-1 shadow-sm"
+              : "inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12.5px] font-normal text-fg-3 transition-colors hover:text-fg-1"
+          }
+        >
+          <span>治理中心</span>
+        </button>
+      </span>
+    );
+
     switch (currentView) {
       case "governance":
         return (
-          <GovernanceCenterPage onOpenInbox={() => openPageFromNav("inbox")} />
+          <GovernanceCenterPage
+            headerTitle={renderCommandCenterHeader("governance")}
+          />
         );
       case "inbox":
         return (
           <TaskInboxPage
+            headerTitle={renderCommandCenterHeader("inbox")}
             remoteNodes={remoteNodes.onlineNodeIds.map((nodeId) => {
               const name =
                 remoteNodes.bots.find((b) => b.nodeId === nodeId)?.nodeName ??
@@ -2569,7 +2634,9 @@ function App() {
                 },
               });
             }}
-            onInboxChanged={setInboxAttentionCount}
+            onInboxChanged={(count) =>
+              setInboxSummary((prev) => ({ ...prev, attention: count }))
+            }
           />
         );
       case "routingOverview":
@@ -2746,7 +2813,8 @@ function App() {
               onRevealWorkspace={handleRevealWorkspace}
               onSelectPage={openPageFromNav}
               onlineDeviceCount={remoteNodes.onlineNodeIds.length}
-              inboxAttentionCount={inboxAttentionCount}
+              inboxAttentionCount={inboxSummary.attention}
+              inboxBreakdown={inboxSummary}
               pinnedPlugins={pinnedPlugins}
               appsUpdateAvailable={
                 checkToolUpdatesOnStartup && toolUpdatesAvailable

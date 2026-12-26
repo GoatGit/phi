@@ -8,7 +8,6 @@ import {
 } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   GoldenFinger,
@@ -161,8 +160,14 @@ interface SidebarProps {
     string,
     "running" | "done" | "awaiting_user" | "error" | "cancelled"
   >;
-  /** 全局收件箱待处理计数（待我确认 + 执行中）。 */
+  /** 全局收件箱待处理计数（失败 + 待我确认 + 讨论挂起）。 */
   inboxAttentionCount?: number;
+  /** 与收件箱同源的分项计数（用于提示与状态色，避免与另一套统计口径冲突）。 */
+  inboxBreakdown?: {
+    failed: number;
+    needsYou: number;
+    running: number;
+  };
   /** 打开了「启动时检查应用更新」并且查到了新版本 */
   appsUpdateAvailable?: boolean;
   /** 钉在侧栏一级导航的插件 id（顺序即显示顺序） */
@@ -417,6 +422,7 @@ function MainDirectory({
   onlineDeviceCount = 0,
   liveBotStates,
   inboxAttentionCount = 0,
+  inboxBreakdown,
   appsUpdateAvailable = false,
   pinnedPlugins = [],
 }: DirectoryProps) {
@@ -539,149 +545,106 @@ function MainDirectory({
           </div>
         )}
 
-        {/* ── 一屏全局舰队脉搏（Fleet Pulse，F-065）：有活跃/告警任务时置顶显示 ── */}
-        {!collapsed &&
-          (() => {
-            const totals = Object.values(workspaceBadges).reduce(
-              (acc, b) => ({
-                failed: acc.failed + (b.failed ?? 0),
-                needsYou: acc.needsYou + (b.needsYou ?? 0),
-                running: acc.running + (b.running ?? 0),
-              }),
-              { failed: 0, needsYou: 0, running: 0 },
-            );
-            if (
-              totals.failed === 0 &&
-              totals.needsYou === 0 &&
-              totals.running === 0
-            ) {
-              return null;
-            }
-            return (
-              <button
-                type="button"
-                data-testid="fleet-pulse-strip"
-                onClick={() => onSelectPage("inbox")}
-                className="mx-2 mb-1.5 flex shrink-0 items-center justify-between gap-1.5 rounded-control border border-border bg-subtle px-2.5 py-1 text-[10.5px] transition-colors hover:border-border-strong"
+        {/* ── 全局指挥中心（合并「收件箱」与「治理中心」两个页签，统一同源口径） ── */}
+        {(() => {
+          const failed = inboxBreakdown?.failed ?? 0;
+          const needsYou = inboxBreakdown?.needsYou ?? 0;
+          const running = inboxBreakdown?.running ?? 0;
+          const parts: string[] = [];
+          if (failed > 0) parts.push(`失败 ${failed}`);
+          if (needsYou > 0) parts.push(`待处理 ${needsYou}`);
+          if (running > 0) parts.push(`运行中 ${running}`);
+          const breakdownText = parts.join(" · ");
+          const centerTitle = breakdownText
+            ? `指挥中心（${breakdownText}）`
+            : inboxAttentionCount > 0
+              ? `指挥中心（${inboxAttentionCount}）`
+              : "指挥中心";
+          const isCenterActive = view === "inbox" || view === "governance";
+
+          return collapsed ? (
+            <div className="mb-1.5 flex shrink-0 flex-col items-center gap-1">
+              <HoverTip
+                content={`金手指 · 一键转任务 (${isMac() ? "⌘⇧T" : "Ctrl+Shift+T"})`}
+                side="right"
+                disableHoverableContent
               >
-                <span className="truncate font-medium text-fg-2">舰队脉搏</span>
-                <span className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
-                  {totals.failed > 0 && (
-                    <span className="text-danger-text">败 {totals.failed}</span>
-                  )}
-                  {totals.needsYou > 0 && (
-                    <span className="text-warning-text">
-                      等 {totals.needsYou}
-                    </span>
-                  )}
-                  {totals.running > 0 && (
-                    <span className="text-action">跑 {totals.running}</span>
-                  )}
-                </span>
-              </button>
-            );
-          })()}
-        {/* ── 全局任务收件箱（跨工作区聚合视图） ────────────────────── */}
-        {collapsed ? (
-          <div className="mb-1.5 flex shrink-0 flex-col items-center gap-1">
-            <HoverTip
-              content={`金手指 · 一键转任务 (${isMac() ? "⌘⇧T" : "Ctrl+Shift+T"})`}
-              side="right"
-              disableHoverableContent
-            >
-              <button
-                type="button"
-                onClick={() => dispatchGoldenFinger()}
-                aria-label="金手指：一键提炼为任务"
-                className="phi-glass-nav-item flex h-8 w-10 items-center justify-center rounded-control text-action transition-[background-color,box-shadow] hover:bg-action-soft"
+                <button
+                  type="button"
+                  onClick={() => dispatchGoldenFinger()}
+                  aria-label="金手指：一键提炼为任务"
+                  className="phi-glass-nav-item flex h-8 w-10 items-center justify-center rounded-control text-action transition-[background-color,box-shadow] hover:bg-action-soft"
+                >
+                  <GoldenFinger aria-hidden className="h-4 w-4 shrink-0" />
+                </button>
+              </HoverTip>
+              <HoverTip
+                content={centerTitle}
+                side="right"
+                disableHoverableContent
               >
-                <GoldenFinger aria-hidden className="h-4 w-4 shrink-0" />
-              </button>
-            </HoverTip>
-            <HoverTip
-              content={
-                inboxAttentionCount > 0
-                  ? `收件箱（${inboxAttentionCount}）`
-                  : "收件箱"
-              }
-              side="right"
-              disableHoverableContent
-            >
+                <button
+                  type="button"
+                  onClick={() => onSelectPage("inbox")}
+                  aria-label="指挥中心"
+                  aria-current={isCenterActive ? "page" : undefined}
+                  className={cn(
+                    "relative flex h-8 w-10 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+                    isCenterActive
+                      ? "phi-glass-pill text-fg-1"
+                      : "phi-glass-nav-item text-fg-2 hover:text-fg-1",
+                  )}
+                >
+                  <ListChecks aria-hidden className="h-4 w-4 shrink-0" />
+                  {inboxAttentionCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "absolute end-1.5 top-1 h-2 w-2 rounded-full",
+                        failed > 0 ? "bg-danger" : "bg-action",
+                      )}
+                    />
+                  )}
+                </button>
+              </HoverTip>
+            </div>
+          ) : (
+            <div className="mb-2 shrink-0 px-2">
               <button
                 type="button"
+                data-testid="sidebar-inbox-button"
+                title={breakdownText || undefined}
                 onClick={() => onSelectPage("inbox")}
-                aria-label="收件箱"
-                aria-current={view === "inbox" ? "page" : undefined}
+                aria-current={isCenterActive ? "page" : undefined}
                 className={cn(
-                  "relative flex h-8 w-10 items-center justify-center rounded-control transition-[background-color,box-shadow]",
-                  view === "inbox"
-                    ? "phi-glass-pill text-fg-1"
-                    : "phi-glass-nav-item text-fg-2 hover:text-fg-1",
+                  "flex h-7 w-full items-center gap-2 rounded-control px-2.5 text-[12px] transition-colors",
+                  isCenterActive
+                    ? "bg-selected font-medium text-fg-1"
+                    : "text-fg-2 hover:bg-subtle hover:text-fg-1",
                 )}
               >
-                <ListChecks aria-hidden className="h-4 w-4 shrink-0" />
-                {inboxAttentionCount > 0 && (
+                <ListChecks aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">指挥中心</span>
+                {inboxAttentionCount > 0 ? (
                   <span
-                    aria-hidden="true"
-                    className="absolute end-1.5 top-1 h-2 w-2 rounded-full bg-action"
-                  />
-                )}
+                    className={cn(
+                      "ms-auto rounded-full px-1.5 py-0 text-[10.5px] font-medium tabular-nums",
+                      failed > 0
+                        ? "bg-danger-soft text-danger-text"
+                        : "bg-action-soft text-action-text",
+                    )}
+                  >
+                    {inboxAttentionCount}
+                  </span>
+                ) : running > 0 ? (
+                  <span className="ms-auto rounded-full bg-subtle px-1.5 py-0 text-[10px] font-medium tabular-nums text-fg-2">
+                    跑 {running}
+                  </span>
+                ) : null}
               </button>
-            </HoverTip>
-            <HoverTip content="治理中心" side="right" disableHoverableContent>
-              <button
-                type="button"
-                onClick={() => onSelectPage("governance")}
-                aria-label="治理中心"
-                aria-current={view === "governance" ? "page" : undefined}
-                className={cn(
-                  "flex h-8 w-10 items-center justify-center rounded-control transition-[background-color,box-shadow]",
-                  view === "governance"
-                    ? "phi-glass-pill text-fg-1"
-                    : "phi-glass-nav-item text-fg-2 hover:text-fg-1",
-                )}
-              >
-                <ShieldCheck aria-hidden className="h-4 w-4 shrink-0" />
-              </button>
-            </HoverTip>
-          </div>
-        ) : (
-          <div className="mb-2 shrink-0 px-2">
-            <button
-              type="button"
-              onClick={() => onSelectPage("inbox")}
-              aria-current={view === "inbox" ? "page" : undefined}
-              className={cn(
-                "flex h-7 w-full items-center gap-2 rounded-control px-2.5 text-[12px] transition-colors",
-                view === "inbox"
-                  ? "bg-selected font-medium text-fg-1"
-                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
-              )}
-            >
-              <ListChecks aria-hidden className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">收件箱</span>
-              {inboxAttentionCount > 0 && (
-                <span className="ms-auto rounded-full bg-action-soft px-1.5 py-0 text-[10.5px] font-medium tabular-nums text-action-text">
-                  {inboxAttentionCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectPage("governance")}
-              aria-current={view === "governance" ? "page" : undefined}
-              className={cn(
-                "mt-0.5 flex h-7 w-full items-center gap-2 rounded-control px-2.5 text-[12px] transition-colors",
-                view === "governance"
-                  ? "bg-selected font-medium text-fg-1"
-                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
-              )}
-            >
-              <ShieldCheck aria-hidden className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">治理中心</span>
-            </button>
-          </div>
-        )}
+            </div>
+          );
+        })()}
         {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
         {!collapsed && (
           <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">

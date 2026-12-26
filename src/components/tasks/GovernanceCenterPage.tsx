@@ -61,8 +61,10 @@ function fmtDigestTime(hour: number, minute: number): string {
 
 export function GovernanceCenterPage({
   onOpenInbox,
+  headerTitle,
 }: {
   onOpenInbox?: () => void;
+  headerTitle?: React.ReactNode;
 }) {
   const [tab, setTab] = useState<GovTab>("overview");
   const [snap, setSnap] = useState<GovernanceSnapshot | null>(null);
@@ -274,13 +276,15 @@ export function GovernanceCenterPage({
     <div className="flex h-full min-h-0 flex-col bg-canvas">
       <AppPageHeader
         title={
-          <span className="inline-flex items-center gap-2">
-            <ShieldCheck aria-hidden className="h-4 w-4 text-action" />
-            <span>治理中心</span>
-            <span className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] font-normal text-fg-3">
-              Company Brain · 六大职能
+          headerTitle ?? (
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck aria-hidden className="h-4 w-4 text-action" />
+              <span>治理中心</span>
+              <span className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] font-normal text-fg-3">
+                Company Brain · 六大职能
+              </span>
             </span>
-          </span>
+          )
         }
         actions={
           <div className="flex items-center gap-1.5">

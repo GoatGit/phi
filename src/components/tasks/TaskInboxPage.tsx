@@ -118,6 +118,7 @@ export function TaskInboxPage({
   onOpenWorkspace,
   onOpenRemoteWorkspace,
   onInboxChanged,
+  headerTitle,
 }: {
   remoteNodes?: Array<{ nodeId: string; displayName: string }>;
   onOpenWorkspace: (root: string, tab?: "board" | "review") => void;
@@ -127,6 +128,7 @@ export function TaskInboxPage({
     root: string,
   ) => void;
   onInboxChanged?: (attentionCount: number) => void;
+  headerTitle?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const [items, setItems] = useState<UnifiedInboxItem[]>([]);
@@ -519,15 +521,17 @@ export function TaskInboxPage({
     <div className="flex h-full min-h-0 flex-col bg-canvas">
       <AppPageHeader
         title={
-          <span className="inline-flex items-center gap-2">
-            <ListChecks aria-hidden className="h-4 w-4 text-fg-2" />
-            <span>收件箱</span>
-            {remoteNodes.length > 0 && (
-              <span className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] font-normal text-fg-3">
-                本机 + {remoteNodes.length} 台远端
-              </span>
-            )}
-          </span>
+          headerTitle ?? (
+            <span className="inline-flex items-center gap-2">
+              <ListChecks aria-hidden className="h-4 w-4 text-fg-2" />
+              <span>收件箱</span>
+              {remoteNodes.length > 0 && (
+                <span className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] font-normal text-fg-3">
+                  本机 + {remoteNodes.length} 台远端
+                </span>
+              )}
+            </span>
+          )
         }
         actions={
           <Button
