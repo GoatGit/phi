@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::bots::commands::{ensure_lead_bot, normalize_group_with_lead_host};
 use crate::bots::domain::{
     list_engine_catalog_in, normalize_bot_for_save, normalize_router_settings_for_bots,
-    EngineCatalogEntry,
+    EngineCatalogEntry, CANONICAL_ENGINES,
 };
+use crate::super_agent::agents::neutralize_untrusted_external_tags;
 use crate::bots::model::{BotGroup, GroupMode, LEAD_BOT_ID, MAX_RELAY_HOPS, MIN_RELAY_HOPS};
 use crate::super_agent::governance;
 use crate::super_agent::model::{AgentCompletion, RouterAgent};
@@ -125,7 +126,7 @@ pub fn permission_tier(tool: &str) -> &'static str {
         | "key.export"
         | "auth.disable"
         | "review.force_merge" => "L3",
-        _ => "L1",
+        _ => "UNKNOWN",
     }
 }
 
@@ -446,7 +447,7 @@ pub fn apply_team_blueprint(
     let mut pending_names = Vec::new();
 
     for spec in blueprint.bots {
-        let name = spec.name.trim().to_string();
+        let name: String = spec.name.trim().chars().take(60).collect();
         if name.is_empty() {
             continue;
         }
@@ -460,6 +461,17 @@ pub fn apply_team_blueprint(
             skipped_existing_bots.push(name);
             continue;
         }
+        let requested_engine = spec.app_id.trim();
+        let app_id = if requested_engine.is_empty() {
+            "claude".to_string()
+        } else if CANONICAL_ENGINES.iter().any(|(id, _)| *id == requested_engine) {
+            requested_engine.to_string()
+        } else {
+            return Err(format!("不支持的引擎标识：{requested_engine}"));
+        };
+        let safe_name = neutralize_untrusted_external_tags(&name);
+        let clean_desc: String = spec.description.trim().chars().take(240).collect();
+        let safe_desc = neutralize_untrusted_external_tags(&clean_desc);
 
         let validated_ws = match spec
             .default_workspace
@@ -476,18 +488,12 @@ pub fn apply_team_blueprint(
 
         let mut agent = RouterAgent {
             id: String::new(),
-            name: name.chars().take(60).collect(),
+            name: name.clone(),
             avatar: spec.avatar.unwrap_or_default(),
-            description: spec.description.trim().chars().take(240).collect(),
-            app_id: if spec.app_id.trim().is_empty() {
-                "claude".to_string()
-            } else {
-                spec.app_id.trim().to_string()
-            },
+            description: clean_desc,
+            app_id,
             prompt: format!(
-                "你是团队成员「{}」，职责：{}。遵循 Lead 统筹分工，遇到需要用户拍板的事项请先汇总关键选项并交回 Lead。",
-                name,
-                spec.description.trim()
+                "你是团队成员「{safe_name}」，职责：{safe_desc}。遵循 Lead 统筹分工，遇到需要用户拍板的事项请先汇总关键选项并交回 Lead。"
             ),
             model: String::new(),
             arguments: Vec::new(),
@@ -502,7 +508,8 @@ pub fn apply_team_blueprint(
             allowed_connector_ids: None,
             chat_model: spec.chat_model.filter(|m| !m.trim().is_empty()),
             reasoning_effort: None,
-            can_escalate_to_user: spec.can_escalate_to_user,
+            // L2 安全硬约束：建队蓝图创建的非 Lead Bot 默认禁止直接打断用户
+            can_escalate_to_user: false,
             allowed_skill_ids: None,
         };
         normalize_bot_for_save(&mut agent);
@@ -531,13 +538,13 @@ pub fn apply_team_blueprint(
 
     let mut created_groups = Vec::new();
     let existing_groups = db.list_bot_groups().map_err(|e| e.to_string())?;
+    let mut seen_group_names: std::collections::HashSet<String> = existing_groups
+        .iter()
+        .map(|g| g.name.to_lowercase())
+        .collect();
     for gspec in blueprint.groups {
-        let gname = gspec.name.trim().to_string();
-        if gname.is_empty()
-            || existing_groups
-                .iter()
-                .any(|g| g.name.eq_ignore_ascii_case(&gname))
-        {
+        let gname: String = gspec.name.trim().chars().take(60).collect();
+        if gname.is_empty() || !seen_group_names.insert(gname.to_lowercase()) {
             continue;
         }
         let mut member_ids = Vec::new();
@@ -555,19 +562,20 @@ pub fn apply_team_blueprint(
         if member_ids.is_empty() {
             continue;
         }
+        let group_ws = all_agents
+            .iter()
+            .find(|a| a.id != LEAD_BOT_ID && member_ids.contains(&a.id) && a.default_workspace.is_some())
+            .and_then(|a| a.default_workspace.clone());
         let mut group = BotGroup {
             id: String::new(),
-            name: gname.chars().take(60).collect(),
+            name: gname,
             description: gspec.description.trim().chars().take(240).collect(),
             avatar: String::new(),
             mode: GroupMode::parse(&gspec.mode),
             member_bot_ids: member_ids,
             lead_bot_id: Some(LEAD_BOT_ID.to_string()),
             max_hops: gspec.max_hops.clamp(MIN_RELAY_HOPS, MAX_RELAY_HOPS),
-            default_workspace: all_agents
-                .iter()
-                .find(|a| a.id != LEAD_BOT_ID && a.default_workspace.is_some())
-                .and_then(|a| a.default_workspace.clone()),
+            default_workspace: group_ws,
             pinned: true,
             created_at: 0,
             updated_at: 0,
@@ -599,7 +607,7 @@ pub fn apply_team_blueprint(
             ""
         }
     );
-    let _ = db.record_control_audit(&crate::super_agent::control::AuditEntry {
+    if let Err(err) = db.record_control_audit(&crate::super_agent::control::AuditEntry {
         root: None,
         task_id: None,
         caller_kind: "user".to_string(),
@@ -609,7 +617,9 @@ pub fn apply_team_blueprint(
         ok: true,
         error: None,
         at: store::now_ms(),
-    });
+    }) {
+        log::error!("control audit write failed tool=org.apply_blueprint: {err}");
+    }
 
     Ok(BlueprintApplyResult {
         created_bots,

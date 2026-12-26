@@ -338,7 +338,9 @@ pub async fn call(
         .iter()
         .any(|spec| spec.get("name").and_then(Value::as_str) == Some(tool));
     if !known {
-        return Err(format!("unknown-tool:{tool}"));
+        let err = format!("unknown-tool:{tool}");
+        audit(&db, tool, args.clone(), caller, None, Err(err.clone()));
+        return Err(err);
     }
 
     if is_write(tool) {
@@ -424,6 +426,9 @@ fn summarize(tool: &str, args: &Value) -> String {
         "task.create" => field("title"),
         "task.comment" => field("text"),
         "task.set_status" => field("status"),
+        "org.propose_team" => field("scenario"),
+        "governance.propose_memory" => field("title"),
+        "governance.propose_bot_tuning" => field("botId"),
         _ => {
             let task = field("taskId");
             if task.is_empty() {
@@ -464,18 +469,16 @@ fn charge_write(db: &Database, caller: &Caller, tool: &str) -> Result<(), String
     } else {
         now - 60 * 60 * 1000
     };
-    let used = db
-        .control_write_count(&caller.kind, &caller.id, since)
+    let allowed = db
+        .try_charge_control_write(&caller.kind, &caller.id, since, now, limit)
         .map_err(|error| error.to_string())?;
-    if used >= limit {
+    if let Err(used) = allowed {
         let minutes = ((now - since) / 60_000).max(1);
         return Err(format!(
             "write-rate-limited:{} 分钟内已写 {used} 次（上限 {limit}），{} 被拒绝",
             minutes, tool
         ));
     }
-    db.record_control_write(&caller.kind, &caller.id, now)
-        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -586,7 +589,7 @@ fn board_list(db: &Database, args: &Value) -> Result<Value, String> {
     let mut boards = Vec::new();
     for root in roots {
         // 一个仓库读不出来不该让整张看板失败：把错误写在这个仓库名下。
-        let board = match crate::tasks::document::open(std::path::Path::new(&root)) {
+        let board = match crate::tasks::commands::open_in(db, &root) {
             Ok(workspace) => match crate::tasks::repository::list(&workspace) {
                 Ok(tasks) => json!({
                     "root": root,
@@ -622,8 +625,7 @@ fn board_list(db: &Database, args: &Value) -> Result<Value, String> {
 fn task_get(db: &Database, args: &Value) -> Result<Value, String> {
     let root = require_str(args, "root")?;
     let task_id = require_str(args, "taskId")?;
-    let workspace = crate::tasks::document::open(std::path::Path::new(&root))
-        .map_err(|error| error.to_string())?;
+    let workspace = crate::tasks::commands::open_in(db, &root)?;
     let detail = crate::tasks::repository::read(&workspace, &task_id)?;
     let run = db
         .router_run(&root, &task_id)
@@ -703,8 +705,7 @@ pub(crate) fn ensure_allowed(
     if caller.kind == "cli" {
         return Ok(());
     }
-    let workspace = crate::tasks::document::open(std::path::Path::new(root))
-        .map_err(|error| error.to_string())?;
+    let workspace = crate::tasks::commands::open_in(db, root)?;
     let detail = match crate::tasks::repository::read(&workspace, task_id) {
         Ok(detail) => detail,
         // 卡片读不出来交给后面的真实操作去报错。
@@ -857,7 +858,8 @@ fn endpoint_path() -> std::path::PathBuf {
 pub fn endpoint() -> Option<(u16, String)> {
     let raw = std::fs::read_to_string(endpoint_path()).ok()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
-    let port = value.get("port").and_then(Value::as_u64)? as u16;
+    let raw_port = value.get("port").and_then(Value::as_u64)?;
+    let port = u16::try_from(raw_port).ok()?;
     let token = value.get("token").and_then(Value::as_str)?.to_string();
     (port > 0 && !token.is_empty()).then_some((port, token))
 }

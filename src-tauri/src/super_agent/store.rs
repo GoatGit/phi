@@ -303,16 +303,34 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(error)
     }
 
+    fn map_task_run_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRun> {
+        let state: String = row.get(2)?;
+        let evidence: Option<String> = row.get(17)?;
+        Ok(TaskRun {
+            task_id: row.get(0)?, root: row.get(1)?,
+            state: RunState::parse(&state).unwrap_or(RunState::Idle),
+            worker_app: row.get(3)?, session_id: row.get(4)?,
+            attempts: row.get::<_, i64>(5)? as u32, detail: row.get(6)?,
+            card_fingerprint: row.get(7)?, shadow: row.get::<_, i64>(8)? != 0,
+            updated_at: row.get(9)?, agent_id: row.get(10)?, agent_name: row.get(11)?,
+            agent_model: row.get(12)?, backend: row.get(13)?, started_at: row.get(14)?,
+            ended_at: row.get(15)?,
+            exit_code: row.get::<_, Option<i64>>(16)?.map(|code| code as i32),
+            evidence: evidence.and_then(|raw| serde_json::from_str(&raw).ok()),
+        })
+    }
+
     /// 一张卡的运行态。必须带仓库：任务 id 只在仓库内唯一。
-    pub(crate) fn router_run(
-        &self,
-        root: &str,
-        task_id: &str,
-    ) -> Result<Option<TaskRun>, AppError> {
-        Ok(self
-            .router_runs()?
-            .into_iter()
-            .find(|run| run.task_id == task_id && run.root == root))
+    pub(crate) fn router_run(&self, root: &str, task_id: &str) -> Result<Option<TaskRun>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn.prepare(
+            "SELECT r.task_id, r.root, r.state, r.worker_app, r.session_id, r.attempts, r.detail, r.card_fingerprint, r.shadow, r.updated_at, a.agent_id, a.agent_name, a.model, r.backend, r.started_at, r.ended_at, r.exit_code, r.evidence FROM router_task_runs r LEFT JOIN router_run_agents a ON a.root = r.root AND a.task_id = r.task_id WHERE r.root = ?1 AND r.task_id = ?2",
+        ).map_err(error)?;
+        match statement.query_row(params![root, task_id], Self::map_task_run_row) {
+            Ok(run) => Ok(Some(run)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(err) => Err(error(err)),
+        }
     }
 
     /// 写运行态。`attempts` 由调用方给绝对值，不在 SQL 里自增，
@@ -518,6 +536,22 @@ impl Database {
         )
         .map_err(error)?;
         Ok(())
+    }
+
+    pub(crate) fn release_router_lease_if_holder(
+        &self,
+        root: &str,
+        task_id: &str,
+        holder: &str,
+    ) -> Result<bool, AppError> {
+        let conn = lock_conn!(self.conn);
+        let changed = conn
+            .execute(
+                "DELETE FROM router_leases WHERE root = ?1 AND task_id = ?2 AND holder = ?3",
+                params![root, task_id, holder],
+            )
+            .map_err(error)?;
+        Ok(changed > 0)
     }
 
     // --------------------------------------------------------------- traces
@@ -878,14 +912,16 @@ impl Database {
         at: i64,
     ) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        let tx = conn.unchecked_transaction().map_err(error)?;
         for id in ids {
-            conn.execute(
+            tx.execute(
                 "UPDATE review_notes SET sent_at = ?4
                   WHERE root = ?1 AND task_id = ?2 AND id = ?3",
                 params![root, task_id, id, at],
             )
             .map_err(error)?;
         }
+        tx.commit().map_err(error)?;
         Ok(())
     }
 
@@ -998,6 +1034,38 @@ impl Database {
             )
             .map_err(error)?;
         Ok(count as usize)
+    }
+
+    /// 在单事务内原子校验并计入控制面写额度，消除 check-then-insert 竞态。
+    pub(crate) fn try_charge_control_write(
+        &self,
+        caller_kind: &str,
+        caller_id: &str,
+        since: i64,
+        at: i64,
+        limit: usize,
+    ) -> Result<Result<(), usize>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let tx = conn.unchecked_transaction().map_err(error)?;
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM control_writes
+                  WHERE caller_kind = ?1 AND caller_id = ?2 AND at >= ?3",
+                params![caller_kind, caller_id, since],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        let used = count as usize;
+        if used >= limit {
+            return Ok(Err(used));
+        }
+        tx.execute(
+            "INSERT INTO control_writes (caller_kind, caller_id, at) VALUES (?1, ?2, ?3)",
+            params![caller_kind, caller_id, at],
+        )
+        .map_err(error)?;
+        tx.commit().map_err(error)?;
+        Ok(Ok(()))
     }
 
     /// 记一次写：先计数再执行，超限的请求不会留下计数。
