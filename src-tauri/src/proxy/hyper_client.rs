@@ -142,7 +142,7 @@ impl ProxyResponse {
     /// Check if the response is an SSE stream.
     pub fn is_sse(&self) -> bool {
         self.content_type()
-            .map(|ct| ct.contains("text/event-stream"))
+            .map(|ct| ct.to_ascii_lowercase().contains("text/event-stream"))
             .unwrap_or(false)
     }
 

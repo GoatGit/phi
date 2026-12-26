@@ -53,20 +53,21 @@ impl ChatStreamState {
     }
 
     fn usage_chunk(&self) -> Bytes {
+        let prompt_tokens = self
+            .input_tokens
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_creation_tokens);
         let mut usage = json!({
-            "prompt_tokens": self.input_tokens,
+            "prompt_tokens": prompt_tokens,
             "completion_tokens": self.output_tokens,
-            "total_tokens": self.input_tokens + self.output_tokens
+            "total_tokens": prompt_tokens.saturating_add(self.output_tokens)
         });
         let mut details = serde_json::Map::new();
         if self.cache_read_tokens > 0 {
             details.insert("cached_tokens".into(), json!(self.cache_read_tokens));
         }
         if self.cache_creation_tokens > 0 {
-            details.insert(
-                "cache_creation_tokens".into(),
-                json!(self.cache_creation_tokens),
-            );
+            details.insert("cache_write_tokens".into(), json!(self.cache_creation_tokens));
         }
         if !details.is_empty() {
             usage["prompt_tokens_details"] = Value::Object(details);
@@ -145,15 +146,26 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
             }
         }
         if !state.failed {
-            if !state.completed {
-                if let Some(event) = state.final_chunk() {
-                    yield Ok(event);
+            if !state.completed && state.finish_reason.is_none() {
+                state.failed = true;
+                yield Ok(sse_data(&json!({
+                    "error": {
+                        "message": "Stream truncated before message_stop",
+                        "type": "upstream_stream_error"
+                    }
+                })));
+                yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
+            } else {
+                if !state.completed {
+                    if let Some(event) = state.final_chunk() {
+                        yield Ok(event);
+                    }
                 }
+                if include_usage {
+                    yield Ok(state.usage_chunk());
+                }
+                yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
             }
-            if include_usage {
-                yield Ok(state.usage_chunk());
-            }
-            yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
         }
     }
 }

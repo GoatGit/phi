@@ -646,7 +646,7 @@ pub(crate) fn responses_sse_events_from_anthropic_message(
             .collect();
     }
 
-    if body.get("type").and_then(Value::as_str) == Some("error") || body.get("error").is_some() {
+    if body.get("type").and_then(Value::as_str) == Some("error") || body.get("error").is_some_and(|e| !e.is_null()) {
         let (message, error_type) = extract_anthropic_sse_error(body);
         return state
             .failed_event(message, error_type)

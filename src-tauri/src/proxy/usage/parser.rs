@@ -9,13 +9,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+fn provided_nonzero(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|value| value.as_u64().is_some_and(|tokens| tokens > 0))
+}
+
 fn openai_cache_read_tokens(usage: &Value) -> u32 {
     // 每环要求「存在且非 0」：显式 0 按未上报处理，链继续向后找（#8041：
     // 部分中转把靠前字段硬编码为桩 0，真值只在低顺位字段）。官方端点同值
     // 非 0 不受影响；真 0 命中时各候选同为 0/缺失，结果不变。
-    fn provided_nonzero(value: Option<&Value>) -> Option<&Value> {
-        value.filter(|value| value.as_u64().is_some_and(|tokens| tokens > 0))
-    }
     provided_nonzero(usage.get("cache_read_input_tokens"))
         .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cached_tokens")))
         .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
@@ -31,12 +32,13 @@ fn openai_cache_read_tokens(usage: &Value) -> u32 {
 }
 
 fn openai_cache_write_tokens(usage: &Value) -> u32 {
-    usage
-        .get("cache_creation_input_tokens")
-        .or_else(|| usage.pointer("/input_tokens_details/cache_write_tokens"))
-        .or_else(|| usage.pointer("/prompt_tokens_details/cache_write_tokens"))
+    provided_nonzero(usage.get("cache_creation_input_tokens"))
+        .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cache_write_tokens")))
+        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cache_write_tokens")))
+        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cache_creation_tokens")))
         .and_then(Value::as_u64)
-        .unwrap_or(0) as u32
+        .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+        .unwrap_or(0)
 }
 
 /// Claude usage 中按 1 小时 TTL 写入的缓存 token（`cache_creation_input_tokens` 的子集）
@@ -341,7 +343,9 @@ impl TokenUsage {
                 if event_type == "response.completed" {
                     if let Some(response) = event.get("response") {
                         log::debug!("[Codex] 找到 response.completed 事件");
-                        return Self::from_codex_response_auto(response);
+                        if let Some(parsed) = Self::from_codex_response_auto(response) {
+                            return Some(parsed);
+                        }
                     }
                 }
             }
@@ -426,12 +430,22 @@ impl TokenUsage {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let prompt_tokens = usage.get("promptTokenCount")?.as_u64()? as u32;
-        let total_tokens = usage.get("totalTokenCount")?.as_u64()? as u32;
-
-        // 输出 tokens = 总 tokens - 输入 tokens
-        // 这包含了 candidatesTokenCount + thoughtsTokenCount
-        let output_tokens = total_tokens.saturating_sub(prompt_tokens);
+        let prompt_tokens = usage.get("promptTokenCount")?.as_u64().map(|v| u32::try_from(v).unwrap_or(u32::MAX))?;
+        let output_tokens = if let Some(total) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
+            u32::try_from(total).unwrap_or(u32::MAX).saturating_sub(prompt_tokens)
+        } else {
+            let candidates = usage
+                .get("candidatesTokenCount")
+                .and_then(|v| v.as_u64())
+                .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+                .unwrap_or(0);
+            let thoughts = usage
+                .get("thoughtsTokenCount")
+                .and_then(|v| v.as_u64())
+                .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+                .unwrap_or(0);
+            candidates.saturating_add(thoughts)
+        };
 
         Some(Self {
             input_tokens: prompt_tokens,
@@ -486,7 +500,7 @@ impl TokenUsage {
         // 输出 tokens = 总 tokens - 输入 tokens
         let total_output = total_tokens.saturating_sub(total_input);
 
-        if total_input > 0 || total_output > 0 {
+        if total_input > 0 || total_output > 0 || total_cache_read > 0 {
             Some(Self {
                 input_tokens: total_input,
                 output_tokens: total_output,

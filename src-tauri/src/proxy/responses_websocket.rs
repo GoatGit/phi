@@ -356,7 +356,11 @@ impl WsSession {
             .headers()
             .get("content-type")
             .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("text/event-stream"));
+            .is_some_and(|value| {
+                value
+                    .get(..17)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("text/event-stream"))
+            });
 
         if !is_sse {
             let body = read_body_bytes(response.into_body()).await?;

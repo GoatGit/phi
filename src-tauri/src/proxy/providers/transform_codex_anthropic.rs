@@ -1292,7 +1292,7 @@ pub(crate) fn anthropic_response_to_responses_with_context(
     body: Value,
     tool_context: &CodexToolContext,
 ) -> Result<Value, ProxyError> {
-    if body.get("type").and_then(Value::as_str) == Some("error") || body.get("error").is_some() {
+    if body.get("type").and_then(Value::as_str) == Some("error") || body.get("error").is_some_and(|e| !e.is_null()) {
         let error = body.get("error").unwrap_or(&body);
         let message = error
             .get("message")

@@ -64,6 +64,22 @@ fn persist<T>(db: &Database, result: Result<T, crate::error::AppError>) -> Resul
         storage_error()
     })
 }
+fn try_recover_ledger(db: &Database) -> bool {
+    if db.ledger_available.load(Ordering::Acquire) {
+        return true;
+    }
+    let ok = {
+        let Ok(conn) = db.conn.lock() else {
+            return false;
+        };
+        conn.query_row("SELECT 1", [], |_| Ok(())).is_ok()
+    };
+    if ok {
+        db.ledger_available.store(true, Ordering::Release);
+        log::info!("Ledger availability probe succeeded; recovered");
+    }
+    ok
+}
 pub fn context(model: &str, session: &str) -> Result<(), ProxyError> {
     ACTIVE
         .try_with(|active| {
@@ -451,7 +467,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
     let Some(identity) = request.extensions().get::<Identity>() else {
         return next.run(request).await;
     };
-    if !state.db.ledger_available.load(Ordering::Acquire) {
+    if !try_recover_ledger(&state.db) {
         return storage_error().into_response();
     }
     let record = if let Some(binding) = &identity.binding {
@@ -496,7 +512,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         .headers()
         .get("content-type")
         .and_then(|h| h.to_str().ok())
-        .is_some_and(|h| h.contains("text/event-stream"));
+        .is_some_and(|h| h.to_ascii_lowercase().contains("text/event-stream"));
     completion.status = Some(response.status().as_u16());
     completion.streaming = streaming;
     let success = response.status().is_success();
@@ -530,7 +546,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                                 if let Ok(v)=serde_json::from_str::<Value>(&data){
                                     let kind=v.get("type").and_then(Value::as_str).unwrap_or_default();
                                     if matches!(kind,"message_stop"|"response.completed"|"image_generation.completed")||v.pointer("/candidates/0/finishReason").is_some(){terminal=true;}
-                                    if matches!(kind,"error"|"response.failed"|"response.incomplete")||v.get("error").is_some(){failed=true;}
+                                    if matches!(kind,"error"|"response.failed"|"response.incomplete")||v.get("error").is_some_and(|e|!e.is_null()){failed=true;}
                                     if v.get("usage").is_some()||v.get("usageMetadata").is_some()||v.pointer("/message/usage").is_some()||v.pointer("/response/usage").is_some(){
                                         // 淘汰窗口时保留首个 `message_start`，防止长流式响应挤掉 Claude input/cache token。
                                         if events.len()==128{
@@ -553,7 +569,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                     {
                         let json = serde_json::from_str::<Value>(&buffer).ok();
                         let complete_error = json.as_ref().is_some_and(|value| {
-                            value.get("error").is_some()
+                            value.get("error").is_some_and(|e| !e.is_null())
                                 || matches!(
                                     value.get("status").and_then(Value::as_str),
                                     Some("failed" | "incomplete")
@@ -576,7 +592,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
             }
         }
         let usage=if oversized{None}else if streaming{match active.app.as_str(){"claude"|"claude-desktop"=>TokenUsage::from_claude_stream_events(&events),"gemini"|"antigravity"=>TokenUsage::from_gemini_stream_chunks(&events),_=>TokenUsage::from_codex_stream_events_auto(&events)}}else{
-            serde_json::from_str::<Value>(&buffer).ok().and_then(|v|{failed|=v.get("error").is_some();parse_json(&active.app,&v)})
+            serde_json::from_str::<Value>(&buffer).ok().and_then(|v|{failed|=v.get("error").is_some_and(|e|!e.is_null());parse_json(&active.app,&v)})
         };
         let state=if !success||failed{"failed"}else if streaming&&!terminal{"interrupted"}else{"completed"};
         completion.usage_complete = !oversized && (!streaming || (terminal && !failed));
