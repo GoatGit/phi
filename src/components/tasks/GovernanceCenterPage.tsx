@@ -76,6 +76,7 @@ export function GovernanceCenterPage({
   const [newTitle, setNewTitle] = useState("");
   const [newContent, setNewContent] = useState("");
   const [auditRows, setAuditRows] = useState<AutogovAuditRow[]>([]);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const [timeDraft, setTimeDraft] = useState("18:00");
   const [loadError, setLoadError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -96,12 +97,20 @@ export function GovernanceCenterPage({
       setLoadError(null);
     }
     try {
-      const [next, audit] = await Promise.all([
+      const [next, auditRes] = await Promise.all([
         governanceApi.snapshot(),
-        autogovApi.controlAudit(50).catch(() => [] as AutogovAuditRow[]),
+        autogovApi.controlAudit(50).then(
+          (rows) => ({ ok: true as const, rows }),
+          (err: unknown) => ({ ok: false as const, error: String(err) }),
+        ),
       ]);
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setAuditRows(Array.isArray(audit) ? audit : []);
+      if (auditRes.ok) {
+        setAuditRows(Array.isArray(auditRes.rows) ? auditRes.rows : []);
+        setAuditError(null);
+      } else {
+        setAuditError(auditRes.error);
+      }
       setSnap((cur) =>
         policyInFlightRef.current && cur
           ? { ...next, brain: { ...next.brain, policy: cur.brain.policy } }
@@ -809,7 +818,11 @@ export function GovernanceCenterPage({
             </div>
           ) : (
             <div className="overflow-x-auto rounded-panel border border-border bg-surface">
-              {auditRows.length === 0 ? (
+              {auditError ? (
+                <div className="p-8 text-center text-caption text-danger-text">
+                  审计记录加载失败：{auditError}
+                </div>
+              ) : auditRows.length === 0 ? (
                 <div className="p-8 text-center text-caption text-fg-3">
                   暂无自动治理或控制面操作记录。
                 </div>

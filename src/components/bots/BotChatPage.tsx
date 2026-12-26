@@ -450,7 +450,7 @@ export function BotChatPage({
     }).then((fn) => {
       if (disposed) fn();
       else unlistenDelta = fn;
-    });
+    }).catch(() => {});
     void listen<{
       threadId: string;
       botId: string;
@@ -507,7 +507,7 @@ export function BotChatPage({
     }).then((fn) => {
       if (disposed) fn();
       else unlistenStep = fn;
-    });
+    }).catch(() => {});
     return () => {
       disposed = true;
       unlistenDelta?.();
@@ -632,9 +632,12 @@ export function BotChatPage({
     string | null
   >(null);
   const activeThreadIdRef = useRef<string | null>(null);
+  const draftOwnerThreadRef = useRef<string | null>(null);
+  const blueprintSeqRef = useRef(0);
+  const blueprintSubmittingRef = useRef(false);
   useEffect(() => {
-    const id = activeThreadIdRef.current;
-    if (!id) return;
+    const id = draftOwnerThreadRef.current;
+    if (!id || id !== activeThreadIdRef.current) return;
     if (draft) {
       draftsByThread.delete(id);
       draftsByThread.set(id, draft);
@@ -645,8 +648,8 @@ export function BotChatPage({
   }, [draft]);
 
   useEffect(() => {
-    const id = activeThreadIdRef.current;
-    if (!id) return;
+    const id = draftOwnerThreadRef.current;
+    if (!id || id !== activeThreadIdRef.current) return;
     if (attachments.length > 0) {
       attachmentsByThread.delete(id);
       attachmentsByThread.set(id, attachments);
@@ -661,13 +664,12 @@ export function BotChatPage({
   }, [attachments]);
 
   useEffect(() => {
-    const restored = activeThreadId
-      ? (draftsByThread.get(activeThreadId) ?? "")
-      : "";
+    draftOwnerThreadRef.current = activeThreadId;
+    blueprintSeqRef.current += 1;
+    setPendingBlueprint(null);
+    const restored = activeThreadId ? (draftsByThread.get(activeThreadId) ?? "") : "";
     setDraft(restored);
-    setAttachments(
-      activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : [],
-    );
+    setAttachments(activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : []);
   }, [activeThreadId]);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
@@ -852,18 +854,18 @@ export function BotChatPage({
     engineOverrides,
   ]);
 
+  const activeCatalogModel = useMemo(
+    () => engineCatalog.find((e) => e.id === activeEngineId)?.activeModel ?? null,
+    [engineCatalog, activeEngineId],
+  );
+
   useEffect(() => {
     const seq = ++engineSeqRef.current;
     if (!activeEngineBot) {
       setResolvedEngineModel(null);
       return;
     }
-    const catalogHit = engineCatalog.find((e) => e.id === activeEngineId);
-    if (catalogHit?.activeModel) {
-      setResolvedEngineModel(catalogHit.activeModel);
-    } else {
-      setResolvedEngineModel(null);
-    }
+    setResolvedEngineModel(activeCatalogModel);
     void superAgentApi
       .agentModels(activeEngineId)
       .then((res) => {
@@ -878,7 +880,7 @@ export function BotChatPage({
     return () => {
       engineSeqRef.current += 1;
     };
-  }, [activeEngineBot?.id, activeEngineId, engineCatalog]);
+  }, [activeEngineBot?.id, activeEngineId, activeCatalogModel]);
 
   const handleSelectComposerEngine = useCallback(
     async (nextAppId: string, nextChatModel?: string | null) => {
@@ -1112,7 +1114,7 @@ export function BotChatPage({
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
-    });
+    }).catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
@@ -1327,15 +1329,18 @@ export function BotChatPage({
             );
             return;
           }
-          setDraft("");
+          const seq = ++blueprintSeqRef.current;
           try {
             const bp = await autogovApi.draftBlueprint(
               scenario,
               activeThread.workspaceRoot ?? defaultWorkspace ?? null,
             );
-            setPendingBlueprint(bp);
+            if (blueprintSeqRef.current === seq) {
+              setDraft("");
+              setPendingBlueprint(bp);
+            }
           } catch (err) {
-            toast.error(String(err));
+            if (blueprintSeqRef.current === seq) toast.error(String(err));
           }
           return;
         }
@@ -3309,31 +3314,32 @@ export function BotChatPage({
             {pendingBlueprint && (
               <div className="px-3 pt-2.5">
                 <TeamBlueprintCard
+                  key={pendingBlueprint.id}
                   blueprint={pendingBlueprint}
                   submitting={blueprintSubmitting}
                   onCancel={() => setPendingBlueprint(null)}
                   onConfirm={(finalBp) => {
+                    if (blueprintSubmittingRef.current) return;
+                    blueprintSubmittingRef.current = true;
+                    const seq = blueprintSeqRef.current;
                     setBlueprintSubmitting(true);
                     void autogovApi
                       .applyBlueprint(finalBp)
                       .then((res) => {
-                        setPendingBlueprint(null);
+                        if (blueprintSeqRef.current === seq) setPendingBlueprint(null);
                         const parts = [
                           `新建 ${res.createdBots.length} 个 Bot`,
                           `${res.createdGroups.length} 个群组`,
                         ];
-                        if (res.skippedExistingBots.length > 0) {
-                          parts.push(
-                            `跳过 ${res.skippedExistingBots.length} 个重名`,
-                          );
-                        }
-                        if (res.policyUpdated) {
-                          parts.push("已更新定时日报");
-                        }
+                        if (res.skippedExistingBots.length > 0) parts.push(`跳过 ${res.skippedExistingBots.length} 个重名`);
+                        if (res.policyUpdated) parts.push("已更新定时日报");
                         toast.success(`自动治理组建完成：${parts.join(" · ")}`);
                       })
                       .catch((err) => toast.error(String(err)))
-                      .finally(() => setBlueprintSubmitting(false));
+                      .finally(() => {
+                        blueprintSubmittingRef.current = false;
+                        setBlueprintSubmitting(false);
+                      });
                   }}
                 />
               </div>

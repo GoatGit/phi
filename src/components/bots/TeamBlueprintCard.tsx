@@ -44,6 +44,16 @@ export function TeamBlueprintCard({
     [blueprint.bots, botNames, selectedBots],
   );
 
+  const hasDuplicateNames = useMemo(() => {
+    const seen = new Set<string>();
+    for (const b of chosenBots) {
+      const k = b.name.toLowerCase();
+      if (seen.has(k)) return true;
+      seen.add(k);
+    }
+    return false;
+  }, [chosenBots]);
+
   const chosenNameSet = useMemo(
     () => new Set(chosenBots.map((b) => b.name)),
     [chosenBots],
@@ -54,16 +64,14 @@ export function TeamBlueprintCard({
       blueprint.groups
         .map((g) => ({
           ...g,
-          memberNames: g.memberNames.map((origName) => {
-            const idx = blueprint.bots.findIndex((b) => b.name === origName);
-            const renamed =
-              idx >= 0 ? (botNames[idx] ?? origName).trim() : origName;
-            return renamed;
-          }),
-        }))
-        .map((g) => ({
-          ...g,
-          memberNames: g.memberNames.filter((n) => chosenNameSet.has(n)),
+          memberNames: Array.from(
+            new Set(
+              g.memberNames.map((origName) => {
+                const idx = blueprint.bots.findIndex((b) => b.name === origName);
+                return idx >= 0 ? (botNames[idx] ?? origName).trim() : origName;
+              }),
+            ),
+          ).filter((n) => chosenNameSet.has(n)),
         }))
         .filter((g) => g.memberNames.length > 0),
     [blueprint.bots, blueprint.groups, botNames, chosenNameSet],
@@ -129,6 +137,7 @@ export function TeamBlueprintCard({
             <input
               type="checkbox"
               aria-label={`选择创建 ${bot.name}`}
+              disabled={submitting}
               checked={selectedBots[idx] ?? true}
               onChange={(e) =>
                 setSelectedBots((prev) =>
@@ -139,6 +148,7 @@ export function TeamBlueprintCard({
             />
             <Input
               aria-label={`Bot 名称 ${idx + 1}`}
+              disabled={submitting}
               value={botNames[idx] ?? bot.name}
               onChange={(e) =>
                 setBotNames((prev) =>
@@ -154,7 +164,11 @@ export function TeamBlueprintCard({
               {bot.appId}
               {bot.chatModel ? ` · ${bot.chatModel}` : ""}
             </span>
-            {!bot.canEscalateToUser && (
+            {bot.canEscalateToUser ? (
+              <span className="rounded bg-danger-soft px-1.5 py-0.5 text-[10px] font-medium text-danger-text">
+                ⚠ 可直达用户
+              </span>
+            ) : (
               <span className="rounded bg-action-soft px-1.5 py-0.5 text-[10px] text-action">
                 仅向 Lead 汇报
               </span>
@@ -203,6 +217,12 @@ export function TeamBlueprintCard({
         </label>
       )}
 
+      {hasDuplicateNames && (
+        <div className="rounded-control border border-warning bg-warning-soft px-2.5 py-1.5 text-[11px] text-warning-text">
+          存在重名 Bot，请先调整名称后再组建。
+        </div>
+      )}
+
       <div className="flex items-center justify-end gap-2 pt-0.5">
         <Button
           type="button"
@@ -218,9 +238,10 @@ export function TeamBlueprintCard({
           size="compact"
           disabled={
             submitting ||
+            hasDuplicateNames ||
             (chosenBots.length === 0 &&
               chosenGroups.length === 0 &&
-              !blueprint.policy)
+              !(blueprint.policy && applyPolicy))
           }
           onClick={handleConfirm}
         >
