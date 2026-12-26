@@ -341,13 +341,20 @@ pub async fn net_remote_engines(
     }
 }
 
+fn is_desktop_host_node(node: &TrustedNode) -> bool {
+    !matches!(
+        node.platform.trim().to_ascii_lowercase().as_str(),
+        "ios" | "android"
+    )
+}
+
 #[tauri::command]
 pub async fn net_all_remote_engines(
     state: State<'_, AppState>,
 ) -> Result<Vec<RemoteEngineCatalog>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.chat)
+        .filter(|n| n.permissions.chat && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {
@@ -510,7 +517,7 @@ pub async fn net_all_remote_workspaces(
 ) -> Result<Vec<RemoteWorkspaceList>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.tasks)
+        .filter(|n| n.permissions.tasks && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {
@@ -710,7 +717,7 @@ pub async fn net_remote_terminal_exec(
 pub async fn net_all_remote_bots(state: State<'_, AppState>) -> Result<Vec<RemoteBotList>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.chat)
+        .filter(|n| n.permissions.chat && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {
@@ -777,7 +784,7 @@ pub async fn net_all_remote_groups(
 ) -> Result<Vec<RemoteGroupList>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.chat)
+        .filter(|n| n.permissions.chat && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {

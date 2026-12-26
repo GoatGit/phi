@@ -40,6 +40,72 @@ fn connection_pool() -> &'static Mutex<HashMap<String, Connection>> {
     POOL.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+struct DialBackoff {
+    failures: u32,
+    retry_after: Instant,
+}
+
+fn dial_locks() -> &'static Mutex<HashMap<String, Arc<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dial_backoffs() -> &'static Mutex<HashMap<String, DialBackoff>> {
+    static BACKOFFS: OnceLock<Mutex<HashMap<String, DialBackoff>>> = OnceLock::new();
+    BACKOFFS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dial_backoff_duration(failures: u32) -> Duration {
+    let exp = failures.saturating_sub(1).min(5);
+    let secs = 15u64.saturating_mul(1u64 << exp).min(300);
+    Duration::from_secs(secs)
+}
+
+async fn peer_dial_lock(target_clean: &str) -> Arc<Mutex<()>> {
+    let mut map = dial_locks().lock().await;
+    map.entry(target_clean.to_string())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
+async fn check_dial_backoff(target_clean: &str) -> Result<(), String> {
+    let map = dial_backoffs().lock().await;
+    if let Some(entry) = map.get(target_clean) {
+        let now = Instant::now();
+        if now < entry.retry_after {
+            let wait_secs = entry.retry_after.duration_since(now).as_secs().max(1);
+            return Err(format!("节点离线冷却中（{wait_secs}s 后重试）"));
+        }
+    }
+    Ok(())
+}
+
+async fn record_dial_success(target_clean: &str) {
+    dial_backoffs().lock().await.remove(target_clean);
+}
+
+async fn record_dial_failure(target_clean: &str) {
+    let mut map = dial_backoffs().lock().await;
+    let failures = map
+        .get(target_clean)
+        .map_or(1, |entry| entry.failures.saturating_add(1));
+    let delay = dial_backoff_duration(failures);
+    map.insert(
+        target_clean.to_string(),
+        DialBackoff {
+            failures,
+            retry_after: Instant::now() + delay,
+        },
+    );
+}
+
+fn is_mobile_consumer_platform(platform: &str) -> bool {
+    matches!(
+        platform.trim().to_ascii_lowercase().as_str(),
+        "ios" | "android"
+    )
+}
+
 fn idempotency_cache() -> &'static Mutex<HashMap<String, (Instant, MeshResponse)>> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, MeshResponse)>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -460,9 +526,12 @@ pub fn start_background_supervisor(db: Arc<Database>) {
             match ensure_started(db.clone()).await {
                 Ok(_) => {
                     retry_delay_secs = 2;
-                    let nodes = list_trusted_nodes(db.as_ref());
+                    let nodes: Vec<_> = list_trusted_nodes(db.as_ref())
+                        .into_iter()
+                        .filter(|n| !is_mobile_consumer_platform(&n.platform))
+                        .collect();
                     if !nodes.is_empty() {
-                        // 错峰探测已配对节点，避免启动并发触发 relay 限流
+                        // 错峰探测桌面受信任节点，避免启动并发触发 relay 限流
                         tokio::time::sleep(Duration::from_millis(1500)).await;
                         for (idx, node) in nodes.into_iter().enumerate() {
                             if idx > 0 {
@@ -471,7 +540,7 @@ pub fn start_background_supervisor(db: Arc<Database>) {
                             let db_ping = db.clone();
                             let nid = node.node_id;
                             tokio::spawn(async move {
-                                let _ = ping_peer(db_ping, &nid).await;
+                                let _ = ping_peer_with_options(db_ping, &nid, false).await;
                             });
                         }
                     }
@@ -4050,11 +4119,12 @@ fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path
     })
 }
 
-/// 获取或建立到目标节点的复用 QUIC 连接。
+/// 获取或建立到目标节点的复用 QUIC 连接（per-peer singleflight 合并并发拨号 + 离线指数退避）。
 async fn get_or_connect_peer(
     db: &Arc<Database>,
     target_clean: &str,
     connect_timeout: Duration,
+    bypass_backoff: bool,
 ) -> Result<Connection, String> {
     {
         let mut pool = connection_pool().lock().await;
@@ -4065,6 +4135,21 @@ async fn get_or_connect_peer(
             pool.remove(target_clean);
         }
     }
+    let dial_mutex = peer_dial_lock(target_clean).await;
+    let _dial_guard = dial_mutex.lock().await;
+    // 拿到单节点拨号锁后二次检查：可能已被前一个并发拨号者建连成功
+    {
+        let mut pool = connection_pool().lock().await;
+        if let Some(conn) = pool.get(target_clean) {
+            if conn.close_reason().is_none() {
+                return Ok(conn.clone());
+            }
+            pool.remove(target_clean);
+        }
+    }
+    if !bypass_backoff {
+        check_dial_backoff(target_clean).await?;
+    }
     ensure_started(db.clone()).await?;
     let endpoint = {
         let guard = runtime_slot().lock().await;
@@ -4074,10 +4159,22 @@ async fn get_or_connect_peer(
     let endpoint_id = target_clean
         .parse::<EndpointId>()
         .map_err(|_| "节点 ID 格式无效".to_string())?;
-    let conn = tokio::time::timeout(connect_timeout, endpoint.connect(endpoint_id, MESH_ALPN))
+    let conn = match tokio::time::timeout(connect_timeout, endpoint.connect(endpoint_id, MESH_ALPN))
         .await
-        .map_err(|_| "连接超时，对方可能离线".to_string())?
-        .map_err(|e| format!("连接失败：{e}"))?;
+    {
+        Ok(Ok(conn)) => {
+            record_dial_success(target_clean).await;
+            conn
+        }
+        Ok(Err(e)) => {
+            record_dial_failure(target_clean).await;
+            return Err(format!("连接失败：{e}"));
+        }
+        Err(_) => {
+            record_dial_failure(target_clean).await;
+            return Err("连接超时，对方可能离线".to_string());
+        }
+    };
     let mut pool = connection_pool().lock().await;
     if let Some(existing) = pool.get(target_clean) {
         if existing.close_reason().is_none() {
@@ -4134,12 +4231,31 @@ pub async fn call_peer(
     payload: Value,
     timeout: Duration,
 ) -> Result<(MeshResponse, u64), String> {
+    call_peer_with_options(
+        db,
+        target_node_id,
+        op,
+        payload,
+        timeout,
+        !is_safe_retry_op(op),
+    )
+    .await
+}
+
+async fn call_peer_with_options(
+    db: Arc<Database>,
+    target_node_id: &str,
+    op: &str,
+    payload: Value,
+    timeout: Duration,
+    bypass_backoff: bool,
+) -> Result<(MeshResponse, u64), String> {
     let target_clean = target_node_id.trim();
     if !is_trusted(db.as_ref(), target_clean) {
         return Err("设备不在受信任列表中".into());
     }
     let connect_budget = timeout.min(Duration::from_secs(8));
-    let conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+    let conn = get_or_connect_peer(&db, target_clean, connect_budget, bypass_backoff).await?;
 
     let req = MeshRequest {
         id: uuid::Uuid::new_v4().to_string(),
@@ -4174,7 +4290,8 @@ pub async fn call_peer(
         Ok(Ok(resp)) => Ok((resp, started.elapsed().as_millis() as u64)),
         Ok(Err(SendError::BeforeSend(err))) => {
             evict_peer_if_same(target_clean, &conn).await;
-            let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+            let retry_conn =
+                get_or_connect_peer(&db, target_clean, connect_budget, bypass_backoff).await?;
             let retry_start = Instant::now();
             let resp = tokio::time::timeout(timeout, async {
                 let (mut send, mut recv) = retry_conn
@@ -4200,7 +4317,8 @@ pub async fn call_peer(
                 evict_peer_if_same(target_clean, &conn).await;
             }
             if safe_retry {
-                let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+                let retry_conn =
+                    get_or_connect_peer(&db, target_clean, connect_budget, bypass_backoff).await?;
                 let retry_start = Instant::now();
                 let resp = tokio::time::timeout(timeout, async {
                     let (mut send, mut recv) = retry_conn
@@ -4248,7 +4366,7 @@ where
         return Err("设备不在受信任列表中".into());
     }
     let connect_budget = timeout.min(Duration::from_secs(8));
-    let conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+    let conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
     let req = MeshRequest {
         id: uuid::Uuid::new_v4().to_string(),
         op: op.to_string(),
@@ -4258,7 +4376,7 @@ where
         Ok(pair) => pair,
         Err(_) => {
             evict_peer_if_same(target_clean, &conn).await;
-            let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
+            let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
             retry_conn
                 .open_bi()
                 .await
@@ -4331,7 +4449,7 @@ where
         let mut last_err = String::new();
         let mut opened = None;
         for attempt in 0..2 {
-            let conn = match get_or_connect_peer(&db, target_clean, Duration::from_secs(8)).await {
+            let conn = match get_or_connect_peer(&db, target_clean, Duration::from_secs(8), true).await {
                 Ok(c) => c,
                 Err(e) => {
                     last_err = e;
@@ -4459,13 +4577,22 @@ pub async fn close_remote_pty(session_id: &str) -> bool {
 }
 
 pub async fn ping_peer(db: Arc<Database>, target_node_id: &str) -> PingResult {
+    ping_peer_with_options(db, target_node_id, true).await
+}
+
+pub async fn ping_peer_with_options(
+    db: Arc<Database>,
+    target_node_id: &str,
+    force: bool,
+) -> PingResult {
     let target_clean = target_node_id.trim();
-    match call_peer(
+    match call_peer_with_options(
         db.clone(),
         target_clean,
         "node.ping",
         json!({}),
         Duration::from_secs(8),
+        force,
     )
     .await
     {
@@ -4903,5 +5030,48 @@ mod tests {
         let perm_err = resolve_requested_workspace(&db, "untrusted-peer", Some(&plain_str), None)
             .expect_err("peer without tasks permission must be denied");
         assert_eq!(perm_err, "permission-denied:tasks");
+    }
+
+    #[test]
+    fn dial_backoff_duration_scales_exponentially_and_caps_at_300s() {
+        assert_eq!(dial_backoff_duration(1), Duration::from_secs(15));
+        assert_eq!(dial_backoff_duration(2), Duration::from_secs(30));
+        assert_eq!(dial_backoff_duration(3), Duration::from_secs(60));
+        assert_eq!(dial_backoff_duration(4), Duration::from_secs(120));
+        assert_eq!(dial_backoff_duration(5), Duration::from_secs(240));
+        assert_eq!(dial_backoff_duration(6), Duration::from_secs(300));
+        assert_eq!(dial_backoff_duration(99), Duration::from_secs(300));
+    }
+
+    #[tokio::test]
+    async fn dial_backoff_blocks_until_success_clears_it() {
+        let peer = format!("test-backoff-{}", uuid::Uuid::new_v4());
+        assert!(check_dial_backoff(&peer).await.is_ok());
+        record_dial_failure(&peer).await;
+        let err = check_dial_backoff(&peer).await.expect_err("should be cooling down");
+        assert!(err.contains("离线冷却中"), "unexpected err: {err}");
+        record_dial_success(&peer).await;
+        assert!(check_dial_backoff(&peer).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn peer_dial_lock_coalesces_same_peer_and_separates_distinct_peers() {
+        let a = format!("peer-a-{}", uuid::Uuid::new_v4());
+        let b = format!("peer-b-{}", uuid::Uuid::new_v4());
+        let lock_a1 = peer_dial_lock(&a).await;
+        let lock_a2 = peer_dial_lock(&a).await;
+        let lock_b = peer_dial_lock(&b).await;
+        assert!(Arc::ptr_eq(&lock_a1, &lock_a2));
+        assert!(!Arc::ptr_eq(&lock_a1, &lock_b));
+    }
+
+    #[test]
+    fn mobile_consumer_platforms_are_detected_case_insensitively() {
+        assert!(is_mobile_consumer_platform("ios"));
+        assert!(is_mobile_consumer_platform(" iOS "));
+        assert!(is_mobile_consumer_platform("Android"));
+        assert!(!is_mobile_consumer_platform("macos"));
+        assert!(!is_mobile_consumer_platform("windows"));
+        assert!(!is_mobile_consumer_platform("linux"));
     }
 }

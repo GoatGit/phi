@@ -35,9 +35,11 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
   const [loading, setLoading] = useState(false);
   const seqRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const backoffRef = useRef(3_000);
+  const backoffRef = useRef(10_000);
+  const lastLoadAtRef = useRef(0);
 
   const load = useCallback(async () => {
+    lastLoadAtRef.current = Date.now();
     const seq = ++seqRef.current;
     setLoading(true);
     try {
@@ -49,7 +51,7 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
         setBots([]);
         setGroups([]);
         setWorkspaces([]);
-        backoffRef.current = 3_000;
+        backoffRef.current = 10_000;
         return;
       }
       setHasPairedNodes(true);
@@ -84,14 +86,21 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
       }
 
       setOnlineNodeIds(Array.from(online));
-      if (online.size === 0) {
-        // 已配对但暂时无在线响应（对方可能正在重启或网络切换），快速退避重试
+      if (
+        online.size === 0 &&
+        (typeof document === "undefined" || document.visibilityState === "visible")
+      ) {
+        // 已配对但暂时无在线响应（对方可能正在重启或网络切换），仅在窗口可见时退避重试
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         const delay = backoffRef.current;
         backoffRef.current = Math.min(delay * 2, pollMs);
-        retryTimerRef.current = setTimeout(() => void load(), delay);
+        retryTimerRef.current = setTimeout(() => {
+          if (typeof document === "undefined" || document.visibilityState === "visible") {
+            void load();
+          }
+        }, delay);
       } else {
-        backoffRef.current = 3_000;
+        backoffRef.current = 10_000;
       }
     } catch {
       // ignore in non-Tauri test environments
@@ -102,13 +111,19 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
 
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), pollMs);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void load();
+    }, pollMs);
     const onWake = () => {
-      backoffRef.current = 3_000;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (Date.now() - lastLoadAtRef.current < 5_000) return;
+      backoffRef.current = 10_000;
       void load();
     };
     window.addEventListener("focus", onWake);
     window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
       seqRef.current += 1;
       clearInterval(timer);
@@ -118,11 +133,12 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
       }
       window.removeEventListener("focus", onWake);
       window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
     };
   }, [load, pollMs]);
 
   const refresh = useCallback(() => {
-    backoffRef.current = 3_000;
+    backoffRef.current = 10_000;
     void load();
   }, [load]);
 
