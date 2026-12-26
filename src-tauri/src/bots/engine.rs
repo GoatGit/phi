@@ -1376,71 +1376,71 @@ async fn invoke_antigravity_cli(
         loop {
             match tokio::time::timeout_at(deadline, lines.next_line()).await {
                 Ok(Ok(Some(line))) => match parse_agy_stream_event(&line) {
-                Some(AgyStreamEvent::Delta(delta)) => {
-                    accumulated.push_str(&delta);
-                    if let Some((app, thread_id, bot)) = stream_ctx {
-                        let _ = app.emit(
-                            "bot:stream-delta",
-                            serde_json::json!({
-                                "threadId": thread_id,
-                                "botId": bot.id,
-                                "botName": bot.name,
-                                "delta": delta,
-                                "fullText": accumulated,
-                            }),
-                        );
+                    Some(AgyStreamEvent::Delta(delta)) => {
+                        accumulated.push_str(&delta);
+                        if let Some((app, thread_id, bot)) = stream_ctx {
+                            let _ = app.emit(
+                                "bot:stream-delta",
+                                serde_json::json!({
+                                    "threadId": thread_id,
+                                    "botId": bot.id,
+                                    "botName": bot.name,
+                                    "delta": delta,
+                                    "fullText": accumulated,
+                                }),
+                            );
+                        }
                     }
-                }
-                Some(AgyStreamEvent::Tool {
-                    step_index,
-                    state,
-                    tool_name,
-                    summary,
-                    output,
-                    duration_ms,
-                }) => {
-                    tool_steps_seen += 1;
-                    last_tool_name = tool_name.clone();
-                    if let Some((app, thread_id, bot)) = stream_ctx {
-                        let _ = app.emit(
-                            "bot:stream-step",
-                            serde_json::json!({
-                                "threadId": thread_id,
-                                "botId": bot.id,
-                                "botName": bot.name,
-                                "stepIndex": step_index,
-                                "state": state,
-                                "toolName": tool_name,
-                                "summary": summary,
-                                "output": output,
-                                "durationMs": duration_ms,
-                            }),
-                        );
+                    Some(AgyStreamEvent::Tool {
+                        step_index,
+                        state,
+                        tool_name,
+                        summary,
+                        output,
+                        duration_ms,
+                    }) => {
+                        tool_steps_seen += 1;
+                        last_tool_name = tool_name.clone();
+                        if let Some((app, thread_id, bot)) = stream_ctx {
+                            let _ = app.emit(
+                                "bot:stream-step",
+                                serde_json::json!({
+                                    "threadId": thread_id,
+                                    "botId": bot.id,
+                                    "botName": bot.name,
+                                    "stepIndex": step_index,
+                                    "state": state,
+                                    "toolName": tool_name,
+                                    "summary": summary,
+                                    "output": output,
+                                    "durationMs": duration_ms,
+                                }),
+                            );
+                        }
                     }
-                }
-                Some(AgyStreamEvent::Result {
-                    response,
-                    status,
-                    error,
-                    finished_reason: reason,
-                    denied_actions: denied,
-                }) => {
-                    if !response.is_empty() {
-                        fallback_response = response;
+                    Some(AgyStreamEvent::Result {
+                        response,
+                        status,
+                        error,
+                        finished_reason: reason,
+                        denied_actions: denied,
+                    }) => {
+                        if !response.is_empty() {
+                            fallback_response = response;
+                        }
+                        if status.is_some() {
+                            result_status = status;
+                        }
+                        if error.is_some() {
+                            result_error = error;
+                        }
+                        if reason.is_some() {
+                            finished_reason = reason;
+                        }
+                        if !denied.is_empty() {
+                            denied_actions = denied;
+                        }
                     }
-                    if status.is_some() {
-                        result_status = status;
-                    }
-                    if error.is_some() {
-                        result_error = error;
-                    }
-                    if reason.is_some() {
-                        finished_reason = reason;
-                    }
-                    if !denied.is_empty() {
-                        denied_actions = denied;
-                    }
-                }
                     None => {}
                 },
                 Ok(Ok(None)) | Ok(Err(_)) => break,
@@ -1468,14 +1468,16 @@ async fn invoke_antigravity_cli(
         })?
         .map_err(|e| format!("agy-wait-failed: {e}"))?;
     let stderr = match stderr_handle.take() {
-        Some(mut h) => match tokio::time::timeout(std::time::Duration::from_secs(2), &mut h).await {
-            Ok(Ok(s)) => s.trim().to_string(),
-            Ok(Err(_)) => String::new(),
-            Err(_) => {
-                h.abort();
-                String::new()
+        Some(mut h) => {
+            match tokio::time::timeout(std::time::Duration::from_secs(2), &mut h).await {
+                Ok(Ok(s)) => s.trim().to_string(),
+                Ok(Err(_)) => String::new(),
+                Err(_) => {
+                    h.abort();
+                    String::new()
+                }
             }
-        },
+        }
         None => String::new(),
     };
     let elapsed_ms = started.elapsed().as_millis() as i64;
@@ -1805,13 +1807,21 @@ pub async fn send_message(
                     .agent(&thread.target_id)
                     .ok_or_else(|| AppError::InvalidInput("bot-not-found".into()))?;
                 let mem = compose_dual_memory_prompt(&bot.id, workspace_root);
-                let sys = compose_bot_system_prompt(
+                let mut sys = compose_bot_system_prompt(
                     &bot,
                     workspace_root,
                     workspace_snapshot.as_deref(),
                     mem.as_deref(),
                     None,
                 );
+                if bot.id == crate::bots::model::LEAD_BOT_ID {
+                    let config_dir = crate::config::get_app_config_dir();
+                    sys.push_str(&crate::super_agent::autogov::compose_autogov_lead_prompt(
+                        db,
+                        &config_dir,
+                        workspace_root,
+                    ));
+                }
                 let prompt = compose_user_prompt(&history_before, &user_text);
 
                 let reply_msg = match invoke_bot_chat_with_stream_and_workspace(

@@ -79,7 +79,12 @@ import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import { TeamBlueprintCard } from "./TeamBlueprintCard";
-import { autogovApi, type TeamBlueprint } from "@/lib/api/autogov";
+import {
+  autogovApi,
+  parseBlueprintFromText,
+  stripBlueprintBlock,
+  type TeamBlueprint,
+} from "@/lib/api/autogov";
 import {
   DistillTaskCard,
   type DistillTaskConfirmPayload,
@@ -447,10 +452,12 @@ export function BotChatPage({
         botName: p.botName,
         text: p.fullText,
       });
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlistenDelta = fn;
-    }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenDelta = fn;
+      })
+      .catch(() => {});
     void listen<{
       threadId: string;
       botId: string;
@@ -504,10 +511,12 @@ export function BotChatPage({
         }
         return [...filtered.slice(-19), nextItem];
       });
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlistenStep = fn;
-    }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenStep = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlistenDelta?.();
@@ -669,9 +678,13 @@ export function BotChatPage({
     draftOwnerThreadRef.current = activeThreadId;
     blueprintSeqRef.current += 1;
     setPendingBlueprint(null);
-    const restored = activeThreadId ? (draftsByThread.get(activeThreadId) ?? "") : "";
+    const restored = activeThreadId
+      ? (draftsByThread.get(activeThreadId) ?? "")
+      : "";
     setDraft(restored);
-    setAttachments(activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : []);
+    setAttachments(
+      activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : [],
+    );
   }, [activeThreadId]);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
@@ -857,7 +870,8 @@ export function BotChatPage({
   ]);
 
   const activeCatalogModel = useMemo(
-    () => engineCatalog.find((e) => e.id === activeEngineId)?.activeModel ?? null,
+    () =>
+      engineCatalog.find((e) => e.id === activeEngineId)?.activeModel ?? null,
     [engineCatalog, activeEngineId],
   );
 
@@ -1113,10 +1127,12 @@ export function BotChatPage({
           })
           .catch(() => {});
       }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
@@ -1453,6 +1469,16 @@ export function BotChatPage({
               r.content.includes("[[AWAIT_USER]]")),
         );
         playNotifyChime(hasErr ? "error" : hasAwait ? "needsYou" : "done");
+        // 若 Lead Bot 回复中包含自动治理建队蓝图，自动弹出「一键组建」确认卡
+        if (activeThreadIdRef.current === sentThreadId) {
+          for (let i = res.replies.length - 1; i >= 0; i -= 1) {
+            const bp = parseBlueprintFromText(res.replies[i].content);
+            if (bp) {
+              setPendingBlueprint(bp);
+              break;
+            }
+          }
+        }
         // 即使组件在等待期间被卸载再切回，也通过 completedThreadListeners 通知当前视图拉取最新消息
         if (activeThreadIdRef.current === sentThreadId) {
           setMessages((prev) => {
@@ -3329,13 +3355,20 @@ export function BotChatPage({
                     void autogovApi
                       .applyBlueprint(finalBp)
                       .then((res) => {
-                        if (blueprintSeqRef.current === seq) setPendingBlueprint(null);
+                        if (blueprintSeqRef.current === seq)
+                          setPendingBlueprint(null);
                         const parts = [
                           `新建 ${res.createdBots.length} 个 Bot`,
                           `${res.createdGroups.length} 个群组`,
                         ];
-                        if (res.skippedExistingBots.length > 0) parts.push(`跳过 ${res.skippedExistingBots.length} 个重名`);
+                        if (res.skippedExistingBots.length > 0)
+                          parts.push(
+                            `跳过 ${res.skippedExistingBots.length} 个重名`,
+                          );
                         if (res.policyUpdated) parts.push("已更新定时日报");
+                        window.dispatchEvent(
+                          new CustomEvent("phi:bots-updated"),
+                        );
                         toast.success(`自动治理组建完成：${parts.join(" · ")}`);
                       })
                       .catch((err) => toast.error(String(err)))
@@ -4264,7 +4297,7 @@ function MessageBubble({
             data-tui-bot-body
             className="phi-glass-card rounded-card px-3.5 py-2.5"
           >
-            <BotMarkdown content={message.content} />
+            <BotMarkdown content={stripBlueprintBlock(message.content)} />
           </div>
         )}
 

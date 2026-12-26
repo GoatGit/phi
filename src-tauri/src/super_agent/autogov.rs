@@ -12,8 +12,8 @@ use crate::bots::domain::{
     list_engine_catalog_in, normalize_bot_for_save, normalize_router_settings_for_bots,
     EngineCatalogEntry, CANONICAL_ENGINES,
 };
-use crate::super_agent::agents::neutralize_untrusted_external_tags;
 use crate::bots::model::{BotGroup, GroupMode, LEAD_BOT_ID, MAX_RELAY_HOPS, MIN_RELAY_HOPS};
+use crate::super_agent::agents::neutralize_untrusted_external_tags;
 use crate::super_agent::governance;
 use crate::super_agent::model::{AgentCompletion, RouterAgent};
 use crate::super_agent::store;
@@ -464,7 +464,10 @@ pub fn apply_team_blueprint(
         let requested_engine = spec.app_id.trim();
         let app_id = if requested_engine.is_empty() {
             "claude".to_string()
-        } else if CANONICAL_ENGINES.iter().any(|(id, _)| *id == requested_engine) {
+        } else if CANONICAL_ENGINES
+            .iter()
+            .any(|(id, _)| *id == requested_engine)
+        {
             requested_engine.to_string()
         } else {
             return Err(format!("不支持的引擎标识：{requested_engine}"));
@@ -564,7 +567,9 @@ pub fn apply_team_blueprint(
         }
         let group_ws = all_agents
             .iter()
-            .find(|a| a.id != LEAD_BOT_ID && member_ids.contains(&a.id) && a.default_workspace.is_some())
+            .find(|a| {
+                a.id != LEAD_BOT_ID && member_ids.contains(&a.id) && a.default_workspace.is_some()
+            })
             .and_then(|a| a.default_workspace.clone());
         let mut group = BotGroup {
             id: String::new(),
@@ -627,6 +632,72 @@ pub fn apply_team_blueprint(
         policy_updated,
         skipped_existing_bots,
     })
+}
+
+/// 构造注入给 Lead Bot 的「自动治理系统 · 建队蓝图协议」提示段，
+/// 带上本机真实已配置引擎与现有 Bot 名单，让用户自然语言说「安排一个bot做code review」
+/// 即可自动弹出可确认落库的 `TeamBlueprintCard`，无需用户手动复制粘贴表单或记忆 `/team` 指令。
+pub(crate) fn compose_autogov_lead_prompt(
+    db: &Database,
+    config_root: &Path,
+    workspace_root: Option<&str>,
+) -> String {
+    let engines = configured_engines(db, config_root).unwrap_or_default();
+    let ready_engines: Vec<String> = engines
+        .iter()
+        .filter(|e| e.configured)
+        .map(
+            |e| match e.active_model.as_deref().filter(|s| !s.is_empty()) {
+                Some(model) => format!("- `{}`（当前模型：`{}`）", e.id, model),
+                None => format!("- `{}`", e.id),
+            },
+        )
+        .collect();
+    let existing_bots: Vec<String> = ensure_lead_bot(db)
+        .map(|s| {
+            s.agents
+                .into_iter()
+                .map(|a| format!("{}（id: {}）", a.name, a.id))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let engine_block = if ready_engines.is_empty() {
+        "- （本机暂未检测到已配置模型的引擎，请提示用户先在「路由 / 应用」完成配置）".to_string()
+    } else {
+        ready_engines.join("\n")
+    };
+    let bot_block = if existing_bots.is_empty() {
+        "- Lead".to_string()
+    } else {
+        existing_bots.join("、")
+    };
+    let ws_hint = workspace_root
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\n当前挂载工作区：`{s}`（如适用可填入 `defaultWorkspace`）"))
+        .unwrap_or_default();
+
+    format!(
+        "\n\n[PHI 自动治理系统 · 建队蓝图协议]\n\
+当用户提出「新建/安排/创建/配置一个或多个 Bot、组建 AI 团队、拉群协作、设置定时日报」等诉求时，\
+你**不要**声称无法创建 Bot，也**不要**让用户自己去复制粘贴表单！\
+请直接用 1~2 句话说明推荐配置，然后在回复末尾附带一个合法的 `[[TEAM_BLUEPRINT]]...[[/TEAM_BLUEPRINT]]` JSON 块；\
+PHI 客户端会自动把它渲染为「一键组建」确认卡片，用户点一次即可直接落库并出现在左侧栏。\n\
+\n\
+本机真实已配置引擎（`appId` 优先从这里选择，绝不编造未配置引擎）：\n{engine_block}\n\
+现有团队成员（避免重名覆盖 Lead）：{bot_block}{ws_hint}\n\
+\n\
+JSON 格式示例：\n\
+[[TEAM_BLUEPRINT]]\n\
+{{\"id\":\"bp-auto\",\"summary\":\"一句话团队说明\",\"scenario\":\"用户原始需求\",\"bots\":[{{\"name\":\"代码审查官\",\"description\":\"专注只读审查 diff、安全与并发隐患\",\"appId\":\"claude\",\"chatModel\":null,\"canEscalateToUser\":false,\"defaultWorkspace\":null,\"avatar\":\"avatar-04\"}}],\"groups\":[],\"policy\":null,\"warnings\":[]}}\n\
+[[/TEAM_BLUEPRINT]]\n\
+规则：\n\
+- `bots[].canEscalateToUser` 默认填 `false`（由你 Lead 统一汇总汇报，减少打断用户）；\n\
+- 仅在用户需要多个 Bot 协作时才填写 `groups`（`mode` 为 `mention` / `arena` / `relay`）；\n\
+- 仅在用户希望开启每日定时日报时才填写 `policy`（`{{\"autoDigestEnabled\":true,\"digestHour\":18,\"digestMinute\":0,\"digestPushMobile\":false}}`）；\n\
+- 绝不要输出 `task.delete` / `bot.delete` / 读取密钥等 L3 越权操作。"
+    )
 }
 
 #[cfg(test)]
@@ -744,5 +815,15 @@ mod tests {
             parse_blueprint_from_reply("[[TEAM_BLUEPRINT]]{broken[[/TEAM_BLUEPRINT]]").is_none()
         );
         assert!(parse_blueprint_from_reply("普通回复").is_none());
+    }
+
+    #[test]
+    fn compose_autogov_lead_prompt_contains_blueprint_protocol() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::memory().unwrap();
+        let prompt = compose_autogov_lead_prompt(&db, dir.path(), Some("/repo"));
+        assert!(prompt.contains("[[TEAM_BLUEPRINT]]"));
+        assert!(prompt.contains("canEscalateToUser"));
+        assert!(prompt.contains("/repo"));
     }
 }

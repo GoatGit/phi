@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { TeamBlueprintCard } from "@/components/bots/TeamBlueprintCard";
-import type { TeamBlueprint } from "@/lib/api/autogov";
+import {
+  parseBlueprintFromText,
+  stripBlueprintBlock,
+  type TeamBlueprint,
+} from "@/lib/api/autogov";
 
 const sampleBlueprint: TeamBlueprint = {
   id: "bp-1",
@@ -79,5 +83,39 @@ describe("TeamBlueprintCard (Auto-Governance System)", () => {
         policy: expect.objectContaining({ autoDigestEnabled: false }),
       }),
     );
+  });
+
+  it("extracts and strips TEAM_BLUEPRINT blocks from Lead Bot natural-language replies", () => {
+    const reply = [
+      "好的，为你准备了一个专职 Code Review Bot：",
+      "[[TEAM_BLUEPRINT]]",
+      JSON.stringify({
+        id: "bp-cr",
+        summary: "新增代码审查官",
+        scenario: "安排一个bot专门做code review",
+        bots: [
+          {
+            name: "代码审查官",
+            description: "只读审查 diff 与安全隐患",
+            appId: "antigravity",
+            canEscalateToUser: false,
+          },
+        ],
+        groups: [],
+      }),
+      "[[/TEAM_BLUEPRINT]]",
+      "点击下方卡片即可一键创建。",
+    ].join("\n");
+
+    const parsed = parseBlueprintFromText(reply);
+    expect(parsed?.bots).toHaveLength(1);
+    expect(parsed?.bots[0].name).toBe("代码审查官");
+    expect(parsed?.bots[0].appId).toBe("antigravity");
+
+    const cleaned = stripBlueprintBlock(reply);
+    expect(cleaned).toContain("为你准备了一个专职 Code Review Bot");
+    expect(cleaned).toContain("点击下方卡片即可一键创建。");
+    expect(cleaned).not.toContain("[[TEAM_BLUEPRINT]]");
+    expect(parseBlueprintFromText("普通回复")).toBeNull();
   });
 });

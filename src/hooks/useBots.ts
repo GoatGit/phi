@@ -41,6 +41,9 @@ export function useBots(): UseBotsResult {
 
   useEffect(() => {
     void refresh();
+    const onUpdated = () => void refresh();
+    window.addEventListener("phi:bots-updated", onUpdated);
+    return () => window.removeEventListener("phi:bots-updated", onUpdated);
   }, [refresh]);
 
   const saveBot = useCallback(
