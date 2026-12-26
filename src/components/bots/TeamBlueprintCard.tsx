@@ -101,7 +101,7 @@ export function TeamBlueprintCard({
           <div className="flex flex-wrap items-center gap-1.5">
             <ShieldCheck aria-hidden className="h-4 w-4 text-action" />
             <span className="font-semibold text-fg-1">
-              自动治理系统 · 建队蓝图（L2 待确认）
+              自动治理 · 建队方案（需你确认后创建）
             </span>
           </div>
           <p className="m-0 mt-0.5 text-[11.5px] text-fg-2">
@@ -190,7 +190,7 @@ export function TeamBlueprintCard({
             >
               <span className="font-medium text-fg-1">{g.name}</span>
               <span className="text-fg-3">
-                {MODE_LABELS[g.mode] ?? g.mode} · 上限 {g.maxHops} 跳 ·{" "}
+                {MODE_LABELS[g.mode] ?? g.mode} · 最多自动接力 {g.maxHops} 轮 ·{" "}
                 {g.memberNames.join("、")}
               </span>
             </div>

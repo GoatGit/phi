@@ -276,11 +276,18 @@ export function GroupEditorDialog({
                   className="h-9 w-full rounded-xl border border-border bg-subtle px-3 text-caption text-fg-1 focus:border-border-strong focus:outline-none"
                 >
                   <option value="">不自动挂载</option>
-                  {workspaces.map((ws) => (
-                    <option key={ws.root} value={ws.root}>
-                      {ws.name} ({ws.root})
-                    </option>
-                  ))}
+                  {workspaces.map((ws) => {
+                    const shortPath = ws.root
+                      .split(/[\\/]/)
+                      .filter(Boolean)
+                      .slice(-2)
+                      .join("/");
+                    return (
+                      <option key={ws.root} value={ws.root} title={ws.root}>
+                        {ws.name} ({shortPath || ws.root})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
             )}

@@ -44,11 +44,11 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 function StatusBadge({ status }: { status?: string | null }) {
   if (!status) return null;
   const meta = STATUS_META[status] ?? {
-    label: status,
+    label: "状态未知",
     cls: "bg-surface text-fg-3",
   };
   return (
-    <span className={cn("rounded px-1.5 py-0.5 text-[10px]", meta.cls)}>
+    <span title={status} className={cn("rounded px-1.5 py-0.5 text-[10px]", meta.cls)}>
       {meta.label}
     </span>
   );

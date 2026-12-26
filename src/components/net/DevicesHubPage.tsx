@@ -52,6 +52,12 @@ export function DevicesHubPage({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-4xl flex-col gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-border bg-subtle px-4 py-2.5 text-[12px] text-fg-2">
+            <span>
+              <strong className="font-medium text-fg-1">零正文控制面 · 端到端加密直连</strong>
+              ：配对与信令不上传聊天或代码正文，支持局域网直连或自建中继。
+            </span>
+          </div>
           <DevicesSection onDevicesChanged={refresh} />
 
           {hasRemoteResources && (
