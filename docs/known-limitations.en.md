@@ -2,7 +2,7 @@
 
 This page lists known, expected limitations in the current PHI release. It does not replace the [security policy](../SECURITY.md) or issue tracking: report reproducible bugs through [GitHub Issues](https://github.com/GoatGit/phi/issues/new/choose), and security vulnerabilities through the [private channel](../SECURITY.md#reporting-a-vulnerability--报告漏洞).
 
-Applies to v1.0.0 and the current release process. This page will be updated when a limitation is resolved.
+Applies to desktop `v2.0.6`, mobile `mobile-v0.1.4`, and the current release process. This page will be updated when a limitation is resolved.
 
 ## Installer signing
 
@@ -27,8 +27,11 @@ Download packages only from the [official Releases](https://github.com/GoatGit/p
 
 ## Platform differences
 
+- Built-in app entries now cover **32 tools** (including `Custom CLI`), usable through the desktop app, standalone `phi gateway`, or headless `phi daemon start --with-gateway`.
 - The embedded Ghostty terminal currently supports macOS only. CLI launching on other platforms depends on platform integration.
-- The local gateway converts supported protocols, but tool use, images, reasoning, and context limits still depend on the upstream model and adapter.
+- The local gateway converts supported protocols with failover and cost tracking, but tool use, images, reasoning, and context limits still depend on the upstream model and adapter.
+- Mobile is currently at `mobile-v0.1.4`: Android ships as a direct APK download, and iOS is under App Store review; background cloud push wakeups are not yet offered.
+- Golden Finger supports local direct import from GitHub, Linear, Jira, and Sentry (zero cloud relay), without a hosted bidirectional chat-channel trigger service.
 - The UI supports Simplified Chinese, Traditional Chinese, English, and Japanese. Docs are primarily Chinese and English, with Japanese versions for some guides; some screenshots and third-party terminology still retain upstream content.
 
 ## What happens next
