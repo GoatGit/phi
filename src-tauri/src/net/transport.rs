@@ -548,11 +548,13 @@ async fn handle_connection(
         // 每个流独立处理，防止慢请求（如 180s 群聊）队头阻塞 ping / 任务查询
         tokio::spawn(async move {
             let Ok(req) = read_frame::<MeshRequest>(&mut recv).await else {
+                let _ = send.finish();
                 return;
             };
             if req.op == ops::TERMINAL_STREAM {
                 handle_terminal_stream(&remote_owned, req, db_inner.as_ref(), &mut send).await;
                 let _ = send.finish();
+                drain_recv_eof(&mut recv).await;
                 return;
             }
             if req.op == ops::TERMINAL_PTY {
@@ -563,6 +565,7 @@ async fn handle_connection(
             let resp = dispatch_rpc(&remote_owned, req, db_inner.as_ref()).await;
             let _ = write_frame(&mut send, &resp).await;
             let _ = send.finish();
+            drain_recv_eof(&mut recv).await;
         });
     }
 }
@@ -3010,6 +3013,8 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
                 (buf, truncated)
             });
+            let stdout_abort = stdout_task.abort_handle();
+            let stderr_abort = stderr_task.abort_handle();
             let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
                 let status = child.wait().await?;
                 let (out_bytes, out_trunc) = stdout_task.await.unwrap_or_default();
@@ -3035,13 +3040,19 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         error: None,
                     }
                 }
-                Ok(Err(e)) => MeshResponse {
-                    id: req.id,
-                    ok: false,
-                    payload: json!({}),
-                    error: Some(format!("terminal-spawn-failed:{e}")),
-                },
+                Ok(Err(e)) => {
+                    stdout_abort.abort();
+                    stderr_abort.abort();
+                    MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(format!("terminal-spawn-failed:{e}")),
+                    }
+                }
                 Err(_) => {
+                    stdout_abort.abort();
+                    stderr_abort.abort();
                     kill_child_group(&mut child).await;
                     MeshResponse {
                         id: req.id,
@@ -4061,8 +4072,30 @@ async fn get_or_connect_peer(
         .map_err(|_| "连接超时，对方可能离线".to_string())?
         .map_err(|e| format!("连接失败：{e}"))?;
     let mut pool = connection_pool().lock().await;
+    if let Some(existing) = pool.get(target_clean) {
+        if existing.close_reason().is_none() {
+            conn.close(0u32.into(), b"duplicate");
+            return Ok(existing.clone());
+        }
+    }
     pool.insert(target_clean.to_string(), conn.clone());
     Ok(conn)
+}
+
+async fn drain_recv_eof(recv: &mut iroh::endpoint::RecvStream) {
+    let _ = tokio::time::timeout(Duration::from_millis(50), recv.read_chunk(1)).await;
+}
+
+async fn evict_peer_if_same(target_clean: &str, expected: &Connection) {
+    let mut pool = connection_pool().lock().await;
+    if pool
+        .get(target_clean)
+        .is_some_and(|cur| cur.stable_id() == expected.stable_id())
+    {
+        if let Some(conn) = pool.remove(target_clean) {
+            conn.close(0u32.into(), b"evicted");
+        }
+    }
 }
 
 pub async fn evict_peer_connection(target_clean: &str) {
@@ -4121,15 +4154,17 @@ pub async fn call_peer(
             .await
             .map_err(SendError::AfterSend)?;
         let _ = send.finish();
-        read_frame::<MeshResponse>(&mut recv)
+        let resp = read_frame::<MeshResponse>(&mut recv)
             .await
-            .map_err(SendError::AfterSend)
+            .map_err(SendError::AfterSend)?;
+        drain_recv_eof(&mut recv).await;
+        Ok(resp)
     })
     .await;
     match attempt {
         Ok(Ok(resp)) => Ok((resp, started.elapsed().as_millis() as u64)),
         Ok(Err(SendError::BeforeSend(err))) => {
-            evict_peer_connection(target_clean).await;
+            evict_peer_if_same(target_clean, &conn).await;
             let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
             let retry_start = Instant::now();
             let resp = tokio::time::timeout(timeout, async {
@@ -4139,7 +4174,9 @@ pub async fn call_peer(
                     .map_err(|e| format!("打开流失败：{e}"))?;
                 write_frame(&mut send, &req).await?;
                 let _ = send.finish();
-                read_frame::<MeshResponse>(&mut recv).await
+                let resp = read_frame::<MeshResponse>(&mut recv).await?;
+                drain_recv_eof(&mut recv).await;
+                Ok::<_, String>(resp)
             })
             .await
             .map_err(|_| "远端响应超时".to_string())?
@@ -4147,7 +4184,9 @@ pub async fn call_peer(
             Ok((resp, retry_start.elapsed().as_millis() as u64))
         }
         Ok(Err(SendError::AfterSend(err))) => {
-            evict_peer_connection(target_clean).await;
+            if conn.close_reason().is_some() {
+                evict_peer_if_same(target_clean, &conn).await;
+            }
             if is_safe_retry_op(op) {
                 let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
                 let retry_start = Instant::now();
@@ -4158,7 +4197,9 @@ pub async fn call_peer(
                         .map_err(|e| format!("打开流失败：{e}"))?;
                     write_frame(&mut send, &req).await?;
                     let _ = send.finish();
-                    read_frame::<MeshResponse>(&mut recv).await
+                    let resp = read_frame::<MeshResponse>(&mut recv).await?;
+                    drain_recv_eof(&mut recv).await;
+                    Ok::<_, String>(resp)
                 })
                 .await
                 .map_err(|_| "远端响应超时".to_string())?
@@ -4168,7 +4209,9 @@ pub async fn call_peer(
             Err(err)
         }
         Err(_) => {
-            evict_peer_connection(target_clean).await;
+            if conn.close_reason().is_some() {
+                evict_peer_if_same(target_clean, &conn).await;
+            }
             Err("远端响应超时".to_string())
         }
     }
@@ -4200,7 +4243,7 @@ where
     let (mut send, mut recv) = match conn.open_bi().await {
         Ok(pair) => pair,
         Err(_) => {
-            evict_peer_connection(target_clean).await;
+            evict_peer_if_same(target_clean, &conn).await;
             let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget).await?;
             retry_conn
                 .open_bi()
@@ -4209,7 +4252,9 @@ where
         }
     };
     if let Err(e) = write_frame(&mut send, &req).await {
-        evict_peer_connection(target_clean).await;
+        if conn.close_reason().is_some() {
+            evict_peer_if_same(target_clean, &conn).await;
+        }
         return Err(e);
     }
     let _ = send.finish();
@@ -4224,6 +4269,7 @@ where
                 .is_some_and(|s| s == "exit");
             on_chunk(&chunk);
             if is_exit {
+                drain_recv_eof(&mut recv).await;
                 return Ok::<MeshResponse, String>(chunk);
             }
         }
@@ -4232,11 +4278,15 @@ where
     match res {
         Ok(Ok(exit)) => Ok(exit),
         Ok(Err(e)) => {
-            evict_peer_connection(target_clean).await;
+            if conn.close_reason().is_some() {
+                evict_peer_if_same(target_clean, &conn).await;
+            }
             Err(e)
         }
         Err(_) => {
-            evict_peer_connection(target_clean).await;
+            if conn.close_reason().is_some() {
+                evict_peer_if_same(target_clean, &conn).await;
+            }
             Err("远端流响应超时".to_string())
         }
     }
@@ -4314,26 +4364,8 @@ where
             .await;
     }
 
-    let sid_writer = session_id.clone();
-    tokio::spawn(async move {
-        while let Some(msg) = rx_in.recv().await {
-            let is_close = msg.op == "pty.close";
-            if write_frame(&mut send, &msg).await.is_err() || is_close {
-                break;
-            }
-        }
-        let _ = send.finish();
-        let mut sessions = active_pty_sessions().lock().await;
-        if sessions
-            .get(&sid_writer)
-            .is_some_and(|(id, _)| *id == my_conn_id)
-        {
-            sessions.remove(&sid_writer);
-        }
-    });
-
     let sid_reader = session_id.clone();
-    tokio::spawn(async move {
+    let reader_handle = tokio::spawn(async move {
         while let Ok(chunk) = read_frame::<MeshResponse>(&mut recv).await {
             let is_exit = chunk
                 .payload
@@ -4351,6 +4383,25 @@ where
             .is_some_and(|(id, _)| *id == my_conn_id)
         {
             sessions.remove(&sid_reader);
+        }
+    });
+
+    let sid_writer = session_id.clone();
+    tokio::spawn(async move {
+        while let Some(msg) = rx_in.recv().await {
+            let is_close = msg.op == "pty.close";
+            if write_frame(&mut send, &msg).await.is_err() || is_close {
+                break;
+            }
+        }
+        let _ = send.finish();
+        reader_handle.abort();
+        let mut sessions = active_pty_sessions().lock().await;
+        if sessions
+            .get(&sid_writer)
+            .is_some_and(|(id, _)| *id == my_conn_id)
+        {
+            sessions.remove(&sid_writer);
         }
     });
 
