@@ -110,8 +110,12 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
     window.addEventListener("focus", onWake);
     window.addEventListener("online", onWake);
     return () => {
+      seqRef.current += 1;
       clearInterval(timer);
-      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       window.removeEventListener("focus", onWake);
       window.removeEventListener("online", onWake);
     };

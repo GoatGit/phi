@@ -182,6 +182,7 @@ export function VoiceInputButton({
     null,
   );
   const timerRef = useRef<number | null>(null);
+  const startingRef = useRef(false);
   const levelsRef = useRef<number[]>(new Array(WAVEFORM_BAR_COUNT).fill(0));
   const mountedRef = useRef(true);
 
@@ -332,9 +333,16 @@ export function VoiceInputButton({
       await handleStopAndTranscribe();
       return;
     }
+    if (startingRef.current) return;
+    startingRef.current = true;
     try {
       levelsRef.current.fill(0);
       await invoke("voice_start_recording");
+      if (!mountedRef.current) {
+        void invoke("voice_cancel_recording").catch(() => undefined);
+        return;
+      }
+      clearTimer();
       setRecording(true);
       setElapsedSeconds(0);
       const startedAt = Date.now();
@@ -346,10 +354,13 @@ export function VoiceInputButton({
         }
       }, 250);
     } catch (err) {
+      if (!mountedRef.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       toast.error(msg || "无法启动麦克风录音");
+    } finally {
+      startingRef.current = false;
     }
-  }, [disabled, transcribing, recording, handleStopAndTranscribe]);
+  }, [disabled, transcribing, recording, handleStopAndTranscribe, clearTimer]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

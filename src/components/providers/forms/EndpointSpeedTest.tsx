@@ -173,8 +173,8 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
 
             const existing = map.get(sanitized);
             if (existing) {
-              // URL 已存在，更新 isCustom 为 true（因为它在数据库中）
-              existing.isCustom = true;
+              // URL 已存在，返回新对象避免原地 mutate React state
+              map.set(sanitized, { ...existing, isCustom: true });
             } else {
               // URL 不存在，添加新条目
               map.set(sanitized, {

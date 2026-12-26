@@ -387,7 +387,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
 
       if (cancelled) return;
       try {
-        unlisten = await listen<UpdateStateSnapshot>(
+        const off = await listen<UpdateStateSnapshot>(
           UPDATE_STATE_CHANGED_EVENT,
           (event) => {
             if (!cancelled) {
@@ -395,6 +395,11 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
             }
           },
         );
+        if (cancelled) {
+          off();
+          return;
+        }
+        unlisten = off;
       } catch (err) {
         console.warn("[UpdateContext] 订阅更新状态事件失败:", err);
       }

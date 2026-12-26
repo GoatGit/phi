@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type {
   ProviderPreset,
   TemplateValueConfig,
@@ -170,6 +170,8 @@ export function useTemplateValues({
   onConfigChange,
 }: UseTemplateValuesProps) {
   const [templateValues, setTemplateValues] = useState<TemplateValueMap>({});
+  const templateValuesRef = useRef<TemplateValueMap>(templateValues);
+  templateValuesRef.current = templateValues;
 
   // 获取当前选中的预设
   const selectedPreset = useMemo(() => {
@@ -224,32 +226,30 @@ export function useTemplateValues({
         return;
       }
 
-      setTemplateValues((prev) => {
-        const prevEntry = prev[key];
-        const nextEntry: TemplateValueConfig = {
-          ...config,
-          ...(prevEntry ?? {}),
-          editorValue: value,
-        };
-        const nextValues: TemplateValueMap = {
-          ...prev,
-          [key]: nextEntry,
-        };
+      const prevEntry = templateValuesRef.current[key];
+      const nextEntry: TemplateValueConfig = {
+        ...config,
+        ...(prevEntry ?? {}),
+        editorValue: value,
+      };
+      const nextValues: TemplateValueMap = {
+        ...templateValuesRef.current,
+        [key]: nextEntry,
+      };
+      templateValuesRef.current = nextValues;
+      setTemplateValues(nextValues);
 
-        // 应用模板值到配置
-        try {
-          const configString = applyTemplateValuesToConfigString(
-            selectedPreset.settingsConfig,
-            settingsConfig,
-            nextValues,
-          );
-          onConfigChange(configString);
-        } catch (err) {
-          console.error("更新模板值失败:", err);
-        }
-
-        return nextValues;
-      });
+      // 在 state updater 外应用模板值并通知父组件，避免 StrictMode 双调或 render 阶段 setState
+      try {
+        const configString = applyTemplateValuesToConfigString(
+          selectedPreset.settingsConfig,
+          settingsConfig,
+          nextValues,
+        );
+        onConfigChange(configString);
+      } catch (err) {
+        console.error("更新模板值失败:", err);
+      }
     },
     [selectedPreset, settingsConfig, onConfigChange],
   );
