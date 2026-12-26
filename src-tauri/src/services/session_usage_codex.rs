@@ -151,6 +151,9 @@ struct ParentTokenTimeline {
     has_token_without_timestamp: bool,
 }
 
+const PARENT_QUIET_SETTLE_SECS: i64 = 300;
+const MAX_CACHED_PARENT_TIMELINES: usize = 32;
+
 impl ParentTokenTimeline {
     fn signatures_before(
         &self,
@@ -167,10 +170,19 @@ impl ParentTokenTimeline {
             .max_timestamp
             .is_none_or(|timestamp| timestamp < cutoff)
         {
-            return Err(format!(
-                "父 rollout {} 尚未写到 child fork 时刻",
-                parent_path.display()
-            ));
+            // 父会话静默 > 5 分钟后被 fork（例如 2026-04-22 会话晚于父末条 35 分钟），
+            // 文件已沉降且 replay 前缀按精确签名匹配，直接返回既有前缀避免永久丢账。
+            let parent_settled = fs::metadata(parent_path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() as i64 >= PARENT_QUIET_SETTLE_SECS);
+            if !parent_settled || self.max_timestamp.is_none() {
+                return Err(format!(
+                    "父 rollout {} 尚未写到 child fork 时刻",
+                    parent_path.display()
+                ));
+            }
         }
         Ok(self
             .events
@@ -1362,6 +1374,9 @@ fn parent_signatures_before(
         let Ok(line) = line else {
             continue;
         };
+        if !line.contains("\"timestamp\"") && !line.contains("\"token_count\"") {
+            continue;
+        }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };
@@ -1405,6 +1420,9 @@ fn parent_signatures_before(
     });
     let result = timeline.signatures_before(parent_path, cutoff);
     if let (Some(stamp), Ok(mut caches)) = (stamp, replay_caches().lock()) {
+        if caches.parent_timelines.len() >= MAX_CACHED_PARENT_TIMELINES {
+            caches.parent_timelines.clear();
+        }
         caches.parent_timelines.insert(
             parent_path.to_path_buf(),
             CachedParentTimeline {
