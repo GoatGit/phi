@@ -8,28 +8,45 @@ const dataDir = process.env.PHI_OC_DATA_DIR || path.join(process.env.HOME || "."
 const port = Number(process.env.PHI_OC_PORT || "0");
 const hostname = "127.0.0.1";
 
-fs.mkdirSync(dataDir, { recursive: true });
+fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
-// 生成并持久化本地密钥（绝不写进日志或返回给前端明文）
+// 生成并持久化本地密钥（绝不写进日志或返回给前端明文；仅 ENOENT 时初始化，损坏时不静默覆写）
 const secretsPath = path.join(dataDir, ".phi-secrets.json");
 let secrets;
 try {
   secrets = JSON.parse(fs.readFileSync(secretsPath, "utf8"));
-} catch {
-  secrets = {
-    encryptionKey: crypto.randomBytes(32).toString("hex"),
-    adminToken: crypto.randomBytes(24).toString("hex"),
-    runtimeToken: crypto.randomBytes(24).toString("hex"),
-  };
-  fs.writeFileSync(secretsPath, JSON.stringify(secrets), { mode: 0o600 });
+  if (!secrets || typeof secrets !== "object" || !secrets.encryptionKey) {
+    throw new Error("invalid .phi-secrets.json payload");
+  }
+} catch (err) {
+  if (err && err.code === "ENOENT") {
+    secrets = {
+      encryptionKey: crypto.randomBytes(32).toString("hex"),
+      adminToken: crypto.randomBytes(24).toString("hex"),
+      runtimeToken: crypto.randomBytes(24).toString("hex"),
+    };
+    const tmpSecrets = `${secretsPath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpSecrets, JSON.stringify(secrets), { mode: 0o600 });
+    fs.chmodSync(tmpSecrets, 0o600);
+    fs.renameSync(tmpSecrets, secretsPath);
+  } else {
+    process.stderr.write(
+      `Refusing to overwrite existing secrets file ${secretsPath}: ${err?.message ?? err}\n`,
+    );
+    process.exit(1);
+  }
 }
 
-const requestedPort = Number.isFinite(port) && port >= 0 ? port : 0;
+const envPort = process.env.PHI_OC_PORT;
+const requestedPort =
+  envPort !== undefined && envPort !== "" && Number.isFinite(port) && port >= 0
+    ? port
+    : 38910;
 
 // 先占位确定监听端口，再创建 runtime
 const runtime = await createConnectorRuntime({
   dataDir,
-  publicOrigin: `http://${hostname}:${requestedPort || 38910}`,
+  publicOrigin: `http://${hostname}:${requestedPort}`,
   encryptionKey: secrets.encryptionKey,
   adminToken: secrets.adminToken,
   runtimeToken: secrets.runtimeToken,
@@ -39,7 +56,7 @@ const server = serve(
   {
     fetch: (request) => runtime.fetch(request),
     hostname,
-    port: requestedPort || 38910,
+    port: requestedPort,
   },
   (info) => {
     const line = JSON.stringify({
@@ -53,12 +70,23 @@ const server = serve(
   },
 );
 
+server.on("error", (err) => {
+  process.stderr.write(`Connector server error: ${err?.message ?? err}\n`);
+  process.exit(1);
+});
+process.on("unhandledRejection", (err) => {
+  process.stderr.write(`Connector unhandledRejection: ${err?.message ?? err}\n`);
+});
+
 let closing = false;
 const shutdown = async () => {
   if (closing) return;
   closing = true;
+  const forceExit = setTimeout(() => process.exit(0), 2000);
+  forceExit.unref?.();
   try {
-    server.close();
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(() => resolve()));
   } catch {
     // ignore
   }
@@ -67,6 +95,7 @@ const shutdown = async () => {
   } catch {
     // ignore
   }
+  clearTimeout(forceExit);
   process.exit(0);
 };
 

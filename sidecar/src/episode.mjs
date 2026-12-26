@@ -21,15 +21,45 @@ const pending = new Map();
 let nextId = 0;
 let finished = false;
 
+const TOOL_CALL_TIMEOUT_MS = 60_000;
+
 function write(frame) {
   process.stdout.write(`${JSON.stringify(frame)}\n`);
+}
+
+function writeAndFlush(frame) {
+  return new Promise((resolve) => {
+    const line = `${JSON.stringify(frame)}\n`;
+    if (!process.stdout.write(line)) {
+      process.stdout.once("drain", resolve);
+    } else {
+      resolve();
+    }
+  });
+}
+
+function rejectAllPending(code, message) {
+  for (const [, waiter] of pending) {
+    if (waiter.timer) clearTimeout(waiter.timer);
+    const error = new Error(message);
+    error.code = code;
+    waiter.reject(error);
+  }
+  pending.clear();
 }
 
 /** 调一个 Rust 侧的工具。失败时抛出的错误里带 code，调用方自己应变。 */
 function callTool(name, args = {}) {
   const id = `c${++nextId}`;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      if (!pending.has(id)) return;
+      pending.delete(id);
+      const error = new Error(`tool call timed out: ${name}`);
+      error.code = "tool_timeout";
+      reject(error);
+    }, TOOL_CALL_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
     write({ type: "tool.call", id, name, args });
   });
 }
@@ -38,6 +68,7 @@ function onFrame(frame) {
   if (frame.type !== "tool.result") return;
   const waiter = pending.get(frame.id);
   if (!waiter) return;
+  if (waiter.timer) clearTimeout(waiter.timer);
   pending.delete(frame.id);
   if (frame.ok) {
     waiter.resolve(frame.result);
@@ -246,9 +277,9 @@ async function loadMcpTools(mcpServers) {
         return;
       }
       const headers = {
+        ...(srv.headers && typeof srv.headers === "object" ? srv.headers : {}),
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
-        ...(srv.headers && typeof srv.headers === "object" ? srv.headers : {}),
       };
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
@@ -610,6 +641,10 @@ async function runEpisode(request) {
   await finish(`${request.candidates?.length ?? 0} 张卡`);
 }
 
+lines.on("close", () => {
+  rejectAllPending("stdin_closed", "stdin closed before tool result arrived");
+});
+
 lines.on("line", (line) => {
   const text = line.trim();
   if (!text) return;
@@ -631,7 +666,7 @@ lines.on("line", (line) => {
   if (frame.type === "discussion.request") {
     replyDiscussion(frame)
       .catch((error) =>
-        write({
+        writeAndFlush({
           type: "discussion.error",
           id: frame.id,
           message: error?.message ?? String(error),
@@ -639,7 +674,7 @@ lines.on("line", (line) => {
       )
       .finally(() => {
         lines.close();
-        process.exit(0);
+        process.exitCode = 0;
       });
     return;
   }
@@ -651,6 +686,6 @@ lines.on("line", (line) => {
     .finally(() => {
       // 收尾即退出：一次 episode 一个进程，不留上下文给下一轮。
       lines.close();
-      process.exit(0);
+      process.exitCode = 0;
     });
 });
