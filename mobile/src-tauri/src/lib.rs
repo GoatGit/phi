@@ -734,18 +734,15 @@ async fn mobile_register_push_token(
         )
         .await?;
     } else if !enabled && (had_token || !clean.is_empty()) {
-        // 离线或 Broker 异常时仍允许先在本地关闭唤醒通知，避免开关弹回
-        if let Ok(node_id) = state.mesh.ensure_started(&state.config_root).await {
-            if let Err(err) = broker::unregister_push_token(
-                Some(&state.broker_origin(None)),
-                &node_id,
-                signing_key.as_ref(),
-            )
-            .await
-            {
-                eprintln!("[phi-mobile] 远端注销推送令牌失败（已本地关闭）：{err}");
-            }
-        }
+        // 远端注销失败时明确报错，避免 UI 误报「已关闭」而云端仍继续推送
+        let node_id = state.mesh.ensure_started(&state.config_root).await?;
+        broker::unregister_push_token(
+            Some(&state.broker_origin(None)),
+            &node_id,
+            signing_key.as_ref(),
+        )
+        .await
+        .map_err(|err| format!("remote_unregister_failed: {err}"))?;
     }
     prefs.push_enabled = enabled;
     if !clean.is_empty() {

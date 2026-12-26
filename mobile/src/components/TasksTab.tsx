@@ -167,9 +167,10 @@ export function TasksTab({
     }
   };
 
-  const handleVoiceStop = async (autoSubmit: boolean) => {
-    const audio = voice.stop();
-    if (!audio) return;
+  const transcribeFlashAudio = async (
+    audio: Parameters<typeof transcribeMobileAudio>[0],
+    autoSubmit: boolean,
+  ) => {
     voiceAbortRef.current?.abort();
     const controller = new AbortController();
     voiceAbortRef.current = controller;
@@ -178,8 +179,11 @@ export function TasksTab({
     try {
       const text = (await transcribeMobileAudio(audio, node.nodeId, controller.signal)).trim();
       if (!text) return;
-      const merged = flashText.trim() ? `${flashText.trim()}\n${text}` : text;
-      setFlashText(merged);
+      let merged = text;
+      setFlashText((prev) => {
+        merged = prev.trim() ? `${prev.trim()}\n${text}` : text;
+        return merged;
+      });
       if (autoSubmit) {
         await handleFlashPromote(merged);
       }
@@ -194,6 +198,12 @@ export function TasksTab({
       }
       setTranscribing(false);
     }
+  };
+
+  const handleVoiceStop = async (autoSubmit: boolean) => {
+    const audio = voice.stop();
+    if (!audio) return;
+    await transcribeFlashAudio(audio, autoSubmit);
   };
 
   const handlePasteClipboard = async () => {
@@ -337,7 +347,9 @@ export function TasksTab({
                     className="pm-btn pm-btn-sm pm-btn-subtle"
                     disabled={flashBusy || transcribing}
                     onClick={() => {
-                      void voice.start().catch((e) => setError(formatMobileError(e)));
+                      void voice
+                        .start((audio) => void transcribeFlashAudio(audio, false))
+                        .catch((e) => setError(formatMobileError(e)));
                     }}
                   >
                     <Mic size={14} />
@@ -493,17 +505,14 @@ export function TasksTab({
       <OptionSheet
         open={Boolean(statusTask)}
         title="更新状态"
-        value={statusTask?.status ?? ""}
-        options={(statusTask && !STATUS_OPTIONS.includes(statusTask.status as (typeof STATUS_OPTIONS)[number])
-          ? [statusTask.status, ...STATUS_OPTIONS]
-          : [...STATUS_OPTIONS]
-        ).map((opt) => ({
+        value={statusTask ? normalizeTaskStatus(statusTask.status) : ""}
+        options={STATUS_OPTIONS.map((opt) => ({
           value: opt,
           label: STATUS_LABELS[opt] ?? opt,
         }))}
         onSelect={(next) => {
           if (!statusTask) return;
-          if (next === statusTask.status) return;
+          if (next === normalizeTaskStatus(statusTask.status)) return;
           void handleStatusChange(statusTask.id, next);
         }}
         onClose={() => setStatusTask(null)}

@@ -182,6 +182,7 @@ export function ChatTab({
     Array<{ id: string; label?: string; activeModel?: string | null; configured?: boolean }>
   >([]);
   const draftDirtyRef = useRef<{ key: string; value: string } | null>(null);
+  const loadedDraftKeyRef = useRef<string | null>(null);
   const draftCacheKey = selected
     ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}`
     : null;
@@ -189,13 +190,16 @@ export function ChatTab({
   // I-065：切换目标时恢复草稿，无保存草稿时清空旧草稿，避免跨 Bot/群组残留
   useEffect(() => {
     if (!draftCacheKey) {
+      loadedDraftKeyRef.current = null;
       setDraft("");
       return;
     }
     try {
       const saved = localStorage.getItem(draftCacheKey);
+      loadedDraftKeyRef.current = draftCacheKey;
       setDraft(saved ?? "");
     } catch {
+      loadedDraftKeyRef.current = draftCacheKey;
       setDraft("");
     }
   }, [draftCacheKey]);
@@ -207,7 +211,7 @@ export function ChatTab({
   }, [node.nodeId]);
 
   useEffect(() => {
-    if (!draftCacheKey) return;
+    if (!draftCacheKey || loadedDraftKeyRef.current !== draftCacheKey) return;
     const flush = () => {
       const pending = draftDirtyRef.current;
       if (!pending) return;
