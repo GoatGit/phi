@@ -410,6 +410,65 @@ pub async fn runtime_snapshot() -> (bool, Option<String>, Option<String>) {
     (running, guard.node_id.clone(), guard.last_error.clone())
 }
 
+pub const MESH_RELAY_URL_KEY: &str = "mesh_relay_url";
+
+pub use phi_mesh_core::client::{relay_mode_for_url, validate_relay_url};
+
+/// 读取当前生效的自定义 relay URL（环境变量 `PHI_MESH_RELAY_URL` 优先于数据库设置）。
+pub fn resolve_relay_url(db: &Database) -> Option<String> {
+    if let Ok(env_val) = std::env::var("PHI_MESH_RELAY_URL") {
+        let trimmed = env_val.trim();
+        if !trimmed.is_empty() {
+            match validate_relay_url(trimmed) {
+                Ok(valid) => return Some(valid),
+                Err(err) => {
+                    log::warn!("[phi-net] 忽略无效的 PHI_MESH_RELAY_URL：{err}");
+                }
+            }
+        }
+    }
+    if let Ok(Some(raw)) = db.get_setting(MESH_RELAY_URL_KEY) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            match validate_relay_url(trimmed) {
+                Ok(valid) => return Some(valid),
+                Err(err) => {
+                    log::warn!("[phi-net] 忽略无效的 mesh_relay_url 设置：{err}");
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 修改 relay 配置后平滑重启已运行的 P2P 端点，并清空连接池与离线退避表。
+pub async fn restart_endpoint_if_running(db: Arc<Database>) -> Result<(), String> {
+    let old_endpoint = {
+        let _start_guard = startup_lock().lock().await;
+        let mut guard = runtime_slot().lock().await;
+        let ep = guard.endpoint.take();
+        if ep.is_some() {
+            guard.node_id = None;
+        }
+        ep
+    };
+    let was_running = old_endpoint.is_some();
+    if let Some(ep) = old_endpoint {
+        ep.close().await;
+    }
+    {
+        let mut pool = connection_pool().lock().await;
+        for (_, conn) in pool.drain() {
+            conn.close(0u32.into(), b"relay-reconfigured");
+        }
+    }
+    dial_backoffs().lock().await.clear();
+    if was_running {
+        ensure_started(db).await?;
+    }
+    Ok(())
+}
+
 /// 幂等启动本机 iroh QUIC P2P 端点并拉起受信任节点监听循环。
 pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
     let _start_guard = startup_lock().lock().await;
@@ -426,7 +485,13 @@ pub async fn ensure_started(db: Arc<Database>) -> Result<String, String> {
 
     let secret_key = load_or_create_secret_key()?;
     let node_id = secret_key.public().to_string();
+    let custom_relay = resolve_relay_url(db.as_ref());
+    let relay_mode = relay_mode_for_url(custom_relay.as_deref())?;
+    if let Some(ref url) = custom_relay {
+        log::info!("[phi-net] 使用自定义 iroh relay：{url}");
+    }
     let endpoint = Endpoint::builder(presets::N0)
+        .relay_mode(relay_mode)
         .secret_key(secret_key)
         .alpns(vec![MESH_ALPN.to_vec()])
         .bind()
@@ -4449,13 +4514,14 @@ where
         let mut last_err = String::new();
         let mut opened = None;
         for attempt in 0..2 {
-            let conn = match get_or_connect_peer(&db, target_clean, Duration::from_secs(8), true).await {
-                Ok(c) => c,
-                Err(e) => {
-                    last_err = e;
-                    break;
-                }
-            };
+            let conn =
+                match get_or_connect_peer(&db, target_clean, Duration::from_secs(8), true).await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        last_err = e;
+                        break;
+                    }
+                };
             match conn.open_bi().await {
                 Ok(streams) => {
                     opened = Some(streams);
@@ -5048,7 +5114,9 @@ mod tests {
         let peer = format!("test-backoff-{}", uuid::Uuid::new_v4());
         assert!(check_dial_backoff(&peer).await.is_ok());
         record_dial_failure(&peer).await;
-        let err = check_dial_backoff(&peer).await.expect_err("should be cooling down");
+        let err = check_dial_backoff(&peer)
+            .await
+            .expect_err("should be cooling down");
         assert!(err.contains("离线冷却中"), "unexpected err: {err}");
         record_dial_success(&peer).await;
         assert!(check_dial_backoff(&peer).await.is_ok());
@@ -5073,5 +5141,45 @@ mod tests {
         assert!(!is_mobile_consumer_platform("macos"));
         assert!(!is_mobile_consumer_platform("windows"));
         assert!(!is_mobile_consumer_platform("linux"));
+    }
+
+    #[test]
+    fn validate_relay_url_accepts_https_and_loopback_http_only() {
+        assert!(validate_relay_url("https://relay.example.com").is_ok());
+        assert!(validate_relay_url("https://relay.example.com:8443/").is_ok());
+        assert!(validate_relay_url("http://127.0.0.1:3340").is_ok());
+        assert!(validate_relay_url("http://localhost:3340").is_ok());
+        assert!(validate_relay_url("http://relay.example.com").is_err());
+        assert!(validate_relay_url("https://user:pass@relay.example.com").is_err());
+        assert!(validate_relay_url("ftp://relay.example.com").is_err());
+        assert!(validate_relay_url("   ").is_err());
+    }
+
+    #[test]
+    fn relay_mode_for_url_selects_default_or_custom() {
+        assert!(matches!(
+            relay_mode_for_url(None).unwrap(),
+            iroh::RelayMode::Default
+        ));
+        assert!(matches!(
+            relay_mode_for_url(Some("https://relay.example.com")).unwrap(),
+            iroh::RelayMode::Custom(_)
+        ));
+        assert!(relay_mode_for_url(Some("http://evil.example.com")).is_err());
+    }
+
+    #[test]
+    fn resolve_relay_url_reads_valid_setting_and_ignores_invalid() {
+        let db = crate::Database::memory().expect("db");
+        assert!(resolve_relay_url(&db).is_none());
+        db.set_setting(MESH_RELAY_URL_KEY, "http://insecure.example.com")
+            .unwrap();
+        assert!(resolve_relay_url(&db).is_none());
+        db.set_setting(MESH_RELAY_URL_KEY, "https://relay.example.com")
+            .unwrap();
+        assert_eq!(
+            resolve_relay_url(&db).as_deref(),
+            Some("https://relay.example.com")
+        );
     }
 }

@@ -35,6 +35,77 @@ pub struct MeshClient {
     startup_lock: Mutex<()>,
 }
 
+/// 校验自定义 iroh-relay URL：仅允许 `https://` 或 loopback `http://`，且禁止内嵌凭证与控制字符。
+pub fn validate_relay_url(raw: &str) -> Result<String, String> {
+    if raw.chars().any(|c| c.is_control()) {
+        return Err("Relay URL 包含非法控制字符".into());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Relay URL 不能为空".into());
+    }
+    let parsed = trimmed
+        .parse::<iroh::RelayUrl>()
+        .map_err(|e| format!("iroh Relay URL 无效：{e}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Relay URL 不允许包含用户名或密码".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Relay URL 缺少主机名".to_string())?;
+    let host_unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    let is_loopback = host_unbracketed.eq_ignore_ascii_case("localhost")
+        || host_unbracketed
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback => {}
+        other => {
+            return Err(format!(
+                "Relay URL 仅支持 https:// 或本地回环 http://（当前：{other}）"
+            ));
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 根据可选的自定义 URL 构造 `iroh::RelayMode`。
+pub fn relay_mode_for_url(raw: Option<&str>) -> Result<iroh::RelayMode, String> {
+    match raw {
+        None => Ok(iroh::RelayMode::Default),
+        Some(url) => {
+            let valid = validate_relay_url(url)?;
+            let relay_url = valid
+                .parse::<iroh::RelayUrl>()
+                .map_err(|e| format!("iroh Relay URL 无效：{e}"))?;
+            Ok(iroh::RelayMode::Custom(iroh::RelayMap::from(relay_url)))
+        }
+    }
+}
+
+fn relay_mode_from_env() -> iroh::RelayMode {
+    match std::env::var("PHI_MESH_RELAY_URL") {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return iroh::RelayMode::Default;
+            }
+            match relay_mode_for_url(Some(trimmed)) {
+                Ok(mode) => mode,
+                Err(err) => {
+                    log::warn!("[phi-mesh-core] 忽略无效的 PHI_MESH_RELAY_URL：{err}");
+                    iroh::RelayMode::Default
+                }
+            }
+        }
+        Err(_) => iroh::RelayMode::Default,
+    }
+}
+
 impl Default for MeshClient {
     fn default() -> Self {
         Self::new()
@@ -72,7 +143,9 @@ impl MeshClient {
             }
         }
         let secret = load_or_create_secret_key_in(config_root)?;
+        let relay_mode = relay_mode_from_env();
         let endpoint = match Endpoint::builder(presets::N0)
+            .relay_mode(relay_mode)
             .secret_key(secret)
             .alpns(vec![MESH_ALPN.to_vec()])
             .bind()
@@ -253,26 +326,32 @@ impl MeshClient {
             payload: json!({}),
         };
         let started = Instant::now();
-        let (final_conn, outcome) = match Self::send_rpc_on_conn(&conn, &req, Duration::from_secs(12)).await {
-            Ok(resp) => (conn, Ok(resp)),
-            Err((request_sent, err)) => {
-                self.evict_if_same(clean, &conn).await;
-                if reused_cached && !request_sent {
-                    match self.get_connection(clean).await {
-                        Ok((fresh_conn, _)) => {
-                            let retry = Self::send_rpc_on_conn(&fresh_conn, &req, Duration::from_secs(12)).await;
-                            if retry.is_err() {
-                                self.evict_if_same(clean, &fresh_conn).await;
+        let (final_conn, outcome) =
+            match Self::send_rpc_on_conn(&conn, &req, Duration::from_secs(12)).await {
+                Ok(resp) => (conn, Ok(resp)),
+                Err((request_sent, err)) => {
+                    self.evict_if_same(clean, &conn).await;
+                    if reused_cached && !request_sent {
+                        match self.get_connection(clean).await {
+                            Ok((fresh_conn, _)) => {
+                                let retry = Self::send_rpc_on_conn(
+                                    &fresh_conn,
+                                    &req,
+                                    Duration::from_secs(12),
+                                )
+                                .await;
+                                if retry.is_err() {
+                                    self.evict_if_same(clean, &fresh_conn).await;
+                                }
+                                (fresh_conn, retry.map_err(|(_, e)| e))
                             }
-                            (fresh_conn, retry.map_err(|(_, e)| e))
+                            Err(e) => (conn, Err(e)),
                         }
-                        Err(e) => (conn, Err(e)),
+                    } else {
+                        (conn, Err(err))
                     }
-                } else {
-                    (conn, Err(err))
                 }
-            }
-        };
+            };
         match outcome {
             Ok(resp) if resp.ok => {
                 let rtt = started.elapsed().as_millis() as u64;
@@ -301,5 +380,36 @@ impl MeshClient {
                 error: Some(err),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_relay_url_rejects_insecure_and_credentials() {
+        assert!(validate_relay_url("https://relay.example.com").is_ok());
+        assert!(validate_relay_url("http://127.0.0.1:3340").is_ok());
+        assert!(validate_relay_url("http://[::1]:3340").is_ok());
+        assert!(validate_relay_url("http://localhost:3340").is_ok());
+        assert!(validate_relay_url("http://relay.example.com").is_err());
+        assert!(validate_relay_url("https://user:pass@relay.example.com").is_err());
+        assert!(validate_relay_url("https://relay.example.com/\n").is_err());
+        assert!(validate_relay_url("ftp://relay.example.com").is_err());
+        assert!(validate_relay_url("   ").is_err());
+    }
+
+    #[test]
+    fn relay_mode_for_url_handles_none_and_custom() {
+        assert!(matches!(
+            relay_mode_for_url(None).unwrap(),
+            iroh::RelayMode::Default
+        ));
+        assert!(matches!(
+            relay_mode_for_url(Some("https://relay.example.com")).unwrap(),
+            iroh::RelayMode::Custom(_)
+        ));
+        assert!(relay_mode_for_url(Some("http://relay.example.com")).is_err());
     }
 }

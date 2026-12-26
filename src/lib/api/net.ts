@@ -187,6 +187,20 @@ export const netApi = {
   async pingNode(nodeId: string): Promise<PingResult> {
     return await invoke("net_ping_node", { nodeId });
   },
+  async getRelayConfig(): Promise<{
+    url: string | null;
+    envOverride: string | null;
+    effective: string;
+  }> {
+    return await invoke("net_get_relay_config");
+  },
+  async setRelayConfig(url: string | null): Promise<{
+    url: string | null;
+    envOverride: string | null;
+    effective: string;
+  }> {
+    return await invoke("net_set_relay_config", { url });
+  },
   async remoteEngines(nodeId: string): Promise<RemoteEngineCatalog> {
     return await invoke("net_remote_engines", { nodeId });
   },

@@ -1747,6 +1747,8 @@ pub fn run() {
             net::commands::net_node_update_permissions,
             net::commands::net_node_revoke,
             net::commands::net_ping_node,
+            net::commands::net_get_relay_config,
+            net::commands::net_set_relay_config,
             net::commands::net_remote_engines,
             net::commands::net_all_remote_engines,
             net::commands::net_remote_bot_invoke,

@@ -280,6 +280,55 @@ pub async fn net_node_revoke(state: State<'_, AppState>, node_id: String) -> Res
     Ok(removed)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshRelayConfig {
+    pub url: Option<String>,
+    pub env_override: Option<String>,
+    pub effective: String,
+}
+
+#[tauri::command]
+pub async fn net_get_relay_config(state: State<'_, AppState>) -> Result<MeshRelayConfig, String> {
+    let saved = state
+        .db
+        .get_setting(super::transport::MESH_RELAY_URL_KEY)
+        .map_err(|e| e.to_string())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_override = std::env::var("PHI_MESH_RELAY_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let effective = super::transport::resolve_relay_url(state.db.as_ref())
+        .unwrap_or_else(|| "default".to_string());
+    Ok(MeshRelayConfig {
+        url: saved,
+        env_override,
+        effective,
+    })
+}
+
+#[tauri::command]
+pub async fn net_set_relay_config(
+    state: State<'_, AppState>,
+    url: Option<String>,
+) -> Result<MeshRelayConfig, String> {
+    let normalized = match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(super::transport::validate_relay_url(raw)?),
+        None => None,
+    };
+    state
+        .db
+        .set_setting(
+            super::transport::MESH_RELAY_URL_KEY,
+            normalized.as_deref().unwrap_or(""),
+        )
+        .map_err(|e| e.to_string())?;
+    super::transport::restart_endpoint_if_running(state.db.clone()).await?;
+    net_get_relay_config(state).await
+}
+
 #[tauri::command]
 pub async fn net_ping_node(
     state: State<'_, AppState>,
