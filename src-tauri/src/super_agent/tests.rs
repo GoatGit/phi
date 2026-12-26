@@ -3268,6 +3268,208 @@ async fn a_long_wait_for_you_eventually_runs_again() {
     assert_eq!(dispatcher.count(), 1, "超时后应当真的重新派发一次");
 }
 
+/// 僵尸 `queued`（卡片已完成 Done）：巡检应自动收口为 Idle 并释放租约。
+#[tokio::test]
+async fn queued_run_on_done_card_is_settled_to_idle() {
+    let workspace = workspace(1, "Done");
+    let now = crate::super_agent::store::now_ms();
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Queued,
+                worker_app: Some("claude"),
+                session_id: Some("stale-session"),
+                attempts: 2,
+                detail: Some("批量重新排队"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now - 60_000,
+        )
+        .expect("run");
+    workspace
+        .db
+        .acquire_router_lease(&workspace.root, "TASK-1", "stale-holder", now + 60_000)
+        .expect("lease");
+
+    let dispatcher = RecordingDispatcher::default();
+    let report = run_tick(
+        &workspace.db,
+        settings(false),
+        &FixedJudge::noul(0.9),
+        &dispatcher,
+        &RuleEpisode,
+    )
+    .await;
+
+    assert_eq!(dispatcher.count(), 0, "已完成卡片绝不能被派发");
+    assert!(
+        report
+            .degraded
+            .iter()
+            .any(|note| note == "settled-queued-done:TASK-1"),
+        "清理残留排队态必须记录到 degraded：{:?}",
+        report.degraded
+    );
+    let after = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::Idle);
+    assert!(after
+        .detail
+        .as_deref()
+        .is_some_and(|d| d.contains("卡片已完成")));
+    assert!(
+        workspace
+            .db
+            .acquire_router_lease(&workspace.root, "TASK-1", "next-holder", now + 60_000)
+            .expect("lease re-acquire"),
+        "残留租约应已被释放"
+    );
+}
+
+/// 僵尸 `queued`（位于触发列但 attempts 已耗尽上限）：巡检应升级为 NeedsYou，避免静默永久卡死。
+#[tokio::test]
+async fn queued_run_with_exhausted_attempts_escalates_to_needs_you() {
+    let workspace = workspace(1, "In Progress");
+    let now = crate::super_agent::store::now_ms();
+    let mut config = settings(false);
+    config.max_attempts = 3;
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Queued,
+                worker_app: Some("claude"),
+                session_id: None,
+                attempts: 3,
+                detail: Some("批量重新排队"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now - 60_000,
+        )
+        .expect("run");
+
+    let dispatcher = RecordingDispatcher::default();
+    let report = run_tick(
+        &workspace.db,
+        config,
+        &FixedJudge::noul(0.9),
+        &dispatcher,
+        &RuleEpisode,
+    )
+    .await;
+
+    assert_eq!(dispatcher.count(), 0, "耗尽尝试上限的任务不应再次派发");
+    assert!(
+        report.needs_you.iter().any(|id| id == "TASK-1"),
+        "应进入 needs_you 提醒用户：{:?}",
+        report.needs_you
+    );
+    assert!(
+        report
+            .degraded
+            .iter()
+            .any(|note| note == "queued-exhausted:TASK-1"),
+        "应记录 queued-exhausted 降级信息：{:?}",
+        report.degraded
+    );
+    let after = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::NeedsYou);
+    assert!(after.detail.as_deref().is_some_and(|d| d.contains("3/3")));
+}
+
+/// 批量重排：拒绝 Done 与非触发列卡片；对触发列卡片重置 attempts、清 session_id 并释放租约。
+#[test]
+fn batch_requeue_rejects_done_and_off_column_and_resets_attempts() {
+    let done_ws = workspace(1, "Done");
+    let todo_ws = workspace(1, "To Do");
+    let active_ws = workspace(1, "In Progress");
+    let now = crate::super_agent::store::now_ms();
+    done_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+    todo_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+    active_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+
+    for ws in [&done_ws, &todo_ws, &active_ws] {
+        ws.db
+            .put_router_run(
+                &ws.root,
+                "TASK-1",
+                RunWrite {
+                    state: RunState::Failed,
+                    worker_app: Some("claude"),
+                    session_id: Some("old-session"),
+                    attempts: 3,
+                    detail: Some("old error"),
+                    card_fingerprint: None,
+                    shadow: false,
+                },
+                now - 60_000,
+            )
+            .expect("run");
+        ws.db
+            .acquire_router_lease(&ws.root, "TASK-1", "stale-holder", now + 60_000)
+            .expect("lease");
+    }
+
+    let err_done =
+        crate::super_agent::commands::requeue_for_batch(&done_ws.db, &done_ws.root, "TASK-1", now)
+            .expect_err("done must be rejected");
+    assert!(err_done.contains("Done"), "got: {err_done}");
+
+    let err_todo =
+        crate::super_agent::commands::requeue_for_batch(&todo_ws.db, &todo_ws.root, "TASK-1", now)
+            .expect_err("off-column must be rejected");
+    assert!(err_todo.contains("不在触发列"), "got: {err_todo}");
+
+    let wake = crate::super_agent::commands::requeue_for_batch(
+        &active_ws.db,
+        &active_ws.root,
+        "TASK-1",
+        now,
+    )
+    .expect("in-progress should requeue");
+    assert!(wake);
+
+    let after = active_ws
+        .db
+        .router_run(&active_ws.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::Queued);
+    assert_eq!(after.attempts, 0, "重排必须重置 attempts");
+    assert_eq!(after.session_id, None, "重排必须清掉旧 session_id");
+    assert_eq!(after.detail.as_deref(), Some("批量重新排队"));
+    assert!(
+        active_ws
+            .db
+            .acquire_router_lease(&active_ws.root, "TASK-1", "next-holder", now + 60_000)
+            .expect("lease re-acquire"),
+        "重排必须释放旧租约"
+    );
+}
+
 /// 时限没到就继续等人：没人回话不等于可以自作主张。
 #[tokio::test]
 async fn a_fresh_wait_for_you_is_left_alone() {

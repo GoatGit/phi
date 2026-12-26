@@ -61,11 +61,12 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
     .await?;
     let has_transitions = !report.report.dispatched.is_empty()
         || !report.report.needs_you.is_empty()
-        || report
-            .report
-            .degraded
-            .iter()
-            .any(|d| d.starts_with("stalled:") || d.starts_with("reconciled:"));
+        || report.report.degraded.iter().any(|d| {
+            d.starts_with("stalled:")
+                || d.starts_with("reconciled:")
+                || d.starts_with("settled-queued-done:")
+                || d.starts_with("queued-exhausted:")
+        });
     if has_transitions {
         emit_router_updated(app, "tick");
         if !report.report.needs_you.is_empty() {

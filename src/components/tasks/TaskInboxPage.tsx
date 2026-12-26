@@ -70,7 +70,7 @@ const BUCKET_META: Record<
     defaultOpen: true,
   },
   running: {
-    label: "执行中",
+    label: "执行中 / 排队中",
     dotClass: "bg-action motion-safe:animate-pulse",
     defaultOpen: true,
   },
@@ -754,18 +754,43 @@ export function TaskInboxPage({
                                   {item.task.id}
                                 </span>
                                 <span className="min-w-0 flex-1">
-                                  <span className="block truncate text-[13px] text-fg-1">
-                                    {item.task.title}
+                                  <span className="flex items-center gap-1.5">
+                                    <span className="truncate text-[13px] text-fg-1">
+                                      {item.task.title}
+                                    </span>
+                                    {item.run?.state === "queued" && (
+                                      <span className="shrink-0 rounded bg-warning-soft px-1.5 py-0 text-[10px] font-medium text-warning-text">
+                                        排队中
+                                        {item.run.attempts > 0
+                                          ? ` · 已试 ${item.run.attempts} 次`
+                                          : ""}
+                                      </span>
+                                    )}
+                                    {item.run?.state === "paused" && (
+                                      <span className="shrink-0 rounded bg-subtle px-1.5 py-0 text-[10px] font-medium text-fg-3">
+                                        已暂停
+                                      </span>
+                                    )}
+                                    {(item.run?.state === "working" ||
+                                      item.run?.state === "dispatched") && (
+                                      <span className="shrink-0 rounded bg-action-soft px-1.5 py-0 text-[10px] font-medium text-action">
+                                        运行中
+                                      </span>
+                                    )}
                                   </span>
                                   {item.run?.detail &&
                                     (item.run.state === "failed" ||
-                                      item.run.state === "needs-you") && (
+                                      item.run.state === "needs-you" ||
+                                      item.run.state === "queued" ||
+                                      item.run.state === "paused") && (
                                       <span
                                         className={cn(
                                           "block truncate text-[11px]",
                                           item.run.state === "failed"
                                             ? "text-danger-text"
-                                            : "text-warning-text",
+                                            : item.run.state === "needs-you"
+                                              ? "text-warning-text"
+                                              : "text-fg-3",
                                         )}
                                       >
                                         {item.run.detail}

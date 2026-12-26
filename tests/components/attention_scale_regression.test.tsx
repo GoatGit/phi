@@ -124,7 +124,9 @@ describe("BotCombobox search across 100 bots", () => {
     fireEvent.click(screen.getByRole("button", { name: "选择 Bot…" }));
     const search = await screen.findByLabelText("搜索 Bot");
     fireEvent.change(search, { target: { value: "安全审计" } });
-    fireEvent.click(await screen.findByRole("button", { name: /Rust 安全审计专家/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Rust 安全审计专家/ }),
+    );
     expect(onChange).toHaveBeenCalledWith("bot-47");
   });
 });
@@ -151,7 +153,10 @@ describe("ReviewQueue failed label & safe batch accept", () => {
             unsentNotes: 0,
             branch: null,
             detail: null,
-            evidence: { reported: true, commands: [{ command: "test", status: "pass", note: "" }] },
+            evidence: {
+              reported: true,
+              commands: [{ command: "test", status: "pass", note: "" }],
+            },
             acceptance: [],
           },
           {
@@ -196,14 +201,21 @@ describe("ReviewQueue failed label & safe batch accept", () => {
     });
 
     render(
-      <ReviewQueue activeRoot={null} busy={false} onOpenTask={() => {}} refreshKey={1} />,
+      <ReviewQueue
+        activeRoot={null}
+        busy={false}
+        onOpenTask={() => {}}
+        refreshKey={1}
+      />,
     );
     expect(await screen.findByText(/失败任务/)).toBeTruthy();
     expect(screen.getAllByText("失败").length).toBeGreaterThan(0);
     expect(screen.getByText("高风险")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /批量过安全项（2）/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "确认批量通过" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "确认批量通过" }),
+    );
     await waitFor(() => {
       const calls = invokeMock.mock.calls.filter(
         (c) => c[0] === "router_batch_action",
@@ -232,19 +244,54 @@ describe("TaskInboxPage failed bucket & attention count", () => {
           {
             root: "/repo",
             workspaceName: "phi",
-            task: { id: "T-FAIL", title: "构建崩溃任务", status: "In Progress", assignees: [], discussionHold: false },
+            task: {
+              id: "T-FAIL",
+              title: "构建崩溃任务",
+              status: "In Progress",
+              assignees: [],
+              discussionHold: false,
+            },
             run: { state: "failed", detail: "退出码 1", agentName: "Builder" },
           },
           {
             root: "/repo",
             workspaceName: "phi",
-            task: { id: "T-RUN", title: "正常运行任务", status: "In Progress", assignees: [], discussionHold: false },
-            run: { state: "working", agentName: "Coder" },
+            task: {
+              id: "T-RUN",
+              title: "正常运行任务",
+              status: "In Progress",
+              assignees: [],
+              discussionHold: false,
+            },
+            run: { state: "working", agentName: "Coder", attempts: 1 },
           },
           {
             root: "/repo",
             workspaceName: "phi",
-            task: { id: "T-DONE", title: "已完成绿卡", status: "Done", assignees: [], discussionHold: false },
+            task: {
+              id: "T-QUEUE",
+              title: "卡住排队任务",
+              status: "In Progress",
+              assignees: [],
+              discussionHold: false,
+            },
+            run: {
+              state: "queued",
+              detail: "批量重新排队",
+              agentName: "Coder",
+              attempts: 3,
+            },
+          },
+          {
+            root: "/repo",
+            workspaceName: "phi",
+            task: {
+              id: "T-DONE",
+              title: "已完成绿卡",
+              status: "Done",
+              assignees: [],
+              discussionHold: false,
+            },
             run: { state: "done", agentName: "Tester" },
           },
         ]);
@@ -263,6 +310,9 @@ describe("TaskInboxPage failed bucket & attention count", () => {
     );
     expect(await screen.findByText("构建崩溃任务")).toBeTruthy();
     expect(screen.getByText("退出码 1")).toBeTruthy();
+    expect(screen.getByText("运行中")).toBeTruthy();
+    expect(screen.getByText("排队中 · 已试 3 次")).toBeTruthy();
+    expect(screen.getByText("批量重新排队")).toBeTruthy();
     expect(screen.queryByText("已完成绿卡")).toBeNull();
     await waitFor(() => expect(onInboxChanged).toHaveBeenCalledWith(1));
   });

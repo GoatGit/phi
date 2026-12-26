@@ -1631,6 +1631,37 @@ pub(crate) fn preferred_agent(
     }
 }
 
+pub(crate) fn requeue_for_batch(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+    now: i64,
+) -> Result<bool, String> {
+    let run = db
+        .router_run(root, task_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "run-not-found".to_string())?;
+    if run.state.is_running() {
+        return Err("运行中请先暂停后再重排".into());
+    }
+    let settings = db.router_settings().map_err(|e| e.to_string())?;
+    let workspace = crate::tasks::commands::open_in(db, root)?;
+    let detail = crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+    if crate::super_agent::prefilter::done_status(detail.task.status.trim()) {
+        return Err("卡片已完成（Done），无需重新排队".into());
+    }
+    if detail.task.status != settings.trigger_status {
+        return Err(format!(
+            "卡片不在触发列（当前：{}，需为：{}）",
+            detail.task.status, settings.trigger_status
+        ));
+    }
+    queue_again(db, &run)?;
+    db.set_router_state(root, task_id, RunState::Queued, Some("批量重新排队"), now)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 fn queue_again(
     db: &crate::Database,
     run: &crate::super_agent::model::TaskRun,
@@ -1813,16 +1844,7 @@ pub async fn router_batch_action(
             BatchTaskAction::Pause => pause_task_locked(&app, &state.db, &root, &task_id)
                 .await
                 .map(|()| false),
-            BatchTaskAction::Requeue => match state.db.router_run(&root, &task_id) {
-                Ok(None) => Err("run-not-found".into()),
-                Ok(Some(run)) if run.state.is_running() => Err("运行中请先暂停后再重排".into()),
-                Ok(Some(_)) => state
-                    .db
-                    .set_router_state(&root, &task_id, RunState::Queued, Some("批量重新排队"), now)
-                    .map(|()| true)
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            },
+            BatchTaskAction::Requeue => requeue_for_batch(&state.db, &root, &task_id, now),
             BatchTaskAction::Accept => match state.db.router_run(&root, &task_id) {
                 Ok(None) => Err("run-not-found".into()),
                 Ok(Some(run)) if !matches!(run.state, RunState::Done | RunState::NeedsYou) => {

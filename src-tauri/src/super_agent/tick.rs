@@ -589,8 +589,56 @@ pub(crate) fn supervise(
         if run.state.is_running() || run.state == RunState::Paused {
             continue;
         }
+        // 自愈僵尸 Queued：卡片已完成（Done）不应永久死赖在「排队中」里。
+        if run.state == RunState::Queued && prefilter::done_status(&candidate.status) {
+            if db
+                .set_router_state(
+                    &candidate.root,
+                    &candidate.task_id,
+                    RunState::Idle,
+                    Some("卡片已完成，自动清理残留排队态"),
+                    now,
+                )
+                .is_ok()
+            {
+                let _ = db.release_router_lease(&candidate.root, &candidate.task_id);
+                run.state = RunState::Idle;
+                run.detail = Some("卡片已完成，自动清理残留排队态".into());
+                run.updated_at = now;
+                report
+                    .degraded
+                    .push(format!("settled-queued-done:{}", candidate.task_id));
+            }
+            continue;
+        }
         // 只看执行列：其它列的卡本来就不该自动派发，写一条「排队中」只会让人误会。
         if candidate.status != settings.trigger_status {
+            continue;
+        }
+        // 自愈僵尸 Queued：处于执行列但 attempts 已耗尽上限，转入 NeedsYou 避免静默永久卡死。
+        if run.state == RunState::Queued && run.attempts >= settings.max_attempts {
+            let msg = format!(
+                "排队中但已达自动尝试上限（{}/{}），请确认重试或暂停",
+                run.attempts, settings.max_attempts
+            );
+            if db
+                .set_router_state(
+                    &candidate.root,
+                    &candidate.task_id,
+                    RunState::NeedsYou,
+                    Some(&msg),
+                    now,
+                )
+                .is_ok()
+            {
+                run.state = RunState::NeedsYou;
+                run.detail = Some(msg);
+                run.updated_at = now;
+                report.needs_you.push(candidate.task_id.clone());
+                report
+                    .degraded
+                    .push(format!("queued-exhausted:{}", candidate.task_id));
+            }
             continue;
         }
         // 等你确认放得太久：按原卡片自动继续。预算已经用完的那张卡不再自动重来，
