@@ -144,9 +144,7 @@ impl ZellijWorkers {
         Ok(command)
     }
 
-    fn run(&self, args: &[&str]) -> Result<std::process::Output, String> {
-        let mut command = self.client()?;
-        command.args(args);
+    fn run_command(&self, mut command: Command) -> Result<std::process::Output, String> {
         let mut child = command.spawn().map_err(|e| format!("zellij-spawn:{e}"))?;
         let mut out_pipe = child.stdout.take();
         let mut err_pipe = child.stderr.take();
@@ -181,6 +179,12 @@ impl ZellijWorkers {
             stdout: out_t.join().unwrap_or_default(),
             stderr: err_t.join().unwrap_or_default(),
         })
+    }
+
+    fn run(&self, args: &[&str]) -> Result<std::process::Output, String> {
+        let mut command = self.client()?;
+        command.args(args);
+        self.run_command(command)
     }
 
     /// 会话是不是**真在跑**。
@@ -303,7 +307,7 @@ impl WorkerRuntime for ZellijWorkers {
             // `--` 之后全是 pane 的 argv：不再经过任何 shell 拼接。
             .arg("--")
             .args(&launch.argv);
-        let output = command.output().map_err(|e| format!("zellij-spawn:{e}"))?;
+        let output = self.run_command(command)?;
         if !output.status.success() {
             let reason = String::from_utf8_lossy(&output.stderr);
             return Err(format!("zellij-new-pane-failed:{}", reason.trim()));

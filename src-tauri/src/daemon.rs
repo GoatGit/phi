@@ -545,6 +545,7 @@ pub async fn start_headless_gateway(
         cfg.listen_port = port;
     }
     let server = ProxyServer::new(cfg, db, None);
+    let _ = ingress::token("codex");
     let info = server
         .start()
         .await
@@ -604,6 +605,7 @@ pub fn run_foreground(
         .build()
         .map_err(|e| format!("daemon-runtime:{e}"))?;
     rt.block_on(async {
+        let mut _lock = acquire_lock_with_gateway(state_dir, port, gateway_port)?;
         let (gateway, gw_port, gw_url) = if with_gateway {
             let (server, info) = start_headless_gateway(None, gateway_port).await?;
             let origin = gateway_origin(&info.address, info.port)?;
@@ -620,16 +622,18 @@ pub fn run_foreground(
                 return Err(err);
             }
         };
-        let _lock = match acquire_lock_with_gateway(state_dir, handle.addr.port(), gw_port) {
-            Ok(lock) => lock,
-            Err(err) => {
+        if _lock.record.port != handle.addr.port() || _lock.record.gateway_port != gw_port {
+            _lock.record.port = handle.addr.port();
+            _lock.record.gateway_port = gw_port;
+            _lock.record.gateway_url = gw_url.clone();
+            if let Err(err) = write_state_atomic(state_dir, &_lock.record) {
                 handle.shutdown().await;
                 if let Some(gw) = gateway {
                     let _ = gw.stop().await;
                 }
                 return Err(err);
             }
-        };
+        }
         let lock_path = state_dir.join(DAEMON_LOCK_FILENAME);
         log::info!(
             "phi headless daemon listening on http://{}/health (gateway={})",
@@ -637,8 +641,13 @@ pub fn run_foreground(
             gw_url.as_deref().unwrap_or("disabled")
         );
         let mut ticker = tokio::time::interval(Duration::from_millis(LOCK_WATCH_INTERVAL_MS));
+        let ctrl_c = tokio::signal::ctrl_c();
+        tokio::pin!(ctrl_c);
         while lock_path.exists() {
-            ticker.tick().await;
+            tokio::select! {
+                _ = ticker.tick() => {}
+                _ = &mut ctrl_c => break,
+            }
         }
         handle.shutdown().await;
         if let Some(gw) = gateway {

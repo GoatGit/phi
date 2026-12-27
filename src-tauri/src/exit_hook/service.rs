@@ -231,6 +231,14 @@ fn spawn_resume(
 fn handle_record(app: &tauri::AppHandle, record: &ExitRecord) -> bool {
     let state = app.state::<AppState>();
     let db = state.db.clone();
+    // Super Agent 派发的 worker 由调度器独占结算与重派，接棒不能抢跑双拉起 CLI。
+    if matches!(db.worker(&record.terminal_id), Ok(Some(_))) {
+        log::debug!(
+            "[baton] 跳过调度器托管 worker 退出记录: {}",
+            record.terminal_id
+        );
+        return false;
+    }
     match db.baton_attempt_exists(&record.terminal_id, record.at) {
         Ok(true) => return false,
         Ok(false) => {}

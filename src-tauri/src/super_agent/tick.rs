@@ -1159,7 +1159,8 @@ async fn reconcile_inner(
                     log::warn!("router stall cancel failed task={}: {error}", run.task_id);
                 }
             }
-            let attempts = run.attempts + 1;
+            // 派发时已计过一次 attempt，看门狗停掉不重复累加。
+            let attempts = run.attempts.max(1);
             let minutes = (settings.stall_seconds / 60).max(1);
             let (state, detail) = if attempts >= settings.max_attempts {
                 (
@@ -1209,6 +1210,7 @@ async fn reconcile_inner(
                     .push(format!("reconcile-write-failed:{}", run.task_id));
                 continue;
             }
+            let _ = db.finish_router_run(&run.root, &run.task_id, None, None, now);
             let _ = db.release_router_lease(&run.root, &run.task_id);
             report
                 .degraded

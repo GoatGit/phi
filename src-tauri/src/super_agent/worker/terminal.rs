@@ -75,7 +75,9 @@ impl WorkerRuntime for TerminalWorker {
             created_at: crate::super_agent::store::now_ms(),
         };
         if let Err(error) = state.db.put_worker(&record) {
-            log::warn!("router worker record failed task={}: {error}", spec.task_id);
+            log::error!("router worker record failed task={}: {error}", spec.task_id);
+            let _ = crate::terminal::close_by_id(&snapshot.id);
+            return Err(format!("worker-record-failed:{error}"));
         }
         Ok(DispatchOutcome::new(snapshot.id, WorkerBackend::Terminal))
     }

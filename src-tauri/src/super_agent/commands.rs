@@ -1162,6 +1162,7 @@ pub(crate) async fn pause_task_locked(
         store::now_ms(),
     )
     .map_err(|e| e.to_string())?;
+    let _ = db.finish_router_run(&root, task_id, None, None, store::now_ms());
     // 「停掉」就是这次不算数：工作树与分支一起清掉（R-WT-4）。
     // 先写状态再拆树：拆树失败时卡片仍停在「已暂停」，人看得到发生了什么。
     let settings = db.router_settings().map_err(|e| e.to_string())?;
@@ -1234,6 +1235,7 @@ pub(crate) fn force_end_settle(
         store::now_ms(),
     )
     .map_err(|e| e.to_string())?;
+    let _ = db.finish_router_run(&root, task_id, None, None, store::now_ms());
     // 先写状态再拆树：拆树失败时卡片仍停在「已暂停」，人看得到发生了什么。
     let settings = db.router_settings().map_err(|e| e.to_string())?;
     tick::drop_worktree(&root, task_id, settings.worktree_delete_branch_on_failure);
@@ -1474,6 +1476,7 @@ pub(crate) async fn start_task_locked(
                 .map_err(|e| e.to_string())?;
             db.record_router_run_agent(&candidate.root, task_id, &spec.agent, now)
                 .map_err(|e| e.to_string())?;
+            let _ = db.begin_router_run(&candidate.root, task_id, outcome.backend.as_str(), now);
             // 人按下的「开始」意味着这张卡现在就动：tick 之后不用再等节拍。
             runtime::kick(app);
             Ok(())
@@ -1494,10 +1497,7 @@ pub(crate) async fn start_task_locked(
                     session_id: None,
                     attempts,
                     detail: Some(&format!("dispatch-failed:{error}")),
-                    card_fingerprint: candidate
-                        .run
-                        .as_ref()
-                        .and_then(|run| run.card_fingerprint.as_deref()),
+                    card_fingerprint: Some(fingerprint.as_str()),
                     shadow: false,
                 },
                 now,

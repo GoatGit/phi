@@ -360,9 +360,14 @@ impl CircuitBreaker {
         }
     }
 
-    /// 转换到打开状态
+    /// 转换到打开状态（幂等：已处于 Open 时不延长冷却窗口）
     async fn transition_to_open(&self) {
-        *self.state.write().await = CircuitState::Open;
+        let mut state = self.state.write().await;
+        if *state == CircuitState::Open {
+            return;
+        }
+        *state = CircuitState::Open;
+        drop(state);
         *self.last_opened_at.write().await = Some(Instant::now());
         self.consecutive_failures.store(0, Ordering::SeqCst);
         self.consecutive_successes.store(0, Ordering::SeqCst);
