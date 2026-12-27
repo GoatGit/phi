@@ -298,43 +298,19 @@ impl WorkerRuntime for ZellijWorkers {
         // 只保守清理：只动已经结束的，保留最近 8 个。
         self.prune_finished(8);
         let name = pane_name(&spec.app_id, &spec.task_id);
-        let mut command = self.client()?;
-        command
-            .arg("--session")
-            .arg(SESSION)
-            .args([
-                "action",
-                "new-tab",
-                "--no-focus",
-                "--layout-string",
-                LAYOUT,
-                "--name",
-                &name,
-                "--cwd",
-            ])
-            .arg(&launch.cwd)
-            // `--` 之后全是新 tab 唯一 pane 的 argv：不再经过任何 shell 拼接。
-            .arg("--")
-            .args(&launch.argv);
-        let output = self.run_command(command)?;
-        if !output.status.success() {
-            let reason = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("zellij-new-tab-failed:{}", reason.trim()));
-        }
-        let tab_id = parse_tab_id(&String::from_utf8_lossy(&output.stdout))?;
-        let mut pane_id = None;
-        for _ in 0..READY_ATTEMPTS {
-            if let Ok(panes) = self.panes() {
-                if let Some(found) = find_pane_in_tab(&panes, tab_id) {
-                    pane_id = Some(found);
-                    break;
+        // 实测 zellij 0.46.0 在 0 个附着客户端时，`action new-tab` 会静默返回 0
+        // 却不真正建出 tab/pane；只有存在活跃客户端时才能建独立满屏 tab，
+        // 无客户端（或 tab 未及时出现）时立即回退 `action new-pane`。
+        let pane_id = if self.has_attached_clients() {
+            match self.dispatch_in_new_tab(&name, &launch.cwd, &launch.argv) {
+                Ok(id) => id,
+                Err(err) => {
+                    log::warn!("router zellij new-tab fallback to new-pane: {err}");
+                    self.dispatch_in_new_pane(&name, &launch.cwd, &launch.argv)?
                 }
             }
-            std::thread::sleep(READY_INTERVAL);
-        }
-        let Some(pane_id) = pane_id else {
-            let _ = self.close_tab(tab_id);
-            return Err("zellij-pane-id".into());
+        } else {
+            self.dispatch_in_new_pane(&name, &launch.cwd, &launch.argv)?
         };
 
         let record = WorkerRecord {
@@ -478,6 +454,78 @@ impl WorkerRuntime for ZellijWorkers {
 }
 
 impl ZellijWorkers {
+    fn has_attached_clients(&self) -> bool {
+        self.run(&["--session", SESSION, "action", "list-clients"])
+            .map(|output| {
+                output.status.success()
+                    && has_clients_output(&String::from_utf8_lossy(&output.stdout))
+            })
+            .unwrap_or(false)
+    }
+
+    fn dispatch_in_new_tab(
+        &self,
+        name: &str,
+        cwd: &std::path::Path,
+        argv: &[String],
+    ) -> Result<String, String> {
+        let mut command = self.client()?;
+        command
+            .arg("--session")
+            .arg(SESSION)
+            .args([
+                "action",
+                "new-tab",
+                "--no-focus",
+                "--layout-string",
+                LAYOUT,
+                "--name",
+                name,
+                "--cwd",
+            ])
+            .arg(cwd)
+            .arg("--")
+            .args(argv);
+        let output = self.run_command(command)?;
+        if !output.status.success() {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("zellij-new-tab-failed:{}", reason.trim()));
+        }
+        let tab_id = parse_tab_id(&String::from_utf8_lossy(&output.stdout))?;
+        for _ in 0..12 {
+            if let Ok(panes) = self.panes() {
+                if let Some(found) = find_pane_in_tab(&panes, tab_id) {
+                    return Ok(found);
+                }
+            }
+            std::thread::sleep(READY_INTERVAL);
+        }
+        let _ = self.close_tab(tab_id);
+        Err("zellij-new-tab-missing-pane".into())
+    }
+
+    fn dispatch_in_new_pane(
+        &self,
+        name: &str,
+        cwd: &std::path::Path,
+        argv: &[String],
+    ) -> Result<String, String> {
+        let mut command = self.client()?;
+        command
+            .arg("--session")
+            .arg(SESSION)
+            .args(["action", "new-pane", "--name", name, "--cwd"])
+            .arg(cwd)
+            .arg("--")
+            .args(argv);
+        let output = self.run_command(command)?;
+        if !output.status.success() {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("zellij-new-pane-failed:{}", reason.trim()));
+        }
+        parse_pane_id(&String::from_utf8_lossy(&output.stdout))
+    }
+
     /// 关掉最老的那几块已经结束的 pane，最多保留 `keep` 块。
     ///
     /// 只碰 exited / held 的：正在跑的 worker 一块都不能动。失败只记日志——
@@ -577,6 +625,7 @@ impl ZellijWorkers {
 ///
 /// 目标 pane 还在就挂它；不在了宁可什么都不挂（调用方报「会话已结束」），
 /// 也不要落到 session 里当前焦点的另一块 pane 上。
+#[cfg_attr(not(test), allow(dead_code))]
 fn viewer_pane(panes: &[PaneState], pane: &str) -> Option<String> {
     panes
         .iter()
@@ -640,6 +689,16 @@ fn pane_number(pane_id: &str) -> u64 {
         .rsplit_once('_')
         .and_then(|(_, digits)| digits.parse().ok())
         .unwrap_or(0)
+}
+
+/// 判断 `list-clients` 输出里是否存在至少 1 个已附着客户端（跳过表头行）。
+fn has_clients_output(stdout: &str) -> bool {
+    stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .count()
+        > 1
 }
 
 /// `new-tab` 成功时打印一行 tab 的数字 ID（如 `4`）。
@@ -874,5 +933,16 @@ mod tests {
         assert_eq!(find_pane_in_tab(&panes, 2).as_deref(), Some("terminal_12"));
         assert_eq!(find_pane_in_tab(&panes, 9), None);
         assert!(panes[1].is_fullscreen);
+    }
+
+    #[test]
+    fn list_clients_distinguishes_headless_from_attached() {
+        assert!(!has_clients_output(
+            "CLIENT_ID  ZELLIJ_PANE_ID RUNNING_COMMAND\n"
+        ));
+        assert!(has_clients_output(
+            "CLIENT_ID  ZELLIJ_PANE_ID RUNNING_COMMAND\n163        terminal_17    /bin/sh\n"
+        ));
+        assert!(!has_clients_output(""));
     }
 }
