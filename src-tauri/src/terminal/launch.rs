@@ -212,7 +212,15 @@ pub fn worker_flags(app: &str) -> Option<&'static [&'static str]> {
         // agy 没有 --approval-mode：对应物是 `--mode`（accept-edits / auto / plan，
         // 见 `agy --help`）。`-p` 无头模式下 `accept-edits` 仍会因无法弹窗而自动拒绝
         // `command` 工具并以退出码 0 结束；按用户选择默认跳过审批。
-        "antigravity" => &["--mode", "accept-edits", "--dangerously-skip-permissions"],
+        // 使用 `--output-format stream-json` 让终端实时展示工具调用与执行过程，
+        // 并在 `prepare_worker` 里通过 `agy_stream.sh` 格式化为可读输出（同时保留退出码）。
+        "antigravity" => &[
+            "--mode",
+            "accept-edits",
+            "--dangerously-skip-permissions",
+            "--output-format",
+            "stream-json",
+        ],
         "opencode" => &["run"],
         _ => return None,
     })
@@ -326,6 +334,9 @@ pub struct WorkerLaunch {
 /// `session.sh` 的同门师弟：跑 CLI、记退出码、不落回交互式 shell。
 #[cfg(target_os = "macos")]
 pub const WORKER_SUPERVISOR: &str = include_str!("worker.sh");
+
+#[cfg(target_os = "macos")]
+pub const AGY_STREAM_FORMATTER: &str = include_str!("agy_stream.sh");
 
 /// 启动一个 CLI 要的全部事实。托管 PTY 与 zellij pane 共用这一份解析，
 /// 免得两条路径对「用哪个可执行文件、带哪些环境变量」各说一套。
@@ -486,6 +497,12 @@ pub fn prepare_worker(
     argv.push("-c".into());
     argv.push(WORKER_SUPERVISOR.into());
     argv.push("phi-worker".into());
+    if app.eq_ignore_ascii_case("antigravity") {
+        argv.push("/bin/sh".into());
+        argv.push("-c".into());
+        argv.push(AGY_STREAM_FORMATTER.into());
+        argv.push("phi-agy".into());
+    }
     argv.push(resolved.executable.to_string_lossy().into_owned());
     argv.extend(resolved.args);
     Ok(WorkerLaunch {
@@ -552,7 +569,13 @@ mod tests {
         assert_eq!(worker_flags("gemini").unwrap()[0], "--approval-mode");
         assert_eq!(
             worker_flags("antigravity").unwrap(),
-            &["--mode", "accept-edits", "--dangerously-skip-permissions"]
+            &[
+                "--mode",
+                "accept-edits",
+                "--dangerously-skip-permissions",
+                "--output-format",
+                "stream-json",
+            ]
         );
         assert_eq!(worker_flags("opencode").unwrap(), &["run"]);
         // 没有验证过非交互模式的 CLI 一字不加：宁可由卡死看门狗兜底，
@@ -624,6 +647,8 @@ mod tests {
                 "--mode",
                 "accept-edits",
                 "--dangerously-skip-permissions",
+                "--output-format",
+                "stream-json",
                 "--conversation",
                 "conv-1",
                 &format!("-p={prompt}")
@@ -845,5 +870,39 @@ mod tests {
                 .unwrap();
             assert_eq!(String::from_utf8(output.stdout).unwrap(), value);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn agy_stream_formatter_formats_events_and_preserves_exit_code() {
+        let emitter = r#"
+printf '%s\n' '{"event":"init","conversation_id":"12345678-abcd","init":{"cwd":"/tmp/ws"}}'
+printf '%s\n' 'plain warning'
+printf '%s\n' '{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"echo hi"}}}}'
+printf '%s\n' '{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"run_command","duration_seconds":0.25,"tool_info":{"output":"Command exited with code 2.\nboom"}}}'
+printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"DONE\n"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","duration_seconds":1.5,"usage":{"input_tokens":1200,"output_tokens":34,"cache_read_tokens":500}}}'
+exit 7
+"#;
+        let output = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                AGY_STREAM_FORMATTER,
+                "phi-agy",
+                "/bin/sh",
+                "-c",
+                emitter,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("12345678"));
+        assert!(text.contains("plain warning"));
+        assert!(text.contains("run_command"));
+        assert!(text.contains("echo hi"));
+        assert!(text.contains("✗"));
+        assert!(text.contains("DONE"));
+        assert!(text.contains("in 1.2k / out 34 / cache 500"));
     }
 }
