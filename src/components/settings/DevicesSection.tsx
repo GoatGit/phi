@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { humanizeError } from "@/utils/errorUtils";
 import {
   Copy,
   Laptop,
@@ -65,7 +66,7 @@ export function DevicesSection({
       setStatus(s);
       setNodes(list);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setLoading(false);
     }
@@ -171,7 +172,7 @@ export function DevicesSection({
       setStatus(next);
       toast.success("已开启直连");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setStarting(false);
     }
@@ -184,7 +185,7 @@ export function DevicesSection({
       setStatus(next);
       toast.success("已暂停直连");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setStopping(false);
     }
@@ -197,7 +198,7 @@ export function DevicesSection({
       setPairCode(res.code);
       setExpiresAt(res.expiresAt || Date.now() + res.expiresIn * 1000);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setCreatingCode(false);
     }
@@ -217,7 +218,7 @@ export function DevicesSection({
       void refresh();
       onDevicesChanged?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setAccepting(false);
     }
@@ -238,7 +239,7 @@ export function DevicesSection({
       );
       onDevicesChanged?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     }
   };
 
@@ -267,7 +268,7 @@ export function DevicesSection({
             : n,
         ),
       );
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setPingingId(null);
     }
@@ -284,7 +285,7 @@ export function DevicesSection({
       toast.success(`已移除「${revokeTarget.displayName}」`);
       setRevokeTarget(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setRevoking(false);
     }

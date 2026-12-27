@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { humanizeError } from "@/utils/errorUtils";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -376,7 +377,7 @@ export function ReviewQueue({
       setDraftOpen(true);
     } catch (reason: unknown) {
       if (currentKeyRef.current === requestKey && draftSeqRef.current === seq) {
-        toast.error(String(reason));
+        toast.error(humanizeError(reason));
       }
     } finally {
       if (currentKeyRef.current === requestKey && draftSeqRef.current === seq) {
@@ -498,7 +499,7 @@ export function ReviewQueue({
         toast.success(`已通过 ${res.okCount} 项`);
       }
     } catch (err) {
-      toast.error(String(err));
+      toast.error(humanizeError(err));
     } finally {
       setWorking(false);
     }
@@ -1074,13 +1075,13 @@ export function ReviewQueue({
                     text,
                   );
                 } catch (reason: unknown) {
-                  toast.error(String(reason));
+                  toast.error(humanizeError(reason));
                   throw reason;
                 }
                 try {
                   await reloadItem();
                 } catch (reason: unknown) {
-                  toast.error(String(reason));
+                  toast.error(humanizeError(reason));
                 }
               }}
               onEditNote={async (id, text) => {
@@ -1092,13 +1093,13 @@ export function ReviewQueue({
                     text,
                   );
                 } catch (reason: unknown) {
-                  toast.error(String(reason));
+                  toast.error(humanizeError(reason));
                   throw reason;
                 }
                 try {
                   await reloadItem();
                 } catch (reason: unknown) {
-                  toast.error(String(reason));
+                  toast.error(humanizeError(reason));
                 }
               }}
               onDeleteNote={async (id) => {
@@ -1109,13 +1110,13 @@ export function ReviewQueue({
                     id,
                   );
                 } catch (reason: unknown) {
-                  toast.error(String(reason));
+                  toast.error(humanizeError(reason));
                   throw reason;
                 }
                 try {
                   await reloadItem();
                 } catch (reason: unknown) {
-                  toast.error(String(reason));
+                  toast.error(humanizeError(reason));
                 }
               }}
             />

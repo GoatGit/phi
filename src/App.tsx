@@ -71,6 +71,7 @@ import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useLastValidValue } from "@/hooks/useLastValidValue";
 import {
   extractErrorMessage,
+  humanizeError,
   translatePiProviderMutationError,
 } from "@/utils/errorUtils";
 import { deepClone } from "@/utils/deepClone";
@@ -1005,7 +1006,7 @@ function App() {
               toast.error("请拖入文件夹以添加工作区；如需发送图片或文件，请进入对话页拖入。");
               return;
             }
-            toast.error(msg);
+            toast.error(humanizeError(error));
           });
       })
       .then((fn) => {

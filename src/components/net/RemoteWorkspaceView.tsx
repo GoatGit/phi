@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { humanizeError } from "@/utils/errorUtils";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
@@ -323,7 +324,7 @@ export function RemoteWorkspaceView({
         setEntries(Array.isArray(list) ? list : []);
       } catch (e) {
         if (seq !== fsReqRef.current) return;
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(humanizeError(e));
       } finally {
         if (seq === fsReqRef.current) setFilesLoading(false);
       }
@@ -408,7 +409,7 @@ export function RemoteWorkspaceView({
       setGitDiff(res);
     } catch (e) {
       if (seq !== diffReqRef.current) return;
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       if (seq === diffReqRef.current) setDiffLoading(false);
     }
@@ -450,7 +451,7 @@ export function RemoteWorkspaceView({
       void loadTasks();
     } catch (e) {
       if (seqAtStart !== taskReqRef.current) return;
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       if (seqAtStart === taskReqRef.current) setCreating(false);
     }
@@ -479,7 +480,7 @@ export function RemoteWorkspaceView({
       );
     } catch (e) {
       if (seqAtStart !== taskReqRef.current) return;
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       if (seqAtStart === taskReqRef.current) setUpdatingTaskId(null);
     }
@@ -523,7 +524,7 @@ export function RemoteWorkspaceView({
       toast.success("已删除任务");
     } catch (e) {
       if (seqAtStart !== taskReqRef.current) return;
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     }
   };
 
@@ -553,7 +554,7 @@ export function RemoteWorkspaceView({
       });
     } catch (e) {
       if (seq !== fsReadReqRef.current) return;
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     }
   };
 
@@ -586,7 +587,7 @@ export function RemoteWorkspaceView({
       });
     } catch (e) {
       if (activeStreamRef.current === streamId) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(humanizeError(e));
       }
     } finally {
       if (activeStreamRef.current === streamId) {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { humanizeError } from "@/utils/errorUtils";
 import { useTranslation } from "react-i18next";
 import { Columns2, FolderX, X } from "@/components/icons/phiIconSet";
 import {
@@ -250,7 +251,7 @@ export function WorkspacePage({
         onSelectWorkspaceTerminal(session.id);
       }
     } catch (error) {
-      toast.error(String(error));
+      toast.error(humanizeError(error));
     } finally {
       setLaunching(false);
     }
@@ -272,7 +273,7 @@ export function WorkspacePage({
         onSelectWorkspaceTerminal(created.id);
       }
     } catch (error) {
-      toast.error(String(error));
+      toast.error(humanizeError(error));
     } finally {
       setLaunching(false);
     }
@@ -790,7 +791,7 @@ export function WorkspacePage({
             onOpenFilesTab={() => onTabChange("files")}
             onOpenTerminal={(appId) => {
               void onStartSession(workspace.root, appId || "claude", "").catch(
-                (err) => toast.error(String(err)),
+                (err) => toast.error(humanizeError(err)),
               );
             }}
           />

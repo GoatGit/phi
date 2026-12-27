@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { humanizeError } from "@/utils/errorUtils";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -1598,7 +1599,7 @@ export function BotChatPage({
               .catch(() => {});
           }
         } else {
-          toast.error(String(err));
+          toast.error(humanizeError(err));
           if (optimisticId && activeThreadIdRef.current === sentThreadId) {
             setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
           }
