@@ -11,7 +11,9 @@ fn engine_uses_explicit_attached_paths_hardens_sensitive_files_and_passes_add_di
         "must remove prompt-text scanning extract_attached_read_paths (prompt-injection bypass)"
     );
     assert!(
-        engine.contains("\".env.\"") && engine.contains("\".npmrc\"") && engine.contains("\".pem\""),
+        engine.contains("\".env.\"")
+            && engine.contains("\".npmrc\"")
+            && engine.contains("\".pem\""),
         "is_sensitive_attached_path must block .env.*, .npmrc, and .pem"
     );
     assert!(
@@ -54,7 +56,7 @@ fn bot_invoke_preserves_bot_engine_solo_taskspec_keeps_workspace_and_workers_pas
     let bi_start = transport
         .find("ops::BOT_INVOKE")
         .expect("BOT_INVOKE handler");
-    let bi_body: String = transport[bi_start..].chars().take(3000).collect();
+    let bi_body: String = transport[bi_start..].chars().take(3600).collect();
     assert!(
         !bi_body.contains(".unwrap_or(\"antigravity\")"),
         "BOT_INVOKE must not overwrite real bot.app_id with default antigravity when appId is omitted"
@@ -79,9 +81,18 @@ fn bot_invoke_preserves_bot_engine_solo_taskspec_keeps_workspace_and_workers_pas
     );
 
     for (name, src) in [
-        ("process", include_str!("../src/super_agent/worker/process.rs")),
-        ("zellij", include_str!("../src/super_agent/worker/zellij.rs")),
-        ("terminal", include_str!("../src/super_agent/worker/terminal.rs")),
+        (
+            "process",
+            include_str!("../src/super_agent/worker/process.rs"),
+        ),
+        (
+            "zellij",
+            include_str!("../src/super_agent/worker/zellij.rs"),
+        ),
+        (
+            "terminal",
+            include_str!("../src/super_agent/worker/terminal.rs"),
+        ),
     ] {
         assert!(
             src.contains("--add-dir"),
