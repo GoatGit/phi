@@ -1089,34 +1089,39 @@ pub fn evidence_from_body(body: &str) -> crate::super_agent::model::RunEvidence 
 
 fn parse_verify_block(body: &str) -> Vec<crate::super_agent::model::VerifyCommand> {
     let mut out = Vec::new();
-    let mut inside = false;
+    let mut outer_fence: Option<(char, usize)> = None;
+    let mut verify_open_len: Option<usize> = None;
     for line in body.lines() {
         let trimmed = line.trim();
-        if !inside {
-            if trimmed.eq_ignore_ascii_case("```phi-verify") {
-                inside = true;
+        if let Some(open_len) = verify_open_len {
+            let run = trimmed.chars().take_while(|&c| c == '`').count();
+            if run >= open_len && trimmed[run..].trim().is_empty() {
+                verify_open_len = None;
+                continue;
             }
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mut parts = trimmed.split("::").map(str::trim);
+            let command = parts.next().unwrap_or_default();
+            if command.is_empty() {
+                continue;
+            }
+            out.push(crate::super_agent::model::VerifyCommand {
+                command: clean_command(command),
+                status: normalize_status(parts.next().unwrap_or_default()),
+                note: parts.next().unwrap_or_default().to_string(),
+            });
             continue;
         }
-        if trimmed.starts_with("```") {
-            inside = false;
-            continue;
+        if outer_fence.is_none() && trimmed.to_ascii_lowercase().ends_with("```phi-verify") {
+            let run = trimmed.chars().take_while(|&c| c == '`').count();
+            if run >= 3 && trimmed[run..].trim().eq_ignore_ascii_case("phi-verify") {
+                verify_open_len = Some(run);
+                continue;
+            }
         }
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut parts = trimmed.split("::").map(str::trim);
-        let command = parts.next().unwrap_or_default();
-        if command.is_empty() {
-            continue;
-        }
-        let status = parts.next().unwrap_or_default();
-        let note = parts.next().unwrap_or_default();
-        out.push(crate::super_agent::model::VerifyCommand {
-            command: clean_command(command),
-            status: normalize_status(status),
-            note: note.to_string(),
-        });
+        let _ = crate::super_agent::model::fence_step(line, &mut outer_fence);
     }
     out
 }
@@ -1124,7 +1129,11 @@ fn parse_verify_block(body: &str) -> Vec<crate::super_agent::model::VerifyComman
 fn parse_evidence_section(body: &str) -> Vec<crate::super_agent::model::VerifyCommand> {
     let mut out = Vec::new();
     let mut inside = false;
+    let mut fence = None;
     for line in body.lines() {
+        if crate::super_agent::model::fence_step(line, &mut fence) {
+            continue;
+        }
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("##") {
             let title = rest.trim().trim_end_matches('#').trim().to_lowercase();

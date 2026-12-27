@@ -983,18 +983,53 @@ pub fn task_prompt(file: &str) -> String {
 /// 卡片里表示「我停下来等人回话」的那一行的开头。
 pub const NEEDS_HUMAN_MARKER: &str = "需要你决定：";
 
+/// 推进 CommonMark 围栏代码块状态；返回该行是否属于围栏开/闭行或处于围栏内部。
+pub(crate) fn fence_step(line: &str, fence: &mut Option<(char, usize)>) -> bool {
+    let trimmed = line.trim_start();
+    if let Some(ch @ ('`' | '~')) = trimmed.chars().next() {
+        let len = trimmed.chars().take_while(|&c| c == ch).count();
+        if len >= 3 {
+            let rest = &trimmed[len..];
+            match *fence {
+                None => {
+                    if ch == '~' || !rest.contains('`') {
+                        *fence = Some((ch, len));
+                    }
+                    return true;
+                }
+                Some((open_ch, open_len)) => {
+                    if open_ch == ch && len >= open_len && rest.trim().is_empty() {
+                        *fence = None;
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+    fence.is_some()
+}
+
 /// 从卡片正文里找出 worker 留下的问题。
 ///
-/// 只认以标记开头的那一行，且只要标记之后的内容：这一行是给人读的问题，也是
-/// 结算时判断「该等还是该重派」的依据。多行只取第一行——它就是 worker 最想说的那句。
+/// 只认围栏代码块与引用块之外、以标记开头的那一行，且只要标记之后的内容。
 pub fn human_question(body: &str) -> Option<String> {
-    body.lines().find_map(|line| {
-        let line = line.trim().trim_start_matches(['*', '-', '>']).trim();
-        let question = line.strip_prefix(NEEDS_HUMAN_MARKER)?.trim();
-        if question.is_empty() {
+    let mut fence = None;
+    body.lines().find_map(|raw| {
+        if fence_step(raw, &mut fence) {
             return None;
         }
-        Some(question.chars().take(160).collect::<String>())
+        let trimmed = raw.trim();
+        if trimmed.starts_with('>') {
+            return None;
+        }
+        let line = trimmed
+            .trim_start_matches(['-', '*'])
+            .trim()
+            .strip_prefix("**")
+            .unwrap_or_else(|| trimmed.trim_start_matches(['-', '*']).trim());
+        let after = line.strip_prefix(NEEDS_HUMAN_MARKER)?;
+        let question = after.trim().strip_prefix("**").unwrap_or(after.trim()).trim();
+        (!question.is_empty()).then(|| question.chars().take(160).collect())
     })
 }
 

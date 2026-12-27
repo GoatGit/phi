@@ -33,51 +33,51 @@ const MAX_OPTION: usize = 120;
 const MAX_OPTIONS: usize = 5;
 
 /// 把一段回复切成「给人看的文字」和「可填写的表单」。
-///
-/// 所有 `phi-form` 块都从文字里摘掉（模型偶尔会重复给两块），表单只取第一块
-/// 能解析出来的。解析不出来就只当它是普通代码块，用户至少还能看到原文。
+/// 按行追踪外层围栏（防止 4 反引号示例块或引用块里的 ` ```phi-form ` 被误当成表单），
+/// 合法表单块从文字中摘掉（只取第一块合法表单），解析失败的块原样保留。
 pub(crate) fn take(reply: &str) -> (String, Option<DiscussionForm>) {
-    let mut text = String::new();
+    let lines: Vec<&str> = reply.split('\n').collect();
+    let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
     let mut form = None;
-    let mut rest = reply;
-
-    while let Some(start) = rest.find(OPEN) {
-        text.push_str(&rest[..start]);
-        let after_open = &rest[start + OPEN.len()..];
-        // 开头这一行只允许空白或语言说明，JSON 从下一行开始。
-        let Some(line_end) = after_open.find('\n') else {
-            text.push_str(&rest[start..]);
-            rest = "";
-            break;
-        };
-        if !after_open[..line_end].trim().is_empty() {
-            // ```phi-formx 这种不是我们的块：原样保留，继续往后找。
-            text.push_str(&rest[start..start + OPEN.len()]);
-            rest = &rest[start + OPEN.len()..];
-            continue;
-        }
-        let body = &after_open[line_end + 1..];
-        let Some(end) = body.find("```") else {
-            // 没有闭合的围栏：不猜，整段留成文字。
-            text.push_str(&rest[start..]);
-            rest = "";
-            break;
-        };
-        let consumed = OPEN.len() + line_end + 1 + end + 3;
-        match parse(body[..end].trim()) {
-            // 只取第一块能解析的表单：后面重复给的块仍从文字里摘掉，但不覆盖已选中的那份。
-            Some(found) => {
-                form.get_or_insert(found);
+    let mut outer_fence: Option<(char, usize)> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let raw = lines[i];
+        let trimmed = raw.trim_start();
+        if outer_fence.is_none() && !trimmed.starts_with('>') {
+            if let Some(rest) = trimmed.strip_prefix(OPEN) {
+                if rest.trim().is_empty() {
+                    let open_len = trimmed.chars().take_while(|&c| c == '`').count().max(3);
+                    let mut j = i + 1;
+                    let mut closed = None;
+                    while j < lines.len() {
+                        let jt = lines[j].trim();
+                        let run = jt.chars().take_while(|&c| c == '`').count();
+                        if run >= open_len && jt[run..].trim().is_empty() {
+                            closed = Some(j);
+                            break;
+                        }
+                        j += 1;
+                    }
+                    if let Some(end_idx) = closed {
+                        let body = lines[i + 1..end_idx].join("\n");
+                        if let Some(found) = parse(body.trim()) {
+                            form.get_or_insert(found);
+                            kept.push("");
+                        } else {
+                            kept.extend_from_slice(&lines[i..=end_idx]);
+                        }
+                        i = end_idx + 1;
+                        continue;
+                    }
+                }
             }
-            // 写歪的块不吞掉：用户至少还能看到 Router 原本写的那段。
-            None if form.is_none() => text.push_str(&rest[start..start + consumed]),
-            None => {}
         }
-        rest = &body[end + 3..];
+        let _ = crate::super_agent::model::fence_step(raw, &mut outer_fence);
+        kept.push(raw);
+        i += 1;
     }
-
-    text.push_str(rest);
-    (tidy(&text), form)
+    (tidy(&kept.join("\n")), form)
 }
 
 /// 只去掉表单块，留下文字。结论解析用它：结论两行不能读进 JSON 里的括号。

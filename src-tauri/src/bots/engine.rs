@@ -249,6 +249,10 @@ pub fn parse_relay_directive(raw: &str) -> (String, RelayDirective) {
             cleaned_lines.push(line);
             continue;
         }
+        if line.starts_with("    ") || line.starts_with('\t') || trimmed.starts_with('>') {
+            cleaned_lines.push(line);
+            continue;
+        }
         if let Some(rest) = trimmed.strip_prefix("[[HANDOFF:") {
             if let Some(end_idx) = rest.find("]]") {
                 let target_raw = rest[..end_idx].trim().trim_start_matches('@').trim();
@@ -2478,22 +2482,8 @@ pub(crate) fn parse_memory_consolidation_json(
     raw: &str,
     has_workspace: bool,
 ) -> Option<(Option<String>, Option<String>)> {
-    let trimmed = raw.trim();
-    let without_fence = if let Some(rest) = trimmed.strip_prefix("```") {
-        let rest = rest
-            .strip_prefix("json")
-            .or_else(|| rest.strip_prefix("JSON"))
-            .unwrap_or(rest);
-        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
-    } else {
-        trimmed
-    };
-    let start = without_fence.find('{')?;
-    let end = without_fence.rfind('}')?;
-    if end < start {
-        return None;
-    }
-    let val: serde_json::Value = serde_json::from_str(&without_fence[start..=end]).ok()?;
+    let json_slice = crate::bots::bridge::extract_json_object(raw)?;
+    let val: serde_json::Value = serde_json::from_str(json_slice).ok()?;
     let normalize = |key: &str| -> Option<String> {
         val.get(key)
             .and_then(|v| v.as_str())

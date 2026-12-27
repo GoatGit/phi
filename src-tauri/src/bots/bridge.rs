@@ -175,20 +175,54 @@ fn clean_list(items: Option<&[String]>) -> Vec<String> {
         .collect()
 }
 
-fn extract_json_object(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    let without_fence = if let Some(rest) = trimmed.strip_prefix("```") {
-        let rest = rest
-            .strip_prefix("json")
-            .or_else(|| rest.strip_prefix("JSON"))
-            .unwrap_or(rest);
-        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
-    } else {
-        trimmed
-    };
-    let start = without_fence.find('{')?;
-    let end = without_fence.rfind('}')?;
-    (end >= start).then_some(&without_fence[start..=end])
+/// 提取一段合法 JSON 对象文本：优先识别围栏代码块（忽略尾部说明），否则做引号感知的括号平衡扫描。
+pub(crate) fn extract_json_object(raw: &str) -> Option<&str> {
+    let lines: Vec<&str> = raw.split('\n').collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        let run = t.chars().take_while(|&c| c == '`').count();
+        if run >= 3 && (t[run..].trim().is_empty() || t[run..].trim().eq_ignore_ascii_case("json")) {
+            let start_off: usize = lines[..=i].iter().map(|l| l.len() + 1).sum();
+            let (mut j, mut body_len) = (i + 1, 0usize);
+            while j < lines.len() {
+                let jt = lines[j].trim();
+                let jrun = jt.chars().take_while(|&c| c == '`').count();
+                if jrun >= run && jt[jrun..].trim().is_empty() {
+                    let inner = raw.get(start_off..start_off + body_len)?.trim();
+                    if inner.starts_with('{') && serde_json::from_str::<serde_json::Value>(inner).is_ok() { return Some(inner); }
+                    break;
+                }
+                body_len += lines[j].len() + usize::from(j + 1 < lines.len());
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+    let bytes = raw.as_bytes();
+    for idx in 0..bytes.len() {
+        if bytes[idx] != b'{' { continue; }
+        let (mut depth, mut in_str, mut esc) = (0usize, false, false);
+        for (end, &b) in bytes.iter().enumerate().skip(idx) {
+            if in_str { if esc { esc = false; } else if b == b'\\' { esc = true; } else if b == b'"' { in_str = false; } continue; }
+            match b {
+                b'"' => in_str = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let slice = &raw[idx..=end];
+                        if serde_json::from_str::<serde_json::Value>(slice).is_ok() { return Some(slice); }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// 零等待的确定性提炼兜底（文本很短、离线或模型返回异常 JSON 时使用）。
