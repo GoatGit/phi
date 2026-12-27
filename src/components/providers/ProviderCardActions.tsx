@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { deferAfterMenuClose } from "@/components/bots/taskCommands";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -203,7 +204,7 @@ export function ProviderCardActions({
             </DropdownMenuItem>
           )}
           {onOpenTerminal && (
-            <DropdownMenuItem onSelect={onOpenTerminal}>
+            <DropdownMenuItem onSelect={() => deferAfterMenuClose(onOpenTerminal)}>
               {t("provider.openTerminal")}
             </DropdownMenuItem>
           )}

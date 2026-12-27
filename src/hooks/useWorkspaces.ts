@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isTauri } from "@tauri-apps/api/core";
 import { subscribeRouterUpdated } from "@/lib/routerEvents";
@@ -217,8 +217,16 @@ export function useWorkspaces(terminalSessions: readonly TerminalSession[]) {
     [refresh, setActiveRoot],
   );
 
+  const pickingRef = useRef(false);
   const addWorkspaceByPicker = useCallback(async () => {
-    const directory = await settingsApi.pickDirectory().catch(() => null);
+    if (pickingRef.current) return null;
+    pickingRef.current = true;
+    let directory: string | null = null;
+    try {
+      directory = await settingsApi.pickDirectory().catch(() => null);
+    } finally {
+      pickingRef.current = false;
+    }
     if (!directory) return null;
     return await addWorkspaceByPath(directory);
   }, [addWorkspaceByPath]);

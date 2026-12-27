@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   FileText,
@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { taskSpecsApi, type ComposerSkillItem } from "@/lib/api/taskSpecs";
-import type { ComposerAttachment } from "./taskCommands";
+import { deferAfterMenuClose, type ComposerAttachment } from "./taskCommands";
 
 function basename(path: string): string {
   const clean = path.replace(/[\\/]+$/, "");
@@ -45,38 +45,41 @@ export function ComposerPlusMenu({
   disabled?: boolean;
   onAdd: (items: ComposerAttachment[]) => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const pickingRef = useRef(false);
   const [skillDialogOpen, setSkillDialogOpen] = useState(false);
   const [skills, setSkills] = useState<ComposerSkillItem[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillQuery, setSkillQuery] = useState("");
 
   const pickPaths = async (kind: "file" | "folder" | "image") => {
+    if (pickingRef.current || nodeId) return;
+    pickingRef.current = true;
+    setPicking(true);
     try {
       const selected = await open({
         directory: kind === "folder",
         multiple: kind !== "folder",
         filters:
           kind === "image"
-            ? [
-                {
-                  name: "图片",
-                  extensions: ["png", "jpg", "jpeg", "webp", "gif"],
-                },
-              ]
+            ? [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "bmp"] }]
             : undefined,
       });
       if (!selected) return;
       const list = Array.isArray(selected) ? selected : [selected];
-      const next: ComposerAttachment[] = list.map((p) => ({
-        id: `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        kind,
-        name: basename(p),
-        value: p,
-      }));
-      onAdd(next);
+      onAdd(list.map((p) => ({ id: `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, kind, name: basename(p), value: p })));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      pickingRef.current = false;
+      setPicking(false);
     }
+  };
+  const schedulePick = (kind: "file" | "folder" | "image") => {
+    if (pickingRef.current || nodeId) return;
+    setMenuOpen(false);
+    deferAfterMenuClose(() => void pickPaths(kind));
   };
 
   const openSkillPicker = async () => {
@@ -105,32 +108,32 @@ export function ComposerPlusMenu({
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            disabled={disabled}
+            disabled={disabled || picking}
             aria-label="添加文件、文件夹、技能或图片"
             className="flex h-7 w-7 items-center justify-center rounded-control border border-border/80 bg-subtle text-fg-2 transition-colors hover:bg-selected hover:text-fg-1 disabled:opacity-50"
           >
-            <Plus className="h-3.5 w-3.5" />
+            {picking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-44">
-          <DropdownMenuItem onSelect={() => void pickPaths("file")}>
+        <DropdownMenuContent align="start" className="w-48">
+          <DropdownMenuItem disabled={disabled || Boolean(nodeId)} onSelect={() => schedulePick("file")}>
             <FileText className="me-2 h-3.5 w-3.5" />
-            <span>引用文件</span>
+            <span>引用文件{nodeId ? "（仅本机）" : ""}</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void pickPaths("folder")}>
+          <DropdownMenuItem disabled={disabled || Boolean(nodeId)} onSelect={() => schedulePick("folder")}>
             <Folder className="me-2 h-3.5 w-3.5" />
-            <span>引用文件夹</span>
+            <span>引用文件夹{nodeId ? "（仅本机）" : ""}</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void pickPaths("image")}>
+          <DropdownMenuItem disabled={disabled || Boolean(nodeId)} onSelect={() => schedulePick("image")}>
             <ImageIcon className="me-2 h-3.5 w-3.5" />
-            <span>添加图片</span>
+            <span>添加图片{nodeId ? "（仅本机）" : ""}</span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void openSkillPicker()}>
+          <DropdownMenuItem onSelect={() => { setMenuOpen(false); deferAfterMenuClose(() => void openSkillPicker()); }}>
             <Sparkles className="me-2 h-3.5 w-3.5" />
             <span>引用技能{nodeId ? "（远端）" : ""}</span>
           </DropdownMenuItem>

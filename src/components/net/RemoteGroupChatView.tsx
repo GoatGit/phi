@@ -55,6 +55,8 @@ import {
   formatAttachmentsForPrompt,
   groupModeForSlashCommand,
   parseSlashTaskInput,
+  pathBasename,
+  registerComposerFileDropHandler,
   SLASH_TASK_COMMANDS,
   syncDraftPrefixForGroupMode,
   type ComposerAttachment,
@@ -588,10 +590,14 @@ export function RemoteGroupChatView({
 
   const activeWsName =
     workspaces.find((w) => w.root === mountedRoot)?.name ??
-    (mountedRoot ? mountedRoot.split("/").pop() : null);
+    (mountedRoot ? pathBasename(mountedRoot) : null);
+
+  useEffect(() => registerComposerFileDropHandler(() => {
+    toast.info("远端群聊暂不支持直接附加本地文件，请粘贴文本或使用远端技能。");
+  }), []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-bot-chat-pane className="flex min-h-0 flex-1 flex-col">
       <AppPageHeader
         truncateTitle
         title={

@@ -101,6 +101,7 @@ import type {
 } from "@/lib/api/net";
 import { useBots } from "@/hooks/useBots";
 import { BotChatPage } from "@/components/bots/BotChatPage";
+import { dispatchComposerFileDrop } from "@/components/bots/taskCommands";
 import { TuiStatusBar } from "@/components/shell/TuiStatusBar";
 import { TuiKeybindLayer } from "@/components/shell/TuiKeybindLayer";
 import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
@@ -978,8 +979,17 @@ function App() {
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         if (disposed || event.payload.type !== "drop") return;
-        const firstPath = event.payload.paths?.[0];
+        const paths = (event.payload.paths ?? []).filter(Boolean);
+        const firstPath = paths[0];
         if (!firstPath) return;
+        if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+        const pos = event.payload.position;
+        if (pos && typeof document.elementFromPoint === "function") {
+          const dpr = window.devicePixelRatio || 1;
+          if (document.elementFromPoint(pos.x / dpr, pos.y / dpr)?.closest?.("[data-bot-chat-pane]") && dispatchComposerFileDrop(paths)) {
+            return;
+          }
+        }
         void addWorkspaceByPathRef
           .current(firstPath)
           .then((added) => {
@@ -989,9 +999,13 @@ function App() {
             }
           })
           .catch((error) => {
-            if (!disposed) {
-              toast.error(extractErrorMessage(error));
+            if (disposed) return;
+            const msg = extractErrorMessage(error);
+            if (msg.includes("invalid-directory")) {
+              toast.error("请拖入文件夹以添加工作区；如需发送图片或文件，请进入对话页拖入。");
+              return;
             }
+            toast.error(msg);
           });
       })
       .then((fn) => {

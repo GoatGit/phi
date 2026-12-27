@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { deferAfterMenuClose } from "@/components/bots/taskCommands";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
@@ -235,6 +236,7 @@ export function TaskBoardPage({
   const boardSeqRef = useRef(0);
   const taskSpecsSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
+  const pickingWorkspaceRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -392,7 +394,14 @@ export function TaskBoardPage({
   };
 
   const handleAddWorkspace = async () => {
-    const directory = await settingsApi.pickDirectory().catch(() => null);
+    if (pickingWorkspaceRef.current) return;
+    pickingWorkspaceRef.current = true;
+    let directory: string | null = null;
+    try {
+      directory = await settingsApi.pickDirectory().catch(() => null);
+    } finally {
+      pickingWorkspaceRef.current = false;
+    }
     if (!directory) return;
     try {
       const info = await tasksApi.addWorkspace(directory);
@@ -1642,7 +1651,7 @@ export function TaskBoardPage({
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void handleAddWorkspace()}>
+              <DropdownMenuItem onSelect={() => deferAfterMenuClose(() => void handleAddWorkspace())}>
                 <FolderPlus
                   aria-hidden="true"
                   className="h-3.5 w-3.5 shrink-0"

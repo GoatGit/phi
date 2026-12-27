@@ -43,6 +43,7 @@ export function useImportExport(
   const [isExporting, setIsExporting] = useState(false);
   const importingRef = useRef(false);
   const exportingRef = useRef(false);
+  const selectingRef = useRef(false);
 
   const clearSelection = useCallback(() => {
     setSelectedFile("");
@@ -52,6 +53,8 @@ export function useImportExport(
   }, []);
 
   const selectImportFile = useCallback(async () => {
+    if (selectingRef.current) return;
+    selectingRef.current = true;
     try {
       const filePath = await settingsApi.openFileDialog();
       if (filePath) {
@@ -66,6 +69,8 @@ export function useImportExport(
           defaultValue: "选择文件失败",
         }),
       );
+    } finally {
+      selectingRef.current = false;
     }
   }, [t]);
 

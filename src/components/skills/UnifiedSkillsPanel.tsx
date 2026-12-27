@@ -7,6 +7,7 @@ import React, {
   type ReactNode,
 } from "react";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
+import { deferAfterMenuClose } from "@/components/bots/taskCommands";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpCircle,
@@ -990,7 +991,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[220px]">
-              <DropdownMenuItem onSelect={() => void handleInstallFromZip()}>
+              <DropdownMenuItem onSelect={() => deferAfterMenuClose(() => void handleInstallFromZip())}>
                 {t("skillsPage.addMenu.zip")}
               </DropdownMenuItem>
             </DropdownMenuContent>

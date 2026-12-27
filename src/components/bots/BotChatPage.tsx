@@ -94,6 +94,8 @@ import {
   formatAttachmentsForPrompt,
   groupModeForSlashCommand,
   parseSlashTaskInput,
+  pathsToComposerAttachments,
+  registerComposerFileDropHandler,
   SLASH_TASK_COMMANDS,
   syncDraftPrefixForGroupMode,
   type ComposerAttachment,
@@ -2526,8 +2528,19 @@ export function BotChatPage({
       </div>
     ) : null;
 
+  useEffect(() => registerComposerFileDropHandler((paths) => {
+    const next = pathsToComposerAttachments(paths);
+    if (next.length === 0) return;
+    setAttachments((prev) => {
+      const seen = new Set(prev.map((a) => a.value));
+      const unique = next.filter((a) => !seen.has(a.value));
+      return unique.length > 0 ? [...prev, ...unique] : prev;
+    });
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }), []);
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-bot-chat-pane className="flex min-h-0 flex-1 flex-col">
       {embedded ? (
         <div
           data-tui-topbar
@@ -3524,6 +3537,10 @@ export function BotChatPage({
                   const file = imageItem.getAsFile();
                   if (!file) return;
                   e.preventDefault();
+                  if (file.size > 10 * 1024 * 1024) {
+                    toast.error("粘贴的图片超过 10MB 限制");
+                    return;
+                  }
                   const ext =
                     file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") ||
                     "png";
@@ -3584,7 +3601,11 @@ export function BotChatPage({
                 <ComposerPlusMenu
                   disabled={sending || !activeThread}
                   onAdd={(items) =>
-                    setAttachments((prev) => [...prev, ...items])
+                    setAttachments((prev) => {
+                      const seen = new Set(prev.map((a) => a.value));
+                      const unique = items.filter((a) => !seen.has(a.value));
+                      return unique.length > 0 ? [...prev, ...unique] : prev;
+                    })
                   }
                 />
                 {targetKind === "group" && group && (
