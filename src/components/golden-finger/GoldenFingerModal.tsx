@@ -912,13 +912,22 @@ export function GoldenFingerModal({
     [availableBots],
   );
 
+  const flashBatchSourceRef = useRef<string>("");
+
   const toggleBatchMode = (nextBatch: boolean) => {
     setBatchMode(nextBatch);
-    if (!nextBatch || !envelope || batchItems.length > 0) return;
+    if (!nextBatch || !envelope) return;
+    const trimmedFlash = flashInput.trim();
+    const staleFlash =
+      isFlashMode && flashBatchSourceRef.current !== trimmedFlash;
+    if (batchItems.length > 0 && !staleFlash) return;
+    if (staleFlash) {
+      setBatchItems([]);
+    }
     const activeEnv: TaskCaptureEnvelope = isFlashMode
       ? {
           ...envelope,
-          rawContent: flashInput.trim(),
+          rawContent: trimmedFlash,
           trusted: false,
         }
       : envelope;
@@ -926,6 +935,9 @@ export function GoldenFingerModal({
       toast.info("请先输入或粘贴长方案，再点击拆多卡");
       setBatchMode(false);
       return;
+    }
+    if (isFlashMode) {
+      flashBatchSourceRef.current = trimmedFlash;
     }
     void runBatchDistill(
       activeEnv,

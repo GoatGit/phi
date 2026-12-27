@@ -57,45 +57,40 @@ const requestedPort =
     ? port
     : 38910;
 
-async function resolvePort(preferred) {
-  if (preferred > 0) return preferred;
-  return await new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once("error", reject);
-    probe.listen(0, hostname, () => {
-      const addr = probe.address();
-      const chosen = typeof addr === "object" && addr ? addr.port : 38910;
-      probe.close((err) => (err ? reject(err) : resolve(chosen)));
-    });
-  });
-}
-
-const actualPort = await resolvePort(requestedPort);
-
-// 确定真实监听端口后再创建 runtime，避免 publicOrigin 出现 :0
-const runtime = await createConnectorRuntime({
-  dataDir,
-  publicOrigin: `http://${hostname}:${actualPort}`,
-  encryptionKey: secrets.encryptionKey,
-  adminToken: secrets.adminToken,
-  runtimeToken: secrets.runtimeToken,
-});
+let runtime = null;
+let runtimeReady = null;
 
 const server = serve(
   {
-    fetch: (request) => runtime.fetch(request),
+    fetch: async (request) => {
+      if (runtimeReady) await runtimeReady;
+      return runtime.fetch(request);
+    },
     hostname,
-    port: actualPort,
+    port: requestedPort,
   },
   (info) => {
-    const line = JSON.stringify({
-      type: "ready",
-      origin: `http://${hostname}:${info.port}`,
-      mcpUrl: `http://${hostname}:${info.port}/mcp`,
-      port: info.port,
+    runtimeReady = createConnectorRuntime({
       dataDir,
+      publicOrigin: `http://${hostname}:${info.port}`,
+      encryptionKey: secrets.encryptionKey,
+      adminToken: secrets.adminToken,
+      runtimeToken: secrets.runtimeToken,
+    }).then((rt) => {
+      runtime = rt;
+      const line = JSON.stringify({
+        type: "ready",
+        origin: `http://${hostname}:${info.port}`,
+        mcpUrl: `http://${hostname}:${info.port}/mcp`,
+        port: info.port,
+        dataDir,
+      });
+      process.stdout.write(`${line}\n`);
     });
-    process.stdout.write(`${line}\n`);
+    runtimeReady.catch((err) => {
+      process.stderr.write(`Connector runtime init error: ${err?.message ?? err}\n`);
+      process.exit(1);
+    });
   },
 );
 

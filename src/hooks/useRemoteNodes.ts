@@ -37,8 +37,11 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backoffRef = useRef(10_000);
   const lastLoadAtRef = useRef(0);
+  const inFlightRef = useRef(false);
 
   const load = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     lastLoadAtRef.current = Date.now();
     const seq = ++seqRef.current;
     setLoading(true);
@@ -99,6 +102,7 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
     } catch {
       // ignore in non-Tauri test environments
     } finally {
+      inFlightRef.current = false;
       if (seq === seqRef.current) setLoading(false);
     }
   }, [pollMs]);
