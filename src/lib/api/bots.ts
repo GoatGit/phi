@@ -315,6 +315,7 @@ export const botsApi = {
       mode?: GroupMode;
       maxHops?: number;
       contenderBotIds?: string[];
+      attachedPaths?: string[];
     },
   ): Promise<SendMessageResult> {
     return invoke("bot_send_message", {
@@ -324,6 +325,7 @@ export const botsApi = {
       mode: options?.mode ?? null,
       maxHops: options?.maxHops ?? null,
       contenderBotIds: options?.contenderBotIds ?? null,
+      attachedPaths: options?.attachedPaths ?? null,
     });
   },
   selectArenaWinner(

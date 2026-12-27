@@ -4,6 +4,7 @@ export interface RemoteBotTurn {
   id: string;
   role: "user" | "assistant" | "error";
   content: string;
+  attachments?: unknown[];
   model?: string;
   elapsedMs?: number;
   promptForRetry?: string;
@@ -15,6 +16,7 @@ export interface RemoteGroupTurn {
   senderBotId?: string | null;
   senderName: string;
   content: string;
+  attachments?: unknown[];
   durationMs?: number | null;
   promptForRetry?: string;
   modeForRetry?: "mention" | "arena" | "relay";

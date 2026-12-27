@@ -61,6 +61,7 @@ import {
   type ParsedTaskDraft,
 } from "@/components/bots/taskCommands";
 import { taskSpecsApi } from "@/lib/api/taskSpecs";
+import { parseBlueprintFromText, stripBlueprintBlock } from "@/lib/api/autogov";
 
 const MODE_LABELS: Array<{ id: "mention" | "arena" | "relay"; label: string }> =
   [
@@ -189,6 +190,8 @@ export function RemoteGroupChatView({
     setFetchedWorkspaces(null);
     setWsError(null);
     setDraft("");
+    setAttachments([]);
+    setPendingTaskDraft(null);
     setCopiedId(null);
     setMode(
       group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
@@ -319,6 +322,7 @@ export function RemoteGroupChatView({
         senderBotId: r.senderBotId,
         senderName: r.senderName || "Bot",
         content: r.content,
+        attachments: (r as { attachments?: unknown[] }).attachments,
         durationMs: r.durationMs,
       }));
       const matched = remoteThreadsRef.current.find((t) => t.id === tid);
@@ -454,6 +458,7 @@ export function RemoteGroupChatView({
         senderBotId: r.senderBotId,
         senderName: r.senderName || "Bot",
         content: r.content,
+        attachments: (r as { attachments?: unknown[] }).attachments,
         durationMs: r.durationMs,
       }));
       patchGroupState(storeKey, (prev) => {
@@ -882,7 +887,15 @@ export function RemoteGroupChatView({
                         data-tui-bot-body
                         className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1"
                       >
-                        <BotMarkdown content={m.content} />
+                        <BotMarkdown content={stripBlueprintBlock(m.content)} />
+                        {(() => {
+                          const bp = parseBlueprintFromText(m.content);
+                          return bp ? (
+                            <div className="mt-2 rounded-control border border-border bg-subtle px-2.5 py-1.5 text-[11.5px] text-fg-2">
+                              远端建队蓝图：{bp.summary}（{bp.bots.length} Bot · {bp.groups.length} 群，请在该节点本地确认创建）
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
                     )}
                   </div>

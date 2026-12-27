@@ -83,6 +83,7 @@ import {
   autogovApi,
   parseBlueprintFromText,
   stripBlueprintBlock,
+  stripStreamingBlueprintTail,
   type TeamBlueprint,
 } from "@/lib/api/autogov";
 import {
@@ -173,6 +174,17 @@ function persistDrafts(map: Map<string, string>): void {
     }
   }, 300);
 }
+const BLUEPRINT_STATE_KEY = "phi:blueprint-state:v1";
+type BlueprintCardStatus = "applied" | "dismissed";
+const loadBlueprintStates = (): Record<string, BlueprintCardStatus> => {
+  try {
+    const raw = localStorage.getItem(BLUEPRINT_STATE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, BlueprintCardStatus>) : {};
+  } catch { return {}; }
+};
+const saveBlueprintStates = (m: Record<string, BlueprintCardStatus>) => {
+  try { localStorage.setItem(BLUEPRINT_STATE_KEY, JSON.stringify(Object.fromEntries(Object.entries(m).slice(-200)))); } catch {}
+};
 const draftsByThread = loadPersistedDrafts();
 const attachmentsByThread = new Map<string, ComposerAttachment[]>();
 const pendingOptimisticByThread = new Map<string, BotMessage>();
@@ -534,6 +546,15 @@ export function BotChatPage({
   const [pendingBlueprint, setPendingBlueprint] =
     useState<TeamBlueprint | null>(null);
   const [blueprintSubmitting, setBlueprintSubmitting] = useState(false);
+  const [blueprintStates, setBlueprintStates] = useState<Record<string, BlueprintCardStatus>>(loadBlueprintStates);
+  const updateBlueprintState = useCallback((id: string, status: BlueprintCardStatus | null) => {
+    setBlueprintStates((prev) => {
+      const next = { ...prev };
+      if (status) next[id] = status; else delete next[id];
+      saveBlueprintStates(next);
+      return next;
+    });
+  }, []);
   const [taskSubmitting, setTaskSubmitting] = useState(false);
   const [distillState, setDistillState] = useState<{
     sourceText: string;
@@ -678,6 +699,7 @@ export function BotChatPage({
     draftOwnerThreadRef.current = activeThreadId;
     blueprintSeqRef.current += 1;
     setPendingBlueprint(null);
+    setPendingTaskDraft(null);
     const restored = activeThreadId
       ? (draftsByThread.get(activeThreadId) ?? "")
       : "";
@@ -1429,13 +1451,18 @@ export function BotChatPage({
       }
 
       try {
+        const attachedPaths = sentAttachments
+          .filter((a) => a.kind === "file" || a.kind === "image")
+          .map((a) => a.value);
         const sendOptions: {
           mode?: GroupMode;
           maxHops?: number;
           contenderBotIds?: string[];
+          attachedPaths?: string[];
         } = {
           mode: effectiveMode,
           maxHops: effectiveMode === "relay" ? composerMaxHops : undefined,
+          attachedPaths,
         };
         if (effectiveMode === "arena" && isCustomArenaSelection) {
           sendOptions.contenderBotIds = activeArenaContenders.map((b) => b.id);
@@ -1452,6 +1479,7 @@ export function BotChatPage({
                 sentThreadId,
                 text || null,
                 continueRelay,
+                { attachedPaths },
               );
         setThreads((prev) =>
           prev.map((th) => (th.id === res.thread.id ? res.thread : th)),
@@ -1462,23 +1490,8 @@ export function BotChatPage({
           threadId: sentThreadId,
         });
         const hasErr = res.replies.some((r) => r.status === "error");
-        const hasAwait = res.replies.some(
-          (r) =>
-            r.status === "awaiting-user" ||
-            (typeof r.content === "string" &&
-              r.content.includes("[[AWAIT_USER]]")),
-        );
+        const hasAwait = res.replies.some((r) => r.status === "awaiting-user");
         playNotifyChime(hasErr ? "error" : hasAwait ? "needsYou" : "done");
-        // 若 Lead Bot 回复中包含自动治理建队蓝图，自动弹出「一键组建」确认卡
-        if (activeThreadIdRef.current === sentThreadId) {
-          for (let i = res.replies.length - 1; i >= 0; i -= 1) {
-            const bp = parseBlueprintFromText(res.replies[i].content);
-            if (bp) {
-              setPendingBlueprint(bp);
-              break;
-            }
-          }
-        }
         // 即使组件在等待期间被卸载再切回，也通过 completedThreadListeners 通知当前视图拉取最新消息
         if (activeThreadIdRef.current === sentThreadId) {
           setMessages((prev) => {
@@ -2785,6 +2798,19 @@ export function BotChatPage({
                           void handleSend(prevUser.content, false);
                         }
                       }}
+                      blueprintStatus={blueprintStates[msg.id] ?? null}
+                      blueprintSubmitting={blueprintSubmitting}
+                      onSetBlueprintStatus={(s) => updateBlueprintState(msg.id, s)}
+                      onApplyBlueprint={(finalBp) => {
+                        if (blueprintSubmittingRef.current) return;
+                        blueprintSubmittingRef.current = true;
+                        setBlueprintSubmitting(true);
+                        void autogovApi.applyBlueprint(finalBp).then((res) => {
+                          updateBlueprintState(msg.id, "applied");
+                          window.dispatchEvent(new CustomEvent("phi:bots-updated"));
+                          toast.success(`自动治理组建完成：新建 ${res.createdBots.length} Bot · ${res.createdGroups.length} 群`);
+                        }).catch((err) => toast.error(String(err))).finally(() => { blueprintSubmittingRef.current = false; setBlueprintSubmitting(false); });
+                      }}
                       onOpenWorkspaceBoard={onOpenWorkspaceBoard}
                     />
                   </div>
@@ -2958,7 +2984,7 @@ export function BotChatPage({
 
                       {hasStreamText && (
                         <div className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1">
-                          <BotMarkdown content={streamingReply!.text} />
+                          <BotMarkdown content={stripStreamingBlueprintTail(streamingReply!.text)} />
                         </div>
                       )}
                     </div>
@@ -4077,6 +4103,10 @@ function MessageBubble({
   onAppendMemory,
   onQuoteReply,
   onRetry,
+  blueprintStatus,
+  blueprintSubmitting,
+  onSetBlueprintStatus,
+  onApplyBlueprint,
   onOpenWorkspaceBoard,
 }: {
   message: BotMessage;
@@ -4090,6 +4120,10 @@ function MessageBubble({
   onAppendMemory?: (content: string, botId: string | null) => void;
   onQuoteReply: (content: string) => void;
   onRetry: () => void;
+  blueprintStatus?: BlueprintCardStatus | null;
+  blueprintSubmitting?: boolean;
+  onSetBlueprintStatus?: (status: BlueprintCardStatus | null) => void;
+  onApplyBlueprint?: (bp: TeamBlueprint) => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
 }) {
   const { t } = useTranslation();
@@ -4098,6 +4132,16 @@ function MessageBubble({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mountedRef = useRef(true);
+  const arenaAtt = message.attachments.find(
+    (a): a is Extract<BotAttachment, { kind: "arena-compare" }> => a.kind === "arena-compare",
+  );
+  const rawContentForBp = arenaAtt?.winnerBotId
+    ? (arenaAtt.candidates.find((c) => c.botId === arenaAtt.winnerBotId)?.content ?? message.content)
+    : message.content;
+  const inlineBlueprint = useMemo(
+    () => (message.senderKind !== "user" && message.status !== "error" ? parseBlueprintFromText(rawContentForBp) : null),
+    [message.senderKind, message.status, rawContentForBp],
+  );
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -4143,12 +4187,13 @@ function MessageBubble({
       a.kind === "execution-meta",
   );
 
-  const actionableContent =
+  const actionableContent = stripBlueprintBlock(
     arenaAttachment && arenaAttachment.winnerBotId
       ? (arenaAttachment.candidates.find(
           (c) => c.botId === arenaAttachment.winnerBotId,
         )?.content ?? message.content)
-      : message.content;
+      : message.content,
+  );
   const actionableBotId =
     arenaAttachment?.winnerBotId ?? message.senderBotId ?? null;
   const showActionBar =
@@ -4300,6 +4345,15 @@ function MessageBubble({
             <BotMarkdown content={stripBlueprintBlock(message.content)} />
           </div>
         )}
+
+        {inlineBlueprint && onApplyBlueprint && (blueprintStatus ? (
+          <div className="flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-1.5 text-[11.5px] text-fg-2">
+            <span className="truncate">{blueprintStatus === "applied" ? `已组建完成：${inlineBlueprint.summary}` : `已收起建队方案：${inlineBlueprint.summary}`}</span>
+            <button type="button" onClick={() => onSetBlueprintStatus?.(null)} className="shrink-0 font-medium text-action hover:underline">{blueprintStatus === "applied" ? "展开方案" : "重新展开"}</button>
+          </div>
+        ) : (
+          <TeamBlueprintCard key={inlineBlueprint.id} blueprint={inlineBlueprint} submitting={Boolean(blueprintSubmitting)} onCancel={() => onSetBlueprintStatus?.("dismissed")} onConfirm={onApplyBlueprint} />
+        ))}
 
         {showActionBar && (
           <div className="flex flex-wrap items-center gap-1 text-[11px] text-fg-3 opacity-55 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100">
@@ -4502,7 +4556,7 @@ function ArenaCompareCard({
               ) : (
                 <div className="max-h-72 overflow-y-auto">
                   <BotMarkdown
-                    content={cand.content}
+                    content={stripBlueprintBlock(cand.content)}
                     className="text-caption"
                   />
                 </div>

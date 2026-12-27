@@ -69,6 +69,7 @@ import {
   type ComposerAttachment,
   type ParsedTaskDraft,
 } from "@/components/bots/taskCommands";
+import { parseBlueprintFromText, stripBlueprintBlock } from "@/lib/api/autogov";
 import { taskSpecsApi } from "@/lib/api/taskSpecs";
 import { cn } from "@/lib/utils";
 
@@ -240,6 +241,7 @@ export function RemoteBotChatView({
                   ? "error"
                   : "assistant",
             content: m.content,
+            attachments: (m as { attachments?: unknown[] }).attachments,
             elapsedMs: m.durationMs ?? undefined,
           })),
         }));
@@ -548,11 +550,15 @@ export function RemoteBotChatView({
     const raw = overrideText ?? draft;
     const trimmed = raw.trim();
     if ((!trimmed && attachments.length === 0) || sending) return;
-    if (!overrideText && attachments.length === 0) {
+    if (!overrideText) {
       const parsed = parseSlashTaskInput(trimmed);
       if (parsed) {
-        setPendingTaskDraft(parsed);
+        setPendingTaskDraft({
+          ...parsed,
+          prompt: [parsed.prompt, formatAttachmentsForPrompt(attachments)].filter(Boolean).join("\n\n"),
+        });
         setDraft("");
+        setAttachments([]);
         return;
       }
     }
@@ -991,41 +997,52 @@ export function RemoteBotChatView({
                   }
                 >
                   {m.role === "assistant" ? (
-                    <>
-                      <div data-message-body>
-                        <BotMarkdown content={m.content} />
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-2 text-[11px] text-fg-3">
-                        <button
-                          type="button"
-                          onClick={() => void handleCopy(m.id, m.content)}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-subtle hover:text-fg-1"
-                        >
-                          {copiedId === m.id ? (
-                            <Check className="h-3 w-3" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
+                    (() => {
+                      const cleanText = stripBlueprintBlock(m.content);
+                      const bp = parseBlueprintFromText(m.content);
+                      return (
+                        <>
+                          <div data-message-body>
+                            <BotMarkdown content={cleanText} />
+                          </div>
+                          {bp && (
+                            <div className="mt-2 rounded-panel border border-border bg-subtle px-3 py-2 text-[11.5px] text-fg-2">
+                              远端建队蓝图：{bp.summary}（{bp.bots.length} Bot · {bp.groups.length} 群，请在该节点本地确认创建）
+                            </div>
                           )}
-                          <span>{copiedId === m.id ? "已复制" : "复制"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => quoteToDraft(m.content)}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-subtle hover:text-fg-1"
-                        >
-                          <Quote className="h-3 w-3" />
-                          <span>引用追问</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDistill(m.content)}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-fg-2 hover:bg-subtle hover:text-fg-1"
-                        >
-                          <GoldenFinger className="h-3 w-3 text-action" />
-                          <span>金手指 · 提炼任务</span>
-                        </button>
-                      </div>
-                    </>
+                          <div className="mt-1.5 flex items-center gap-2 text-[11px] text-fg-3">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopy(m.id, cleanText)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-subtle hover:text-fg-1"
+                            >
+                              {copiedId === m.id ? (
+                                <Check className="h-3 w-3" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>{copiedId === m.id ? "已复制" : "复制"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => quoteToDraft(cleanText)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-subtle hover:text-fg-1"
+                            >
+                              <Quote className="h-3 w-3" />
+                              <span>引用追问</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDistill(cleanText)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-fg-2 hover:bg-subtle hover:text-fg-1"
+                            >
+                              <GoldenFinger className="h-3 w-3 text-action" />
+                              <span>金手指 · 提炼任务</span>
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()
                   ) : m.role === "error" ? (
                     <div className="space-y-2">
                       <p className="whitespace-pre-wrap">{m.content}</p>

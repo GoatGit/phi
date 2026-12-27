@@ -2049,6 +2049,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                                 "senderBotId": m.sender_bot_id,
                                 "senderName": m.sender_name,
                                 "content": m.content,
+                                "attachments": m.attachments,
                                 "status": m.status.as_str(),
                                 "durationMs": m.duration_ms,
                                 "hopIndex": m.hop_index,

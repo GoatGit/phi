@@ -408,24 +408,36 @@ pub fn draft_team_blueprint(
     })
 }
 
-/// 从 Lead Bot 回复文本中提取可选的 `[[TEAM_BLUEPRINT]]{...}[[/TEAM_BLUEPRINT]]` 块。
+/// 从 Lead Bot 回复文本中提取可选的 `[[TEAM_BLUEPRINT]]{...}[[/TEAM_BLUEPRINT]]` 块（跳过围栏示例与内联提及，兼容单行代码围栏）。
 pub fn parse_blueprint_from_reply(text: &str) -> Option<TeamBlueprint> {
     const START: &str = "[[TEAM_BLUEPRINT]]";
     const END: &str = "[[/TEAM_BLUEPRINT]]";
-    let start = text.find(START)?;
-    let body = &text[start + START.len()..];
-    let end = body.find(END)?;
-    let raw = body[..end].trim();
-    let mut bp: TeamBlueprint = serde_json::from_str(raw).ok()?;
-    if bp.bots.is_empty() && bp.groups.is_empty() && bp.policy.is_none() {
-        return None;
+    let (mut search_from, mut last_valid) = (0usize, None);
+    while search_from < text.len() {
+        let Some(rel_start) = text[search_from..].find(START) else { break };
+        let body_start = search_from + rel_start + START.len();
+        let Some(rel_end) = text[body_start..].find(END) else { break };
+        let end_tag = body_start + rel_end;
+        if let Some(rel_nested) = text[body_start..end_tag].find(START) {
+            search_from = body_start + rel_nested;
+            continue;
+        }
+        let mut raw = text[body_start..end_tag].trim();
+        if let Some(rest) = raw.strip_prefix("```") {
+            let after_lang = rest.strip_prefix("json").or_else(|| rest.strip_prefix("JSON")).unwrap_or(rest).trim_start();
+            if let Some(inner) = after_lang.trim_end().strip_suffix("```") { raw = inner.trim(); }
+        }
+        if let Ok(mut bp) = serde_json::from_str::<TeamBlueprint>(raw) {
+            if !bp.bots.is_empty() || !bp.groups.is_empty() || bp.policy.is_some() {
+                if bp.id.trim().is_empty() { bp.id = format!("bp-{}", uuid::Uuid::new_v4().simple()); }
+                bp.bots.truncate(MAX_BLUEPRINT_BOTS);
+                bp.groups.truncate(MAX_BLUEPRINT_GROUPS);
+                last_valid = Some(bp);
+            }
+        }
+        search_from = end_tag + END.len();
     }
-    if bp.id.trim().is_empty() {
-        bp.id = format!("bp-{}", uuid::Uuid::new_v4().simple());
-    }
-    bp.bots.truncate(MAX_BLUEPRINT_BOTS);
-    bp.groups.truncate(MAX_BLUEPRINT_GROUPS);
-    Some(bp)
+    last_valid
 }
 
 /// 应用用户确认后的建队蓝图（L2：仅限前端确认卡触发，幂等跳过重名 Bot，绝不覆盖 Lead Bot）。
