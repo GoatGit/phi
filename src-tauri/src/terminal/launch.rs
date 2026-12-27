@@ -210,8 +210,9 @@ pub fn worker_flags(app: &str) -> Option<&'static [&'static str]> {
         "claude" => &["-p", "--permission-mode", "acceptEdits"],
         "gemini" => &["--approval-mode", "auto_edit"],
         // agy 没有 --approval-mode：对应物是 `--mode`（accept-edits / auto / plan，
-        // 见 `agy --help`）。和 Gemini CLI 同一口径：无人值守时至少要放开编辑。
-        "antigravity" => &["--mode", "accept-edits"],
+        // 见 `agy --help`）。`-p` 无头模式下 `accept-edits` 仍会因无法弹窗而自动拒绝
+        // `command` 工具并以退出码 0 结束；按用户选择默认跳过审批。
+        "antigravity" => &["--mode", "accept-edits", "--dangerously-skip-permissions"],
         "opencode" => &["run"],
         _ => return None,
     })
@@ -545,7 +546,7 @@ mod tests {
         assert_eq!(worker_flags("gemini").unwrap()[0], "--approval-mode");
         assert_eq!(
             worker_flags("antigravity").unwrap(),
-            &["--mode", "accept-edits"]
+            &["--mode", "accept-edits", "--dangerously-skip-permissions"]
         );
         assert_eq!(worker_flags("opencode").unwrap(), &["run"]);
         // 没有验证过非交互模式的 CLI 一字不加：宁可由卡死看门狗兜底，
@@ -616,6 +617,7 @@ mod tests {
             vec![
                 "--mode",
                 "accept-edits",
+                "--dangerously-skip-permissions",
                 "--conversation",
                 "conv-1",
                 &format!("-p={prompt}")

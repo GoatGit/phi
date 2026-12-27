@@ -302,17 +302,40 @@ impl WorkerRuntime for ZellijWorkers {
         command
             .arg("--session")
             .arg(SESSION)
-            .args(["action", "new-pane", "--name", &name, "--cwd"])
+            .args([
+                "action",
+                "new-tab",
+                "--no-focus",
+                "--layout-string",
+                LAYOUT,
+                "--name",
+                &name,
+                "--cwd",
+            ])
             .arg(&launch.cwd)
-            // `--` 之后全是 pane 的 argv：不再经过任何 shell 拼接。
+            // `--` 之后全是新 tab 唯一 pane 的 argv：不再经过任何 shell 拼接。
             .arg("--")
             .args(&launch.argv);
         let output = self.run_command(command)?;
         if !output.status.success() {
             let reason = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("zellij-new-pane-failed:{}", reason.trim()));
+            return Err(format!("zellij-new-tab-failed:{}", reason.trim()));
         }
-        let pane_id = parse_pane_id(&String::from_utf8_lossy(&output.stdout))?;
+        let tab_id = parse_tab_id(&String::from_utf8_lossy(&output.stdout))?;
+        let mut pane_id = None;
+        for _ in 0..READY_ATTEMPTS {
+            if let Ok(panes) = self.panes() {
+                if let Some(found) = find_pane_in_tab(&panes, tab_id) {
+                    pane_id = Some(found);
+                    break;
+                }
+            }
+            std::thread::sleep(READY_INTERVAL);
+        }
+        let Some(pane_id) = pane_id else {
+            let _ = self.close_tab(tab_id);
+            return Err("zellij-pane-id".into());
+        };
 
         let record = WorkerRecord {
             session_id: session_id.clone(),
@@ -389,13 +412,25 @@ impl WorkerRuntime for ZellijWorkers {
         // 这个 worker 的 pane 已经不在了：不能把人挂到同一个 session 里**别的**
         // worker 的画面上，那样标题写着 A、里面演的是 B。
         let panes = self.panes().unwrap_or_default();
-        if viewer_pane(&panes, pane).is_none() {
+        let Some(target) = panes.iter().find(|state| state.pane_id == pane) else {
             log::debug!("router viewer: pane already gone pane={pane}");
             return Ok(None);
+        };
+        // 每个新 worker 独占一个 tab：先切到该 tab，再聚焦其唯一 pane，
+        // 避免平铺挤成 6×6 小格子或被旧客户端焦点带到别的任务上。
+        if let Some(tab_id) = target.tab_id {
+            let tab_str = tab_id.to_string();
+            let switched =
+                self.run(&["--session", SESSION, "action", "go-to-tab-by-id", &tab_str])?;
+            if !switched.status.success() {
+                let reason = String::from_utf8_lossy(&switched.stderr);
+                log::debug!(
+                    "router viewer: switch tab failed tab={tab_id}: {}",
+                    reason.trim()
+                );
+            }
         }
         // `attach` 显示的是会话当前焦点的那块 pane，它自己不带「挂哪一块」的参数。
-        // 所以先把焦点挪到目标上，否则点 A 任务的「打开终端」会看到 B 任务的画面。
-        //
         // 失效的 pane 不会在这里被揭穿：实测 `focus-pane-id` 对不存在的 pane
         // 也返回 0、stderr 为空。真正起作用的是上面那次 `list-panes` 检查；
         // 这里的失败判断只当一道保险，zellij 将来改了行为也不会把人挂到错的 pane 上。
@@ -404,6 +439,14 @@ impl WorkerRuntime for ZellijWorkers {
             let reason = String::from_utf8_lossy(&focused.stderr);
             log::debug!("router viewer: focus failed pane={pane}: {}", reason.trim());
             return Ok(None);
+        }
+        // 兼容升级前留在同一 Tab #1 的旧 pane：同 tab 超过 1 块且未全屏时自动全屏，
+        // 避免被历史 exited pane 挤压成 6×6 小格子。
+        let shared_tab = target
+            .tab_id
+            .is_some_and(|tid| panes.iter().filter(|p| p.tab_id == Some(tid)).count() > 1);
+        if shared_tab && !target.is_fullscreen {
+            let _ = self.run(&["--session", SESSION, "action", "toggle-fullscreen"]);
         }
         let config = self.ensure_config()?;
         let mut environment = BTreeMap::new();
@@ -425,9 +468,7 @@ impl WorkerRuntime for ZellijWorkers {
         Ok(Some(ViewerPlan {
             app_id: record.app_id.clone(),
             title: format!("zellij · {}", record.task_id),
-            cwd: crate::config::get_app_config_dir()
-                .to_string_lossy()
-                .into_owned(),
+            cwd: viewer_cwd(&record.root, &crate::config::get_app_config_dir()),
             argv,
             environment,
             // 查看器只是旁路：界面的状态跟着 worker 走，不跟着这个窗格走。
@@ -453,16 +494,54 @@ impl ZellijWorkers {
         finished.sort_by_key(|pane| pane_number(&pane.pane_id));
         let excess = finished.len() - keep;
         for pane in finished.into_iter().take(excess) {
-            if let Err(error) = self.close_pane(&pane.pane_id) {
+            if let Some(tab_id) = pane
+                .tab_id
+                .filter(|&tid| panes.iter().filter(|p| p.tab_id == Some(tid)).count() == 1)
+            {
+                if let Err(error) = self.close_tab(tab_id) {
+                    log::debug!("router prune tab {tab_id} failed: {error}");
+                }
+            } else if let Err(error) = self.close_pane(&pane.pane_id) {
                 log::debug!("router prune pane {} failed: {error}", pane.pane_id);
             }
         }
+    }
+
+    fn close_tab(&self, tab_id: u64) -> Result<(), String> {
+        if !self.session_active() {
+            return Ok(());
+        }
+        let tab_str = tab_id.to_string();
+        let output = self.run(&["--session", SESSION, "action", "close-tab-by-id", &tab_str])?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let reason = String::from_utf8_lossy(&output.stderr);
+        let lower = reason.to_ascii_lowercase();
+        if lower.contains("no active session")
+            || lower.contains("session not found")
+            || lower.contains("tab not found")
+            || lower.contains("no tab with id")
+        {
+            return Ok(());
+        }
+        Err(format!("zellij-close-tab-failed:{}", reason.trim()))
     }
 
     fn close_pane(&self, pane: &str) -> Result<(), String> {
         if !self.session_active() {
             // session 整个不在了：pane 自然也没了，不算失败。
             return Ok(());
+        }
+        if let Ok(panes) = self.panes() {
+            if let Some(tab_id) = panes
+                .iter()
+                .find(|p| p.pane_id == pane)
+                .and_then(|p| p.tab_id)
+                .filter(|&tid| panes.iter().filter(|p| p.tab_id == Some(tid)).count() == 1)
+            {
+                return self.close_tab(tab_id);
+            }
         }
         let output = self.run(&[
             "--session",
@@ -513,6 +592,8 @@ pub(crate) struct PaneState {
     /// 命令已经结束、pane 还留着给人看（zellij 的 held pane）。
     pub held: bool,
     pub exit_status: Option<i32>,
+    pub tab_id: Option<u64>,
+    pub is_fullscreen: bool,
 }
 
 /// 可执行文件的候选来源，按可信度排列。
@@ -561,7 +642,24 @@ fn pane_number(pane_id: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// `new-tab` 成功时打印一行 tab 的数字 ID（如 `4`）。
+pub(crate) fn parse_tab_id(stdout: &str) -> Result<u64, String> {
+    stdout
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| "zellij-tab-id".to_string())
+}
+
+/// 在指定 tab 内找到唯一/首个非 plugin 的终端 pane。
+fn find_pane_in_tab(panes: &[PaneState], tab_id: u64) -> Option<String> {
+    panes
+        .iter()
+        .find(|pane| pane.tab_id == Some(tab_id))
+        .map(|pane| pane.pane_id.clone())
+}
+
 /// `new-pane` 成功时只打印一行 pane id（如 `terminal_3`）。
+#[allow(dead_code)]
 pub(crate) fn parse_pane_id(stdout: &str) -> Result<String, String> {
     let value = stdout.trim();
     let digits = value.strip_prefix("terminal_").unwrap_or("");
@@ -597,6 +695,23 @@ struct PaneJson {
     is_held: bool,
     #[serde(default)]
     exit_status: Option<i32>,
+    #[serde(default)]
+    tab_id: Option<u64>,
+    #[serde(default)]
+    is_fullscreen: bool,
+}
+
+/// 查看器会话的 `launch_cwd` 优先落回任务所在工作区根目录：
+/// 既让工作区「终端」页按 `cwdBelongsToWorkspace` 命中并显示查看器窗格，
+/// 又不占用 `.worktrees/<task>` 子目录以免妨碍工作树清理；
+/// 若工作区目录已不存在，再回退到配置目录。
+fn viewer_cwd(record_root: &str, fallback_dir: &std::path::Path) -> String {
+    let root = std::path::Path::new(record_root);
+    if !record_root.trim().is_empty() && root.is_dir() {
+        record_root.to_string()
+    } else {
+        fallback_dir.to_string_lossy().into_owned()
+    }
 }
 
 pub(crate) fn parse_panes(stdout: &str) -> Result<Vec<PaneState>, String> {
@@ -610,6 +725,8 @@ pub(crate) fn parse_panes(stdout: &str) -> Result<Vec<PaneState>, String> {
             exited: row.exited,
             held: row.is_held,
             exit_status: row.exit_status,
+            tab_id: row.tab_id,
+            is_fullscreen: row.is_fullscreen,
         })
         .collect())
 }
@@ -685,12 +802,16 @@ mod tests {
                     exited: false,
                     held: false,
                     exit_status: None,
+                    tab_id: None,
+                    is_fullscreen: false,
                 },
                 PaneState {
                     pane_id: "terminal_2".into(),
                     exited: true,
                     held: true,
                     exit_status: Some(3),
+                    tab_id: None,
+                    is_fullscreen: false,
                 },
             ]
         );
@@ -716,5 +837,42 @@ mod tests {
         assert!(CONFIG.contains("default_mode \"locked\""));
         assert!(CONFIG.contains("mouse_mode true"));
         assert!(CONFIG.contains("scroll_buffer_size"));
+    }
+
+    #[test]
+    fn viewer_cwd_prefers_existing_workspace_root_over_config_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path().join("workspace");
+        let cfg = tmp.path().join("config");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&cfg).unwrap();
+        let missing = tmp.path().join("missing");
+
+        assert_eq!(
+            viewer_cwd(&ws.to_string_lossy(), &cfg),
+            ws.to_string_lossy()
+        );
+        assert_eq!(
+            viewer_cwd(&missing.to_string_lossy(), &cfg),
+            cfg.to_string_lossy()
+        );
+        assert_eq!(viewer_cwd("   ", &cfg), cfg.to_string_lossy());
+    }
+
+    #[test]
+    fn worker_tabs_parse_id_and_resolve_pane() {
+        assert_eq!(parse_tab_id("7\n").unwrap(), 7);
+        for junk in ["", "terminal_3", "-1", "abc"] {
+            assert_eq!(parse_tab_id(junk).unwrap_err(), "zellij-tab-id");
+        }
+        let listing = r#"[
+          {"id": 10, "tab_id": 1, "is_plugin": true},
+          {"id": 11, "tab_id": 1, "is_plugin": false, "is_fullscreen": false},
+          {"id": 12, "tab_id": 2, "is_plugin": false, "is_fullscreen": true}
+        ]"#;
+        let panes = parse_panes(listing).unwrap();
+        assert_eq!(find_pane_in_tab(&panes, 2).as_deref(), Some("terminal_12"));
+        assert_eq!(find_pane_in_tab(&panes, 9), None);
+        assert!(panes[1].is_fullscreen);
     }
 }
