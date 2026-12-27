@@ -1748,6 +1748,8 @@ pub fn run() {
             bots::commands::task_spec_run_now,
             bots::commands::task_spec_resume,
             bots::commands::task_spec_fire_signal,
+            bots::commands::task_link_origin_thread,
+            bots::commands::bot_post_task_card,
             connectors::connector_probe_endpoint,
             net::commands::net_status,
             net::commands::net_start,

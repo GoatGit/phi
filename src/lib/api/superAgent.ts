@@ -634,6 +634,16 @@ export const superAgentApi = {
    */
   openWorker: (root: string, taskId: string) =>
     invoke<OpenedWorker>("task_open_worker", { root, taskId }),
+  /** 绑定看板任务与其发起会话，供任务终态自动回流汇报。 */
+  linkOriginThread: (root: string, taskId: string, threadId: string) =>
+    invoke<void>("task_link_origin_thread", { root, taskId, threadId }),
+  /** 在指定会话线程写入一条持久化任务卡片消息并广播刷新。 */
+  postTaskCard: (threadId: string, content: string, senderName?: string) =>
+    invoke<unknown>("bot_post_task_card", {
+      threadId,
+      content,
+      senderName: senderName ?? null,
+    }),
   /**
    * 查一个 worker 自己的状态。
    *

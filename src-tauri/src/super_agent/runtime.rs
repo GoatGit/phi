@@ -67,6 +67,9 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
                 || d.starts_with("settled-queued-done:")
                 || d.starts_with("queued-exhausted:")
         });
+    // 每次 tick 后检查是否有绑定发起会话的任务进入终态/待确认态（按 last_notified_key 去重，
+    // 确保 force_end_settle 等非 tick 转移也能回流汇报）。
+    notify_origin_threads(app, db.as_ref());
     if has_transitions {
         emit_router_updated(app, "tick");
         if !report.report.needs_you.is_empty() {
@@ -209,6 +212,84 @@ pub(crate) fn emit_router_updated(app: &tauri::AppHandle, reason: &str) {
             "at": store::now_ms(),
         }),
     );
+}
+
+/// 当看板任务进入 Done / NeedsYou / Failed 时，把 `## 结果` 与 `## 产物`
+/// 自动回流到发起该任务的会话线程，并标记去重键避免重复汇报。
+pub(crate) fn notify_origin_threads(app: &tauri::AppHandle, db: &crate::Database) {
+    let Ok(pending) = db.list_unnotified_origin_threads() else {
+        return;
+    };
+    for notice in pending {
+        let Ok(Some(thread)) = db.get_bot_thread(&notice.thread_id) else {
+            let _ = db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
+            continue;
+        };
+        let (title, outcome, artifacts) =
+            match crate::tasks::document::open(std::path::Path::new(&notice.root))
+                .and_then(|ws| crate::tasks::repository::read(&ws, &notice.task_id))
+            {
+                Ok(detail) => {
+                    let out = detail.outcome.unwrap_or_default();
+                    let arts: Vec<serde_json::Value> = detail
+                        .artifacts
+                        .into_iter()
+                        .take(8)
+                        .map(|a| serde_json::json!({ "label": a.label, "path": a.path }))
+                        .collect();
+                    (detail.task.title, out, arts)
+                }
+                Err(_) => (notice.task_id.clone(), String::new(), Vec::new()),
+            };
+        let payload = serde_json::json!({
+            "root": notice.root,
+            "taskId": notice.task_id,
+            "title": title,
+            "state": notice.state,
+            "outcome": outcome,
+            "artifacts": artifacts,
+            "detail": notice.detail,
+            "attempts": notice.attempts,
+            "durationMs": notice.duration_ms,
+            "workerApp": notice.worker_app,
+        });
+        let content = format!("[[PHI_TASK_RESULT:{payload}]]");
+        let sender_name = match notice.state.as_str() {
+            "done" => "任务已完成",
+            "needs-you" => "任务待你确认",
+            _ => "任务执行失败",
+        };
+        if db
+            .insert_bot_message(crate::bots::model::BotMessage {
+                id: uuid::Uuid::new_v4().to_string(),
+                thread_id: thread.id.clone(),
+                sender_kind: crate::bots::model::MessageSenderKind::Bot,
+                sender_bot_id: None,
+                sender_name: sender_name.into(),
+                content,
+                attachments: Vec::new(),
+                status: if notice.state == "failed" {
+                    crate::bots::model::MessageStatus::Error
+                } else {
+                    crate::bots::model::MessageStatus::Done
+                },
+                hop_index: 0,
+                duration_ms: notice.duration_ms,
+                created_at: store::now_ms(),
+            })
+            .is_ok()
+        {
+            let _ = db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
+            let _ = app.emit(
+                "bot:thread-updated",
+                serde_json::json!({
+                    "threadId": thread.id,
+                    "targetKind": thread.target_kind.as_str(),
+                    "targetId": thread.target_id,
+                }),
+            );
+        }
+    }
 }
 
 /// 带 30s 同类防抖的移动端零正文唤醒（防止百人并发时手机通知风暴）。

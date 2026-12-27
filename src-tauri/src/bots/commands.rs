@@ -2,7 +2,7 @@
 //!
 //! Bot 实体与 `router_settings.agents` 共享同一份事实来源（SSOT），所有修改自动同步。
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::bots::bridge::{
     create_structured_task, create_structured_task_batch, fallback_distill_batch,
@@ -834,6 +834,68 @@ pub async fn task_spec_fire_signal(
     detail: String,
 ) -> Result<usize, String> {
     Ok(crate::bots::task_specs::fire_signal_event(app, state.db.clone(), source, detail).await)
+}
+
+#[tauri::command]
+pub fn task_link_origin_thread(
+    state: State<'_, AppState>,
+    root: String,
+    task_id: String,
+    thread_id: String,
+) -> Result<(), String> {
+    let valid_root = crate::bots::bridge::validate_registered_workspace(&state.db, &root)
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .link_task_origin_thread(&valid_root, &task_id, &thread_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn bot_post_task_card(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    thread_id: String,
+    sender_name: Option<String>,
+    content: String,
+) -> Result<BotMessage, String> {
+    let thread = state
+        .db
+        .get_bot_thread(&thread_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "thread-not-found".to_string())?;
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Err("empty-task-card".into());
+    }
+    let msg = state
+        .db
+        .insert_bot_message(BotMessage {
+            id: uuid::Uuid::new_v4().to_string(),
+            thread_id: thread.id.clone(),
+            sender_kind: crate::bots::model::MessageSenderKind::Bot,
+            sender_bot_id: None,
+            sender_name: sender_name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "任务卡片".into()),
+            content: trimmed.to_string(),
+            attachments: Vec::new(),
+            status: crate::bots::model::MessageStatus::Done,
+            hop_index: 0,
+            duration_ms: None,
+            created_at: crate::super_agent::store::now_ms(),
+        })
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "bot:thread-updated",
+        serde_json::json!({
+            "threadId": thread.id,
+            "targetKind": thread.target_kind.as_str(),
+            "targetId": thread.target_id,
+        }),
+    );
+    Ok(msg)
 }
 
 const MAX_TEMP_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;

@@ -80,6 +80,12 @@ import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import { TeamBlueprintCard } from "./TeamBlueprintCard";
+import { TaskRunCard, TaskResultCard } from "./TaskRunCard";
+import {
+  formatTaskCardMessage,
+  parseTaskCardMessage,
+  parseTaskResultMessage,
+} from "./taskCardProtocol";
 import {
   autogovApi,
   parseBlueprintFromText,
@@ -118,7 +124,7 @@ import {
   type WorkspaceLiveStatus,
 } from "@/lib/api/bots";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
-import { taskErrorMessage, type TaskWorkspace } from "@/lib/api/tasks";
+import { taskErrorMessage, tasksApi, type TaskWorkspace } from "@/lib/api/tasks";
 import {
   normalizeWorkspacePath,
   workspaceBasename,
@@ -1894,8 +1900,58 @@ export function BotChatPage({
   const handleConfirmTask = useCallback(
     async (res: TaskConfirmResult) => {
       if (!targetId) return;
+      const wsRoot = activeThread?.workspaceRoot ?? defaultWorkspace ?? null;
+      const threadId = activeThreadIdRef.current;
       setTaskSubmitting(true);
       try {
+        // 统一执行归属（消除双重跑）：
+        // - 单次 + 已挂载工作区 + solo：直接落看板卡并交 super_agent 执行一次，不再重复建 once task_spec；
+        // - 定时 / 信号 / 未挂载工作区 / 竞跑 / 接力：落 task_specs（syncToBoard: false 防双建双跑）。
+        if (
+          res.triggerKind === "once" &&
+          wsRoot &&
+          res.pattern === "solo" &&
+          isTauri()
+        ) {
+          const assigneeId =
+            res.participantBotIds[0] ??
+            (targetKind === "bot" ? targetId : undefined);
+          const assigneeName = assigneeId
+            ? (allBots.find((b) => b.id === assigneeId)?.name ?? assigneeId)
+            : undefined;
+          const detail = await tasksApi.create(wsRoot, {
+            title: res.title,
+            description: res.prompt,
+            assignees: assigneeId ? [assigneeId] : [],
+          });
+          setPendingTaskDraft(null);
+          setDraft("");
+          setAttachments([]);
+          if (threadId) {
+            await superAgentApi
+              .linkOriginThread(wsRoot, detail.task.id, threadId)
+              .catch(() => {});
+            await superAgentApi
+              .postTaskCard(
+                threadId,
+                formatTaskCardMessage({
+                  kind: "board",
+                  root: wsRoot,
+                  taskId: detail.task.id,
+                  title: res.title,
+                  assignee: assigneeName ?? null,
+                }),
+                "任务已派发",
+              )
+              .catch(() => {});
+          }
+          toast.success(`已创建任务 ${detail.task.id}，正在启动…`);
+          void superAgentApi.start(wsRoot, detail.task.id).catch((e) => {
+            toast.error(e instanceof Error ? e.message : String(e));
+          });
+          return;
+        }
+
         const spec = await taskSpecsApi.create({
           title: res.title,
           prompt: res.prompt,
@@ -1904,8 +1960,8 @@ export function BotChatPage({
           targetKind,
           targetId,
           participantBotIds: res.participantBotIds,
-          workspaceRoot:
-            activeThread?.workspaceRoot ?? defaultWorkspace ?? null,
+          workspaceRoot: wsRoot,
+          syncToBoard: false,
           threadPolicy: res.threadPolicy,
           maxHops: res.maxHops,
           scheduleExpr: res.scheduleExpr,
@@ -1915,6 +1971,21 @@ export function BotChatPage({
         setPendingTaskDraft(null);
         setDraft("");
         setAttachments([]);
+        if (threadId && isTauri()) {
+          await superAgentApi
+            .postTaskCard(
+              threadId,
+              formatTaskCardMessage({
+                kind: "spec",
+                specId: spec.id,
+                title: res.title,
+                triggerKind: res.triggerKind,
+                pattern: res.pattern,
+              }),
+              res.triggerKind === "once" ? "任务已派发" : "自动化规则",
+            )
+            .catch(() => {});
+        }
         if (res.triggerKind === "once") {
           toast.success("已创建任务，正在执行…");
           void taskSpecsApi.runNow(spec.id).catch((e) => {
@@ -1931,7 +2002,13 @@ export function BotChatPage({
         setTaskSubmitting(false);
       }
     },
-    [activeThread?.workspaceRoot, defaultWorkspace, targetId, targetKind],
+    [
+      activeThread?.workspaceRoot,
+      allBots,
+      defaultWorkspace,
+      targetId,
+      targetKind,
+    ],
   );
 
   const slashMenuQuery =
@@ -2830,6 +2907,7 @@ export function BotChatPage({
                         }).catch((err) => toast.error(humanizeError(err))).finally(() => { blueprintSubmittingRef.current = false; setBlueprintSubmitting(false); });
                       }}
                       onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+                      onOpenWorkspaceTerminal={onOpenWorkspaceTerminal}
                     />
                   </div>
                 );
@@ -4136,6 +4214,7 @@ function MessageBubble({
   onSetBlueprintStatus,
   onApplyBlueprint,
   onOpenWorkspaceBoard,
+  onOpenWorkspaceTerminal,
 }: {
   message: BotMessage;
   allBots: RouterAgent[];
@@ -4153,6 +4232,7 @@ function MessageBubble({
   onSetBlueprintStatus?: (status: BlueprintCardStatus | null) => void;
   onApplyBlueprint?: (bp: TeamBlueprint) => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
+  onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
 }) {
   const { t } = useTranslation();
   const [steerText, setSteerText] = useState("");
@@ -4163,6 +4243,8 @@ function MessageBubble({
   const arenaAtt = message.attachments.find(
     (a): a is Extract<BotAttachment, { kind: "arena-compare" }> => a.kind === "arena-compare",
   );
+  const inlineTaskCard = parseTaskCardMessage(message.content);
+  const inlineTaskResult = parseTaskResultMessage(message.content);
   const rawContentForBp = arenaAtt?.winnerBotId
     ? (arenaAtt.candidates.find((c) => c.botId === arenaAtt.winnerBotId)?.content ?? message.content)
     : message.content;
@@ -4226,6 +4308,8 @@ function MessageBubble({
     arenaAttachment?.winnerBotId ?? message.senderBotId ?? null;
   const showActionBar =
     message.status !== "error" &&
+    !inlineTaskCard &&
+    !inlineTaskResult &&
     actionableContent.trim().length > 0 &&
     (!arenaAttachment || Boolean(arenaAttachment.winnerBotId));
 
@@ -4364,6 +4448,18 @@ function MessageBubble({
               <span>{t("bots.retry")}</span>
             </Button>
           </div>
+        ) : inlineTaskCard ? (
+          <TaskRunCard
+            card={inlineTaskCard}
+            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+            onOpenWorkspaceTerminal={onOpenWorkspaceTerminal}
+          />
+        ) : inlineTaskResult ? (
+          <TaskResultCard
+            result={inlineTaskResult}
+            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+            onQuoteReply={onQuoteReply}
+          />
         ) : (
           <div
             data-message-body

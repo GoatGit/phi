@@ -69,6 +69,19 @@ fn db_err(e: impl std::fmt::Display) -> AppError {
     AppError::Database(format!("Bots: {e}"))
 }
 
+#[derive(Clone, Debug)]
+pub struct TaskOriginNotice {
+    pub root: String,
+    pub task_id: String,
+    pub thread_id: String,
+    pub notify_key: String,
+    pub state: String,
+    pub detail: Option<String>,
+    pub attempts: i64,
+    pub duration_ms: Option<i64>,
+    pub worker_app: Option<String>,
+}
+
 pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS bot_groups (
@@ -110,7 +123,15 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_bot_messages_thread
-            ON bot_messages(thread_id, created_at ASC);",
+            ON bot_messages(thread_id, created_at ASC);
+        CREATE TABLE IF NOT EXISTS task_origin_threads (
+            root TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            thread_id TEXT NOT NULL,
+            last_notified_key TEXT,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (root, task_id)
+        );",
     )
     .map_err(db_err)?;
     Ok(())
@@ -347,6 +368,113 @@ impl Database {
         tx.execute("DELETE FROM bot_groups WHERE id = ?1", params![id])
             .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
+        Ok(())
+    }
+
+    // --------------------------------------------------------- task_origin_threads
+
+    fn ensure_task_origin_threads_table(conn: &rusqlite::Connection) -> Result<(), AppError> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS task_origin_threads (
+                root TEXT NOT NULL,
+                task_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                last_notified_key TEXT,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (root, task_id)
+            )",
+            [],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn link_task_origin_thread(
+        &self,
+        root: &str,
+        task_id: &str,
+        thread_id: &str,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        Self::ensure_task_origin_threads_table(&conn)?;
+        conn.execute(
+            "INSERT INTO task_origin_threads (root, task_id, thread_id, last_notified_key, created_at)
+             VALUES (?1, ?2, ?3, NULL, ?4)
+             ON CONFLICT(root, task_id) DO UPDATE SET
+                thread_id = excluded.thread_id,
+                last_notified_key = NULL",
+            params![root.trim(), task_id.trim(), thread_id.trim(), now_ms()],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// 列出已进入终态/待确认态、尚未回流汇报到发起会话的任务。
+    pub fn list_unnotified_origin_threads(&self) -> Result<Vec<TaskOriginNotice>, AppError> {
+        let conn = lock_conn!(self.conn);
+        Self::ensure_task_origin_threads_table(&conn)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT o.root, o.task_id, o.thread_id, o.last_notified_key,
+                        r.state, r.detail, r.attempts, r.started_at, r.ended_at, r.updated_at,
+                        r.worker_app
+                 FROM task_origin_threads o
+                 JOIN router_task_runs r
+                   ON r.root = o.root AND r.task_id = o.task_id
+                 WHERE r.state IN ('done', 'needs-you', 'failed')",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                let state: String = row.get(4)?;
+                let attempts: i64 = row.get(6)?;
+                let started_at: Option<i64> = row.get(7)?;
+                let ended_at: Option<i64> = row.get(8)?;
+                let updated_at: i64 = row.get(9)?;
+                let key = format!("{state}:{attempts}:{}", ended_at.unwrap_or(updated_at));
+                Ok((
+                    TaskOriginNotice {
+                        root: row.get(0)?,
+                        task_id: row.get(1)?,
+                        thread_id: row.get(2)?,
+                        notify_key: key,
+                        state,
+                        detail: row.get(5)?,
+                        attempts,
+                        duration_ms: match (started_at, ended_at) {
+                            (Some(s), Some(e)) if e >= s => Some(e - s),
+                            _ => None,
+                        },
+                        worker_app: row.get(10)?,
+                    },
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for item in rows {
+            let (notice, last_key) = item.map_err(db_err)?;
+            if last_key.as_deref() != Some(notice.notify_key.as_str()) {
+                out.push(notice);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn mark_task_origin_notified(
+        &self,
+        root: &str,
+        task_id: &str,
+        notify_key: &str,
+    ) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        Self::ensure_task_origin_threads_table(&conn)?;
+        conn.execute(
+            "UPDATE task_origin_threads SET last_notified_key = ?3
+             WHERE root = ?1 AND task_id = ?2",
+            params![root.trim(), task_id.trim(), notify_key],
+        )
+        .map_err(db_err)?;
         Ok(())
     }
 
@@ -1211,4 +1339,75 @@ pub(crate) fn compose_dual_memory_prompt_in(
     }
 
     (!out.is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_origin_threads_dedups_and_renotifies_on_new_attempt() -> Result<(), AppError> {
+        let db = Database::memory().expect("in-memory db");
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO router_task_runs
+                 (task_id, root, state, worker_app, attempts, detail, started_at, ended_at, updated_at)
+                 VALUES ('TASK-9', '/tmp/ws', 'working', 'antigravity', 1, NULL, 1000, NULL, 1500)",
+                [],
+            )
+            .expect("insert working run");
+        }
+
+        db.link_task_origin_thread("/tmp/ws", "TASK-9", "thread-1")
+            .expect("link origin");
+        // working 态不应回流
+        assert!(db
+            .list_unnotified_origin_threads()
+            .expect("list working")
+            .is_empty());
+
+        // 进入 done 态后应出现 1 条待汇报
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "UPDATE router_task_runs
+                 SET state = 'done', ended_at = 5000, updated_at = 5000
+                 WHERE root = '/tmp/ws' AND task_id = 'TASK-9'",
+                [],
+            )
+            .expect("mark done");
+        }
+        let first = db.list_unnotified_origin_threads().expect("list done");
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].thread_id, "thread-1");
+        assert_eq!(first[0].state, "done");
+        assert_eq!(first[0].duration_ms, Some(4000));
+
+        // 标记已汇报后去重生效
+        db.mark_task_origin_notified("/tmp/ws", "TASK-9", &first[0].notify_key)
+            .expect("mark notified");
+        assert!(db
+            .list_unnotified_origin_threads()
+            .expect("list after notify")
+            .is_empty());
+
+        // 重试产生新终态（attempts=2, failed）后应再次回流
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "UPDATE router_task_runs
+                 SET state = 'failed', attempts = 2, detail = 'boom', ended_at = 9000, updated_at = 9000
+                 WHERE root = '/tmp/ws' AND task_id = 'TASK-9'",
+                [],
+            )
+            .expect("mark failed retry");
+        }
+        let second = db.list_unnotified_origin_threads().expect("list retry");
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].state, "failed");
+        assert_eq!(second[0].attempts, 2);
+        assert_eq!(second[0].detail.as_deref(), Some("boom"));
+        Ok(())
+    }
 }

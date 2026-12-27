@@ -175,6 +175,7 @@ export function TaskBoardPage({
   const [allTaskSpecs, setAllTaskSpecs] = useState<TaskSpec[]>([]);
   const [specBusyId, setSpecBusyId] = useState<string | null>(null);
   const [showAllSpecs, setShowAllSpecs] = useState(false);
+  const [showHistoricalOnce, setShowHistoricalOnce] = useState(false);
   const [deleteSpecTarget, setDeleteSpecTarget] = useState<TaskSpec | null>(
     null,
   );
@@ -951,13 +952,22 @@ export function TaskBoardPage({
       activeRoot &&
         activeRoot.replace(/\\/g, "/").endsWith("/workspace/default"),
     );
-    const visibleSpecs = allTaskSpecs.filter((spec) => {
+    const wsSpecs = allTaskSpecs.filter((spec) => {
       // 只集中展示属于当前工作区的自动化/协作任务（未绑定目录的旧规则归入默认工作区）
-      const matchesWs = spec.workspaceRoot
+      return spec.workspaceRoot
         ? spec.workspaceRoot === activeRoot
         : isDefaultWs;
-      if (!matchesWs) return false;
-      if (boardFilter === "all") return true;
+    });
+    const isHistoricalOnce = (spec: TaskSpec) =>
+      spec.triggerKind === "once" && !spec.activeRunId;
+    const hiddenOnceCount =
+      boardFilter === "all" && !showHistoricalOnce
+        ? wsSpecs.filter(isHistoricalOnce).length
+        : 0;
+    const visibleSpecs = wsSpecs.filter((spec) => {
+      if (boardFilter === "all") {
+        return showHistoricalOnce || !isHistoricalOnce(spec);
+      }
       if (boardFilter === "needs_you") {
         return (
           spec.lastStatus === "awaiting_user" ||
@@ -1052,6 +1062,18 @@ export function TaskBoardPage({
               {chip.label}
             </button>
           ))}
+          {(hiddenOnceCount > 0 || showHistoricalOnce) &&
+            boardFilter === "all" && (
+              <button
+                type="button"
+                onClick={() => setShowHistoricalOnce((prev) => !prev)}
+                className="rounded-full px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                {showHistoricalOnce
+                  ? "收起历史单次规则"
+                  : `已隐藏 ${hiddenOnceCount} 条历史单次规则`}
+              </button>
+            )}
         </div>
         {visibleSpecs.length > 0 && (
           <div
