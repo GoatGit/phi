@@ -415,8 +415,11 @@ pub fn prepare_with(
         &resolved.executable.to_string_lossy(),
         &resolved.args,
     );
-    let mut environment: BTreeMap<String, String> =
-        BTreeMap::from([("PATH".to_string(), resolved.path)]);
+    let mut environment: BTreeMap<String, String> = BTreeMap::from([
+        ("PATH".to_string(), resolved.path),
+        ("TERM".to_string(), "xterm-256color".to_string()),
+        ("COLORTERM".to_string(), "truecolor".to_string()),
+    ]);
     if let Some((key, value)) = resolved.custom {
         environment.insert(key.into(), value);
     }
@@ -453,8 +456,11 @@ pub fn prepare_worker(
     extra_env: Vec<(String, String)>,
 ) -> Result<WorkerLaunch, String> {
     let resolved = resolve(app, cwd, arguments, extra_env)?;
-    let mut environment: BTreeMap<String, String> =
-        BTreeMap::from([("PATH".to_string(), resolved.path)]);
+    let mut environment: BTreeMap<String, String> = BTreeMap::from([
+        ("PATH".to_string(), resolved.path),
+        ("TERM".to_string(), "xterm-256color".to_string()),
+        ("COLORTERM".to_string(), "truecolor".to_string()),
+    ]);
     if let Some((key, value)) = resolved.custom {
         environment.insert(key.into(), value);
     }

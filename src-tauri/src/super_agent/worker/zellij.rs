@@ -22,8 +22,10 @@ use crate::super_agent::model::{DispatchOutcome, DispatchSpec};
 use crate::super_agent::store::{WorkerBackend, WorkerRecord};
 use crate::super_agent::worker::{ViewerPlan, WorkerRuntime, WorkerState};
 
-/// 所有后台 worker 共用的 session 名。
+/// 旧版共享 session 名（兼容存量未结束的 worker 记录）。
 pub(crate) const SESSION: &str = "phi-workers";
+/// 新版每 worker 独占 session 前缀：严格以 `phi-` 开头，避免误碰用户自己的 session。
+pub(crate) const WORKER_SESSION_PREFIX: &str = "phi-w-";
 /// 覆盖 zellij 可执行文件（开发与排障用）。
 const BINARY_ENV: &str = "PHI_ZELLIJ_BIN";
 /// 随包分发时与主程序放在一起的那个名字。
@@ -135,6 +137,8 @@ impl ZellijWorkers {
             .arg("--data-dir")
             .arg(&data)
             .env("ZELLIJ_SOCKET_DIR", &socket)
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
             .env_remove("ZELLIJ")
             .env_remove("ZELLIJ_SESSION_NAME")
             .env_remove("ZELLIJ_PANE_ID")
@@ -193,43 +197,43 @@ impl ZellijWorkers {
     /// 机器重启后 `phi-workers` 会以 `EXITED - attach to resurrect` 的身份出现，
     /// 拿它当「还在」会让第一次派发直接撞上 "There is no active session"。
     /// `list-panes` 只问活着的 server，答不上来就是没有。
-    fn session_active(&self) -> bool {
-        self.run(&["--session", SESSION, "action", "list-panes", "-a", "-j"])
+    fn session_active_in(&self, session: &str) -> bool {
+        self.run(&["--session", session, "action", "list-panes", "-a", "-j"])
             .map(|output| output.status.success())
             .unwrap_or(false)
     }
 
-    fn panes(&self) -> Result<Vec<PaneState>, String> {
-        let output = self.run(&["--session", SESSION, "action", "list-panes", "-a", "-j"])?;
+    fn panes_in(&self, session: &str) -> Result<Vec<PaneState>, String> {
+        let output = self.run(&["--session", session, "action", "list-panes", "-a", "-j"])?;
         if !output.status.success() {
             return Err("zellij-session-missing".into());
         }
         parse_panes(&String::from_utf8_lossy(&output.stdout))
     }
 
-    /// 保证 session 在。已经在了就什么都不做（不会抢用户当前的界面）。
-    fn ensure_session(&self) -> Result<(), String> {
-        if self.session_active() {
+    /// 保证指定 session 在。已经在了就什么都不做（不会抢用户当前的界面）。
+    fn ensure_session_in(&self, session: &str) -> Result<(), String> {
+        if self.session_active_in(session) {
             return Ok(());
         }
         // 上一次运行留下的会话元数据会被当成「可复活会话」：直接 attach 会把
         // 一堆早就结束的 pane 接回来。先删干净再建。`delete-session` 在会话
         // 还活着时会被拒绝（要求 --force），所以这一步不会误杀正在跑的 worker。
-        let _ = self.run(&["delete-session", SESSION]);
+        let _ = self.run(&["delete-session", session]);
         let output = self.run(&[
             "--layout-string",
             LAYOUT,
             "attach",
             "--create-background",
-            SESSION,
+            session,
         ])?;
         if !output.status.success() {
             let reason = String::from_utf8_lossy(&output.stderr);
             return Err(format!("zellij-create-failed:{}", reason.trim()));
         }
         for _ in 0..READY_ATTEMPTS {
-            if self.session_active() {
-                self.close_welcome_panes();
+            if self.session_active_in(session) {
+                self.close_welcome_panes_in(session);
                 return Ok(());
             }
             std::thread::sleep(READY_INTERVAL);
@@ -239,21 +243,50 @@ impl ZellijWorkers {
 
     /// 关掉默认布局自带的教程浮层。它是给人第一次用 zellij 时看的，
     /// 在 phi 的 worker 会话里只会挡住 attach 之后的画面。
-    fn close_welcome_panes(&self) {
-        let Ok(output) = self.run(&["--session", SESSION, "action", "list-panes", "-a", "-j"])
+    fn close_welcome_panes_in(&self, session: &str) {
+        let Ok(output) = self.run(&["--session", session, "action", "list-panes", "-a", "-j"])
         else {
             return;
         };
         for pane in welcome_panes(&String::from_utf8_lossy(&output.stdout)) {
             let _ = self.run(&[
                 "--session",
-                SESSION,
+                session,
                 "action",
                 "close-pane",
                 "--pane-id",
                 &pane,
             ]);
         }
+    }
+
+    fn tab_is_fullscreen(&self, session: &str, tab_id: u64) -> Option<bool> {
+        let output = self
+            .run(&["--session", session, "action", "list-tabs", "-j"])
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        parse_tab_fullscreen(&String::from_utf8_lossy(&output.stdout), tab_id)
+    }
+
+    fn kill_worker_session(&self, session: &str) -> Result<(), String> {
+        // 安全硬护栏：绝不允许 kill 非 `phi-w-` 前缀的会话（保护用户自己的 zellij）。
+        if !is_worker_session(session) {
+            return Err(format!("refuse-kill-non-worker-session:{session}"));
+        }
+        if self.session_active_in(session) {
+            let output = self.run(&["kill-session", session])?;
+            if !output.status.success() {
+                let reason = String::from_utf8_lossy(&output.stderr);
+                let lower = reason.to_ascii_lowercase();
+                if !lower.contains("not found") && !lower.contains("no active session") {
+                    return Err(format!("zellij-kill-session-failed:{}", reason.trim()));
+                }
+            }
+        }
+        let _ = self.run(&["delete-session", session]);
+        Ok(())
     }
 
     fn record(&self, session_id: &str) -> Option<WorkerRecord> {
@@ -293,42 +326,31 @@ impl WorkerRuntime for ZellijWorkers {
             extra_env,
         )?;
 
-        self.ensure_session()?;
-        // 结束了的 pane 会留着给人看（这是有意的），但没人收就会一直堆下去。
-        // 只保守清理：只动已经结束的，保留最近 8 个。
-        self.prune_finished(8);
+        // 结束了的独占 worker 会话保守清理：只动已退出的 `phi-w-*`，保留最近 8 个。
+        self.prune_finished_sessions(8);
         let name = pane_name(&spec.app_id, &spec.task_id);
-        // 实测 zellij 0.46.0 在 0 个附着客户端时，`action new-tab` 会静默返回 0
-        // 却不真正建出 tab/pane；只有存在活跃客户端时才能建独立满屏 tab，
-        // 无客户端（或 tab 未及时出现）时立即回退 `action new-pane`。
-        let pane_id = if self.has_attached_clients() {
-            match self.dispatch_in_new_tab(&name, &launch.cwd, &launch.argv) {
-                Ok(id) => id,
-                Err(err) => {
-                    log::warn!("router zellij new-tab fallback to new-pane: {err}");
-                    self.dispatch_in_new_pane(&name, &launch.cwd, &launch.argv)?
-                }
-            }
-        } else {
-            self.dispatch_in_new_pane(&name, &launch.cwd, &launch.argv)?
-        };
+        let session_name = worker_session_name(&spec.task_id, &session_id);
+        // 每个新 worker 独占一个 zellij session（单 tab 单无框 pane）：
+        // 彻底规避 zellij 0.46.0 在共享 session 下的 6x6 重叠、0 客户端 new-tab
+        // 静默失败、CLIENT_ID 焦点错位、以及 focus-pane-id 自动退出全屏等问题。
+        let pane_id =
+            self.dispatch_in_isolated_session(&session_name, &name, &launch.cwd, &launch.argv)?;
 
         let record = WorkerRecord {
             session_id: session_id.clone(),
             root: spec.root.clone(),
             task_id: spec.task_id.clone(),
             backend: WorkerBackend::Zellij,
-            session_name: Some(SESSION.to_string()),
+            session_name: Some(session_name.clone()),
             pane_id: Some(pane_id.clone()),
             app_id: spec.app_id.clone(),
             created_at: crate::super_agent::store::now_ms(),
         };
         let state = self.app.state::<crate::store::AppState>();
         if let Err(error) = state.db.put_worker(&record) {
-            // 归属写不下去就别留一个没人认领的 pane：它会一直占着一格，
-            // 而调度器再怎么查也查不到它。
+            // 归属写不下去就别留一个没人认领的会话。
             log::error!("router worker record failed task={}: {error}", spec.task_id);
-            let _ = self.close_pane(&pane_id);
+            let _ = self.kill_worker_session(&session_name);
             return Err(format!("worker-record-failed:{error}"));
         }
         Ok(DispatchOutcome::new(session_id, WorkerBackend::Zellij))
@@ -338,7 +360,10 @@ impl WorkerRuntime for ZellijWorkers {
         let Some(record) = self.record(session_id) else {
             return Ok(());
         };
-        if let Some(pane) = record.pane_id.as_deref() {
+        let session = record.session_name.as_deref().unwrap_or(SESSION);
+        if is_worker_session(session) {
+            self.kill_worker_session(session)?;
+        } else if let Some(pane) = record.pane_id.as_deref() {
             self.close_pane(pane)?;
         }
         let state = self.app.state::<crate::store::AppState>();
@@ -353,7 +378,8 @@ impl WorkerRuntime for ZellijWorkers {
         let Some(pane) = record.pane_id.as_deref() else {
             return WorkerState::Unknown;
         };
-        match self.panes() {
+        let session = record.session_name.as_deref().unwrap_or(SESSION);
+        match self.panes_in(session) {
             Ok(panes) => match panes.iter().find(|state| state.pane_id == pane) {
                 // pane 已经不在了：停了，但没有退出码。
                 None => WorkerState::Unknown,
@@ -385,44 +411,83 @@ impl WorkerRuntime for ZellijWorkers {
         let Some(pane) = record.pane_id.as_deref() else {
             return Ok(None);
         };
+        let session = record.session_name.as_deref().unwrap_or(SESSION);
         // 这个 worker 的 pane 已经不在了：不能把人挂到同一个 session 里**别的**
         // worker 的画面上，那样标题写着 A、里面演的是 B。
-        let panes = self.panes().unwrap_or_default();
+        let panes = self.panes_in(session).unwrap_or_default();
         let Some(target) = panes.iter().find(|state| state.pane_id == pane) else {
-            log::debug!("router viewer: pane already gone pane={pane}");
+            log::debug!("router viewer: pane already gone session={session} pane={pane}");
             return Ok(None);
         };
-        // 每个新 worker 独占一个 tab：先切到该 tab，再聚焦其唯一 pane，
-        // 避免平铺挤成 6×6 小格子或被旧客户端焦点带到别的任务上。
-        if let Some(tab_id) = target.tab_id {
-            let tab_str = tab_id.to_string();
-            let switched =
-                self.run(&["--session", SESSION, "action", "go-to-tab-by-id", &tab_str])?;
-            if !switched.status.success() {
-                let reason = String::from_utf8_lossy(&switched.stderr);
-                log::debug!(
-                    "router viewer: switch tab failed tab={tab_id}: {}",
-                    reason.trim()
-                );
+        if is_worker_session(session) {
+            // 新版独占会话只有这一块 pane，无需切 tab / 全屏竞态；确保无框并隐藏 bars。
+            let _ = self.run(&[
+                "--session",
+                session,
+                "action",
+                "set-pane-borderless",
+                "--pane-id",
+                pane,
+                "--borderless",
+            ]);
+            let _ = self.run(&["--session", session, "action", "hide-bars"]);
+        } else {
+            // 兼容旧版共享 `phi-workers` 会话：先切 tab 并聚焦目标 pane。
+            if let Some(tab_id) = target.tab_id {
+                let tab_str = tab_id.to_string();
+                let switched =
+                    self.run(&["--session", session, "action", "go-to-tab-by-id", &tab_str])?;
+                if !switched.status.success() {
+                    let reason = String::from_utf8_lossy(&switched.stderr);
+                    log::debug!(
+                        "router viewer: switch tab failed tab={tab_id}: {}",
+                        reason.trim()
+                    );
+                }
             }
-        }
-        // `attach` 显示的是会话当前焦点的那块 pane，它自己不带「挂哪一块」的参数。
-        // 失效的 pane 不会在这里被揭穿：实测 `focus-pane-id` 对不存在的 pane
-        // 也返回 0、stderr 为空。真正起作用的是上面那次 `list-panes` 检查；
-        // 这里的失败判断只当一道保险，zellij 将来改了行为也不会把人挂到错的 pane 上。
-        let focused = self.run(&["--session", SESSION, "action", "focus-pane-id", pane])?;
-        if !focused.status.success() {
-            let reason = String::from_utf8_lossy(&focused.stderr);
-            log::debug!("router viewer: focus failed pane={pane}: {}", reason.trim());
-            return Ok(None);
-        }
-        // 兼容升级前留在同一 Tab #1 的旧 pane：同 tab 超过 1 块且未全屏时自动全屏，
-        // 避免被历史 exited pane 挤压成 6×6 小格子。
-        let shared_tab = target
-            .tab_id
-            .is_some_and(|tid| panes.iter().filter(|p| p.tab_id == Some(tid)).count() > 1);
-        if shared_tab && !target.is_fullscreen {
-            let _ = self.run(&["--session", SESSION, "action", "toggle-fullscreen"]);
+            let focused = self.run(&["--session", session, "action", "focus-pane-id", pane])?;
+            if !focused.status.success() {
+                let reason = String::from_utf8_lossy(&focused.stderr);
+                log::debug!("router viewer: focus failed pane={pane}: {}", reason.trim());
+                return Ok(None);
+            }
+            // 实测 zellij 0.46.0：`focus-pane-id` 会把所在 tab 的全屏状态自动关掉，
+            // 所以必须在聚焦**之后**重新查询，并用 `--pane-id` 精确全屏目标 pane。
+            let shared_tab = target
+                .tab_id
+                .is_some_and(|tid| panes.iter().filter(|p| p.tab_id == Some(tid)).count() > 1);
+            if shared_tab {
+                let after = self.panes_in(session).unwrap_or_default();
+                let target_fs = after
+                    .iter()
+                    .find(|p| p.pane_id == pane)
+                    .map(|p| p.is_fullscreen)
+                    .unwrap_or(false);
+                let tab_fs = target
+                    .tab_id
+                    .and_then(|tid| self.tab_is_fullscreen(session, tid))
+                    .unwrap_or(target_fs);
+                if !target_fs || !tab_fs {
+                    let _ = self.run(&[
+                        "--session",
+                        session,
+                        "action",
+                        "toggle-fullscreen",
+                        "--pane-id",
+                        pane,
+                    ]);
+                }
+                let _ = self.run(&[
+                    "--session",
+                    session,
+                    "action",
+                    "set-pane-borderless",
+                    "--pane-id",
+                    pane,
+                    "--borderless",
+                ]);
+                let _ = self.run(&["--session", session, "action", "hide-bars"]);
+            }
         }
         let config = self.ensure_config()?;
         let mut environment = BTreeMap::new();
@@ -430,6 +495,8 @@ impl WorkerRuntime for ZellijWorkers {
             "ZELLIJ_SOCKET_DIR".to_string(),
             self.socket_dir().to_string_lossy().into_owned(),
         );
+        environment.insert("TERM".to_string(), "xterm-256color".to_string());
+        environment.insert("COLORTERM".to_string(), "truecolor".to_string());
         let mut argv = vec![self.binary.to_string_lossy().into_owned()];
         for arg in [
             "--config-dir",
@@ -437,7 +504,7 @@ impl WorkerRuntime for ZellijWorkers {
             "--data-dir",
             &self.data_dir().to_string_lossy(),
             "attach",
-            record.session_name.as_deref().unwrap_or(SESSION),
+            session,
         ] {
             argv.push(arg.to_string());
         }
@@ -454,31 +521,40 @@ impl WorkerRuntime for ZellijWorkers {
 }
 
 impl ZellijWorkers {
-    fn has_attached_clients(&self) -> bool {
-        self.run(&["--session", SESSION, "action", "list-clients"])
-            .map(|output| {
-                output.status.success()
-                    && has_clients_output(&String::from_utf8_lossy(&output.stdout))
-            })
-            .unwrap_or(false)
-    }
-
-    fn dispatch_in_new_tab(
+    fn dispatch_in_isolated_session(
         &self,
+        session: &str,
         name: &str,
         cwd: &std::path::Path,
         argv: &[String],
     ) -> Result<String, String> {
+        self.ensure_session_in(session)?;
+        let initial_pane = (0..READY_ATTEMPTS).find_map(|_| {
+            if let Ok(panes) = self.panes_in(session) {
+                if let Some(first) = panes.first() {
+                    return Some(first.pane_id.clone());
+                }
+            }
+            std::thread::sleep(READY_INTERVAL);
+            None
+        });
+        let Some(initial_pane) = initial_pane else {
+            let _ = self.kill_worker_session(session);
+            return Err("zellij-initial-pane-missing".into());
+        };
         let mut command = self.client()?;
         command
             .arg("--session")
-            .arg(SESSION)
+            .arg(session)
             .args([
                 "action",
-                "new-tab",
-                "--no-focus",
-                "--layout-string",
-                LAYOUT,
+                "new-pane",
+                "--in-place",
+                "--close-replaced-pane",
+                "--pane-id",
+                &initial_pane,
+                "--borderless",
+                "true",
                 "--name",
                 name,
                 "--cwd",
@@ -486,77 +562,65 @@ impl ZellijWorkers {
             .arg(cwd)
             .arg("--")
             .args(argv);
-        let output = self.run_command(command)?;
-        if !output.status.success() {
-            let reason = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("zellij-new-tab-failed:{}", reason.trim()));
-        }
-        let tab_id = parse_tab_id(&String::from_utf8_lossy(&output.stdout))?;
-        for _ in 0..12 {
-            if let Ok(panes) = self.panes() {
-                if let Some(found) = find_pane_in_tab(&panes, tab_id) {
-                    return Ok(found);
-                }
+        let output = match self.run_command(command) {
+            Ok(out) => out,
+            Err(err) => {
+                let _ = self.kill_worker_session(session);
+                return Err(err);
             }
-            std::thread::sleep(READY_INTERVAL);
-        }
-        let _ = self.close_tab(tab_id);
-        Err("zellij-new-tab-missing-pane".into())
-    }
-
-    fn dispatch_in_new_pane(
-        &self,
-        name: &str,
-        cwd: &std::path::Path,
-        argv: &[String],
-    ) -> Result<String, String> {
-        let mut command = self.client()?;
-        command
-            .arg("--session")
-            .arg(SESSION)
-            .args(["action", "new-pane", "--name", name, "--cwd"])
-            .arg(cwd)
-            .arg("--")
-            .args(argv);
-        let output = self.run_command(command)?;
+        };
         if !output.status.success() {
             let reason = String::from_utf8_lossy(&output.stderr);
+            let _ = self.kill_worker_session(session);
             return Err(format!("zellij-new-pane-failed:{}", reason.trim()));
         }
-        parse_pane_id(&String::from_utf8_lossy(&output.stdout))
+        match parse_pane_id(&String::from_utf8_lossy(&output.stdout)) {
+            Ok(id) => Ok(id),
+            Err(err) => {
+                let _ = self.kill_worker_session(session);
+                Err(err)
+            }
+        }
     }
 
-    /// 关掉最老的那几块已经结束的 pane，最多保留 `keep` 块。
-    ///
-    /// 只碰 exited / held 的：正在跑的 worker 一块都不能动。失败只记日志——
-    /// 清理是卫生问题，不该让一次派发因为清不掉旧 pane 而失败。
-    fn prune_finished(&self, keep: usize) {
-        let Ok(panes) = self.panes() else { return };
-        let mut finished: Vec<&PaneState> = panes
-            .iter()
-            .filter(|pane| pane.exited || pane.held)
-            .collect();
+    /// 清理已结束的独占 `phi-w-*` 会话，仅保留最近 `keep` 个供回看输出。
+    /// 绝不触碰非 `phi-w-` 前缀的会话，也绝不杀仍在运行中的 worker。
+    fn prune_finished_sessions(&self, keep: usize) {
+        let Ok(output) = self.run(&["list-sessions", "-n", "-s"]) else {
+            return;
+        };
+        if !output.status.success() {
+            return;
+        }
+        let sessions = parse_worker_sessions(&String::from_utf8_lossy(&output.stdout));
+        let mut finished: Vec<String> = Vec::new();
+        for session in sessions {
+            match self.panes_in(&session) {
+                Ok(panes) => {
+                    if panes.is_empty() || panes.iter().all(|p| p.exited || p.held) {
+                        finished.push(session);
+                    }
+                }
+                Err(_) => {
+                    // 已退出待复活的元数据，直接纳入清理候选。
+                    finished.push(session);
+                }
+            }
+        }
         if finished.len() <= keep {
             return;
         }
-        finished.sort_by_key(|pane| pane_number(&pane.pane_id));
+        // `list-sessions -n -s` 默认按创建顺序升序排列：先清理最老的。
         let excess = finished.len() - keep;
-        for pane in finished.into_iter().take(excess) {
-            if let Some(tab_id) = pane
-                .tab_id
-                .filter(|&tid| panes.iter().filter(|p| p.tab_id == Some(tid)).count() == 1)
-            {
-                if let Err(error) = self.close_tab(tab_id) {
-                    log::debug!("router prune tab {tab_id} failed: {error}");
-                }
-            } else if let Err(error) = self.close_pane(&pane.pane_id) {
-                log::debug!("router prune pane {} failed: {error}", pane.pane_id);
+        for session in finished.into_iter().take(excess) {
+            if let Err(error) = self.kill_worker_session(&session) {
+                log::debug!("router prune worker session {session} failed: {error}");
             }
         }
     }
 
     fn close_tab(&self, tab_id: u64) -> Result<(), String> {
-        if !self.session_active() {
+        if !self.session_active_in(SESSION) {
             return Ok(());
         }
         let tab_str = tab_id.to_string();
@@ -577,11 +641,11 @@ impl ZellijWorkers {
     }
 
     fn close_pane(&self, pane: &str) -> Result<(), String> {
-        if !self.session_active() {
+        if !self.session_active_in(SESSION) {
             // session 整个不在了：pane 自然也没了，不算失败。
             return Ok(());
         }
-        if let Ok(panes) = self.panes() {
+        if let Ok(panes) = self.panes_in(SESSION) {
             if let Some(tab_id) = panes
                 .iter()
                 .find(|p| p.pane_id == pane)
@@ -602,11 +666,6 @@ impl ZellijWorkers {
         if output.status.success() {
             return Ok(());
         }
-        // 已经不在的 pane 视作已停：这条路径要能被重入。
-        //
-        // 只认「pane 没了」与「session 没了」这两种说法。早先这里还认任意含
-        // `Session` 的错误，等于把 zellij 的真实失败（连不上 server、参数不认）
-        // 也当成已关闭——取消会假装成功，worker 其实还在后台跑。
         let reason = String::from_utf8_lossy(&output.stderr);
         let lower = reason.to_ascii_lowercase();
         if lower.contains("no active session")
@@ -684,6 +743,7 @@ pub(crate) fn pane_name(app_id: &str, task_id: &str) -> String {
 }
 
 /// pane id 里的序号。zellij 的 id 单调递增，所以序号就是「谁先谁后」。
+#[cfg_attr(not(test), allow(dead_code))]
 fn pane_number(pane_id: &str) -> u64 {
     pane_id
         .rsplit_once('_')
@@ -691,7 +751,68 @@ fn pane_number(pane_id: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// 独占 worker session 名：严格 `phi-w-` 前缀、全小写 ASCII、长度 ≤ 32。
+pub(crate) fn worker_session_name(task_id: &str, session_id: &str) -> String {
+    let task: String = task_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let task = task.trim_matches('-');
+    let short_task: String = if task.is_empty() {
+        "task".into()
+    } else {
+        task.chars().take(16).collect()
+    };
+    let short_id: String = session_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .take(8)
+        .collect();
+    let suffix = if short_id.is_empty() {
+        "0".into()
+    } else {
+        short_id
+    };
+    format!("{WORKER_SESSION_PREFIX}{short_task}-{suffix}")
+}
+
+fn is_worker_session(session: &str) -> bool {
+    session.starts_with(WORKER_SESSION_PREFIX)
+}
+
+/// 从 `zellij list-sessions -n -s` 输出中只筛出本实现创建的 `phi-w-*` 会话。
+fn parse_worker_sessions(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && is_worker_session(line))
+        .map(str::to_string)
+        .collect()
+}
+
+#[derive(serde::Deserialize)]
+struct TabJson {
+    tab_id: u64,
+    #[serde(default)]
+    is_fullscreen_active: bool,
+}
+
+fn parse_tab_fullscreen(stdout: &str, tab_id: u64) -> Option<bool> {
+    let tabs: Vec<TabJson> = serde_json::from_str(stdout).ok()?;
+    tabs.into_iter()
+        .find(|t| t.tab_id == tab_id)
+        .map(|t| t.is_fullscreen_active)
+}
+
 /// 判断 `list-clients` 输出里是否存在至少 1 个已附着客户端（跳过表头行）。
+#[cfg_attr(not(test), allow(dead_code))]
 fn has_clients_output(stdout: &str) -> bool {
     stdout
         .lines()
@@ -702,6 +823,7 @@ fn has_clients_output(stdout: &str) -> bool {
 }
 
 /// `new-tab` 成功时打印一行 tab 的数字 ID（如 `4`）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn parse_tab_id(stdout: &str) -> Result<u64, String> {
     stdout
         .trim()
@@ -710,6 +832,7 @@ pub(crate) fn parse_tab_id(stdout: &str) -> Result<u64, String> {
 }
 
 /// 在指定 tab 内找到唯一/首个非 plugin 的终端 pane。
+#[cfg_attr(not(test), allow(dead_code))]
 fn find_pane_in_tab(panes: &[PaneState], tab_id: u64) -> Option<String> {
     panes
         .iter()
@@ -944,5 +1067,27 @@ mod tests {
             "CLIENT_ID  ZELLIJ_PANE_ID RUNNING_COMMAND\n163        terminal_17    /bin/sh\n"
         ));
         assert!(!has_clients_output(""));
+    }
+
+    #[test]
+    fn worker_sessions_are_isolated_and_strictly_prefixed() {
+        let name = worker_session_name("TASK-5", "1234-5678-abcd-ef01");
+        assert_eq!(name, "phi-w-task-5-12345678");
+        assert!(is_worker_session(&name));
+        assert!(!is_worker_session("phi-workers"));
+        assert!(!is_worker_session("my-personal-session"));
+
+        let parsed = parse_worker_sessions(
+            "se\nfi\nphi-workers\nphi-w-task-4-aaaa1111\nphi-w-task-5-bbbb2222\n",
+        );
+        assert_eq!(
+            parsed,
+            vec!["phi-w-task-4-aaaa1111", "phi-w-task-5-bbbb2222"]
+        );
+
+        let tabs = r#"[{"tab_id": 0, "is_fullscreen_active": true}, {"tab_id": 2, "is_fullscreen_active": false}]"#;
+        assert_eq!(parse_tab_fullscreen(tabs, 0), Some(true));
+        assert_eq!(parse_tab_fullscreen(tabs, 2), Some(false));
+        assert_eq!(parse_tab_fullscreen(tabs, 9), None);
     }
 }
