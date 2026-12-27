@@ -2,7 +2,7 @@
 
 本页记录 PHI 当前发布版本中已知、可预期但尚未解决的限制。它不替代[安全策略](../SECURITY.md)或 Issue 跟踪：可复现的 Bug 请提交 [Issue](https://github.com/GoatGit/phi/issues/new/choose)，安全漏洞请通过[私密渠道](../SECURITY.md#reporting-a-vulnerability--报告漏洞)报告。
 
-适用范围：桌面端 `v2.0.6`、移动端 `mobile-v0.1.4` 及当前发布流程。相关限制解除后，本页会同步更新。
+适用范围：桌面端 `v2.0.7`、移动端 `mobile-v0.1.4` 及当前发布流程。相关限制解除后，本页会同步更新。
 
 ## 安装包签名
 
@@ -21,7 +21,7 @@
 
 ## 更新方式
 
-- 应用内「检查更新」只打开 GitHub Releases，当前不会自动下载或安装更新。
+- 桌面安装版支持通过应用内更新器检测、校验签名并下载更新；便携版（Portable）请前往 GitHub Releases 手动下载。
 - Windows 安装包在手动更新时同样可能触发 SmartScreen 提示。
 - macOS 更新包（`.tar.gz`）由 Tauri 更新器签名校验；Windows 与 Linux 的更新包 `.sig` 也只能证明更新包完整性，不证明操作系统级的发布者身份。
 

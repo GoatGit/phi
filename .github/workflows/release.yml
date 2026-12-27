@@ -1124,7 +1124,9 @@ jobs:
 
             🌐 **Only Official Website / 唯一官方网站 / 唯一の公式サイト**: [usephi.dev](https://usephi.dev)
 
-            Claude Code 供应商切换工具
+            多 Bots 工作台：拉群分工、赛马接力，代码各自在独立副本里改；内置模型网关，断线自动换；多端 P2P 协作，时时在线。
+
+            Your multi-bot workbench: divide work in groups, race ideas, and hand off tasks across isolated Git worktrees, with a built-in failover gateway and local-first multi-device sync.
 
             ### 下载
 

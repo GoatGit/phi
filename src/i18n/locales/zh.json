@@ -549,7 +549,7 @@
   },
   "app": {
     "title": "PHI",
-    "description": "Claude Code / Codex / Gemini CLI 管理工具"
+    "description": "多 Bots 工作台 · 内置模型网关与多端协作"
   },
   "common": {
     "unsavedLeaveTitle": "有未保存的修改",
@@ -602,11 +602,11 @@
   },
   "firstRunNotice": {
     "title": "欢迎使用 PHI",
-    "lead": "统一管理 Bots、工作区和各家供应商。",
-    "keepTitle": "原来的配置原样保留",
-    "keepBody": "之前配过的话，那些设置会存成名为 default 的供应商，不会被覆盖。",
-    "officialTitle": "想切回官方，点一下就行",
-    "officialBody": "列表里已经放好「官方」，切走前也会先把当前配置备份回 default。",
+    "lead": "你的多 Bots 工作台：拉群分工、赛马接力，代码各自在独立副本里改，内置模型网关与多端协作。",
+    "botsTitle": "一人指挥，分工协作",
+    "botsBody": "建好 Bot 和群组就能点名、同题竞跑或自动接力；需要时用「金手指」一键提炼成独立副本任务。",
+    "keepTitle": "本地优先，原配置不动",
+    "keepBody": "无需注册账号，记录与费用留在本机。已有工具配置会存成 default，切去官方或别家供应商都不会覆盖。",
     "confirm": "开始使用"
   },
   "apiKeyInput": {
@@ -943,7 +943,7 @@
       "checkToolUpdatesHelp": "打开后，每次启动 PHI 会查一次已安装的命令行应用有没有新版本，查到了就在侧栏「应用」上显示一个圆点。不会自动升级。",
       "advanced": "高级",
       "expertMode": "专家模式",
-      "expertModeHelp": "在设置目录里显示「应用」「配置目录」「全局代理」三个高级分区。日常切换供应商用不到它们。",
+      "expertModeHelp": "在设置目录里显示「应用」「配置目录」「全局代理」三个高级分区。日常协作和对话通常无需调整这些项。",
       "windowAndTerminal": "窗口与终端",
       "minimizeToTrayHelp": "打开时，点关闭按钮只隐藏窗口，PHI 留在系统托盘里继续运行（轻量模式在托盘菜单里）；关闭时点关闭按钮直接退出。",
       "terminalHelp": "点供应商卡片上的「打开终端」时用哪个终端。选的终端不可用时，改用系统默认终端。"

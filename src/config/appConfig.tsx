@@ -32,8 +32,8 @@ export const APP_IDS: AppId[] = [
 ];
 
 /**
- * 默认只显示三个核心 CLI；其余应用（含 coexist 模式的五个）在
- * 设置 → 通用 → 侧栏应用入口 里手动开启。老用户已保存的 visibleApps 不受影响。
+ * 默认展示全部 12 个内建主入口（其余 20 个可路由工具通过本地网关接入）。
+ * 老用户已保存的 visibleApps 不受影响。
  */
 export const DEFAULT_VISIBLE_APPS: VisibleApps = {
   claude: true,

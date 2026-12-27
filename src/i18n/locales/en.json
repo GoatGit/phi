@@ -549,7 +549,7 @@
   },
   "app": {
     "title": "PHI",
-    "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
+    "description": "Multi-bot workbench with a built-in model gateway and multi-device sync"
   },
   "common": {
     "unsavedLeaveTitle": "Unsaved changes",
@@ -602,11 +602,11 @@
   },
   "firstRunNotice": {
     "title": "Welcome to PHI",
-    "lead": "Orchestrate global Bots, local workspaces, and multi-engine providers in one workbench.",
-    "keepTitle": "Your current setup is untouched",
-    "keepBody": "If you had these tools configured, that setup is saved as a provider named default. Nothing was overwritten.",
-    "officialTitle": "Back to official in one click",
-    "officialBody": "An Official provider is already in the list. PHI backs up your current config to default before each switch, so you can go either way.",
+    "lead": "Your multi-bot workbench: divide work in groups, race ideas, and hand off tasks across isolated copies with a built-in gateway and multi-device sync.",
+    "botsTitle": "One person, a full team",
+    "botsBody": "Set up Bots and groups to mention, run Arena comparisons, or auto-relay. Distill any result into an isolated worktree task with Golden Finger.",
+    "keepTitle": "Local-first, existing setup untouched",
+    "keepBody": "No account needed—history and costs stay on your machine. Existing tool configs are saved as default so switching to Official or another provider never overwrites them.",
     "confirm": "Get started"
   },
   "apiKeyInput": {
@@ -943,7 +943,7 @@
       "checkToolUpdatesHelp": "When on, PHI checks your installed command-line apps for new versions each time it starts, and shows a dot on Apps in the sidebar if it finds one. Nothing is upgraded automatically.",
       "advanced": "Advanced",
       "expertMode": "Expert mode",
-      "expertModeHelp": "Show the advanced settings sections: Apps, Config directories, and Global proxy. You don't need them for everyday provider switching.",
+      "expertModeHelp": "Show the advanced settings sections: Apps, Config directories, and Global proxy. You usually don't need these for everyday work.",
       "windowAndTerminal": "Window and terminal",
       "minimizeToTrayHelp": "When on, the close button only hides the window and PHI keeps running in the system tray (lightweight mode is in the tray menu). When off, the close button quits.",
       "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used."

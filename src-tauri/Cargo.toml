@@ -1,7 +1,7 @@
 [package]
 name = "phi"
 version = "2.0.7"
-description = "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
+description = "Multi-bot workbench with a built-in model gateway and local-first multi-device sync"
 authors = ["Jason Young"]
 license = "MIT"
 repository = "https://github.com/GoatGit/phi"

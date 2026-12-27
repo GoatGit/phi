@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
-import { RotateCcw, ShieldCheck } from "@/components/icons/phiIconSet";
+import { ShieldCheck, Users } from "@/components/icons/phiIconSet";
 import {
   Dialog,
   DialogContent,
@@ -82,14 +82,14 @@ export function FirstRunNoticeDialog() {
         </DialogHeader>
         <div className="space-y-2 px-6 pb-5 pt-1">
           <NoticePoint
+            icon={<Users className="h-4 w-4" />}
+            title={t("firstRunNotice.botsTitle")}
+            body={t("firstRunNotice.botsBody")}
+          />
+          <NoticePoint
             icon={<ShieldCheck className="h-4 w-4" />}
             title={t("firstRunNotice.keepTitle")}
             body={t("firstRunNotice.keepBody")}
-          />
-          <NoticePoint
-            icon={<RotateCcw className="h-4 w-4" />}
-            title={t("firstRunNotice.officialTitle")}
-            body={t("firstRunNotice.officialBody")}
           />
         </div>
         <DialogFooter>

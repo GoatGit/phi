@@ -549,7 +549,7 @@
   },
   "app": {
     "title": "PHI",
-    "description": "Claude Code / Codex / Gemini CLI 全方位輔助工具"
+    "description": "多 Bots 工作台 · 內建模型閘道與多端協作"
   },
   "common": {
     "unsavedLeaveTitle": "有未儲存的修改",
@@ -602,11 +602,11 @@
   },
   "firstRunNotice": {
     "title": "歡迎使用 PHI",
-    "lead": "在一個工作台裡統一編排全域 Bots、本機工作區與多引擎供應商。",
-    "keepTitle": "原本的設定原樣保留",
-    "keepBody": "之前設定過的話，那些設定會存成名為 default 的供應商，不會被覆蓋。",
-    "officialTitle": "想切回官方，點一下就行",
-    "officialBody": "清單裡已經放好「官方」，切走前也會先把目前設定備份回 default。",
+    "lead": "你的多 Bots 工作台：拉群分工、賽馬接力，程式碼各自在獨立副本裡改，內建模型閘道與多端協作。",
+    "botsTitle": "一人指揮，分工協作",
+    "botsBody": "建好 Bot 和群組就能點名、同題競跑或自動接力；需要時用「金手指」一鍵提煉成獨立副本任務。",
+    "keepTitle": "本機優先，原設定不動",
+    "keepBody": "無需註冊帳號，紀錄與費用留在本機。已有工具設定會存成 default，切去官方或別家供應商都不會覆蓋。",
     "confirm": "開始使用"
   },
   "apiKeyInput": {
@@ -943,7 +943,7 @@
       "checkToolUpdatesHelp": "開啟後，每次啟動 PHI 會查一次已安裝的命令列應用有沒有新版本，查到了就在側欄「應用」上顯示一個圓點。不會自動升級。",
       "advanced": "進階",
       "expertMode": "專家模式",
-      "expertModeHelp": "在設定目錄裡顯示「應用」「配置目錄」「全域代理」三個進階分區。日常切換供應商用不到它們。",
+      "expertModeHelp": "在設定目錄裡顯示「應用」「配置目錄」「全域代理」三個進階分區。日常協作和對話通常無需調整這些項目。",
       "windowAndTerminal": "視窗與終端機",
       "minimizeToTrayHelp": "開啟時，點關閉按鈕只隱藏視窗，PHI 留在系統匣裡繼續執行（輕量模式在系統匣選單裡）；關閉時點關閉按鈕直接結束。",
       "terminalHelp": "點供應商卡片上的「開啟終端機」時用哪個終端機。選的終端機無法使用時，改用系統預設終端機。"
