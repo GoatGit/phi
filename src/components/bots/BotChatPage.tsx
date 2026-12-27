@@ -1136,9 +1136,12 @@ export function BotChatPage({
         .listThreads(targetKind, targetId)
         .then((rows) => {
           if (disposed) return;
-          setThreads(rows);
-          if (!activeThreadIdRef.current && rows[0]?.id) {
-            setActiveThreadId(rows[0].id);
+          const visible = lockedWorkspaceRoot
+            ? rows.filter((r) => r.workspaceRoot === lockedWorkspaceRoot)
+            : rows;
+          setThreads(visible);
+          if (!activeThreadIdRef.current && visible[0]?.id) {
+            setActiveThreadId(visible[0].id);
           }
         })
         .catch(() => {});
@@ -1396,8 +1399,7 @@ export function BotChatPage({
               .filter(Boolean)
               .join("\n\n"),
           });
-          setDraft("");
-          setAttachments([]);
+          // 保留草稿与附件，避免用户取消 TaskConfirmCard 时丢失内容。
           return;
         }
       }
@@ -3546,6 +3548,7 @@ export function BotChatPage({
                     file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") ||
                     "png";
                   const filename = uniqueAttachmentFilename("paste", ext);
+                  const pasteThreadId = activeThreadIdRef.current;
                   const reader = new FileReader();
                   reader.onload = () => {
                     const dataUrl =
@@ -3556,6 +3559,7 @@ export function BotChatPage({
                     void botsApi
                       .saveTempAttachment(filename, base64Data)
                       .then((savedPath) => {
+                        if (activeThreadIdRef.current !== pasteThreadId) return;
                         setAttachments((prev) => [
                           ...prev,
                           {

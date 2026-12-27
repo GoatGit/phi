@@ -996,6 +996,7 @@ function InboundRoutingSection({
   ) => {
     setSaving(true);
     try {
+      const prevConfig = config;
       const normalized: InboundRouteConfig = {
         ...nextConfig,
         secretToken:
@@ -1004,19 +1005,24 @@ function InboundRoutingSection({
             : nextConfig.secretToken,
       };
       setConfig(normalized);
-      const next = await connectorsApi.inboundSave(normalized);
-      setStatus(next);
-      setConfig(next.config);
-      if (!silent) {
-        toast.success(
-          next.running
-            ? zh
-              ? `入站路由已开启（127.0.0.1:${next.config.port}）`
-              : `Inbound router active (127.0.0.1:${next.config.port})`
-            : zh
-              ? "入站路由已关闭"
-              : "Inbound router paused",
-        );
+      try {
+        const next = await connectorsApi.inboundSave(normalized);
+        setStatus(next);
+        setConfig(next.config);
+        if (!silent) {
+          toast.success(
+            next.running
+              ? zh
+                ? `入站路由已开启（127.0.0.1:${next.config.port}）`
+                : `Inbound router active (127.0.0.1:${next.config.port})`
+              : zh
+                ? "入站路由已关闭"
+                : "Inbound router paused",
+          );
+        }
+      } catch (innerError) {
+        setConfig(prevConfig);
+        throw innerError;
       }
     } catch (error) {
       toast.error(extractErrorMessage(error));

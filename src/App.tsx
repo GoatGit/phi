@@ -1090,6 +1090,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => openSettings(section))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
     setRouteAppRequest(null);
@@ -1110,6 +1111,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => selectApp(app, page))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
     setRouteAppRequest(null);
@@ -1124,6 +1126,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => selectLocalApp(appId))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setRouteAppRequest(null);
     setActiveLocalApp(appId);
@@ -1152,6 +1155,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => openPage(page))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
     setRouteAppRequest(null);
@@ -1170,6 +1174,7 @@ function App() {
 
   useTrayNavigation((navigation) => {
     const navigate = () => {
+      setSelectedRemote(null);
       if (navigation.page) {
         if (navigation.page === "usage") setUsageAppFilter("all");
         setCurrentView(navigation.page);
@@ -1237,9 +1242,11 @@ function App() {
           return;
         }
         if (latest.kind === "bot") {
+          setSelectedRemote(null);
           if (latest.threadId) setPreferredBotThreadId(latest.threadId);
           setCurrentView(botView(latest.id));
         } else if (latest.kind === "group") {
+          setSelectedRemote(null);
           if (latest.threadId) setPreferredBotThreadId(latest.threadId);
           setCurrentView(groupView(latest.id));
         } else if (latest.kind === "review") {
@@ -2858,7 +2865,10 @@ function App() {
                   onDeleted={async () => {
                     try {
                       const allConflicts = await checkAllEnvConflicts();
-                      const flatConflicts = Object.values(allConflicts).flat();
+                      const flatConflicts =
+                        allConflicts && typeof allConflicts === "object"
+                          ? Object.values(allConflicts).flat()
+                          : [];
                       setEnvConflicts(flatConflicts);
                       if (flatConflicts.length === 0) {
                         setShowEnvBanner(false);

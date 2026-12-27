@@ -230,10 +230,12 @@ export function RemoteBotChatView({
         if (seq !== msgLoadSeqRef.current || botKeyRef.current !== keyAtStart) {
           return;
         }
-        patchBotState(keyAtStart, () => ({
+        patchBotState(keyAtStart, (prev) => ({
           threadId: tid,
-          sending: false,
-          activeRequestId: null,
+          sending:
+            prev.threadId === tid && prev.activeRequestId ? prev.sending : false,
+          activeRequestId:
+            prev.threadId === tid ? prev.activeRequestId : null,
           messages: list.map((m) => ({
             id: m.id,
             role:
@@ -559,8 +561,7 @@ export function RemoteBotChatView({
           ...parsed,
           prompt: [parsed.prompt, formatAttachmentsForPrompt(attachments)].filter(Boolean).join("\n\n"),
         });
-        setDraft("");
-        setAttachments([]);
+        // 保留草稿与附件，避免用户取消确认卡片时丢失输入。
         return;
       }
     }

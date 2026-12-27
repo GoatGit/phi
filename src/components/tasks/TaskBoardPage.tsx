@@ -171,6 +171,7 @@ export function TaskBoardPage({
     controlledRoot !== undefined ? controlledRoot : readStoredRoot(),
   );
   const [board, setBoard] = useState<TaskBoard | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [allTaskSpecs, setAllTaskSpecs] = useState<TaskSpec[]>([]);
   const [specBusyId, setSpecBusyId] = useState<string | null>(null);
   const [showAllSpecs, setShowAllSpecs] = useState(false);
@@ -297,6 +298,7 @@ export function TaskBoardPage({
     void (async () => {
       setLoading(true);
       setBoard(null);
+      setBoardError(null);
       setDetail(null);
       try {
         const list = await loadWorkspaces();
@@ -319,7 +321,9 @@ export function TaskBoardPage({
               if (!disposed) {
                 setBoard(null);
                 if (String(error) !== "no-backlog") {
-                  toast.error(taskErrorMessage(error, t));
+                  const msg = taskErrorMessage(error, t);
+                  setBoardError(msg);
+                  toast.error(msg);
                 }
               }
             }
@@ -802,6 +806,32 @@ export function TaskBoardPage({
       );
     }
     if (!board) {
+      if (active && boardError) {
+        return (
+          <div className="p-6">
+            <Notice
+              tone="danger"
+              title={t("tasks.loadFailed", { defaultValue: "加载看板失败" })}
+              actions={
+                <Button
+                  size="compact"
+                  variant="outline"
+                  onClick={() => {
+                    setBoardError(null);
+                    void loadBoard(active.root).catch((err) => {
+                      setBoardError(taskErrorMessage(err, t));
+                    });
+                  }}
+                >
+                  {t("common.retry", { defaultValue: "重试" })}
+                </Button>
+              }
+            >
+              {boardError}
+            </Notice>
+          </div>
+        );
+      }
       // 登记过但一个都打不开时，不要停在「正在读取」上
       return active ? (
         <div className="p-6 text-caption text-fg-3">{t("tasks.loading")}</div>

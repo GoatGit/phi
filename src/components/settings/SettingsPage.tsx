@@ -217,6 +217,10 @@ export function SettingsPage({
   );
 
   const isBusy = useMemo(() => isLoading && !settings, [isLoading, settings]);
+  const isError = !isLoading && !settings;
+  const refetch = () => {
+    window.location.reload();
+  };
 
   const appConfigDirty =
     (appConfigDir?.trim() || undefined) !==
@@ -415,6 +419,15 @@ export function SettingsPage({
           ) : isBusy ? (
             <div className="flex h-full items-center justify-center py-24">
               <Loader2 className="h-8 w-8 animate-spin text-fg-3" />
+            </div>
+          ) : isError ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
+              <p className="m-0 text-body text-fg-2">
+                {t("settings.loadFailed", { defaultValue: "设置加载失败" })}
+              </p>
+              <Button variant="outline" size="compact" onClick={refetch}>
+                {t("common.retry", { defaultValue: "重试" })}
+              </Button>
             </div>
           ) : (
             <SettingsBody>{renderSection()}</SettingsBody>

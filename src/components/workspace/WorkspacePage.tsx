@@ -299,6 +299,7 @@ export function WorkspacePage({
     rootSessions,
     handleLaunchCli,
     handleSplitCli,
+    handleCloseWorkspaceSession,
     onSelectWorkspaceTerminal,
     requestClose: terminals.requestClose,
   });
@@ -312,6 +313,7 @@ export function WorkspacePage({
     rootSessions,
     handleLaunchCli,
     handleSplitCli,
+    handleCloseWorkspaceSession,
     onSelectWorkspaceTerminal,
     requestClose: terminals.requestClose,
   };
@@ -331,7 +333,7 @@ export function WorkspacePage({
         return true;
       }
       if (action === "close") {
-        if (target) ctx.requestClose(target);
+        if (target) ctx.handleCloseWorkspaceSession(target);
         return true;
       }
       if (action.startsWith("split:")) {
