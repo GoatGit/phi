@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::{
     chat_bridge,
     forwarder::ActiveConnectionGuard,
-    handler_config::{CODEX_PARSER_CONFIG, OPENAI_PARSER_CONFIG},
+    handler_config::{CLAUDE_PARSER_CONFIG, CODEX_PARSER_CONFIG, OPENAI_PARSER_CONFIG},
     handler_context::RequestContext,
     hyper_client::ProxyResponse,
     protocol,
@@ -173,24 +173,26 @@ async fn convert_stream(
         .clone()
         .unwrap_or_else(|| ctx.request_model.clone());
 
-    // Chat → Anthropic 一跳：Anthropic SSE 直接变成 Chat chunk，不再经过 Responses。
+    // Chat → Anthropic 一跳：在原始 Anthropic SSE 上挂采集器（即使客户端省略
+    // stream_options.include_usage 也不丢用量），再转成 Chat SSE。
     if upstream == Upstream::Anthropic {
-        let chat = protocol::create_chat_sse_stream_from_anthropic(raw, model, include_usage);
-        let usage_collector =
-            create_usage_collector(ctx, state, status.as_u16(), &OPENAI_PARSER_CONFIG);
-        let tapped = create_logged_passthrough_stream(
-            chat,
+        let raw_usage_collector =
+            create_usage_collector(ctx, state, status.as_u16(), &CLAUDE_PARSER_CONFIG);
+        let tapped_raw = create_logged_passthrough_stream(
+            raw,
             ctx.tag,
-            usage_collector,
+            raw_usage_collector,
             ctx.streaming_timeout_config(),
             connection_guard,
         );
+        let chat =
+            protocol::create_chat_sse_stream_from_anthropic(tapped_raw, model, include_usage);
         let mut builder = axum::response::Response::builder().status(status);
         for (key, value) in &rebuilt_sse_headers(headers) {
             builder = builder.header(key, value);
         }
         return builder
-            .body(axum::body::Body::from_stream(tapped))
+            .body(axum::body::Body::from_stream(chat))
             .map_err(|error| {
                 log::error!("[ChatBridge] Failed to build streaming Chat response: {error}");
                 ProxyError::Internal(format!("Failed to build streaming response: {error}"))

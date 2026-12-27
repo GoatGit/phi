@@ -53,7 +53,7 @@ mod process_output;
 mod prompt;
 mod prompt_files;
 mod provider;
-mod proxy;
+pub mod proxy;
 mod report_card;
 mod services;
 mod session_manager;

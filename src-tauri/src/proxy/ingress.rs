@@ -336,7 +336,8 @@ async fn authenticate_inner(
         .filter_map(|name| {
             let value = headers.get(*name)?.to_str().ok()?;
             if *name == "authorization" {
-                value.strip_prefix("Bearer ")
+                let (scheme, cred) = value.split_once(' ')?;
+                scheme.eq_ignore_ascii_case("bearer").then_some(cred)
             } else {
                 Some(value)
             }

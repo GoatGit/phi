@@ -337,12 +337,12 @@ impl TokenUsage {
     pub fn from_codex_stream_events_auto(events: &[Value]) -> Option<Self> {
         log::debug!("[Codex] 智能解析流式事件，共 {} 个事件", events.len());
 
-        // 先尝试 Codex Responses API 格式 (response.completed 事件)
+        // 先尝试 Codex Responses API 格式 (response.completed / response.incomplete 事件)
         for event in events {
             if let Some(event_type) = event.get("type").and_then(|v| v.as_str()) {
-                if event_type == "response.completed" {
+                if matches!(event_type, "response.completed" | "response.incomplete") {
                     if let Some(response) = event.get("response") {
-                        log::debug!("[Codex] 找到 response.completed 事件");
+                        log::debug!("[Codex] 找到 {event_type} 事件");
                         if let Some(parsed) = Self::from_codex_response_auto(response) {
                             return Some(parsed);
                         }
@@ -472,6 +472,8 @@ impl TokenUsage {
     pub fn from_gemini_stream_chunks(chunks: &[Value]) -> Option<Self> {
         let mut total_input = 0u32;
         let mut total_tokens = 0u32;
+        let mut total_candidates = 0u32;
+        let mut total_thoughts = 0u32;
         let mut total_cache_read = 0u32;
         let mut model: Option<String> = None;
         let mut message_id: Option<String> = None;
@@ -483,6 +485,12 @@ impl TokenUsage {
                 }
                 if let Some(v) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
                     total_tokens = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage.get("candidatesTokenCount").and_then(|v| v.as_u64()) {
+                    total_candidates = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage.get("thoughtsTokenCount").and_then(|v| v.as_u64()) {
+                    total_thoughts = u32::try_from(v).unwrap_or(u32::MAX);
                 }
                 if let Some(v) = usage
                     .get("cachedContentTokenCount")
@@ -503,8 +511,12 @@ impl TokenUsage {
             }
         }
 
-        // 输出 tokens = 总 tokens - 输入 tokens
-        let total_output = total_tokens.saturating_sub(total_input);
+        // 输出 tokens = 优先 total - input；缺失 totalTokenCount 时回退 candidates + thoughts。
+        let total_output = if total_tokens > 0 {
+            total_tokens.saturating_sub(total_input)
+        } else {
+            total_candidates.saturating_add(total_thoughts)
+        };
 
         if total_input > 0 || total_output > 0 || total_cache_read > 0 {
             Some(Self {
