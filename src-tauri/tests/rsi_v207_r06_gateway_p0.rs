@@ -65,13 +65,34 @@ fn usage_parser_handles_cache_write_and_gemini_all_cache_hits() {
 #[test]
 fn proxy_never_treats_null_error_field_as_error_and_recovers_ledger() {
     for (name, src) in [
-        ("ledger_observer", include_str!("../src/proxy/ledger_observer.rs")),
-        ("gateway_observer", include_str!("../src/proxy/gateway_observer.rs")),
-        ("streaming_codex_chat", include_str!("../src/proxy/providers/streaming_codex_chat.rs")),
-        ("chat_to_anthropic", include_str!("../src/proxy/providers/chat_to_anthropic.rs")),
-        ("streaming_codex_anthropic", include_str!("../src/proxy/providers/streaming_codex_anthropic.rs")),
-        ("transform_codex_anthropic", include_str!("../src/proxy/providers/transform_codex_anthropic.rs")),
-        ("codec_anthropic", include_str!("../src/proxy/protocol/codec/anthropic.rs")),
+        (
+            "ledger_observer",
+            include_str!("../src/proxy/ledger_observer.rs"),
+        ),
+        (
+            "gateway_observer",
+            include_str!("../src/proxy/gateway_observer.rs"),
+        ),
+        (
+            "streaming_codex_chat",
+            include_str!("../src/proxy/providers/streaming_codex_chat.rs"),
+        ),
+        (
+            "chat_to_anthropic",
+            include_str!("../src/proxy/providers/chat_to_anthropic.rs"),
+        ),
+        (
+            "streaming_codex_anthropic",
+            include_str!("../src/proxy/providers/streaming_codex_anthropic.rs"),
+        ),
+        (
+            "transform_codex_anthropic",
+            include_str!("../src/proxy/providers/transform_codex_anthropic.rs"),
+        ),
+        (
+            "codec_anthropic",
+            include_str!("../src/proxy/protocol/codec/anthropic.rs"),
+        ),
     ] {
         assert!(
             !src.contains("get(\"error\").is_some()"),

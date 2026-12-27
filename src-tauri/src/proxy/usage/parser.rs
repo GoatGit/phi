@@ -430,22 +430,28 @@ impl TokenUsage {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let prompt_tokens = usage.get("promptTokenCount")?.as_u64().map(|v| u32::try_from(v).unwrap_or(u32::MAX))?;
-        let output_tokens = if let Some(total) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
-            u32::try_from(total).unwrap_or(u32::MAX).saturating_sub(prompt_tokens)
-        } else {
-            let candidates = usage
-                .get("candidatesTokenCount")
-                .and_then(|v| v.as_u64())
-                .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
-                .unwrap_or(0);
-            let thoughts = usage
-                .get("thoughtsTokenCount")
-                .and_then(|v| v.as_u64())
-                .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
-                .unwrap_or(0);
-            candidates.saturating_add(thoughts)
-        };
+        let prompt_tokens = usage
+            .get("promptTokenCount")?
+            .as_u64()
+            .map(|v| u32::try_from(v).unwrap_or(u32::MAX))?;
+        let output_tokens =
+            if let Some(total) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
+                u32::try_from(total)
+                    .unwrap_or(u32::MAX)
+                    .saturating_sub(prompt_tokens)
+            } else {
+                let candidates = usage
+                    .get("candidatesTokenCount")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+                    .unwrap_or(0);
+                let thoughts = usage
+                    .get("thoughtsTokenCount")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+                    .unwrap_or(0);
+                candidates.saturating_add(thoughts)
+            };
 
         Some(Self {
             input_tokens: prompt_tokens,

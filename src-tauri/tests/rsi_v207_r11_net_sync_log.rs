@@ -11,7 +11,9 @@ fn transport_respects_user_paused_bounds_inbound_and_blocks_rce_writes() {
         "get_or_connect_peer must reject dialing while user_paused"
     );
 
-    let sr = src.find("pub async fn stop_runtime(").expect("stop_runtime");
+    let sr = src
+        .find("pub async fn stop_runtime(")
+        .expect("stop_runtime");
     let sr_body: String = src[sr..].chars().take(500).collect();
     assert!(
         sr_body.contains("startup_lock().lock().await"),
@@ -31,7 +33,12 @@ fn transport_respects_user_paused_bounds_inbound_and_blocks_rce_writes() {
         .find("fn is_sensitive_write_target(")
         .expect("is_sensitive_write_target");
     let sw_body: String = src[sw..].chars().take(900).collect();
-    for bad in ["\"build.rs\"", "\"package.json\"", "\"cargo.toml\"", "\".github\""] {
+    for bad in [
+        "\"build.rs\"",
+        "\"package.json\"",
+        "\"cargo.toml\"",
+        "\".github\"",
+    ] {
         assert!(
             sw_body.contains(bad),
             "is_sensitive_write_target must block {bad} against default-permission RCE"

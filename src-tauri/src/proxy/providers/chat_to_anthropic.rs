@@ -401,7 +401,9 @@ fn effort_level(effort: &str) -> Option<&'static str> {
 
 /// Anthropic Messages 响应 → Chat Completions 响应。
 pub(crate) fn anthropic_response_to_chat(body: Value) -> Result<Value, ProxyError> {
-    if body.get("type").and_then(Value::as_str) == Some("error") || body.get("error").is_some_and(|e| !e.is_null()) {
+    if body.get("type").and_then(Value::as_str) == Some("error")
+        || body.get("error").is_some_and(|e| !e.is_null())
+    {
         let error = body.get("error").unwrap_or(&body);
         let message = error
             .get("message")

@@ -1105,7 +1105,8 @@ pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String
     if !repo.is_dir() {
         return Err("workspace-not-dir".into());
     }
-    let clean_branch = validate_branch_ref(branch).map_err(|_| "invalid-branch-name".to_string())?;
+    let clean_branch =
+        validate_branch_ref(branch).map_err(|_| "invalid-branch-name".to_string())?;
     let trimmed_name = name.trim();
     if trimmed_name.is_empty() {
         return Err("invalid-worktree-name".into());

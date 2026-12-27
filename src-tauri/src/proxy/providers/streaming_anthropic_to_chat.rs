@@ -67,7 +67,10 @@ impl ChatStreamState {
             details.insert("cached_tokens".into(), json!(self.cache_read_tokens));
         }
         if self.cache_creation_tokens > 0 {
-            details.insert("cache_write_tokens".into(), json!(self.cache_creation_tokens));
+            details.insert(
+                "cache_write_tokens".into(),
+                json!(self.cache_creation_tokens),
+            );
         }
         if !details.is_empty() {
             usage["prompt_tokens_details"] = Value::Object(details);

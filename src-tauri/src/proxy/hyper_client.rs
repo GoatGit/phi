@@ -536,13 +536,27 @@ async fn connect_via_proxy(
     ) -> Result<String, ProxyError> {
         let mut buf = Vec::new();
         loop {
-            let chunk = reader.fill_buf().await.map_err(|e| ProxyError::ForwardFailed(format!("CONNECT read failed: {e}")))?;
-            if chunk.is_empty() { break; }
-            let (take, done) = match chunk.iter().position(|&b| b == b'\n') { Some(p) => (p + 1, true), None => (chunk.len(), false) };
-            if buf.len() + take > MAX_CONNECT_LINE_BYTES { return Err(ProxyError::ForwardFailed("CONNECT response line too long".into())); }
+            let chunk = reader
+                .fill_buf()
+                .await
+                .map_err(|e| ProxyError::ForwardFailed(format!("CONNECT read failed: {e}")))?;
+            if chunk.is_empty() {
+                break;
+            }
+            let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+                Some(p) => (p + 1, true),
+                None => (chunk.len(), false),
+            };
+            if buf.len() + take > MAX_CONNECT_LINE_BYTES {
+                return Err(ProxyError::ForwardFailed(
+                    "CONNECT response line too long".into(),
+                ));
+            }
             buf.extend_from_slice(&chunk[..take]);
             reader.consume(take);
-            if done { break; }
+            if done {
+                break;
+            }
         }
         Ok(String::from_utf8_lossy(&buf).into_owned())
     }
@@ -567,7 +581,9 @@ async fn connect_via_proxy(
     // Drain remaining response headers (until empty line)
     for header_idx in 0..=MAX_CONNECT_HEADERS {
         if header_idx == MAX_CONNECT_HEADERS {
-            return Err(ProxyError::ForwardFailed("CONNECT response too many headers".into()));
+            return Err(ProxyError::ForwardFailed(
+                "CONNECT response too many headers".into(),
+            ));
         }
         let line = read_connect_line(&mut reader).await?;
         if line.trim().is_empty() {

@@ -77,8 +77,11 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
     // before hyper parses (and lowercases) the header names.
     let original_cases = {
         let mut peek_buf = vec![0u8; 8192];
-        match tokio::time::timeout(std::time::Duration::from_secs(5), stream.peek(&mut peek_buf))
-            .await
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.peek(&mut peek_buf),
+        )
+        .await
         {
             Ok(Ok(n)) => {
                 let cases =

@@ -922,18 +922,19 @@ pub(crate) fn decode_codex_request_body(
     }
 
     log::debug!("[Codex] 解压请求体: content-encoding={encoding}");
-    let decompressed = match decompress_body_with_limit(&encoding, &body_bytes, MAX_RESPONSE_BODY_BYTES) {
-        Ok(Some(decompressed)) => decompressed,
-        // is_supported_content_encoding 已确保编码受支持，正常不会返回 None；
-        // 防御性兜底：宁可报错，也不能把压缩字节当 JSON 透传下去。
-        Ok(None) => {
-            return Err(ProxyError::InvalidRequest(format!(
-                "Unsupported request content-encoding: {encoding}"
-            )));
-        }
-        Err(DecompressError::TooLarge { limit }) => {
-            log::warn!("[Codex] 请求体解压超过上限 ({encoding}): {limit} bytes");
-            return Err(ProxyError::UpstreamError {
+    let decompressed =
+        match decompress_body_with_limit(&encoding, &body_bytes, MAX_RESPONSE_BODY_BYTES) {
+            Ok(Some(decompressed)) => decompressed,
+            // is_supported_content_encoding 已确保编码受支持，正常不会返回 None；
+            // 防御性兜底：宁可报错，也不能把压缩字节当 JSON 透传下去。
+            Ok(None) => {
+                return Err(ProxyError::InvalidRequest(format!(
+                    "Unsupported request content-encoding: {encoding}"
+                )));
+            }
+            Err(DecompressError::TooLarge { limit }) => {
+                log::warn!("[Codex] 请求体解压超过上限 ({encoding}): {limit} bytes");
+                return Err(ProxyError::UpstreamError {
                 status: 413,
                 body: Some(
                     json!({
@@ -946,14 +947,14 @@ pub(crate) fn decode_codex_request_body(
                     .to_string(),
                 ),
             });
-        }
-        Err(e) => {
-            log::warn!("[Codex] 请求体解压失败 ({encoding}): {e}");
-            return Err(ProxyError::InvalidRequest(format!(
-                "Failed to decompress request body ({encoding}): {e}"
-            )));
-        }
-    };
+            }
+            Err(e) => {
+                log::warn!("[Codex] 请求体解压失败 ({encoding}): {e}");
+                return Err(ProxyError::InvalidRequest(format!(
+                    "Failed to decompress request body ({encoding}): {e}"
+                )));
+            }
+        };
 
     headers.remove(axum::http::header::CONTENT_ENCODING);
     headers.remove(axum::http::header::CONTENT_LENGTH);
