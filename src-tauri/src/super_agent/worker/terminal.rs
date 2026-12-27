@@ -30,11 +30,19 @@ impl WorkerRuntime for TerminalWorker {
             .ok_or_else(|| "no-window".to_string())?;
         // 指令按 shell 规则转义后作为单个 argv 传给 CLI：worker 一启动就知道
         // 该读哪张卡，不需要人再打一遍。非交互参数也走同一份，跑完才带退出码退出。
-        let arguments = spec.agent.launch_arguments_with(
+        let base_args = spec.agent.launch_arguments_with(
             &spec.file,
             spec.session.as_deref(),
             spec.memory.as_deref(),
         );
+        let arguments = if spec.app_id == "antigravity" {
+            let dir = shlex::try_quote(spec.workdir())
+                .map(|q| q.into_owned())
+                .unwrap_or_else(|_| spec.workdir().to_string());
+            format!("--add-dir {dir} {base_args}")
+        } else {
+            base_args
+        };
         let snapshot = crate::terminal::terminal_create(
             window,
             spec.app_id.clone(),

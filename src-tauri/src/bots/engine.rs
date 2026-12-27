@@ -1035,70 +1035,83 @@ fn agy_model_has_effort_suffix(model: &str) -> bool {
 }
 
 pub(crate) fn find_agy_binary() -> Option<std::path::PathBuf> {
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let candidate = dir.join("agy");
-            if candidate.is_file() {
-                return Some(candidate);
+    let names: &[&str] = if cfg!(windows) { &["agy.exe", "agy.cmd", "agy.bat", "agy"] } else { &["agy"] };
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for env_key in ["HOME", "USERPROFILE"] { if let Some(h) = std::env::var_os(env_key) { dirs.push(std::path::PathBuf::from(h).join(".local/bin")); } }
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].into_iter().map(std::path::PathBuf::from));
+    dirs.into_iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+}
+
+const MAX_ATTACHED_READ_PATHS: usize = 16;
+
+fn strip_windows_verbatim_prefix(path: &std::path::Path) -> String {
+    let s = path.to_string_lossy();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+fn is_sensitive_attached_path(path: &std::path::Path) -> bool {
+    let lower = strip_windows_verbatim_prefix(path).replace('\\', "/").to_ascii_lowercase();
+    const DIRS: &[&str] = &["/.ssh/", "/.aws/", "/.gnupg/", "/.docker/config.json", "/.kube/config", "/.phi/net_identity.key", "/.phi/local-tokens.json", "/.phi/codex-login-stash.json", "/.phi/phi.db"];
+    if DIRS.iter().any(|d| lower.contains(d)) { return true; }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    if name == ".env" || name.starts_with(".env.") || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc", ".npmrc", ".pypirc", ".git-credentials"].contains(&name.as_str()) { return true; }
+    [".pem", ".key", ".p12", ".pfx"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// 仅接受前端结构化透传的 `attached_paths`（绝不扫描自由文本 prompt，防提示词注入越权读取）。
+fn filter_explicit_attached_read_paths(attached_paths: &[String]) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for raw in attached_paths {
+        let p = std::path::Path::new(raw.trim());
+        if !raw.trim().is_empty() && p.is_file() {
+            if let Ok(canon) = std::fs::canonicalize(p) {
+                if !is_sensitive_attached_path(&canon) && !out.contains(&canon) {
+                    out.push(canon);
+                    if out.len() >= MAX_ATTACHED_READ_PATHS { break; }
+                }
             }
         }
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        let local = std::path::PathBuf::from(home).join(".local/bin/agy");
-        if local.is_file() {
-            return Some(local);
-        }
-    }
-    for abs in ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"] {
-        let p = std::path::PathBuf::from(abs);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
+    out
 }
 
-/// 为 `agy` 非交互 `--print` 模式生成限定在挂载工作区内的 `write_file` 授权 JSON，
-/// 避免 `Edit` / `write_file` 因 headless 无法弹窗确认而被软拒绝并中止整轮回复。
+/// 为 `agy` 非交互 `--print` 模式生成会话授权 JSON。
+fn build_agy_allow_settings(
+    workspace_root: Option<&str>,
+    attached_paths: &[String],
+    allow_writes: bool,
+) -> (Option<std::path::PathBuf>, Option<String>) {
+    let mut canonical_ws = None;
+    let mut allow = Vec::new();
+    if let Some(raw) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(canon) = std::fs::canonicalize(raw) {
+            if canon.is_dir() {
+                if allow_writes {
+                    let cs = strip_windows_verbatim_prefix(&canon);
+                    for tool in ["write_file", "edit_file", "Write", "Edit", "write_to_file", "replace_file_content", "multi_replace_file_content", "sed_file", "notebook_edit"] {
+                        allow.push(format!("{tool}({cs})"));
+                        if raw != cs { allow.push(format!("{tool}({raw})")); }
+                    }
+                }
+                canonical_ws = Some(canon);
+            }
+        }
+    }
+    for attached in filter_explicit_attached_read_paths(attached_paths) {
+        let p = strip_windows_verbatim_prefix(&attached);
+        allow.push(format!("read_file({p})"));
+        allow.push(format!("Read({p})"));
+    }
+    let json = (!allow.is_empty()).then(|| serde_json::json!({ "permissions": { "allow": allow } }).to_string());
+    (canonical_ws, json)
+}
+
+#[cfg(test)]
 fn build_agy_write_allow_settings(
     workspace_root: Option<&str>,
 ) -> Option<(std::path::PathBuf, String)> {
-    let raw = workspace_root?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let path = std::path::Path::new(raw);
-    if !path.is_dir() {
-        return None;
-    }
-    let canonical = std::fs::canonicalize(path).ok()?;
-    let canon_str = canonical.to_string_lossy().into_owned();
-    const AGY_WORKSPACE_EDIT_TOOLS: [&str; 9] = [
-        "write_file",
-        "edit_file",
-        "Write",
-        "Edit",
-        "write_to_file",
-        "replace_file_content",
-        "multi_replace_file_content",
-        "sed_file",
-        "notebook_edit",
-    ];
-    let mut allow = Vec::with_capacity(AGY_WORKSPACE_EDIT_TOOLS.len() * 2);
-    for tool in AGY_WORKSPACE_EDIT_TOOLS {
-        allow.push(format!("{tool}({canon_str})"));
-    }
-    if raw != canon_str {
-        for tool in AGY_WORKSPACE_EDIT_TOOLS {
-            allow.push(format!("{tool}({raw})"));
-        }
-    }
-    let settings = serde_json::json!({
-        "permissions": {
-            "allow": allow,
-        }
-    });
-    Some((canonical, settings.to_string()))
+    let (ws, json) = build_agy_allow_settings(workspace_root, &[], true);
+    Some((ws?, json?))
 }
 
 enum AgyStreamEvent {
@@ -1284,6 +1297,7 @@ async fn invoke_antigravity_cli(
     system: &str,
     prompt: &str,
     workspace_root: Option<&str>,
+    attached_paths: &[String],
     allow_writes: bool,
     stream_ctx: Option<(&tauri::AppHandle, &str, &RouterAgent)>,
 ) -> Result<(String, i64, String), String> {
@@ -1312,17 +1326,17 @@ async fn invoke_antigravity_cli(
         .arg("stream-json")
         .arg("--model")
         .arg(&normalized_model);
-    if allow_writes {
-        if let Some((canonical_ws, settings_json)) = build_agy_write_allow_settings(workspace_root)
-        {
-            cmd.current_dir(&canonical_ws);
-            cmd.arg("--mode").arg("accept-edits");
-            cmd.arg("--settings").arg(settings_json);
-        }
-    } else if let Some(raw) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Ok(canonical_ws) = std::fs::canonicalize(raw) {
-            cmd.current_dir(&canonical_ws);
-        }
+    let (canonical_ws, settings_json) =
+        build_agy_allow_settings(workspace_root, attached_paths, allow_writes);
+    if let Some(ref ws) = canonical_ws {
+        cmd.current_dir(ws);
+        cmd.arg("--add-dir").arg(ws);
+    }
+    if allow_writes && canonical_ws.is_some() {
+        cmd.arg("--mode").arg("accept-edits");
+    }
+    if let Some(settings) = settings_json {
+        cmd.arg("--settings").arg(settings);
     }
     if let Some(effort) = effort_arg.as_deref() {
         if !agy_model_has_effort_suffix(&normalized_model) {
@@ -1534,6 +1548,7 @@ async fn invoke_antigravity_cli(
                 system,
                 &retry_prompt,
                 workspace_root,
+                attached_paths,
                 false,
                 stream_ctx,
             ))
@@ -1596,6 +1611,7 @@ async fn invoke_antigravity_cli(
     Ok((final_text, elapsed_ms, normalized_model))
 }
 
+#[allow(dead_code)]
 pub(crate) async fn invoke_bot_chat(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
@@ -1605,6 +1621,7 @@ pub(crate) async fn invoke_bot_chat(
     invoke_bot_chat_with_stream(app, bot, system, prompt, None).await
 }
 
+#[allow(dead_code)]
 pub(crate) async fn invoke_bot_chat_with_stream(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
@@ -1615,6 +1632,15 @@ pub(crate) async fn invoke_bot_chat_with_stream(
     invoke_bot_chat_with_stream_and_workspace(app, bot, system, prompt, thread_id, None).await
 }
 
+pub(crate) async fn invoke_bot_chat_readonly(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+) -> Result<(String, i64, String), String> {
+    invoke_bot_chat_inner(app, bot, system, prompt, None, None, &[], false).await
+}
+
 pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
@@ -1622,6 +1648,20 @@ pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
     prompt: &str,
     thread_id: Option<&str>,
     workspace_root: Option<&str>,
+) -> Result<(String, i64, String), String> {
+    invoke_bot_chat_inner(app, bot, system, prompt, thread_id, workspace_root, &[], true).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn invoke_bot_chat_inner(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+    thread_id: Option<&str>,
+    workspace_root: Option<&str>,
+    attached_paths: &[String],
+    allow_writes: bool,
 ) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
     let is_antigravity = bot.app_id.trim().eq_ignore_ascii_case("antigravity");
@@ -1631,7 +1671,16 @@ pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
         .unwrap_or(false);
     if is_antigravity && !routable_in_gateway {
         let ctx = thread_id.map(|tid| (app, tid, bot));
-        return invoke_antigravity_cli(&model, system, prompt, workspace_root, true, ctx).await;
+        return invoke_antigravity_cli(
+            &model,
+            system,
+            prompt,
+            workspace_root,
+            attached_paths,
+            allow_writes,
+            ctx,
+        )
+        .await;
     }
     let mcp_servers = resolve_authorized_mcp_servers(app, bot);
     let sidecar = SidecarEpisode::bundled(app)
@@ -1686,6 +1735,32 @@ pub async fn send_message(
     mode_override: Option<GroupMode>,
     max_hops_override: Option<u32>,
     contender_bot_ids: Option<&[String]>,
+) -> Result<SendMessageResult, AppError> {
+    send_message_with_attachments(
+        app,
+        db,
+        thread_id,
+        content,
+        continue_relay,
+        mode_override,
+        max_hops_override,
+        contender_bot_ids,
+        &[],
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn send_message_with_attachments(
+    app: &tauri::AppHandle,
+    db: &Database,
+    thread_id: &str,
+    content: Option<String>,
+    continue_relay: bool,
+    mode_override: Option<GroupMode>,
+    max_hops_override: Option<u32>,
+    contender_bot_ids: Option<&[String]>,
+    attached_paths: &[String],
 ) -> Result<SendMessageResult, AppError> {
     let thread = db
         .get_bot_thread(thread_id)?
@@ -1824,13 +1899,15 @@ pub async fn send_message(
                 }
                 let prompt = compose_user_prompt(&history_before, &user_text);
 
-                let reply_msg = match invoke_bot_chat_with_stream_and_workspace(
+                let reply_msg = match invoke_bot_chat_inner(
                     app,
                     &bot,
                     &sys,
                     &prompt,
                     Some(thread_id),
                     workspace_root,
+                    attached_paths,
+                    true,
                 )
                 .await
                 {
@@ -2500,7 +2577,7 @@ async fn consolidate_memory_in_background(
 
     let Ok(Ok((raw, _, _))) = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        invoke_bot_chat(&app, &bot, MEMORY_CONSOLIDATE_PROMPT, &prompt),
+        invoke_bot_chat_readonly(&app, &bot, MEMORY_CONSOLIDATE_PROMPT, &prompt),
     )
     .await
     else {

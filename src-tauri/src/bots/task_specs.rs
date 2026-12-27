@@ -1115,12 +1115,22 @@ async fn execute_task_spec_inner(
             .and_then(|s| s.agents.into_iter().find(|a| a.id == spec.target_id));
         match bot_opt {
             Some(bot) => {
-                let res = crate::bots::engine::invoke_bot_chat_with_stream(
+                let ws = spec.workspace_root.as_deref();
+                let mem = crate::bots::store::compose_dual_memory_prompt(&bot.id, ws);
+                let sys = crate::bots::engine::compose_bot_system_prompt(
+                    &bot,
+                    ws,
+                    None,
+                    mem.as_deref(),
+                    None,
+                );
+                let res = crate::bots::engine::invoke_bot_chat_with_stream_and_workspace(
                     app,
                     &bot,
-                    &bot.prompt,
+                    &sys,
                     &prompt_text,
                     Some(&thread_id),
+                    ws,
                 )
                 .await;
                 match res {

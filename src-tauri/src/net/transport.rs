@@ -2112,29 +2112,10 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("remote-app-not-ready".into()),
                 };
             };
-            let app_id = req
-                .payload
-                .get("appId")
-                .and_then(Value::as_str)
-                .unwrap_or("antigravity")
-                .trim()
-                .to_string();
-            let bot_id = req
-                .payload
-                .get("botId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let system = req
-                .payload
-                .get("system")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let prompt = req
-                .payload
-                .get("prompt")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let requested_app_id = req.payload.get("appId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let bot_id = req.payload.get("botId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+            let system = req.payload.get("system").and_then(Value::as_str).unwrap_or("");
+            let prompt = req.payload.get("prompt").and_then(Value::as_str).unwrap_or("");
             if prompt.trim().is_empty() {
                 return MeshResponse {
                     id: req.id,
@@ -2163,23 +2144,24 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 } else {
                     system.to_string()
                 };
-                if !app_id.trim().is_empty() {
-                    b.app_id = app_id.clone();
+                if let Some(aid) = requested_app_id {
+                    b.app_id = aid;
                 }
                 if let Some(m) = requested_model {
-                    b.model = m;
+                    b.chat_model = Some(m);
                 }
                 let aid = b.app_id.clone();
                 (b, sys, aid)
             } else {
+                let fallback_app_id = requested_app_id.unwrap_or_else(|| "antigravity".into());
                 let fallback = crate::super_agent::model::RouterAgent {
                     id: "remote-invoke".into(),
                     name: "Remote Bot".into(),
-                    app_id: app_id.clone(),
-                    model: requested_model.unwrap_or_default(),
+                    app_id: fallback_app_id.clone(),
+                    chat_model: requested_model,
                     ..Default::default()
                 };
-                (fallback, system.to_string(), app_id.clone())
+                (fallback, system.to_string(), fallback_app_id)
             };
 
             // 在幂等占位前校验 workspaceRoot，避免未授权探测或残留 inflight 占位
@@ -3502,7 +3484,7 @@ async fn handle_extended_op(
                 format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
             let draft = match tokio::time::timeout(
                 Duration::from_secs(60),
-                crate::bots::engine::invoke_bot_chat(
+                crate::bots::engine::invoke_bot_chat_readonly(
                     &app_handle,
                     &bot,
                     crate::bots::commands::DISTILL_SYSTEM_PROMPT,
@@ -3603,7 +3585,7 @@ async fn handle_extended_op(
             );
             let draft = match tokio::time::timeout(
                 Duration::from_secs(60),
-                crate::bots::engine::invoke_bot_chat(
+                crate::bots::engine::invoke_bot_chat_readonly(
                     &app_handle,
                     &bot,
                     crate::bots::commands::DISTILL_BATCH_SYSTEM_PROMPT,

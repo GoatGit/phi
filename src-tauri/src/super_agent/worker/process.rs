@@ -324,6 +324,10 @@ impl WorkerRuntime for ProcessWorker {
         );
         let parsed = shlex::split(&raw_args).ok_or_else(|| "invalid-arguments".to_string())?;
         let mut argv: Vec<String> = fixed_args.iter().map(|s| (*s).to_string()).collect();
+        if spec.app_id == "antigravity" {
+            argv.push("--add-dir".to_string());
+            argv.push(spec.workdir().to_string());
+        }
         argv.extend(parsed);
 
         let session_id = uuid::Uuid::new_v4().to_string();

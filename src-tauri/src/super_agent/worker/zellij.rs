@@ -264,11 +264,19 @@ impl WorkerRuntime for ZellijWorkers {
         let session_id = uuid::Uuid::new_v4().to_string();
         let journal = crate::exit_hook::journal_path();
         // 与托管终端同一句话、同一份参数：两条入口不能各说一套。
-        let arguments = spec.agent.launch_arguments_with(
+        let base_args = spec.agent.launch_arguments_with(
             &spec.file,
             spec.session.as_deref(),
             spec.memory.as_deref(),
         );
+        let arguments = if spec.app_id == "antigravity" {
+            let dir = shlex::try_quote(spec.workdir())
+                .map(|q| q.into_owned())
+                .unwrap_or_else(|_| spec.workdir().to_string());
+            format!("--add-dir {dir} {base_args}")
+        } else {
+            base_args
+        };
         let extra_env = crate::terminal::antigravity_launch_env(&self.app, &spec.app_id);
         let launch = crate::terminal::prepare_worker(
             &spec.app_id,

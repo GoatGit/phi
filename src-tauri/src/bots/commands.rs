@@ -353,8 +353,9 @@ pub async fn bot_send_message(
     mode: Option<GroupMode>,
     max_hops: Option<u32>,
     contender_bot_ids: Option<Vec<String>>,
+    attached_paths: Option<Vec<String>>,
 ) -> Result<SendMessageResult, String> {
-    engine::send_message(
+    engine::send_message_with_attachments(
         &app,
         state.db.as_ref(),
         thread_id.trim(),
@@ -363,6 +364,7 @@ pub async fn bot_send_message(
         mode,
         max_hops,
         contender_bot_ids.as_deref(),
+        attached_paths.as_deref().unwrap_or(&[]),
     )
     .await
     .map_err(|e| e.to_string())
@@ -499,7 +501,7 @@ pub async fn bot_distill_task(
     let prompt = format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
     match tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        engine::invoke_bot_chat(&app, &bot, DISTILL_SYSTEM_PROMPT, &prompt),
+        engine::invoke_bot_chat_readonly(&app, &bot, DISTILL_SYSTEM_PROMPT, &prompt),
     )
     .await
     {
@@ -603,7 +605,7 @@ pub async fn bot_distill_task_batch(
         format!("请将以下方案拆解为 2～6 张带依赖关系的子任务卡（严格返回 JSON）：\n\n{clipped}");
     match tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        engine::invoke_bot_chat(&app, &bot, DISTILL_BATCH_SYSTEM_PROMPT, &prompt),
+        engine::invoke_bot_chat_readonly(&app, &bot, DISTILL_BATCH_SYSTEM_PROMPT, &prompt),
     )
     .await
     {

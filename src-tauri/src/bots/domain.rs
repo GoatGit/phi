@@ -526,7 +526,13 @@ fn discover_agy_models() -> Vec<String> {
     let Some(agy_bin) = crate::bots::engine::find_agy_binary() else {
         return Vec::new();
     };
-    let output = match std::process::Command::new(agy_bin).arg("models").output() {
+    let mut cmd = std::process::Command::new(agy_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = match cmd.arg("models").output() {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
         _ => return Vec::new(),
     };
