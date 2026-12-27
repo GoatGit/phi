@@ -182,7 +182,8 @@ pub(crate) fn extract_json_object(raw: &str) -> Option<&str> {
     while i < lines.len() {
         let t = lines[i].trim();
         let run = t.chars().take_while(|&c| c == '`').count();
-        if run >= 3 && (t[run..].trim().is_empty() || t[run..].trim().eq_ignore_ascii_case("json")) {
+        if run >= 3 && (t[run..].trim().is_empty() || t[run..].trim().eq_ignore_ascii_case("json"))
+        {
             let start_off: usize = lines[..=i].iter().map(|l| l.len() + 1).sum();
             let (mut j, mut body_len) = (i + 1, 0usize);
             while j < lines.len() {
@@ -190,7 +191,11 @@ pub(crate) fn extract_json_object(raw: &str) -> Option<&str> {
                 let jrun = jt.chars().take_while(|&c| c == '`').count();
                 if jrun >= run && jt[jrun..].trim().is_empty() {
                     let inner = raw.get(start_off..start_off + body_len)?.trim();
-                    if inner.starts_with('{') && serde_json::from_str::<serde_json::Value>(inner).is_ok() { return Some(inner); }
+                    if inner.starts_with('{')
+                        && serde_json::from_str::<serde_json::Value>(inner).is_ok()
+                    {
+                        return Some(inner);
+                    }
                     break;
                 }
                 body_len += lines[j].len() + usize::from(j + 1 < lines.len());
@@ -203,10 +208,21 @@ pub(crate) fn extract_json_object(raw: &str) -> Option<&str> {
     }
     let bytes = raw.as_bytes();
     for idx in 0..bytes.len() {
-        if bytes[idx] != b'{' { continue; }
+        if bytes[idx] != b'{' {
+            continue;
+        }
         let (mut depth, mut in_str, mut esc) = (0usize, false, false);
         for (end, &b) in bytes.iter().enumerate().skip(idx) {
-            if in_str { if esc { esc = false; } else if b == b'\\' { esc = true; } else if b == b'"' { in_str = false; } continue; }
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if b == b'\\' {
+                    esc = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+                continue;
+            }
             match b {
                 b'"' => in_str = true,
                 b'{' => depth += 1,
@@ -214,7 +230,9 @@ pub(crate) fn extract_json_object(raw: &str) -> Option<&str> {
                     depth -= 1;
                     if depth == 0 {
                         let slice = &raw[idx..=end];
-                        if serde_json::from_str::<serde_json::Value>(slice).is_ok() { return Some(slice); }
+                        if serde_json::from_str::<serde_json::Value>(slice).is_ok() {
+                            return Some(slice);
+                        }
                         break;
                     }
                 }

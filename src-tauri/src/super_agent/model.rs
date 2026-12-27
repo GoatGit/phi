@@ -1028,7 +1028,11 @@ pub fn human_question(body: &str) -> Option<String> {
             .strip_prefix("**")
             .unwrap_or_else(|| trimmed.trim_start_matches(['-', '*']).trim());
         let after = line.strip_prefix(NEEDS_HUMAN_MARKER)?;
-        let question = after.trim().strip_prefix("**").unwrap_or(after.trim()).trim();
+        let question = after
+            .trim()
+            .strip_prefix("**")
+            .unwrap_or(after.trim())
+            .trim();
         (!question.is_empty()).then(|| question.chars().take(160).collect())
     })
 }

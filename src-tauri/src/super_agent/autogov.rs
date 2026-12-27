@@ -408,28 +408,85 @@ pub fn draft_team_blueprint(
     })
 }
 
-/// 从 Lead Bot 回复文本中提取可选的 `[[TEAM_BLUEPRINT]]{...}[[/TEAM_BLUEPRINT]]` 块（跳过围栏示例与内联提及，兼容单行代码围栏）。
+fn fenced_code_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut open_start: Option<usize> = None;
+    let mut offset = 0usize;
+    for raw in text.lines() {
+        let line_start = offset;
+        offset += raw.len();
+        if text[offset..].starts_with("\r\n") {
+            offset += 2;
+        } else if text[offset..].starts_with('\n') {
+            offset += 1;
+        }
+        let was_in = fence.is_some();
+        let _ = crate::super_agent::model::fence_step(raw, &mut fence);
+        if !was_in && fence.is_some() {
+            open_start = Some(line_start);
+        } else if was_in && fence.is_none() {
+            if let Some(s) = open_start.take() {
+                ranges.push((s, offset));
+            }
+        }
+    }
+    if let Some(s) = open_start {
+        ranges.push((s, text.len()));
+    }
+    ranges
+}
+
+fn unwrap_blueprint_fence(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    for ch in ['`', '~'] {
+        let open_len = trimmed.chars().take_while(|&c| c == ch).count();
+        if open_len >= 3 {
+            let close: String = std::iter::repeat_n(ch, open_len).collect();
+            let rest = &trimmed[open_len..];
+            let after_lang = rest
+                .strip_prefix("json")
+                .or_else(|| rest.strip_prefix("JSON"))
+                .unwrap_or(rest)
+                .trim_start();
+            if let Some(inner) = after_lang.trim_end().strip_suffix(&close) {
+                return inner.trim();
+            }
+        }
+    }
+    trimmed
+}
+
+/// 从 Lead Bot 回复文本中提取可选的 `[[TEAM_BLUEPRINT]]{...}[[/TEAM_BLUEPRINT]]` 块（跳过围栏示例与内联提及，兼容变长/单行代码围栏）。
 pub fn parse_blueprint_from_reply(text: &str) -> Option<TeamBlueprint> {
     const START: &str = "[[TEAM_BLUEPRINT]]";
     const END: &str = "[[/TEAM_BLUEPRINT]]";
+    let ranges = fenced_code_ranges(text);
     let (mut search_from, mut last_valid) = (0usize, None);
     while search_from < text.len() {
-        let Some(rel_start) = text[search_from..].find(START) else { break };
-        let body_start = search_from + rel_start + START.len();
-        let Some(rel_end) = text[body_start..].find(END) else { break };
+        let Some(rel_start) = text[search_from..].find(START) else {
+            break;
+        };
+        let start = search_from + rel_start;
+        if ranges.iter().any(|&(s, e)| start >= s && start < e) {
+            search_from = start + START.len();
+            continue;
+        }
+        let body_start = start + START.len();
+        let Some(rel_end) = text[body_start..].find(END) else {
+            break;
+        };
         let end_tag = body_start + rel_end;
         if let Some(rel_nested) = text[body_start..end_tag].find(START) {
             search_from = body_start + rel_nested;
             continue;
         }
-        let mut raw = text[body_start..end_tag].trim();
-        if let Some(rest) = raw.strip_prefix("```") {
-            let after_lang = rest.strip_prefix("json").or_else(|| rest.strip_prefix("JSON")).unwrap_or(rest).trim_start();
-            if let Some(inner) = after_lang.trim_end().strip_suffix("```") { raw = inner.trim(); }
-        }
+        let raw = unwrap_blueprint_fence(&text[body_start..end_tag]);
         if let Ok(mut bp) = serde_json::from_str::<TeamBlueprint>(raw) {
             if !bp.bots.is_empty() || !bp.groups.is_empty() || bp.policy.is_some() {
-                if bp.id.trim().is_empty() { bp.id = format!("bp-{}", uuid::Uuid::new_v4().simple()); }
+                if bp.id.trim().is_empty() {
+                    bp.id = format!("bp-{}", uuid::Uuid::new_v4().simple());
+                }
                 bp.bots.truncate(MAX_BLUEPRINT_BOTS);
                 bp.groups.truncate(MAX_BLUEPRINT_GROUPS);
                 last_valid = Some(bp);

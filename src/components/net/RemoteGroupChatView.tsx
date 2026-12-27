@@ -846,7 +846,7 @@ export function RemoteGroupChatView({
                       {m.role === "assistant" && (
                         <button
                           type="button"
-                          onClick={() => void handleCopy(m.id, m.content)}
+                          onClick={() => void handleCopy(m.id, stripBlueprintBlock(m.content))}
                           className="ms-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 group-hover:opacity-100"
                         >
                           {copiedId === m.id ? (

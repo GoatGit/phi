@@ -1039,11 +1039,27 @@ fn agy_model_has_effort_suffix(model: &str) -> bool {
 }
 
 pub(crate) fn find_agy_binary() -> Option<std::path::PathBuf> {
-    let names: &[&str] = if cfg!(windows) { &["agy.exe", "agy.cmd", "agy.bat", "agy"] } else { &["agy"] };
-    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    for env_key in ["HOME", "USERPROFILE"] { if let Some(h) = std::env::var_os(env_key) { dirs.push(std::path::PathBuf::from(h).join(".local/bin")); } }
-    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].into_iter().map(std::path::PathBuf::from));
-    dirs.into_iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+    let names: &[&str] = if cfg!(windows) {
+        &["agy.exe", "agy.cmd", "agy.bat", "agy"]
+    } else {
+        &["agy"]
+    };
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    for env_key in ["HOME", "USERPROFILE"] {
+        if let Some(h) = std::env::var_os(env_key) {
+            dirs.push(std::path::PathBuf::from(h).join(".local/bin"));
+        }
+    }
+    dirs.extend(
+        ["/opt/homebrew/bin", "/usr/local/bin"]
+            .into_iter()
+            .map(std::path::PathBuf::from),
+    );
+    dirs.into_iter()
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .find(|p| p.is_file())
 }
 
 const MAX_ATTACHED_READ_PATHS: usize = 16;
@@ -1054,12 +1070,66 @@ fn strip_windows_verbatim_prefix(path: &std::path::Path) -> String {
 }
 
 fn is_sensitive_attached_path(path: &std::path::Path) -> bool {
-    let lower = strip_windows_verbatim_prefix(path).replace('\\', "/").to_ascii_lowercase();
-    const DIRS: &[&str] = &["/.ssh/", "/.aws/", "/.gnupg/", "/.docker/config.json", "/.kube/config", "/.phi/net_identity.key", "/.phi/local-tokens.json", "/.phi/codex-login-stash.json", "/.phi/phi.db"];
-    if DIRS.iter().any(|d| lower.contains(d)) { return true; }
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-    if name == ".env" || name.starts_with(".env.") || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc", ".npmrc", ".pypirc", ".git-credentials"].contains(&name.as_str()) { return true; }
-    [".pem", ".key", ".p12", ".pfx"].iter().any(|ext| lower.ends_with(ext))
+    let lower = strip_windows_verbatim_prefix(path)
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    const DIRS: &[&str] = &[
+        "/.ssh/",
+        "/.aws/",
+        "/.gnupg/",
+        "/.docker/config.json",
+        "/.kube/config",
+        "/.config/gcloud/",
+        "/.azure/",
+        "/.codex/auth.json",
+        "/.claude/.credentials.json",
+        "/.phi/net_identity.key",
+        "/.phi/local-tokens.json",
+        "/.phi/codex-login-stash.json",
+        "/.phi/phi.db",
+        "/.phi/backups/",
+    ];
+    if DIRS.iter().any(|d| lower.contains(d)) {
+        return true;
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name == ".env"
+        || name.starts_with(".env.")
+        || [
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
+            ".netrc",
+            ".npmrc",
+            ".pypirc",
+            ".git-credentials",
+        ]
+        .contains(&name.as_str())
+    {
+        return true;
+    }
+    let raw_str = strip_windows_verbatim_prefix(path);
+    if raw_str.contains(')') || raw_str.chars().any(|c| c.is_control()) {
+        return true;
+    }
+    [
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".jks",
+        ".keystore",
+        ".kdbx",
+        ".ppk",
+        ".ovpn",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
 }
 
 /// 仅接受前端结构化透传的 `attached_paths`（绝不扫描自由文本 prompt，防提示词注入越权读取）。
@@ -1071,7 +1141,9 @@ fn filter_explicit_attached_read_paths(attached_paths: &[String]) -> Vec<std::pa
             if let Ok(canon) = std::fs::canonicalize(p) {
                 if !is_sensitive_attached_path(&canon) && !out.contains(&canon) {
                     out.push(canon);
-                    if out.len() >= MAX_ATTACHED_READ_PATHS { break; }
+                    if out.len() >= MAX_ATTACHED_READ_PATHS {
+                        break;
+                    }
                 }
             }
         }
@@ -1092,9 +1164,21 @@ fn build_agy_allow_settings(
             if canon.is_dir() {
                 if allow_writes {
                     let cs = strip_windows_verbatim_prefix(&canon);
-                    for tool in ["write_file", "edit_file", "Write", "Edit", "write_to_file", "replace_file_content", "multi_replace_file_content", "sed_file", "notebook_edit"] {
+                    for tool in [
+                        "write_file",
+                        "edit_file",
+                        "Write",
+                        "Edit",
+                        "write_to_file",
+                        "replace_file_content",
+                        "multi_replace_file_content",
+                        "sed_file",
+                        "notebook_edit",
+                    ] {
                         allow.push(format!("{tool}({cs})"));
-                        if raw != cs { allow.push(format!("{tool}({raw})")); }
+                        if raw != cs {
+                            allow.push(format!("{tool}({raw})"));
+                        }
                     }
                 }
                 canonical_ws = Some(canon);
@@ -1106,7 +1190,8 @@ fn build_agy_allow_settings(
         allow.push(format!("read_file({p})"));
         allow.push(format!("Read({p})"));
     }
-    let json = (!allow.is_empty()).then(|| serde_json::json!({ "permissions": { "allow": allow } }).to_string());
+    let json = (!allow.is_empty())
+        .then(|| serde_json::json!({ "permissions": { "allow": allow } }).to_string());
     (canonical_ws, json)
 }
 
@@ -1653,7 +1738,17 @@ pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
     thread_id: Option<&str>,
     workspace_root: Option<&str>,
 ) -> Result<(String, i64, String), String> {
-    invoke_bot_chat_inner(app, bot, system, prompt, thread_id, workspace_root, &[], true).await
+    invoke_bot_chat_inner(
+        app,
+        bot,
+        system,
+        prompt,
+        thread_id,
+        workspace_root,
+        &[],
+        true,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2029,6 +2124,7 @@ pub async fn send_message_with_attachments(
                             let group_clone = effective_group.clone();
                             let members_clone = members.clone();
                             let prompt_clone = prompt.clone();
+                            let attached_owned = attached_paths.to_vec();
                             set.spawn(async move {
                                 let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
                                 let sys = compose_bot_system_prompt(
@@ -2038,14 +2134,16 @@ pub async fn send_message_with_attachments(
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
-                                // 多 Bot 并发扇出时不传 thread_id，避免共用单槽 streamingReply/streamSteps 互相覆盖；仍透传 workspace_root。
-                                let res = invoke_bot_chat_with_stream_and_workspace(
+                                // 多 Bot 并发扇出时不传 thread_id，避免共用单槽 streamingReply/streamSteps 互相覆盖；仍透传 workspace_root 与 attached_paths。
+                                let res = invoke_bot_chat_inner(
                                     &app_clone,
                                     &bot,
                                     &sys,
                                     &prompt_clone,
                                     thread_id_owned.as_deref(),
                                     ws_owned.as_deref(),
+                                    &attached_owned,
+                                    true,
                                 )
                                 .await;
                                 (idx, bot, res)
@@ -2138,6 +2236,7 @@ pub async fn send_message_with_attachments(
                             let group_clone = effective_group.clone();
                             let members_clone = members.clone();
                             let prompt_clone = prompt.clone();
+                            let attached_owned = attached_paths.to_vec();
                             set.spawn(async move {
                                 let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
                                 let sys = compose_bot_system_prompt(
@@ -2147,14 +2246,16 @@ pub async fn send_message_with_attachments(
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
-                                // Arena 并发竞跑不传 thread_id，防止多个候选流式输出互相覆盖；保留 workspace_root 权限与 cwd。
-                                let res = invoke_bot_chat_with_stream_and_workspace(
+                                // Arena 并发竞跑不传 thread_id，防止多个候选流式输出互相覆盖；保留 workspace_root 与 attached_paths 权限。
+                                let res = invoke_bot_chat_inner(
                                     &app_clone,
                                     &bot,
                                     &sys,
                                     &prompt_clone,
                                     None,
                                     ws_owned.as_deref(),
+                                    &attached_owned,
+                                    true,
                                 )
                                 .await;
                                 (idx, bot, res)
@@ -2297,6 +2398,7 @@ pub async fn send_message_with_attachments(
                                 let members_owned = members_ref.to_vec();
                                 let app_clone = app_ref.clone();
                                 let thread_id_owned = thread.id.clone();
+                                let attached_owned = attached_paths.to_vec();
                                 async move {
                                     let mem = compose_dual_memory_prompt(
                                         &bot_clone.id,
@@ -2309,13 +2411,15 @@ pub async fn send_message_with_attachments(
                                         mem.as_deref(),
                                         Some((&group_clone, &members_owned)),
                                     );
-                                    invoke_bot_chat_with_stream_and_workspace(
+                                    invoke_bot_chat_inner(
                                         &app_clone,
                                         &bot_clone,
                                         &sys,
                                         &prompt_owned,
                                         Some(&thread_id_owned),
                                         ws_owned.as_deref(),
+                                        &attached_owned,
+                                        true,
                                     )
                                     .await
                                 }

@@ -43,13 +43,11 @@ describe("FirstRunNoticeDialog", () => {
   it("shows the two things PHI did on a fresh install", async () => {
     renderDialog();
     expect(await screen.findByText("firstRunNotice.title")).toBeInTheDocument();
-    // 说明拆成「保留原配置」和「随时切回官方」两条，标题与解释分开渲染
+    // 说明拆成「分工协作」和「本地优先、原配置不动」两条，标题与解释分开渲染
+    expect(screen.getByText("firstRunNotice.botsTitle")).toBeInTheDocument();
     expect(screen.getByText("firstRunNotice.keepTitle")).toBeInTheDocument();
-    expect(
-      screen.getByText("firstRunNotice.officialTitle"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("firstRunNotice.botsBody")).toBeInTheDocument();
     expect(screen.getByText("firstRunNotice.keepBody")).toBeInTheDocument();
-    expect(screen.getByText("firstRunNotice.officialBody")).toBeInTheDocument();
   });
 
   it("records the confirmation and closes", async () => {

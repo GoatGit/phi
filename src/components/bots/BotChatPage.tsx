@@ -2823,7 +2823,7 @@ export function BotChatPage({
                           updateBlueprintState(msg.id, "applied");
                           window.dispatchEvent(new CustomEvent("phi:bots-updated"));
                           toast.success(`自动治理组建完成：新建 ${res.createdBots.length} Bot · ${res.createdGroups.length} 群`);
-                        }).catch((err) => toast.error(String(err))).finally(() => { blueprintSubmittingRef.current = false; setBlueprintSubmitting(false); });
+                        }).catch((err) => toast.error(humanizeError(err))).finally(() => { blueprintSubmittingRef.current = false; setBlueprintSubmitting(false); });
                       }}
                       onOpenWorkspaceBoard={onOpenWorkspaceBoard}
                     />

@@ -269,10 +269,9 @@ impl WorkerRuntime for ZellijWorkers {
             spec.session.as_deref(),
             spec.memory.as_deref(),
         );
-        let arguments = if spec.app_id == "antigravity" {
+        let arguments = if spec.app_id.eq_ignore_ascii_case("antigravity") {
             let dir = shlex::try_quote(spec.workdir())
-                .map(|q| q.into_owned())
-                .unwrap_or_else(|_| spec.workdir().to_string());
+                .map_err(|_| "invalid-directory".to_string())?;
             format!("--add-dir {dir} {base_args}")
         } else {
             base_args

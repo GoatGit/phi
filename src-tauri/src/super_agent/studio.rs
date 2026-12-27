@@ -160,7 +160,10 @@ pub(crate) fn split(reply: String, app_id: &str) -> StudioReply {
     let (mut fence, mut blocks, mut i) = (None, Vec::new(), 0usize);
     while i < lines.len() {
         let t = lines[i].trim();
-        if fence.is_none() && t.strip_prefix(DRAFT_MARK).is_some_and(|r| r.trim().is_empty()) {
+        if fence.is_none()
+            && t.strip_prefix(DRAFT_MARK)
+                .is_some_and(|r| r.trim().is_empty())
+        {
             let open_len = t.chars().take_while(|&c| c == '`').count().max(3);
             if let Some(end_idx) = (i + 1..lines.len()).find(|&j| {
                 let jt = lines[j].trim();
@@ -168,7 +171,11 @@ pub(crate) fn split(reply: String, app_id: &str) -> StudioReply {
                 run >= open_len && jt[run..].trim().is_empty()
             }) {
                 let json = lines[i + 1..end_idx].join("\n");
-                if let Some(d) = serde_json::from_str::<RouterAgent>(json.trim()).ok().map(|d| sanitize(d, app_id)).filter(|d| !d.name.is_empty()) {
+                if let Some(d) = serde_json::from_str::<RouterAgent>(json.trim())
+                    .ok()
+                    .map(|d| sanitize(d, app_id))
+                    .filter(|d| !d.name.is_empty())
+                {
                     blocks.push((i, end_idx, d));
                 }
                 i = end_idx + 1;
@@ -179,10 +186,22 @@ pub(crate) fn split(reply: String, app_id: &str) -> StudioReply {
         i += 1;
     }
     let Some((start, end, last_valid)) = blocks.pop() else {
-        return StudioReply { reply: reply.trim().to_string(), draft: None };
+        return StudioReply {
+            reply: reply.trim().to_string(),
+            draft: None,
+        };
     };
-    let spoken = lines.iter().enumerate().filter(|(i, _)| *i < start || *i > end).map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
-    StudioReply { reply: spoken.trim().to_string(), draft: Some(last_valid) }
+    let spoken = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i < start || *i > end)
+        .map(|(_, l)| *l)
+        .collect::<Vec<_>>()
+        .join("\n");
+    StudioReply {
+        reply: spoken.trim().to_string(),
+        draft: Some(last_valid),
+    }
 }
 
 /// 截断到各段上限，并把「谁能启动它」这半边留给人：应用由界面给，模型与

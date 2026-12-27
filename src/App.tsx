@@ -983,7 +983,7 @@ function App() {
         const paths = (event.payload.paths ?? []).filter(Boolean);
         const firstPath = paths[0];
         if (!firstPath) return;
-        if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+        if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return;
         const pos = event.payload.position;
         if (pos && typeof document.elementFromPoint === "function") {
           const dpr = window.devicePixelRatio || 1;

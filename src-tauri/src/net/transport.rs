@@ -2113,10 +2113,29 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("remote-app-not-ready".into()),
                 };
             };
-            let requested_app_id = req.payload.get("appId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-            let bot_id = req.payload.get("botId").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-            let system = req.payload.get("system").and_then(Value::as_str).unwrap_or("");
-            let prompt = req.payload.get("prompt").and_then(Value::as_str).unwrap_or("");
+            let requested_app_id = req
+                .payload
+                .get("appId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let bot_id = req
+                .payload
+                .get("botId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let system = req
+                .payload
+                .get("system")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let prompt = req
+                .payload
+                .get("prompt")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             if prompt.trim().is_empty() {
                 return MeshResponse {
                     id: req.id,
