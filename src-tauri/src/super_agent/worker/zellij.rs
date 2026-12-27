@@ -577,6 +577,21 @@ impl ZellijWorkers {
         match parse_pane_id(&String::from_utf8_lossy(&output.stdout)) {
             Ok(id) => Ok(id),
             Err(err) => {
+                // 实测 zellij 0.46.0 在冷启动会话上执行 `new-pane --in-place` 时，
+                // 偶尔会返回退出码 0 但 stdout 为空，实际新 pane 已经建起并开始执行。
+                // 先回查 `list-panes` 捞回真实 pane id，避免误判失败并强杀刚起好的会话。
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                for _ in 0..20 {
+                    if let Ok(panes) = self.panes_in(session) {
+                        if let Some(recovered) = recover_pane_id(&stdout, &panes, &initial_pane) {
+                            log::warn!(
+                                "router zellij new-pane returned unparseable stdout ({err}), recovered pane={recovered} session={session}"
+                            );
+                            return Ok(recovered);
+                        }
+                    }
+                    std::thread::sleep(READY_INTERVAL);
+                }
                 let _ = self.kill_worker_session(session);
                 Err(err)
             }
@@ -840,6 +855,18 @@ fn find_pane_in_tab(panes: &[PaneState], tab_id: u64) -> Option<String> {
         .map(|pane| pane.pane_id.clone())
 }
 
+/// `new-pane --in-place` 返回退出码 0 但 stdout 为空/异常时，从 `list-panes` 里
+/// 捞回刚替换掉 `initial_pane` 的新 pane id。
+fn recover_pane_id(stdout: &str, panes: &[PaneState], initial_pane: &str) -> Option<String> {
+    if let Ok(id) = parse_pane_id(stdout) {
+        return Some(id);
+    }
+    panes
+        .iter()
+        .find(|pane| pane.pane_id != initial_pane)
+        .map(|pane| pane.pane_id.clone())
+}
+
 /// `new-pane` 成功时只打印一行 pane id（如 `terminal_3`）。
 #[allow(dead_code)]
 pub(crate) fn parse_pane_id(stdout: &str) -> Result<String, String> {
@@ -1089,5 +1116,30 @@ mod tests {
         assert_eq!(parse_tab_fullscreen(tabs, 0), Some(true));
         assert_eq!(parse_tab_fullscreen(tabs, 2), Some(false));
         assert_eq!(parse_tab_fullscreen(tabs, 9), None);
+    }
+
+    #[test]
+    fn recover_pane_id_handles_empty_zellij_stdout_race() {
+        let panes = vec![PaneState {
+            pane_id: "terminal_1".into(),
+            exited: false,
+            held: false,
+            exit_status: None,
+            tab_id: Some(0),
+            is_fullscreen: false,
+        }];
+        // zellij 0.46.0 冷启动偶发 rc=0 + 空 stdout，实际 pane 已建好
+        assert_eq!(parse_pane_id("").unwrap_err(), "zellij-pane-id");
+        assert_eq!(
+            recover_pane_id("", &panes, "terminal_0").as_deref(),
+            Some("terminal_1")
+        );
+        // 只有初始空 pane 时不应误认
+        assert_eq!(recover_pane_id("", &panes, "terminal_1"), None);
+        // 正常 stdout 直接沿用
+        assert_eq!(
+            recover_pane_id("terminal_7\n", &panes, "terminal_0").as_deref(),
+            Some("terminal_7")
+        );
     }
 }
