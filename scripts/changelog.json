@@ -1,5 +1,32 @@
 [
   {
+    "version": "2.0.7",
+    "date": "2026-12-27",
+    "items": {
+      "zh": [
+        "强化本地模型网关数据面：增加请求解压输出上限（413）、非法 JSON 返回 400、修复 Anthropic→Chat 流式双重扣缓存少计费与截断伪造正常结束、支持瞬态 DB 错误后账本自动探活恢复、熔断器 Open 态不延冷却、LeastUsed 单时间戳稳定排序、WebSocket 命名空间校验与响应体上限，并修复 7 文件将 \"error\": null 误判为错误。",
+        "加固安全与稳定性边界：Ed25519 私钥改为原子 0600 写入、OAuth 回调 HTML 转义与 state 先验、DCR 三端点校验与全平台浏览器 URL 协议校验、Bot 记忆压缩改传真实工作区路径、fs.write 拦截构建/CI/脚本等敏感路径、入站流增加并发上限、修复 Codex 静默父会话 fork 漏账并预过滤 JSON 行。",
+        "修复前端数据与生命周期缺陷：修复托盘导航布尔反转、SQL 全库导入全量刷新缓存、供应商查询不再吞错清空缓存、用量余额按供应商隔离防止串卡、全部 useUsage* hook 透传 enabled、语音录制双击竞态与卸载泄漏、分屏关闭部分失败状态分裂及终端 Ctrl+\\ 与输入框快捷键冲突。",
+        "优化界面视觉、交互与核心卖点表达：清理 12 个组件中的 bg-surface-alt 死类与 var()/opacity 失效修饰符、TUI / 搜索支持中英日繁、命令面板补齐多端中心与用量账本直达、收件箱 toast 显示标题且失败不闪退、多端中心与官网强化「可靠性成绩单 + 零正文控制面 + 易读 L0–L3」并补齐 UpdateReadyDialog 四语种翻译。",
+        "修复 sidecar/package.json 在 Node 24 下必挂的测试脚本、worktree .worktrees 软链接防护、control ensure_allowed fail-closed、task_specs 休眠跳过补跑与 noise 日志过滤扩展。"
+      ],
+      "en": [
+        "Hardened the local model gateway data plane: bounded request decompression (413), 400 on malformed JSON, fixed Anthropic-to-Chat double cache subtraction and truncated EOF handling, automatic ledger recovery after transient DB errors, Open-state cooldown protection, single-timestamp LeastUsed sorting, WebSocket namespace/body guards, and ignoring JSON \"error\": null across 7 files.",
+        "Strengthened security and reliability boundaries: atomic 0600 Ed25519 key creation, escaped OAuth callback HTML with state-first check, DCR endpoint & cross-platform browser URL validation, real workspace_root for bot memory consolidation, expanded fs.write RCE-path blocking, per-connection inbound stream cap, and settled quiet-parent Codex fork sync with line prefiltering.",
+        "Fixed frontend data & lifecycle bugs: inverted tray navigation lock, full query invalidation on SQL import, provider cache preservation on error, per-provider usage last-good scoping, options.enabled across all useUsage* hooks, voice recorder race/unmount cleanup, partial split-pane close sync, and terminal/IME shortcut guards.",
+        "Refined UI tokens, interactions, and positioning: replaced dead bg-surface-alt and var()/opacity classes across 12 components, enabled cross-locale TUI '/' search, added Devices Hub & Usage Ledger shortcuts to Command Palette, kept TaskInbox drawer on detail load error with title toasts, highlighted Reliability Scorecard and zero-payload P2P mesh, and added missing UpdateReadyDialog translations.",
+        "Fixed sidecar npm test on Node 24, symlinked .worktrees removal guard, fail-closed control ensure_allowed, MissedTickBehavior::Skip on task_specs timers, and expanded noisy log filtering."
+      ],
+      "ja": [
+        "ローカルモデルゲートウェイを強化：リクエスト展開上限（413）、不正 JSON の 400 返却、Anthropic→Chat の二重キャッシュ控除と切断誤終了の修正、一時的 DB エラー後の台帳自動復旧、Open 状態の冷却延長防止、LeastUsed 単一時刻ソート、WebSocket 検証と上限、7 ファイルでの \"error\": null 誤判定修正。",
+        "セキュリティと安定性を強化：秘密鍵のアトミック 0600 作成、OAuth コールバックの HTML エスケープと state 先行検証、DCR/ブラウザ URL 検証、Bot メモリ圧縮の実パス修正、fs.write 危険パス遮断、受信ストリーム同時数制限、Codex 静默後分岐ロールアウトの同期対応。",
+        "フロントエンドの不具合修正：トレイ遷移ロック反転、SQL 全量インポート後のキャッシュ更新、プロバイダー取得エラー時のキャッシュ保持、残高フォールバック分離、全 useUsage* での enabled 対応、音声録音競合/解放漏れ、分割閉鎖の部分失敗、IME/Ctrl+\\ ショートカット競合を修正。",
+        "UI と訴求表現を改善：12 コンポーネントの無効クラスと var()/opacity を整理、TUI の '/' 検索を多言語対応、コマンドパレットにデバイスハブと利用状況を追加、受信箱トーストにタイトル表示、信頼性スコアカードと本文なし P2P 制御面を訴求し、UpdateReadyDialog の不足翻訳を追加。",
+        "Node 24 で失敗していた sidecar テストスクリプト、.worktrees シンボリックリンク保護、control ensure_allowed の fail-closed 化、タイマーの MissedTickBehavior::Skip、ログフィルタ拡張を実施。"
+      ]
+    }
+  },
+  {
     "version": "2.0.6",
     "date": "2026-12-26",
     "items": {

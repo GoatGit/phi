@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.7/">2.0.7</a><time datetime="2026-12-27">2026-12-27</time></h2>
+          <ul>
+            <li>强化本地模型网关数据面：增加请求解压输出上限（413）、非法 JSON 返回 400、修复 Anthropic→Chat 流式双重扣缓存少计费与截断伪造正常结束、支持瞬态 DB 错误后账本自动探活恢复、熔断器 Open 态不延冷却、LeastUsed 单时间戳稳定排序、WebSocket 命名空间校验与响应体上限，并修复 7 文件将 &quot;error&quot;: null 误判为错误。</li>
+            <li>加固安全与稳定性边界：Ed25519 私钥改为原子 0600 写入、OAuth 回调 HTML 转义与 state 先验、DCR 三端点校验与全平台浏览器 URL 协议校验、Bot 记忆压缩改传真实工作区路径、fs.write 拦截构建/CI/脚本等敏感路径、入站流增加并发上限、修复 Codex 静默父会话 fork 漏账并预过滤 JSON 行。</li>
+            <li>修复前端数据与生命周期缺陷：修复托盘导航布尔反转、SQL 全库导入全量刷新缓存、供应商查询不再吞错清空缓存、用量余额按供应商隔离防止串卡、全部 useUsage* hook 透传 enabled、语音录制双击竞态与卸载泄漏、分屏关闭部分失败状态分裂及终端 Ctrl+\ 与输入框快捷键冲突。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.7/">查看完整条目 →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.6/">2.0.6</a><time datetime="2026-12-26">2026-12-26</time></h2>
           <ul>
             <li>新增治理中心（Company Brain）与 Lead 六大管理职能（巡检、质检、财务预算、复盘提案、Bot 记分卡、1 页纸日报），独立持久化于 company_brain.json，支持定时自动落盘与零正文移动端唤醒。</li>

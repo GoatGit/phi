@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.7/">2.0.7</a><time datetime="2026-12-27">2026-12-27</time></h2>
+          <ul>
+            <li>Hardened the local model gateway data plane: bounded request decompression (413), 400 on malformed JSON, fixed Anthropic-to-Chat double cache subtraction and truncated EOF handling, automatic ledger recovery after transient DB errors, Open-state cooldown protection, single-timestamp LeastUsed sorting, WebSocket namespace/body guards, and ignoring JSON &quot;error&quot;: null across 7 files.</li>
+            <li>Strengthened security and reliability boundaries: atomic 0600 Ed25519 key creation, escaped OAuth callback HTML with state-first check, DCR endpoint &amp; cross-platform browser URL validation, real workspace_root for bot memory consolidation, expanded fs.write RCE-path blocking, per-connection inbound stream cap, and settled quiet-parent Codex fork sync with line prefiltering.</li>
+            <li>Fixed frontend data &amp; lifecycle bugs: inverted tray navigation lock, full query invalidation on SQL import, provider cache preservation on error, per-provider usage last-good scoping, options.enabled across all useUsage* hooks, voice recorder race/unmount cleanup, partial split-pane close sync, and terminal/IME shortcut guards.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.7/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.6/">2.0.6</a><time datetime="2026-12-26">2026-12-26</time></h2>
           <ul>
             <li>Added Governance Center (Company Brain) with six Lead governance roles (patrol, quality audit, FinOps, postmortem proposals, bot scorecard, and daily 1-page digest), persisted independently with scheduled digest generation and zero-body mobile wake notifications.</li>
