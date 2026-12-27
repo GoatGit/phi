@@ -3260,6 +3260,13 @@ async fn handle_extended_op(
     match op {
         // ── P0: 话题持久化与工作区挂载 ──────────────────────────────────
         "thread.create" => {
+            let has_ws = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .is_some_and(|x| !x.trim().is_empty());
+            if has_ws && !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
             if !peer_can_chat(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
@@ -3323,6 +3330,13 @@ async fn handle_extended_op(
             })
         }
         "thread.mount_workspace" => {
+            let has_ws = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .is_some_and(|x| !x.trim().is_empty());
+            if has_ws && !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
             if !peer_can_chat(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
@@ -3348,6 +3362,9 @@ async fn handle_extended_op(
             })
         }
         "bot.threads_for_workspace" => {
+            if !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
             if !peer_can_chat(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
@@ -3921,6 +3938,13 @@ async fn handle_extended_op(
 
         // ── P1: 远程记忆读写与审阅一键合并 ──────────────────────────────
         "bot.memory.get" => {
+            let has_ws = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .is_some_and(|x| !x.trim().is_empty());
+            if has_ws && !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
             if !peer_can_chat(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
@@ -3946,6 +3970,13 @@ async fn handle_extended_op(
             ))
         }
         "bot.memory.save" => {
+            let has_ws = p
+                .get("workspaceRoot")
+                .and_then(Value::as_str)
+                .is_some_and(|x| !x.trim().is_empty());
+            if has_ws && !peer_can_tasks(db, remote_id) {
+                return Some(mesh_err(id, "permission-denied:tasks"));
+            }
             if !peer_can_chat(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:chat"));
             }
@@ -4080,7 +4111,8 @@ async fn handle_extended_op(
                 Ok(t) => t,
                 Err(e) => return Some(mesh_err(id, e)),
             };
-            if is_sensitive_write_target(&ws_root, &target) {
+            let canon_ws_root = ws_root.canonicalize().unwrap_or_else(|_| ws_root.clone());
+            if is_sensitive_write_target(&canon_ws_root, &target) {
                 return Some(mesh_err(id, "permission-denied:sensitive-path"));
             }
             let write_res = (|| -> Result<(), String> {
@@ -4422,15 +4454,14 @@ async fn call_peer_with_options(
                 })
                 .await
                 .map_err(|_| "远端响应超时".to_string())?
-                .map_err(|_| err)?;
+                .map_err(|retry_err| format!("{err} (retry: {retry_err})"))?;
                 return Ok((resp, retry_start.elapsed().as_millis() as u64));
             }
             Err(err)
         }
         Err(_) => {
-            if conn.close_reason().is_some() {
-                evict_peer_if_same(target_clean, &conn).await;
-            }
+            // 超时时连接可能已半开/僵尸（close_reason 为 None），无条件驱逐避免持续打满 Relay。
+            evict_peer_if_same(target_clean, &conn).await;
             Err("远端响应超时".to_string())
         }
     }

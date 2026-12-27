@@ -376,6 +376,34 @@ pub async fn run_relay_loop_with_meta_and_hook<F, Fut, H>(
     start_bot_id: &str,
     max_hops: u32,
     initial_prompt: &str,
+    responder: F,
+    on_step: H,
+) -> (Vec<RelayStepOutcome>, bool)
+where
+    F: FnMut(&RouterAgent, u32, &str) -> Fut,
+    Fut: Future<Output = Result<(String, i64, String), String>>,
+    H: FnMut(&RelayStepOutcome),
+{
+    run_relay_loop_with_lead_and_hook(
+        members,
+        start_bot_id,
+        None,
+        max_hops,
+        initial_prompt,
+        responder,
+        on_step,
+    )
+    .await
+}
+
+/// 支持显式群 `lead_bot_id` 的 Relay 接力循环。
+#[allow(clippy::too_many_arguments)]
+pub async fn run_relay_loop_with_lead_and_hook<F, Fut, H>(
+    members: &[RouterAgent],
+    start_bot_id: &str,
+    lead_bot_id: Option<&str>,
+    max_hops: u32,
+    initial_prompt: &str,
     mut responder: F,
     mut on_step: H,
 ) -> (Vec<RelayStepOutcome>, bool)
@@ -424,9 +452,13 @@ where
                         // 硬策略拦截：禁止直接打断用户的底层 Bot 在存在 Lead 且跳数未耗尽时，
                         // 自动转交 Lead Bot 汇总裁决，避免百人团队同时弹 Needs You 轰炸用户。
                         let lead_target = if !bot.can_escalate_to_user && hop < budget {
+                            let target_lead = lead_bot_id
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(crate::bots::model::LEAD_BOT_ID);
                             members
                                 .iter()
-                                .find(|m| m.id != bot.id && m.id == crate::bots::model::LEAD_BOT_ID)
+                                .find(|m| m.id != bot.id && m.id == target_lead)
                         } else {
                             None
                         };
@@ -1894,6 +1926,24 @@ pub async fn send_message_with_attachments(
     .await
     .unwrap_or((None, None, None));
 
+    let settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
+    // 落库用户消息与改写标题前先校验目标存在性与 Arena 人数，避免失败后留下孤儿消息。
+    if thread.target_kind == ThreadTargetKind::Group {
+        let pre_group = db
+            .get_bot_group(&thread.target_id)?
+            .ok_or_else(|| AppError::InvalidInput("group-not-found".into()))?;
+        let pre_members: Vec<RouterAgent> = pre_group
+            .member_bot_ids
+            .iter()
+            .filter_map(|id| settings.agents.iter().find(|a| &a.id == id).cloned())
+            .collect();
+        if mode_override.unwrap_or(pre_group.mode) == GroupMode::Arena {
+            let _ = select_arena_contenders(&pre_members, contender_bot_ids)?;
+        }
+    } else if !settings.agents.iter().any(|a| a.id == thread.target_id) {
+        return Err(AppError::InvalidInput("bot-not-found".into()));
+    }
+
     let user_message = if !user_text.is_empty() {
         db.update_bot_thread_title_if_empty(thread_id, &user_text)?;
         Some(db.insert_bot_message(BotMessage {
@@ -1913,7 +1963,6 @@ pub async fn send_message_with_attachments(
         None
     };
 
-    let settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
     let workspace_root = thread.workspace_root.as_deref();
 
     let thread_key = thread_id.trim().to_string();
@@ -2384,9 +2433,10 @@ pub async fn send_message_with_attachments(
                         let members_ref = &members;
                         let mut saved_replies: Vec<BotMessage> = Vec::new();
                         let mut cleared_awaiting = false;
-                        let (_outcomes, awaiting) = run_relay_loop_with_meta_and_hook(
+                        let (_outcomes, awaiting) = run_relay_loop_with_lead_and_hook(
                             members_ref,
                             &start_bot_id,
+                            group_ref.lead_bot_id.as_deref(),
                             effective_max_hops,
                             &initial_prompt,
                             |bot, _hop, hop_prompt| {

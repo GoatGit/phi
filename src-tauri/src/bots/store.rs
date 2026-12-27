@@ -330,7 +330,8 @@ impl Database {
 
     pub fn delete_bot_group(&self, id: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        tx.execute(
             "DELETE FROM bot_messages
              WHERE thread_id IN (
                 SELECT id FROM bot_threads WHERE target_kind = 'group' AND target_id = ?1
@@ -338,13 +339,14 @@ impl Database {
             params![id],
         )
         .map_err(db_err)?;
-        conn.execute(
+        tx.execute(
             "DELETE FROM bot_threads WHERE target_kind = 'group' AND target_id = ?1",
             params![id],
         )
         .map_err(db_err)?;
-        conn.execute("DELETE FROM bot_groups WHERE id = ?1", params![id])
+        tx.execute("DELETE FROM bot_groups WHERE id = ?1", params![id])
             .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         Ok(())
     }
 
@@ -1099,6 +1101,11 @@ pub fn append_dual_memory(
     append_dual_memory_in(&get_app_config_dir(), bot_id, scope, workspace_root, entry)
 }
 
+fn bot_memory_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 pub fn append_dual_memory_in(
     config_root: &Path,
     bot_id: &str,
@@ -1106,6 +1113,7 @@ pub fn append_dual_memory_in(
     workspace_root: Option<&str>,
     entry: &str,
 ) -> Result<BotDualMemory, AppError> {
+    let _guard = bot_memory_lock().lock().unwrap_or_else(|e| e.into_inner());
     let snippet = entry.trim();
     if snippet.is_empty() {
         return Err(AppError::InvalidInput("memory-entry-empty".into()));

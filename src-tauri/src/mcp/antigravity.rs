@@ -111,6 +111,9 @@ fn native_transport(spec: &Value) -> Result<Value, AppError> {
         if let Some(env) = obj.get("env") {
             native.insert("env".into(), env.clone());
         }
+        if let Some(cwd) = obj.get("cwd") {
+            native.insert("cwd".into(), cwd.clone());
+        }
     }
     Ok(Value::Object(native))
 }

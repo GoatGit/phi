@@ -447,6 +447,7 @@ impl Database {
         );
 
         crate::ledger::create_tables(conn)?;
+        crate::bots::create_tables(conn)?;
         Ok(())
     }
 
