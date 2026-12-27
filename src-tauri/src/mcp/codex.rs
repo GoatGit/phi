@@ -160,6 +160,7 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                     }
                 }
                 _ => {
+                    log::debug!("unknown Codex MCP type '{typ}' id='{id}'");
                     log::warn!("跳过未知类型：已忽略非法 Codex MCP 条目，详见 debug 日志");
                     continue;
                 }

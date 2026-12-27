@@ -2,7 +2,6 @@ import { serve } from "@hono/node-server";
 import { createConnectorRuntime } from "@oomol-lab/open-connector";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 
 const dataDir = process.env.PHI_OC_DATA_DIR || path.join(process.env.HOME || ".", ".phi", "open-connector");
@@ -64,6 +63,9 @@ const server = serve(
   {
     fetch: async (request) => {
       if (runtimeReady) await runtimeReady;
+      if (!runtime) {
+        return new Response("Connector server initializing", { status: 503 });
+      }
       return runtime.fetch(request);
     },
     hostname,
@@ -115,7 +117,8 @@ const shutdown = async () => {
     // ignore
   }
   try {
-    await runtime.close();
+    await runtimeReady?.catch(() => {});
+    await runtime?.close();
   } catch {
     // ignore
   }

@@ -1913,6 +1913,8 @@ export function BotChatPage({
           signalFilter: res.signalFilter,
         });
         setPendingTaskDraft(null);
+        setDraft("");
+        setAttachments([]);
         if (res.triggerKind === "once") {
           toast.success("已创建任务，正在执行…");
           void taskSpecsApi.runNow(spec.id).catch((e) => {

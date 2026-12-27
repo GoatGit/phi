@@ -708,6 +708,8 @@ export function RemoteBotChatView({
       );
       toast.success(`已在 ${machineLabel} 创建任务「${result.title}」`);
       setPendingTaskDraft(null);
+      setDraft("");
+      setAttachments([]);
     } catch (err) {
       toast.error(formatRemotePeerError(err, "创建任务失败"));
     } finally {
