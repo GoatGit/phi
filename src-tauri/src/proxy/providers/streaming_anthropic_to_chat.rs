@@ -107,6 +107,7 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
     model: String,
     include_usage: bool,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    const MAX_SSE_BUFFER_BYTES: usize = 2 * 1024 * 1024;
     async_stream::stream! {
         let mut buffer = String::new();
         let mut utf8_remainder: Vec<u8> = Vec::new();
@@ -117,6 +118,17 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
             match chunk {
                 Ok(bytes) => {
                     append_utf8_safe(&mut buffer, &mut utf8_remainder, &bytes);
+                    if buffer.len() > MAX_SSE_BUFFER_BYTES {
+                        state.failed = true;
+                        yield Ok(sse_data(&json!({
+                            "error": {
+                                "message": "Stream event exceeded 2 MiB limit",
+                                "type": "upstream_stream_error"
+                            }
+                        })));
+                        yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
+                        break;
+                    }
                     while let Some(block) = take_sse_block(&mut buffer) {
                         for event in process_anthropic_block(&mut state, &block) {
                             yield Ok(event);

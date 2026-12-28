@@ -415,9 +415,13 @@ impl SseUsageCollector {
         }
     }
 
-    /// 推送 SSE 事件
+    /// 推送 SSE 事件（最多保留 128 条，保留首条事件以免丢失 `message_start` usage）。
     pub async fn push(&self, event: Value) {
+        const MAX_COLLECTED_EVENTS: usize = 128;
         let mut events = self.inner.events.lock().await;
+        if events.len() >= MAX_COLLECTED_EVENTS {
+            events.remove(1);
+        }
         events.push(event);
     }
 

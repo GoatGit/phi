@@ -22,7 +22,7 @@ use crate::proxy::types::ProxyServerInfo;
 pub const DEFAULT_DAEMON_PORT: u16 = 39481;
 pub const DAEMON_STATE_FILENAME: &str = "daemon.json";
 pub const DAEMON_LOCK_FILENAME: &str = "daemon.lock";
-const GRACEFUL_STOP_TIMEOUT_MS: u64 = 1_500;
+const GRACEFUL_STOP_TIMEOUT_MS: u64 = 6_000;
 const STOP_WAIT_TIMEOUT_MS: u64 = 3_000;
 const STOP_POLL_INTERVAL_MS: u64 = 50;
 const HEALTH_SHUTDOWN_TIMEOUT_MS: u64 = 1_500;
@@ -124,7 +124,7 @@ fn is_lock_live(lock_path: &Path) -> bool {
     }
     if let Some((pid, expected_start)) = parse_lock_meta(lock_path) {
         return process_start_time(pid)
-            .is_some_and(|actual| expected_start.is_none_or(|exp| exp == actual));
+            .is_some_and(|actual| expected_start.is_some_and(|exp| exp == actual));
     }
     fs::metadata(lock_path)
         .and_then(|m| m.modified())
@@ -354,7 +354,7 @@ pub fn stop_daemon(state_dir: &Path) -> Result<DaemonStatus, String> {
         std::thread::sleep(Duration::from_millis(STOP_POLL_INTERVAL_MS));
     }
     if let Some(actual_start) = process_start_time(pid) {
-        if expected_start.is_none_or(|exp| exp == actual_start) {
+        if expected_start.is_some_and(|exp| exp == actual_start) {
             let mut system = System::new();
             let target = Pid::from_u32(pid);
             system.refresh_processes(ProcessesToUpdate::Some(&[target]), true);

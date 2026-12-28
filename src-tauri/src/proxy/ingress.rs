@@ -390,7 +390,11 @@ async fn authenticate_inner(
         && headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
+            .and_then(|v| {
+                v.split_once(' ')
+                    .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+                    .map(|(_, cred)| cred)
+            })
             .is_some_and(is_local_credential)
     {
         return reject();
