@@ -28,9 +28,11 @@ const STATUS_LABELS: Record<string, string> = {
 
 export function TasksTab({
   node,
+  wakeEventId,
   onConnected,
 }: {
   node: TrustedNode;
+  wakeEventId?: string;
   onConnected?: () => void;
 }) {
   const wsListCacheKey = `workspaces:${node.nodeId}`;
@@ -38,11 +40,13 @@ export function TasksTab({
     () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey) ?? [],
   );
   const [activeRoot, setActiveRoot] = useState<string>(
-    () => readMobileCache<RemoteWorkspace[]>(wsListCacheKey)?.[0]?.root ?? "",
+    () => wakeEventId ? "" : readMobileCache<RemoteWorkspace[]>(wsListCacheKey)?.[0]?.root ?? "",
   );
   const [wsLoading, setWsLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
+  const [focus, setFocus] = useState<{root: string; taskId: string} | null>(null);
+  const focusRow = useRef<HTMLDivElement>(null);
   const [tasks, setTasks] = useState<RemoteTask[]>([]);
   const [specs, setSpecs] = useState<RemoteTaskSpec[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -72,17 +76,20 @@ export function TasksTab({
     setWsLoading(true);
     setError(null);
     try {
-      const res = await mobileApi.remoteWorkspaces(node.nodeId);
+      const res = await mobileApi.remoteWorkspaces(node.nodeId, wakeEventId);
       const list = res.workspaces ?? [];
       setWorkspaces(list);
       writeMobileCache(wsListCacheKey, list);
-      setActiveRoot((prev) => (prev && list.some((w) => w.root === prev) ? prev : list[0]?.root || ""));
+      const target = wakeEventId && res.focus && list.some((w) => w.root === res.focus?.root)
+        ? res.focus : null;
+      setFocus(target);
+      setActiveRoot((prev) => target?.root ?? (prev && list.some((w) => w.root === prev) ? prev : list[0]?.root || ""));
     } catch (e) {
       setError(formatMobileError(e));
     } finally {
       setWsLoading(false);
     }
-  }, [node.nodeId, wsListCacheKey]);
+  }, [node.nodeId, wsListCacheKey, wakeEventId]);
 
   useEffect(() => {
     void loadWorkspaces();
@@ -242,6 +249,13 @@ export function TasksTab({
     });
   };
 
+  const focusedId = focus?.root === activeRoot ? focus.taskId : undefined;
+  useEffect(() => {
+    if (focusedId && tasks.some((task) => task.id === focusedId)) {
+      focusRow.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [focusedId, tasks]);
+
   const visibleTasks = (
     statusFilter === "all"
       ? tasks
@@ -249,6 +263,7 @@ export function TasksTab({
   )
     .slice()
     .sort((a, b) => {
+      if (a.id === focusedId || b.id === focusedId) return Number(b.id === focusedId) - Number(a.id === focusedId);
       const aNeeds = normalizeTaskStatus(a.status) === "In Review" ? 0 : 1;
       const bNeeds = normalizeTaskStatus(b.status) === "In Review" ? 0 : 1;
       return aNeeds - bNeeds;
@@ -423,8 +438,9 @@ export function TasksTab({
       ) : (
         <div className="pm-group">
           {visibleTasks.map((task) => (
-            <div key={task.id} className="pm-group-row pm-task-row">
+            <div key={task.id} ref={task.id === focusedId ? focusRow : undefined} className="pm-group-row pm-task-row">
               <div className="pm-task-main">
+                {task.id === focusedId && <span className="pm-task-meta">本次通知</span>}
                 <div className="pm-task-title">{task.title}</div>
                 {task.assignees?.length ? (
                   <div className="pm-task-meta">{task.assignees.join(" · ")}</div>

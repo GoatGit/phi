@@ -1,3 +1,4 @@
+import { requestPushToken } from "../lib/nativePush";
 import { useEffect, useRef, useState } from "react";
 import {
   Bell,
@@ -29,6 +30,7 @@ export function DevicesTab({
   onThemeChange,
   onSelectNode,
   onRefresh,
+  onPrefsSaved,
 }: {
   status: NetStatus | null;
   nodes: TrustedNode[];
@@ -38,6 +40,7 @@ export function DevicesTab({
   onThemeChange: (mode: "system" | "light" | "dark") => void;
   onSelectNode: (nodeId: string) => void;
   onRefresh: () => Promise<void>;
+  onPrefsSaved?: (prefs: MobilePrefs) => void;
 }) {
   const [pairMode, setPairMode] = useState<"code" | "link">("code");
   const [pairInput, setPairInput] = useState("");
@@ -142,22 +145,24 @@ export function DevicesTab({
 
   const handleSavePush = async (nextEnabled: boolean) => {
     if (pushSaving) return;
-    if (nextEnabled && !pushToken.trim()) {
-      setShowPushToken(true);
-      setError("请先在下方填入设备推送令牌后再开启唤醒通知");
-      return;
-    }
     const prev = pushEnabled;
     setPushSaving(true);
-    setPushEnabled(nextEnabled);
+
     setError(null);
     setNotice(null);
     try {
-      const updated = await mobileApi.registerPushToken(pushToken.trim(), nextEnabled);
+      const manual = showPushToken ? pushToken.trim() : "";
+      const useSystem = nextEnabled && !manual;
+      if (useSystem && !prefs.nativePushAvailable) {
+        throw new Error("此安装包未配置系统推送，请使用已配置的版本或手动输入令牌");
+      }
+      const token = useSystem ? await requestPushToken() : manual;
+      const updated = await mobileApi.registerPushToken(token, nextEnabled, useSystem);
+      onPrefsSaved?.(updated);
       setPushEnabled(updated.pushEnabled);
       setPushToken(updated.pushToken ?? "");
       setNotice(nextEnabled ? "已开启无正文唤醒通知" : "已关闭唤醒通知");
-      await onRefresh();
+      await onRefresh().catch(() => setError("通知设置已保存，设备列表暂时无法刷新"));
     } catch (e) {
       setPushEnabled(prev);
       setError(
@@ -165,6 +170,7 @@ export function DevicesTab({
           ? `关闭失败（云端注销失败），请联网后重试：${formatMobileError(e)}`
           : formatMobileError(e),
       );
+      if (nextEnabled) setShowPushToken(true);
     } finally {
       setPushSaving(false);
     }
@@ -510,13 +516,16 @@ export function DevicesTab({
             <div className="pm-group-row pm-group-pad-sm pm-stack" style={{ gap: 6 }}>
               <input
                 className="pm-input pm-mono"
+                type="password"
+                autoComplete="off"
+                disabled={pushSaving || pushEnabled}
                 aria-label="推送设备令牌"
                 placeholder="Device token (APNs / FCM)"
                 value={pushToken}
                 onChange={(e) => setPushToken(e.target.value)}
               />
               <span className="pm-task-meta" style={{ fontSize: 11, lineHeight: 1.45 }}>
-                仅向控制面发送无正文唤醒类型并附带设备 Ed25519 签名；未配置 APNs/FCM 转发网关时，回到前台会自动拉取唤醒收件箱补偿。
+                留空时自动获取系统令牌。手动更换前请先关闭通知。通知不含会话正文，回到前台后会重新拉取收件箱。
               </span>
             </div>
           )}

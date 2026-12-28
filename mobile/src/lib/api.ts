@@ -41,6 +41,8 @@ export interface MobilePrefs {
   brokerOrigin?: string | null;
   pushToken?: string | null;
   pushEnabled: boolean;
+  systemToken?: boolean;
+  nativePushAvailable?: boolean;
 }
 
 export interface WakeEvent {
@@ -222,8 +224,9 @@ export const mobileApi = {
   cancelRun: (nodeId: string, requestId: string) =>
     invoke("mobile_remote_run_cancel", { nodeId, requestId }),
 
-  remoteWorkspaces: (nodeId: string) =>
-    invoke<{ workspaces?: RemoteWorkspace[] }>("mobile_remote_workspaces", {
+  remoteWorkspaces: (nodeId: string, wakeEventId?: string) =>
+    invoke<{ workspaces?: RemoteWorkspace[]; focus?: { root: string; taskId: string } | null }>("mobile_remote_workspaces", {
+      wakeEventId: wakeEventId ?? null,
       nodeId,
     }),
   remoteTasks: (nodeId: string, root: string) =>
@@ -307,7 +310,7 @@ export const mobileApi = {
     }),
 
   getPrefs: () => invoke<MobilePrefs>("mobile_get_prefs"),
-  registerPushToken: (token: string, enabled: boolean) =>
-    invoke<MobilePrefs>("mobile_register_push_token", { token, enabled }),
+  registerPushToken: (token: string, enabled: boolean, systemToken = false, previousToken?: string) =>
+    invoke<MobilePrefs>("mobile_register_push_token", { token, enabled, systemToken, previousToken }),
   pollWakeInbox: () => invoke<WakeEvent[]>("mobile_poll_wake_inbox"),
 };

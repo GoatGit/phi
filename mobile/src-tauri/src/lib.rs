@@ -101,10 +101,15 @@ pub struct MobilePrefs {
     pub broker_origin: Option<String>,
     pub push_token: Option<String>,
     pub push_enabled: bool,
+    #[serde(default)]
+    pub system_token: bool,
+    #[serde(default, skip_deserializing)]
+    pub native_push_available: bool,
 }
 
 pub struct MobileState {
     config_root: PathBuf,
+    push_lock: tokio::sync::Mutex<()>,
     trust: Arc<dyn TrustStore>,
     mesh: std::sync::Arc<MeshClient>,
 }
@@ -116,6 +121,7 @@ impl MobileState {
         ));
         Self {
             config_root,
+            push_lock: tokio::sync::Mutex::new(()),
             trust,
             mesh: std::sync::Arc::new(MeshClient::new()),
         }
@@ -126,10 +132,13 @@ impl MobileState {
     }
 
     fn load_prefs(&self) -> MobilePrefs {
-        fs::read_to_string(self.prefs_path())
+        let mut prefs = fs::read_to_string(self.prefs_path())
             .ok()
             .and_then(|raw| serde_json::from_str::<MobilePrefs>(&raw).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        prefs.native_push_available = cfg!(target_os = "ios")
+            || (cfg!(target_os = "android") && option_env!("PHI_FCM_CONFIGURED").is_some());
+        prefs
     }
 
     fn save_prefs(&self, prefs: &MobilePrefs) -> Result<(), String> {
@@ -215,6 +224,7 @@ async fn mobile_set_display_name(
     state: State<'_, MobileState>,
     name: String,
 ) -> Result<String, String> {
+    let _guard = state.push_lock.lock().await;
     let clean = name.trim();
     if clean.is_empty() {
         return Err("设备名称不能为空".into());
@@ -243,6 +253,7 @@ async fn mobile_pair_accept(
     )
     .await?;
     state.trust.upsert(peer.clone())?;
+    let _ = refresh_push_permissions(&state).await;
     Ok(peer)
 }
 
@@ -266,7 +277,11 @@ async fn mobile_node_revoke(
     node_id: String,
 ) -> Result<bool, String> {
     state.mesh.evict_peer(&node_id).await;
-    state.trust.revoke(&node_id)
+    let removed = state.trust.revoke(&node_id)?;
+    refresh_push_permissions(&state)
+        .await
+        .map_err(|_| "本机已撤销配对，云端提醒权限待同步。请保持联网后刷新。".to_string())?;
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -464,9 +479,15 @@ async fn mobile_remote_run_cancel(
 async fn mobile_remote_workspaces(
     state: State<'_, MobileState>,
     node_id: String,
+    wake_event_id: Option<String>,
 ) -> Result<Value, String> {
     state
-        .call_pc(&node_id, ops::WORKSPACE_LIST, json!({}), CALL_TIMEOUT_FAST)
+        .call_pc(
+            &node_id,
+            ops::WORKSPACE_LIST,
+            json!({"wakeEventId":wake_event_id}),
+            CALL_TIMEOUT_FAST,
+        )
         .await
 }
 
@@ -703,20 +724,67 @@ async fn mobile_get_prefs(state: State<'_, MobileState>) -> Result<MobilePrefs, 
     Ok(state.load_prefs())
 }
 
+fn validate_token_change(
+    prefs: &MobilePrefs,
+    token: &str,
+    enabled: bool,
+    previous: Option<&str>,
+) -> Result<(), String> {
+    let token = token.trim();
+    if enabled
+        && (!(8..=512).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()))
+    {
+        return Err("请提供有效的推送令牌".into());
+    }
+    if let Some(old) = previous {
+        if !enabled
+            || !prefs.push_enabled
+            || !prefs.system_token
+            || prefs.push_token.as_deref() != Some(old)
+        {
+            return Err("推送设置已更改".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod push_tests {
+    use super::*;
+    #[test]
+    fn token_rotation_cannot_undo_disable_or_replace_manual_settings() {
+        let mut prefs = MobilePrefs::default();
+        assert!(validate_token_change(&prefs, " ", true, None).is_err());
+        assert!(validate_token_change(&prefs, "", false, None).is_ok());
+        prefs.push_token = Some("previous".to_string());
+        prefs.system_token = true;
+        assert!(validate_token_change(&prefs, "rotated1", true, Some("previous")).is_err());
+        prefs.push_enabled = true;
+        assert!(validate_token_change(&prefs, "rotated1", true, Some("stale")).is_err());
+        assert!(validate_token_change(&prefs, "rotated1", true, Some("previous")).is_ok());
+        prefs.system_token = false;
+        assert!(validate_token_change(&prefs, "rotated1", true, Some("previous")).is_err());
+    }
+}
+
 #[tauri::command]
 async fn mobile_register_push_token(
     state: State<'_, MobileState>,
     token: String,
     enabled: bool,
+    system_token: Option<bool>,
+    previous_token: Option<String>,
 ) -> Result<MobilePrefs, String> {
+    let _guard = state.push_lock.lock().await;
     let mut prefs = state.load_prefs();
+    validate_token_change(&prefs, &token, enabled, previous_token.as_deref())?;
     let had_token = prefs
         .push_token
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
     let clean = token.trim().to_string();
-    let signing_key =
-        phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
+    let signing_key = phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root)
+        .map_err(|_| "无法验证设备身份")?;
     if enabled && !clean.is_empty() {
         let node_id = state.mesh.ensure_started(&state.config_root).await?;
         let platform = match current_platform() {
@@ -727,10 +795,11 @@ async fn mobile_register_push_token(
             Some(&state.broker_origin(None)),
             &PushTokenRegistration {
                 node_id,
+                allowed_senders: state.trust.list().into_iter().map(Into::into).collect(),
                 platform: platform.to_string(),
                 token: clean.clone(),
             },
-            signing_key.as_ref(),
+            Some(&signing_key),
         )
         .await?;
     } else if !enabled && (had_token || !clean.is_empty()) {
@@ -739,28 +808,63 @@ async fn mobile_register_push_token(
         broker::unregister_push_token(
             Some(&state.broker_origin(None)),
             &node_id,
-            signing_key.as_ref(),
+            Some(&signing_key),
         )
         .await
         .map_err(|err| format!("remote_unregister_failed: {err}"))?;
     }
+    prefs.system_token = enabled && system_token.unwrap_or(false);
     prefs.push_enabled = enabled;
-    if !clean.is_empty() {
-        prefs.push_token = Some(clean);
-    }
+    prefs.push_token = enabled.then_some(clean);
     state.save_prefs(&prefs)?;
     Ok(prefs)
 }
 
+async fn refresh_push_permissions(state: &MobileState) -> Result<(), String> {
+    let _guard = state.push_lock.lock().await;
+    let pending = state.config_root.join("push-sync-pending");
+    let prefs = state.load_prefs();
+    if prefs.push_enabled {
+        fs::write(&pending, b"1").map_err(|e| e.to_string())?;
+        let node_id = state.mesh.ensure_started(&state.config_root).await?;
+        let signing_key = phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root)
+            .map_err(|_| "无法验证设备身份")?;
+        let token = prefs.push_token.ok_or("缺少推送令牌")?;
+        broker::register_push_token(
+            Some(&state.broker_origin(None)),
+            &PushTokenRegistration {
+                node_id,
+                allowed_senders: state.trust.list().into_iter().map(Into::into).collect(),
+                platform: if current_platform() == "ios" {
+                    "ios"
+                } else {
+                    "android"
+                }
+                .into(),
+                token,
+            },
+            Some(&signing_key),
+        )
+        .await?;
+    }
+    if pending.exists() {
+        fs::remove_file(pending).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn mobile_poll_wake_inbox(state: State<'_, MobileState>) -> Result<Vec<WakeEvent>, String> {
+    if state.config_root.join("push-sync-pending").exists() {
+        let _ = refresh_push_permissions(&state).await;
+    }
     let node_id = state.mesh.ensure_started(&state.config_root).await?;
-    let signing_key =
-        phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root).ok();
+    let signing_key = phi_mesh_core::identity::load_or_create_secret_key_in(&state.config_root)
+        .map_err(|_| "无法验证设备身份")?;
     broker::poll_wake_inbox(
         Some(&state.broker_origin(None)),
         &node_id,
-        signing_key.as_ref(),
+        Some(&signing_key),
     )
     .await
 }
@@ -779,6 +883,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_push_notifications::init())
         .setup(|app| {
             let root = resolve_config_root(app.handle());
             app.manage(MobileState::new(root));

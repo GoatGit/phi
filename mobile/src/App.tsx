@@ -1,3 +1,5 @@
+import { listenForWake, requestPushToken } from "./lib/nativePush";
+import { mergeWakeInbox, wakeRoutes, permittedWakeEvents } from "./lib/wakeInbox";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Equal,
@@ -24,6 +26,7 @@ import {
   type RemoteBot,
   type RemoteGroup,
   type TrustedNode,
+  type WakeEvent,
 } from "./lib/api";
 import { ChatTab, type ChatTarget } from "./components/ChatTab";
 import { TasksTab } from "./components/TasksTab";
@@ -150,6 +153,16 @@ export function App() {
     setTheme((t) => (t === "system" ? "light" : t === "light" ? "dark" : "system"));
 
   const mountedRef = useRef(true);
+  const [taskWake, setTaskWake] = useState<WakeEvent | null>(null);
+  const [wakeInbox, setWakeInbox] = useState<WakeEvent[]>([]);
+  const wakeTarget = useRef({ localId: "", trusted: [] as string[], devices: [] as typeof nodes });
+  useEffect(() => {
+    const localId = prefs.pushEnabled ? status?.nodeId ?? "" : "";
+    const trusted = nodes.map((n) => n.nodeId);
+    wakeTarget.current = { localId, trusted, devices: nodes };
+    const now = Date.now();
+    setWakeInbox((old) => old.length ? mergeWakeInbox(permittedWakeEvents(old, nodes), [], localId, trusted, now) : old);
+  }, [nodes, status?.nodeId, prefs.pushEnabled]);
   const pollWakeInFlightRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
@@ -168,16 +181,34 @@ export function App() {
   const nodesCountRef = useRef(0);
   nodesCountRef.current = nodes.length;
 
+  const canReceivePush = !!(prefs.pushEnabled && status?.nodeId && nodes.length);
+  useEffect(() => {
+    const previous = prefs.pushToken;
+    if (!canReceivePush || !prefs.nativePushAvailable || !prefs.systemToken || !previous) return;
+    let disposed = false;
+    void requestPushToken(false).then(async (token) => {
+      if (disposed || token === previous) return;
+      await mobileApi.registerPushToken(token, true, true, previous);
+      if (!disposed) await refresh();
+    }).catch(() => undefined);
+    return () => { disposed = true; };
+  }, [canReceivePush, prefs.nativePushAvailable, prefs.systemToken, prefs.pushToken, refresh]);
+
   // App 从后台切回前台时并行重建 QUIC 连接并拉取签名唤醒收件箱（I-061 / I-064）
   useEffect(() => {
     const pollWake = () => {
-      if (pollWakeInFlightRef.current) return Promise.resolve();
+      if (!canReceivePush || pollWakeInFlightRef.current) return Promise.resolve();
       pollWakeInFlightRef.current = true;
       return mobileApi
         .pollWakeInbox()
         .then((events) => {
           if (mountedRef.current && Array.isArray(events) && events.length > 0) {
-            const latest = events[events.length - 1];
+            const { localId, trusted, devices } = wakeTarget.current;
+            const now = Date.now();
+            const incoming = mergeWakeInbox([], permittedWakeEvents(events, devices), localId, trusted, now);
+            if (!incoming.length) return refresh();
+            setWakeInbox((old) => mergeWakeInbox(old, incoming, localId, trusted, now));
+            const latest = incoming[0];
             const latency =
               typeof latest?.createdAt === "number" ? Math.max(0, Date.now() - latest.createdAt) : null;
             try {
@@ -188,13 +219,15 @@ export function App() {
             } catch {
               // ignore storage errors
             }
-            void refresh();
+            return refresh();
           }
         })
-        .catch(() => undefined)
+        .catch(() => console.warn("Wake inbox refresh failed"))
         .finally(() => { pollWakeInFlightRef.current = false; });
     };
 
+    const stopListening = canReceivePush ? listenForWake(() => void pollWake()) : undefined;
+    if (canReceivePush) void pollWake();
     const onVisibility = () => {
       if (document.visibilityState !== "visible" || visibilityInFlightRef.current) return;
       visibilityInFlightRef.current = true;
@@ -228,11 +261,15 @@ export function App() {
     }, 20_000);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      stopListening?.();
       window.clearInterval(fgTimer);
     };
-  }, [refresh]);
+  }, [refresh, canReceivePush]);
 
   const activeNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
+  const wake = prefs.pushEnabled ? permittedWakeEvents(wakeInbox, nodes)[0] : undefined;
+  const sender = nodes.find((n) => n.nodeId === wake?.fromNodeId);
+  const dismissWake = () => setWakeInbox((old) => old.filter((item) => item.id !== wake?.id));
   const effectiveTab: TabId = activeNode ? tab : "devices";
 
   // 切换 PC 时清空旧目标列表（ChatTab 加载后会回传最新列表）
@@ -252,6 +289,7 @@ export function App() {
   }, []);
 
   const handleOpenTab = (next: TabId) => {
+    setTaskWake(null);
     setTab(next);
     setDrawerOpen(false);
   };
@@ -515,7 +553,9 @@ export function App() {
                   className={`pm-brand-dot ${status?.running ? "pm-brand-dot-live" : ""}`}
                   aria-hidden
                 />
-                <span>{activeNode.displayName}</span>
+                <span className="pm-truncate" title={activeNode.displayName}>
+                  {activeNode.displayName}
+                </span>
               </span>
             )}
           </div>
@@ -547,6 +587,19 @@ export function App() {
           )}
         </header>
 
+        {wake && sender && wake.targetNodeId === status?.nodeId && (
+          <section className="pm-wake" role="status">
+            <button type="button" className="pm-truncate" onClick={() => {
+              handleSelectNode(sender.nodeId);
+              handleOpenTab(wakeRoutes[wake.kind].tab);
+              if (wakeRoutes[wake.kind].tab === "tasks") setTaskWake(wake);
+              dismissWake();
+            }}>
+              {wakeRoutes[wake.kind].text} · {sender.displayName}
+            </button>
+            <button type="button" onClick={dismissWake}>忽略</button>
+          </section>
+        )}
         <main className={`pm-body ${effectiveTab === "chat" ? "pm-body-chat" : ""}`}>
           {initError && (effectiveTab === "devices" || !activeNode) && (
             <div className="pm-banner pm-banner-err" role="alert" style={{ marginBottom: 10 }}>
@@ -563,11 +616,17 @@ export function App() {
               onThemeChange={setTheme}
               onSelectNode={handleSelectNode}
               onRefresh={refresh}
+              onPrefsSaved={setPrefs}
             />
           ) : effectiveTab === "chat" ? (
             <ChatTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} selectedTarget={selectedTarget} onSelectTarget={setSelectedTarget} onTargetsLoaded={handleTargetsLoaded} newChatToken={newChatToken} />
           ) : effectiveTab === "tasks" ? (
-            <TasksTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} />
+            <TasksTab
+              key={activeNode.nodeId + ":" + (taskWake?.id ?? "")}
+              wakeEventId={taskWake?.fromNodeId === activeNode.nodeId ? taskWake.id : undefined}
+              node={activeNode}
+              onConnected={markConnected}
+            />
           ) : effectiveTab === "terminal" ? (
             <TerminalTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} />
           ) : (

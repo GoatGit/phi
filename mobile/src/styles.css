@@ -321,16 +321,17 @@ html, body, #root {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 220px;
+  max-width: min(100%, 220px);
 }
 .pm-float-sub {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 11px;
   color: var(--fg-3);
 }
-.pm-float-sub .pm-brand-dot { width: 5px; height: 5px; }
+.pm-float-sub .pm-brand-dot { width: 5px; height: 5px; flex-shrink: 0; }
 
 .pm-body {
   flex: 1;
@@ -608,13 +609,13 @@ html, body, #root {
   font-family: inherit;
   outline: none;
 }
-.pm-input:focus, .pm-select:focus { border-color: var(--accent); box-shadow: var(--ring); }
+.pm-input:focus, .pm-textarea:focus, .pm-select:focus { border-color: var(--accent); box-shadow: var(--ring); }
 
 .pm-segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border-radius: 10px; background: var(--subtle); border: 1px solid var(--border); }
 .pm-segmented-inline { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .pm-seg-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 10px; border: none; border-radius: 7px; background: transparent; color: var(--fg-2); font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease; }
 .pm-seg-btn-active { background: var(--bg); color: var(--fg-1); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
-.pm-theme-row { flex-wrap: nowrap; }
+.pm-theme-row { flex-wrap: wrap; }
 .pm-row-label { font-size: 15px; font-weight: 500; color: var(--fg-1); white-space: nowrap; flex-shrink: 0; }
 .pm-switch { position: relative; display: inline-flex; align-items: center; width: 46px; height: 28px; padding: 3px; border: none; border-radius: 999px; background: var(--border-strong); cursor: pointer; flex-shrink: 0; transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1); }
 .pm-switch-on { background: var(--accent); }
@@ -680,7 +681,7 @@ html, body, #root {
 .pm-sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; }
 .pm-sheet-section { margin-top: 14px; }
 .pm-sheet-empty { padding: 24px 8px; text-align: center; color: var(--fg-3); font-size: 13px; }
-.pm-section-label { font-size: 12px; font-weight: 550; color: var(--fg-3); padding: 0 4px 6px; }
+.pm-section-label { overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--fg-2); padding: 0 4px 8px; }
 .pm-group { border-radius: 14px; background: var(--bg); border: 1px solid var(--border); box-shadow: var(--shadow-card); overflow: hidden; }
 .pm-sheet-panel .pm-group { background: var(--bg); box-shadow: none; }
 :root[data-theme="dark"] .pm-group { background: var(--surface); }
@@ -694,10 +695,10 @@ html, body, #root {
 .pm-group-btn { border: none; background: transparent; text-align: left; font-family: inherit; cursor: pointer; }
 .pm-section-block { display: flex; flex-direction: column; }
 .pm-task-row { padding: 10px 14px; min-height: 48px; }
-.pm-task-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
-.pm-task-title { font-size: 14px; font-weight: 500; color: var(--fg-1); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pm-task-meta { font-size: 12px; color: var(--fg-3); line-height: 1.3; }
-.pm-file-row { justify-content: flex-start; min-height: 40px; padding: 8px 12px; }
+.pm-task-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.pm-task-title { font-size: 15px; font-weight: 600; color: var(--fg-1); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-task-meta { font-size: 12.5px; color: var(--fg-2); line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pm-file-row { justify-content: flex-start; min-height: 44px; padding: 8px 12px; }
 .pm-file-tag { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; font-weight: 700; flex-shrink: 0; background: var(--subtle); color: var(--fg-2); }
 .pm-file-tag-add { background: var(--success-soft); color: var(--success-text); }
 .pm-file-tag-del { background: var(--danger-soft); color: var(--danger-text); }
@@ -748,7 +749,7 @@ html, body, #root {
 .pm-diff-del { background: var(--danger-soft); color: var(--danger-text); }
 .pm-diff-hunk { color: var(--accent-text); font-weight: 600; }
 
-.pm-md { display: flex; flex-direction: column; gap: 7px; white-space: normal; }
+.pm-md { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; gap: 10px; white-space: normal; }
 .pm-md-p { margin: 0; line-height: 1.62; }
 .pm-md-h { margin: 6px 0 1px; font-weight: 650; letter-spacing: -0.015em; color: var(--fg-1); line-height: 1.35; }
 .pm-md-h1 { font-size: 18px; }
@@ -1039,3 +1040,27 @@ html, body, #root {
   }
   .pm-welcome-ring { opacity: 0.25 !important; }
 }
+
+.pm-body, .pm-chat-stream, .pm-sheet-body {
+  scroll-padding-block: 16px calc(16px + var(--safe-bottom));
+}
+.pm-hero-title, .pm-sheet-title, .pm-title, .pm-note, .pm-empty, .pm-sheet-empty {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.5;
+}
+.pm-muted, .pm-option-meta, .pm-file-path { line-height: 1.5; }
+.pm-group-btn:active, .pm-option-row:active { background-color: var(--subtle); }
+:where(button, a, [role="button"]):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+@media (max-width: 360px) {
+  .pm-body:not(.pm-body-chat) { padding-inline: 10px; }
+  .pm-group-row, .pm-option-row, .pm-card { padding-inline: 10px; }
+  .pm-seg-btn { padding-inline: 6px; }
+}
+
+.pm-wake { display: flex; flex-shrink: 0; align-items: center; margin: 0 12px 6px; border-radius: 12px; background: var(--accent-soft); }
+.pm-wake button { min-height: 44px; padding: 0 12px; background: transparent; border: 0; color: var(--accent-text); font-size: 14px; }
+.pm-wake button:first-child { flex: 1; text-align: start; font-weight: 600; }

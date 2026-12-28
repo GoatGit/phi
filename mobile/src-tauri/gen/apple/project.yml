@@ -59,11 +59,18 @@ targets:
         CFBundleVersion: "5"
     entitlements:
       path: phi-mobile_iOS/phi-mobile_iOS.entitlements
+      properties:
+        aps-environment: $(PHI_APNS_ENVIRONMENT)
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
         RUST_LOG: info
     settings:
+      configs:
+        debug:
+          PHI_APNS_ENVIRONMENT: development
+        release:
+          PHI_APNS_ENVIRONMENT: production
       base:
         ENABLE_BITCODE: false
         ARCHS: [arm64]
