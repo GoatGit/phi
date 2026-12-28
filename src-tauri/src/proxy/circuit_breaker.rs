@@ -367,7 +367,6 @@ impl CircuitBreaker {
             return;
         }
         *state = CircuitState::Open;
-        drop(state);
         *self.last_opened_at.write().await = Some(Instant::now());
         self.consecutive_failures.store(0, Ordering::SeqCst);
         self.consecutive_successes.store(0, Ordering::SeqCst);

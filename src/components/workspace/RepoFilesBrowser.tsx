@@ -193,6 +193,9 @@ export function RepoFilesBrowser({
   const isDirty =
     preview !== null && editDraft !== null && editDraft !== preview.content;
   const reqRef = useRef(0);
+  const rootRef = useRef(root);
+  rootRef.current = root;
+  const gitCountSeqRef = useRef(0);
   const readReqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -226,11 +229,16 @@ export function RepoFilesBrowser({
   );
 
   const refreshGitCount = useCallback(async () => {
+    const seq = ++gitCountSeqRef.current;
+    const rootAtStart = root;
     try {
       const res = await invoke<{ isRepo?: boolean; files?: unknown[] }>(
         "workspace_git_diff",
         { root, path: null, staged: false },
       );
+      if (seq !== gitCountSeqRef.current || rootRef.current !== rootAtStart) {
+        return;
+      }
       setGitChangeCount(
         res?.isRepo && Array.isArray(res.files) ? res.files.length : 0,
       );
@@ -250,6 +258,8 @@ export function RepoFilesBrowser({
     setDirChildren({});
     setContentHits([]);
     setGitChangeCount(null);
+    setSaving(false);
+    setLoadingDirs(new Set());
     void loadDir("");
     void refreshGitCount();
   }, [loadDir, refreshGitCount]);
@@ -297,24 +307,29 @@ export function RepoFilesBrowser({
     }
     setExpandedDirs((prev) => new Set(prev).add(dirPath));
     if (dirChildren[dirPath]) return;
+    const rootAtStart = root;
     setLoadingDirs((prev) => new Set(prev).add(dirPath));
     try {
       const list = await invoke<FsEntry[]>("workspace_fs_list", {
         root,
         path: dirPath,
       });
+      if (rootRef.current !== rootAtStart) return;
       setDirChildren((prev) => ({
         ...prev,
         [dirPath]: Array.isArray(list) ? list : [],
       }));
     } catch (e) {
+      if (rootRef.current !== rootAtStart) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoadingDirs((prev) => {
-        const next = new Set(prev);
-        next.delete(dirPath);
-        return next;
-      });
+      if (rootRef.current === rootAtStart) {
+        setLoadingDirs((prev) => {
+          const next = new Set(prev);
+          next.delete(dirPath);
+          return next;
+        });
+      }
     }
   };
 
@@ -446,25 +461,30 @@ export function RepoFilesBrowser({
 
   const handleSave = async () => {
     if (!preview || editDraft === null || saving) return;
+    const rootAtStart = root;
+    const savedPath = preview.path;
+    const savedContent = editDraft;
     setSaving(true);
     try {
       await invoke("workspace_fs_write", {
         root,
-        path: preview.path,
-        content: editDraft,
+        path: savedPath,
+        content: savedContent,
       });
+      if (rootRef.current !== rootAtStart) return;
       setOpenTabs((prev) =>
         prev.map((tab) =>
-          tab.path === preview.path ? { ...tab, content: editDraft } : tab,
+          tab.path === savedPath ? { ...tab, content: savedContent } : tab,
         ),
       );
       setEditDraft(null);
       void refreshGitCount();
       toast.success("已保存");
     } catch (e) {
+      if (rootRef.current !== rootAtStart) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setSaving(false);
+      if (rootRef.current === rootAtStart) setSaving(false);
     }
   };
 

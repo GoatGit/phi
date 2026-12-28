@@ -9,6 +9,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+fn clamp_u32(v: u64) -> u32 {
+    u32::try_from(v).unwrap_or(u32::MAX)
+}
+
 fn provided_nonzero(value: Option<&Value>) -> Option<&Value> {
     value.filter(|value| value.as_u64().is_some_and(|tokens| tokens > 0))
 }
@@ -28,7 +32,8 @@ fn openai_cache_read_tokens(usage: &Value) -> u32 {
         // 故命中数直接作 cache_read 即可。
         .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
         .and_then(Value::as_u64)
-        .unwrap_or(0) as u32
+        .map(clamp_u32)
+        .unwrap_or(0)
 }
 
 fn openai_cache_write_tokens(usage: &Value) -> u32 {
@@ -46,7 +51,8 @@ pub(crate) fn claude_cache_creation_1h_tokens(usage: &Value) -> u32 {
     usage
         .pointer("/cache_creation/ephemeral_1h_input_tokens")
         .and_then(Value::as_u64)
-        .unwrap_or(0) as u32
+        .map(clamp_u32)
+        .unwrap_or(0)
 }
 
 /// Session 日志 request_id 前缀，与 `session_usage.rs` 中的格式保持一致
@@ -128,16 +134,18 @@ impl TokenUsage {
         let message_id = response_id(body, "id");
 
         Some(Self {
-            input_tokens: usage.get("input_tokens")?.as_u64()? as u32,
-            output_tokens: usage.get("output_tokens")?.as_u64()? as u32,
+            input_tokens: clamp_u32(usage.get("input_tokens")?.as_u64()?),
+            output_tokens: clamp_u32(usage.get("output_tokens")?.as_u64()?),
             cache_read_tokens: usage
                 .get("cache_read_input_tokens")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
+                .map(clamp_u32)
+                .unwrap_or(0),
             cache_creation_tokens: usage
                 .get("cache_creation_input_tokens")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
+                .map(clamp_u32)
+                .unwrap_or(0),
             cache_creation_1h_tokens: claude_cache_creation_1h_tokens(usage),
             model,
             message_id,
@@ -173,18 +181,18 @@ impl TokenUsage {
                             if let Some(input) =
                                 msg_usage.get("input_tokens").and_then(|v| v.as_u64())
                             {
-                                usage.input_tokens = input as u32;
+                                usage.input_tokens = clamp_u32(input);
                             }
                             usage.cache_read_tokens = msg_usage
                                 .get("cache_read_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .unwrap_or(0)
-                                as u32;
+                                .map(clamp_u32)
+                                .unwrap_or(0);
                             usage.cache_creation_tokens = msg_usage
                                 .get("cache_creation_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .unwrap_or(0)
-                                as u32;
+                                .map(clamp_u32)
+                                .unwrap_or(0);
                             usage.cache_creation_1h_tokens =
                                 claude_cache_creation_1h_tokens(msg_usage);
                         }
@@ -195,21 +203,21 @@ impl TokenUsage {
                             if let Some(output) =
                                 delta_usage.get("output_tokens").and_then(|v| v.as_u64())
                             {
-                                usage.output_tokens = output as u32;
+                                usage.output_tokens = clamp_u32(output);
                             }
 
                             let delta_input = delta_usage
                                 .get("input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .map(|v| v as u32);
+                                .map(clamp_u32);
                             let delta_cache_read = delta_usage
                                 .get("cache_read_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .map(|v| v as u32);
+                                .map(clamp_u32);
                             let delta_cache_creation = delta_usage
                                 .get("cache_creation_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .map(|v| v as u32);
+                                .map(clamp_u32);
 
                             // 部分 Anthropic-compatible SSE provider 会在 message_start 上报完整上下文，
                             // 但在 message_delta 上报修正后的 fresh input。遇到更小的正数 delta input
@@ -299,8 +307,8 @@ impl TokenUsage {
         let cache_write_tokens = openai_cache_write_tokens(usage);
 
         Some(Self {
-            input_tokens: input_tokens? as u32,
-            output_tokens: output_tokens? as u32,
+            input_tokens: clamp_u32(input_tokens?),
+            output_tokens: clamp_u32(output_tokens?),
             cache_read_tokens: cached_tokens,
             cache_creation_tokens: cache_write_tokens,
             cache_creation_1h_tokens: 0,
@@ -389,8 +397,8 @@ impl TokenUsage {
             .map(|s| s.to_string());
 
         Some(Self {
-            input_tokens: prompt_tokens as u32,
-            output_tokens: completion_tokens as u32,
+            input_tokens: clamp_u32(prompt_tokens),
+            output_tokens: clamp_u32(completion_tokens),
             cache_read_tokens: cached_tokens,
             cache_creation_tokens: cache_write_tokens,
             cache_creation_1h_tokens: 0,
@@ -459,7 +467,8 @@ impl TokenUsage {
             cache_read_tokens: usage
                 .get("cachedContentTokenCount")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
+                .map(clamp_u32)
+                .unwrap_or(0),
             cache_creation_tokens: 0,
             cache_creation_1h_tokens: 0,
             model,

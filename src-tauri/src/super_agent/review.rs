@@ -660,7 +660,7 @@ pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, Strin
         DeliverMode::Pr => {
             // 固定本次交付的源提交，避免分支移动后推送未经确认的新内容。
             let refspec = format!("{branch_commit}:refs/heads/{branch}");
-            let push = git(tree_dir, &["push", "origin", &refspec])?;
+            let push = git(tree_dir, &["push", "origin", "--", &refspec])?;
             if !push.status.success() {
                 return Err(format!("push-failed:{}", first_line(&push.stderr)));
             }
@@ -714,9 +714,10 @@ fn commit_worktree_changes(
             return Err(format!("git-commit-failed:{}", first_line(&commit.stderr)));
         }
     } else if let Some(base_sha) = base.map(str::trim).filter(|v| !v.is_empty()) {
+        validate_base_ref(base_sha)?;
         // 没有新暂存改动时，确认相对基线至少有一个提交可交付。
         let range = format!("{base_sha}..HEAD");
-        let count = git(tree_dir, &["rev-list", "--count", &range])?;
+        let count = git(tree_dir, &["rev-list", "--count", &range, "--"])?;
         let commits: usize = String::from_utf8_lossy(&count.stdout)
             .trim()
             .parse()
@@ -787,9 +788,38 @@ fn conflicted_files(repo_dir: &Path) -> String {
         .join(", ")
 }
 
+fn validate_base_ref(base: &str) -> Result<(), String> {
+    let b = base.trim();
+    if b.is_empty()
+        || b.starts_with('-')
+        || b.contains("..")
+        || b.contains(':')
+        || b.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("invalid-base-ref:{base}"));
+    }
+    Ok(())
+}
+
 fn validate_safe_branch_name(branch: &str) -> Result<(), String> {
-    let b = branch.trim();
-    if b.is_empty() || b.starts_with('-') || b.contains("..") || b.contains('\0') {
+    if branch.is_empty()
+        || branch == "@"
+        || branch.starts_with('-')
+        || branch.starts_with('+')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with('.')
+        || branch.ends_with(".lock")
+        || branch.contains("//")
+        || branch.contains("/.")
+        || branch.contains(".lock/")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.contains(':')
+        || branch.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '\\' | '~' | '^' | '?' | '*' | '[')
+        })
+    {
         return Err(format!("invalid-branch-name:{branch}"));
     }
     Ok(())
@@ -904,6 +934,9 @@ pub fn run_diff(worktree: Option<&str>, base: Option<&str>, card_file: &str) -> 
     let base = base.unwrap_or_default().trim();
     if base.is_empty() {
         return empty("no-base");
+    }
+    if let Err(err) = validate_base_ref(base) {
+        return empty(&err);
     }
     let excludes = exclude_pathspecs(card_file);
 
@@ -1061,6 +1094,9 @@ fn build_patch(dir: &Path, base: &str, excludes: &[String], files: &[DiffFile]) 
         truncated: false,
     };
 
+    if validate_base_ref(base).is_err() {
+        return (String::new(), false);
+    }
     let mut args = vec!["diff", "--no-color", base, "--", "."];
     args.extend(excludes.iter().map(String::as_str));
     if let Ok(output) = git_paths(dir, &args) {
@@ -2084,5 +2120,43 @@ mod tests {
             String::from_utf8_lossy(&status.stdout).trim().is_empty(),
             "冲突后主仓库不能残留脏状态"
         );
+    }
+
+    #[test]
+    fn validate_safe_branch_name_blocks_refspec_and_git_specials() {
+        assert!(validate_safe_branch_name("phi/task-6").is_ok());
+        assert!(validate_safe_branch_name("feat/foo_bar-1").is_ok());
+        for bad in [
+            "",
+            "   ",
+            "+main",
+            "-main",
+            " main",
+            "main ",
+            "@",
+            "/main",
+            "a//b",
+            "a/.hidden",
+            "a.lock/b",
+            "a..b",
+            "a:b",
+            "a@{0}",
+            "a.lock",
+            "a/",
+            "a.",
+            "a~1",
+            "a^2",
+            "a?b",
+            "a*b",
+            "a[0]",
+            "a\\b",
+            "a b",
+            "a\nb",
+        ] {
+            assert!(
+                validate_safe_branch_name(bad).is_err(),
+                "expected branch name {bad:?} to be rejected"
+            );
+        }
     }
 }

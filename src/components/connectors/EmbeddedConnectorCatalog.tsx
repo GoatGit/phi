@@ -19,7 +19,7 @@ import {
   type EmbeddedCatalogPage,
   type GhAuthStatus,
 } from "@/lib/api/connectors";
-import { cn } from "@/lib/utils";
+import { cn, safeHttpUrl } from "@/lib/utils";
 import { ConnectorLogo } from "./ConnectorLogo";
 
 const FILTERS = [
@@ -475,17 +475,20 @@ export function EmbeddedConnectorCatalog({
                       : "Connect via OAuth"}
                 </Button>
               )}
-              {selected.homepageUrl && (
-                <a
-                  href={selected.homepageUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-action hover:underline"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  {zh ? "官网" : "Homepage"}
-                </a>
-              )}
+              {(() => {
+                const safeHomepage = safeHttpUrl(selected.homepageUrl);
+                return safeHomepage ? (
+                  <a
+                    href={safeHomepage}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-action hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    {zh ? "官网" : "Homepage"}
+                  </a>
+                ) : null;
+              })()}
               <button
                 type="button"
                 onClick={() => setSelected(null)}

@@ -174,9 +174,19 @@ async fn trigger_run_cancel(key: &str) -> bool {
         let _ = tx.send(());
         true
     } else {
-        // 早到取消先记录短 TTL tombstone，防止注册前取消信号丢失
+        // 早到取消先记录短 TTL tombstone，防止注册前取消信号丢失（有界上限防 OOM）。
+        const MAX_PENDING_CANCELS: usize = 1024;
         let mut pending = pending_cancels().lock().await;
         pending.retain(|_, ts| ts.elapsed() < Duration::from_secs(30));
+        if pending.len() >= MAX_PENDING_CANCELS {
+            if let Some(oldest_key) = pending
+                .iter()
+                .min_by_key(|(_, ts)| *ts)
+                .map(|(k, _)| k.clone())
+            {
+                pending.remove(&oldest_key);
+            }
+        }
         pending.insert(key.to_string(), Instant::now());
         true
     }
@@ -695,7 +705,12 @@ async fn handle_connection(
         // 每个流独立处理，防止慢请求（如 180s 群聊）队头阻塞 ping / 任务查询
         tokio::spawn(async move {
             let _permit = permit;
-            let Ok(req) = read_frame::<MeshRequest>(&mut recv).await else {
+            let Ok(Ok(req)) = tokio::time::timeout(
+                Duration::from_secs(10),
+                read_frame::<MeshRequest>(&mut recv),
+            )
+            .await
+            else {
                 let _ = send.finish();
                 return;
             };
@@ -1519,12 +1534,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_LIST => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:chat".into()),
+                    error: Some("permission-denied:tasks".into()),
                 };
             }
             let tk = req
@@ -1549,15 +1564,15 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_CREATE => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:chat".into()),
+                    error: Some("permission-denied:tasks".into()),
                 };
             }
-            let input: crate::bots::task_specs::CreateTaskSpecInput =
+            let mut input: crate::bots::task_specs::CreateTaskSpecInput =
                 match serde_json::from_value(req.payload.clone()) {
                     Ok(v) => v,
                     Err(e) => {
@@ -1569,6 +1584,25 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         };
                     }
                 };
+            match input
+                .workspace_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(ws) => match crate::bots::bridge::validate_registered_workspace(db, ws) {
+                    Ok(valid) => input.workspace_root = Some(valid),
+                    Err(e) => {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(e.to_string()),
+                        };
+                    }
+                },
+                None => input.workspace_root = None,
+            }
             match db.create_task_spec(input) {
                 Ok(spec) => {
                     if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
@@ -1591,12 +1625,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_TOGGLE => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:chat".into()),
+                    error: Some("permission-denied:tasks".into()),
                 };
             }
             let id = req.payload.get("id").and_then(Value::as_str).unwrap_or("");
@@ -1627,12 +1661,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_DELETE => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:chat".into()),
+                    error: Some("permission-denied:tasks".into()),
                 };
             }
             let id = req.payload.get("id").and_then(Value::as_str).unwrap_or("");
@@ -1652,12 +1686,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_RUNS => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:chat".into()),
+                    error: Some("permission-denied:tasks".into()),
                 };
             }
             let spec_id = req
@@ -1687,12 +1721,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_RESUME => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:chat".into()),
+                    error: Some("permission-denied:tasks".into()),
                 };
             }
             let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
@@ -1724,12 +1758,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_RUN => {
-            if !peer_can_chat(db, remote_id) {
+            if !peer_can_tasks(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:chat".into()),
+                    error: Some("permission-denied:tasks".into()),
                 };
             }
             let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
@@ -4490,28 +4524,37 @@ where
         return Err("设备不在受信任列表中".into());
     }
     let connect_budget = timeout.min(Duration::from_secs(8));
-    let conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
+    let mut conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
     let req = MeshRequest {
         id: uuid::Uuid::new_v4().to_string(),
         op: op.to_string(),
         payload,
     };
-    let (mut send, mut recv) = match conn.open_bi().await {
-        Ok(pair) => pair,
-        Err(_) => {
+    let (mut send, mut recv) = match tokio::time::timeout(connect_budget, conn.open_bi()).await {
+        Ok(Ok(pair)) => pair,
+        _ => {
             evict_peer_if_same(target_clean, &conn).await;
             let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
-            retry_conn
-                .open_bi()
+            let pair = tokio::time::timeout(connect_budget, retry_conn.open_bi())
                 .await
-                .map_err(|e| format!("打开流失败：{e}"))?
+                .map_err(|_| "打开流超时".to_string())?
+                .map_err(|e| format!("打开流失败：{e}"))?;
+            conn = retry_conn;
+            pair
         }
     };
-    if let Err(e) = write_frame(&mut send, &req).await {
-        if conn.close_reason().is_some() {
-            evict_peer_if_same(target_clean, &conn).await;
+    match tokio::time::timeout(connect_budget, write_frame(&mut send, &req)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            if conn.close_reason().is_some() {
+                evict_peer_if_same(target_clean, &conn).await;
+            }
+            return Err(e);
         }
-        return Err(e);
+        Err(_) => {
+            evict_peer_if_same(target_clean, &conn).await;
+            return Err("写入远端流超时".to_string());
+        }
     }
     let _ = send.finish();
 
@@ -4542,6 +4585,8 @@ where
             Err(e)
         }
         Err(_) => {
+            // Only evict the shared QUIC connection when the transport is actually dead;
+            // a single slow stream hitting caller timeout must not tear down healthy RPC/PTYs.
             if conn.close_reason().is_some() {
                 evict_peer_if_same(target_clean, &conn).await;
             }

@@ -1384,6 +1384,7 @@ export function RemoteWorkspaceView({
                                   disabled={deliveringId === dt.id}
                                   className="h-6 px-2 text-[11px]"
                                   onClick={() => {
+                                    const keyAtStart = wsKey;
                                     setDeliveringId(dt.id);
                                     void netApi
                                       .peerCall(
@@ -1397,6 +1398,8 @@ export function RemoteWorkspaceView({
                                         60_000,
                                       )
                                       .then(() => {
+                                        if (wsKeyRef.current !== keyAtStart)
+                                          return;
                                         toast.success(
                                           `已${mode === "squash" ? "压缩" : ""}合入 ${dt.branch}`,
                                         );
@@ -1404,15 +1407,21 @@ export function RemoteWorkspaceView({
                                           prev.filter((x) => x.id !== dt.id),
                                         );
                                       })
-                                      .catch((err) =>
+                                      .catch((err) => {
+                                        if (wsKeyRef.current !== keyAtStart)
+                                          return;
                                         toast.error(
                                           formatRemotePeerError(
                                             err,
                                             "合并失败",
                                           ),
-                                        ),
-                                      )
-                                      .finally(() => setDeliveringId(null));
+                                        );
+                                      })
+                                      .finally(() => {
+                                        if (wsKeyRef.current === keyAtStart) {
+                                          setDeliveringId(null);
+                                        }
+                                      });
                                   }}
                                 >
                                   {mode === "merge" ? "合并" : "Squash"}

@@ -297,8 +297,12 @@ pub fn router_run_diff(
     let card = crate::tasks::repository::read(&workspace, &task_id)
         .map_err(|e| e.to_string())?
         .task;
+    let owned_wt = card
+        .worktree
+        .as_deref()
+        .filter(|wt| crate::super_agent::worktree::owns_path(&root, wt));
     Ok(crate::super_agent::review::run_diff(
-        card.worktree.as_deref(),
+        owned_wt,
         card.base.as_deref(),
         &card.file,
     ))
@@ -320,8 +324,13 @@ pub fn router_review_file(
     let card = crate::tasks::repository::read(&workspace, &task_id)
         .map_err(|e| e.to_string())?
         .task;
+    let owned_wt = card
+        .worktree
+        .as_deref()
+        .filter(|wt| crate::super_agent::worktree::owns_path(&root, wt))
+        .ok_or_else(|| "worktree-foreign-path".to_string())?;
     crate::super_agent::review::read_worktree_file(
-        card.worktree.as_deref(),
+        Some(owned_wt),
         &card.file,
         &path,
         start_line,
@@ -360,17 +369,19 @@ pub(crate) fn review_queue(db: &crate::Database) -> Result<Vec<ReviewItem>, Stri
         let Ok(detail) = crate::tasks::repository::read(&workspace, &run.task_id) else {
             continue;
         };
+        let owned_wt = detail
+            .task
+            .worktree
+            .as_deref()
+            .filter(|wt| crate::super_agent::worktree::owns_path(&run.root, wt));
         let diff = crate::super_agent::review::run_diff(
-            detail.task.worktree.as_deref(),
+            owned_wt,
             detail.task.base.as_deref(),
             &detail.task.file,
         );
         let notes = db.review_notes(&run.root, &run.task_id).unwrap_or_default();
         let unsent = notes.iter().filter(|note| !note.sent).count();
-        let branch = detail
-            .task
-            .worktree
-            .as_deref()
+        let branch = owned_wt
             .filter(|p| std::path::Path::new(p).is_dir())
             .and(detail.task.branch.clone());
         // 「无代码改动 / 无 worktree / 非 Git 目录」且已经 exit 0 的已完成任务自动收下；
@@ -783,6 +794,9 @@ pub(crate) fn deliver_review(
         .as_deref()
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| "no-worktree".to_string())?;
+    if !crate::super_agent::worktree::owns_path(root, worktree) {
+        return Err("worktree-foreign-path".into());
+    }
     let branch = detail
         .task
         .branch

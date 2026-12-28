@@ -57,6 +57,14 @@ export function DevicesTab({
   const [cmd, setCmd] = useState("");
   const [termOut, setTermOut] = useState<RemoteTerminalResult | null>(null);
   const [runningCmd, setRunningCmd] = useState(false);
+  const execSeqRef = useRef(0);
+  const selectedNodeIdRef = useRef(selectedNodeId);
+  selectedNodeIdRef.current = selectedNodeId;
+  useEffect(() => {
+    execSeqRef.current += 1;
+    setTermOut(null);
+    setRunningCmd(false);
+  }, [selectedNodeId]);
 
   const [pushToken, setPushToken] = useState(prefs.pushToken ?? "");
   const [pushEnabled, setPushEnabled] = useState(prefs.pushEnabled);
@@ -128,18 +136,37 @@ export function DevicesTab({
 
   const handleExec = async () => {
     if (!selectedNode || !cmd.trim() || runningCmd) return;
+    const seq = ++execSeqRef.current;
+    const nodeAtStart = selectedNode.nodeId;
     setRunningCmd(true);
     setError(null);
     try {
       const out = await mobileApi.remoteTerminalExec(
-        selectedNode.nodeId,
+        nodeAtStart,
         cmd.trim(),
       );
+      if (
+        seq !== execSeqRef.current ||
+        selectedNodeIdRef.current !== nodeAtStart
+      ) {
+        return;
+      }
       setTermOut(out);
     } catch (e) {
+      if (
+        seq !== execSeqRef.current ||
+        selectedNodeIdRef.current !== nodeAtStart
+      ) {
+        return;
+      }
       setError(formatMobileError(e));
     } finally {
-      setRunningCmd(false);
+      if (
+        seq === execSeqRef.current &&
+        selectedNodeIdRef.current === nodeAtStart
+      ) {
+        setRunningCmd(false);
+      }
     }
   };
 

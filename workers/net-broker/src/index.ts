@@ -69,6 +69,7 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 60;
 const SIGNATURE_MAX_SKEW_MS = 5 * 60_000;
 const MAX_SEEN_NONCES = 10_000;
+const MAX_PUSH_BODY_BYTES = 64 * 1024;
 const HEADER_NODE_ID = "X-PHI-Node-Id";
 const HEADER_TIMESTAMP = "X-PHI-Timestamp";
 const HEADER_NONCE = "X-PHI-Nonce";
@@ -95,9 +96,9 @@ function resolveCorsOrigin(request: Request | undefined, env?: Env): string {
     .map((s) => s.trim())
     .filter(Boolean);
   if (configured && configured.length > 0) {
-    return configured.includes(origin) ? origin : "null";
+    return configured.includes(origin) ? origin : "";
   }
-  return DEFAULT_ALLOWED_ORIGINS.has(origin) ? origin : "null";
+  return DEFAULT_ALLOWED_ORIGINS.has(origin) ? origin : "";
 }
 
 function constantTimeEquals(a: string, b: string): boolean {
@@ -223,13 +224,16 @@ function isValidNodeId(value: unknown): value is string {
 }
 
 function corsHeaders(origin = "tauri://localhost"): Record<string, string> {
-  return {
-    "Access-Control-Allow-Origin": origin,
+  const headers: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers":
       "Content-Type, Authorization, X-PHI-Node-Id, X-PHI-Timestamp, X-PHI-Nonce, X-PHI-Signature",
     Vary: "Origin",
   };
+  if (origin) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
 }
 
 function json(body: unknown, status = 200, origin = "tauri://localhost"): Response {
@@ -587,10 +591,17 @@ export default {
       if (!checkPushAuth(request, env)) {
         return json({ ok: false, error: "unauthorized" }, 401, origin);
       }
-      const rawBody =
-        request.method === "GET" || request.method === "DELETE"
-          ? new Uint8Array(0)
-          : new Uint8Array(await request.arrayBuffer());
+      let rawBody = new Uint8Array(0);
+      if (request.method !== "GET" && request.method !== "DELETE") {
+        const lenHeader = Number(request.headers.get("Content-Length") ?? "0");
+        if (Number.isFinite(lenHeader) && lenHeader > MAX_PUSH_BODY_BYTES) {
+          return json({ ok: false, error: "payload_too_large" }, 413, origin);
+        }
+        rawBody = new Uint8Array(await request.arrayBuffer());
+        if (rawBody.byteLength > MAX_PUSH_BODY_BYTES) {
+          return json({ ok: false, error: "payload_too_large" }, 413, origin);
+        }
+      }
       const sigResult = await verifyPushSignature(request, rawBody, env);
       if (!sigResult.ok) {
         return json({ ok: false, error: sigResult.error }, sigResult.status, origin);
@@ -617,7 +628,12 @@ export default {
       const hubResp = await stub.fetch(hubRequest);
       if (!hubResp.ok) {
         const headers = new Headers(hubResp.headers);
-        headers.set("Access-Control-Allow-Origin", origin);
+        if (origin) {
+          headers.set("Access-Control-Allow-Origin", origin);
+          headers.set("Vary", "Origin");
+        } else {
+          headers.delete("Access-Control-Allow-Origin");
+        }
         return new Response(hubResp.body, { status: hubResp.status, headers });
       }
       const data = (await hubResp.json()) as {
@@ -679,7 +695,12 @@ export default {
       const stub = env.PAIRING_HUB.get(id);
       const hubResp = await stub.fetch(hubRequest);
       const headers = new Headers(hubResp.headers);
-      headers.set("Access-Control-Allow-Origin", origin);
+      if (origin) {
+        headers.set("Access-Control-Allow-Origin", origin);
+        headers.set("Vary", "Origin");
+      } else {
+        headers.delete("Access-Control-Allow-Origin");
+      }
       return new Response(hubResp.body, { status: hubResp.status, headers });
     }
     return json({ ok: false, error: "not_found" }, 404, origin);

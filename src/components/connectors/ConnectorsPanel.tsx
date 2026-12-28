@@ -63,7 +63,7 @@ import { botsApi, type BotGroup } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { copyText } from "@/lib/clipboard";
 import type { McpApps, McpServer } from "@/types";
-import { cn } from "@/lib/utils";
+import { cn, safeHttpUrl } from "@/lib/utils";
 import { EmbeddedConnectorCatalog } from "./EmbeddedConnectorCatalog";
 import { ConnectorLogo } from "./ConnectorLogo";
 import { IssueTrackerImportPanel } from "./IssueTrackerImportPanel";
@@ -320,6 +320,7 @@ export function ConnectorsPanel({
     const ocConsoleUrl = (
       ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp"
     ).replace(/\/mcp\/?$/i, "/");
+    const safeOcConsoleUrl = safeHttpUrl(ocConsoleUrl);
     const dockerCmd =
       'docker run -d --name open-connector -p 127.0.0.1:3000:3000 -v open-connector-data:/app/data -e OOMOL_CONNECT_ADMIN_TOKEN="change-me-admin" -e OOMOL_CONNECT_ENCRYPTION_KEY="change-me-32-chars-minimum-key!!" ghcr.io/oomol-lab/open-connector:latest';
 
@@ -414,15 +415,17 @@ export function ConnectorsPanel({
                   >
                     {zh ? "浏览工具" : "Browse Tools"}
                   </button>
-                  <a
-                    href={ocConsoleUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    {zh ? "控制台" : "Console"}
-                  </a>
+                  {safeOcConsoleUrl && (
+                    <a
+                      href={safeOcConsoleUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      {zh ? "控制台" : "Console"}
+                    </a>
+                  )}
                 </>
               ) : ocStatus.managedRunning ? (
                 <button

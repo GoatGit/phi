@@ -279,6 +279,16 @@ pub fn external_app(path: &str) -> Option<&'static str> {
     None
 }
 
+fn extract_bearer_token(header_value: &str) -> Option<&str> {
+    let mut parts = header_value.split_ascii_whitespace();
+    let scheme = parts.next()?;
+    let cred = parts.next()?;
+    if !scheme.eq_ignore_ascii_case("bearer") || parts.next().is_some() {
+        return None;
+    }
+    Some(cred)
+}
+
 #[cfg(test)]
 pub async fn authenticate(request: Request, next: Next) -> Response {
     authenticate_inner(None, request, next).await
@@ -390,7 +400,7 @@ async fn authenticate_inner(
         && headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
+            .and_then(extract_bearer_token)
             .is_some_and(is_local_credential)
     {
         return reject();
@@ -664,5 +674,33 @@ mod tests {
         assert!(permitted("typesafe", "/typesafe/v1/systemone"));
         assert!(!permitted("typesafe", "/v1/responses"));
         assert!(!permitted("codex", "/typesafe/v1/systemone"));
+    }
+
+    #[test]
+    fn authorization_bearer_parser_handles_case_and_whitespace() {
+        let local = token("claude");
+        for header in [
+            format!("Bearer {local}"),
+            format!("bearer {local}"),
+            format!("BEARER  {local}"),
+            format!("Bearer\t{local}"),
+            format!("Bearer {local}  "),
+        ] {
+            assert!(
+                extract_bearer_token(&header).is_some_and(is_local_credential),
+                "expected {header:?} to be recognized as local credential"
+            );
+        }
+        for rejected in [
+            "Bearer".to_string(),
+            format!("Basic {local}"),
+            format!("Bearer {local} extra"),
+            format!("Token {local}"),
+        ] {
+            assert!(
+                !extract_bearer_token(&rejected).is_some_and(is_local_credential),
+                "expected {rejected:?} to be rejected"
+            );
+        }
     }
 }
