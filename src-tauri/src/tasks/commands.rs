@@ -545,13 +545,26 @@ pub async fn task_read_artifact(
     tokio::task::spawn_blocking(move || {
         use std::io::Read;
         let ws_root = registered_in(&db, &root)?;
-        let workspace = document::open_or_init(&ws_root)?;
+        let workspace = document::open(&ws_root)?;
         let worktree = worktree_for_task(&workspace, task_id.as_deref());
         let target = crate::tasks::result::within_workspace_or_worktree(
             &workspace.root,
             worktree.as_deref(),
             &display_path,
         )?;
+        // canonicalize 之后再校验真实路径段，防止仓内软链接 `notes.txt -> .env` 绕过拦截。
+        let canon_root = workspace
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| workspace.root.clone());
+        let rel_target = target.strip_prefix(&canon_root).unwrap_or(&target);
+        let real_sensitive = rel_target.components().any(|comp| {
+            let lower = comp.as_os_str().to_string_lossy().to_ascii_lowercase();
+            lower == ".git" || lower == ".env" || lower.starts_with(".env.")
+        });
+        if real_sensitive {
+            return Err("invalid-artifact".into());
+        }
         let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
         if !meta.is_file() {
             return Err("target-is-not-file".into());

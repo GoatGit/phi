@@ -210,7 +210,15 @@ impl ZellijWorkers {
     fn panes_in(&self, session: &str) -> Result<Vec<PaneState>, String> {
         let output = self.run(&["--session", session, "action", "list-panes", "-a", "-j"])?;
         if !output.status.success() {
-            return Err("zellij-session-missing".into());
+            let reason = String::from_utf8_lossy(&output.stderr);
+            let lower = reason.to_ascii_lowercase();
+            if lower.contains("no active session")
+                || lower.contains("session not found")
+                || lower.contains("not found")
+            {
+                return Err("zellij-session-missing".into());
+            }
+            return Err(format!("zellij-list-panes-failed:{}", reason.trim()));
         }
         parse_panes(&String::from_utf8_lossy(&output.stdout))
     }

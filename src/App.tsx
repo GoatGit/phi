@@ -2405,13 +2405,13 @@ function App() {
             })();
           }}
           onOpenWorker={async (root, taskId) => {
-            workspaceStore.setActiveRoot(root);
             const opened = await superAgentApi.openWorker(root, taskId);
             const shown = await terminals.openSession(
               opened.appId as AppId,
               opened.sessionId,
             );
             if (shown) {
+              workspaceStore.setActiveRoot(root);
               setActiveWorkspaceTerminalId(opened.sessionId);
               setCurrentView(workspaceView("terminal"));
             }
@@ -2479,13 +2479,13 @@ function App() {
             })();
           }}
           onOpenWorker={async (root, taskId) => {
-            workspaceStore.setActiveRoot(root);
             const opened = await superAgentApi.openWorker(root, taskId);
             const shown = await terminals.openSession(
               opened.appId as AppId,
               opened.sessionId,
             );
             if (shown) {
+              workspaceStore.setActiveRoot(root);
               setActiveWorkspaceTerminalId(opened.sessionId);
               setCurrentView(workspaceView("terminal"));
             }

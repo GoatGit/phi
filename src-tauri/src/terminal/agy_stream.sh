@@ -1,29 +1,18 @@
 # Format `agy --output-format stream-json` NDJSON into live human-readable progress
 # while preserving agy's exact exit code and forwarding INT/TERM/HUP cleanly.
+# Host the child via python3 subprocess.Popen so POSIX sh backgrounding never
+# forces SIGINT/SIGQUIT to SIG_IGN and there is no FIFO/temp-file race.
 if ! command -v python3 >/dev/null 2>&1; then
   exec "$@"
 fi
-phi_fifo=$(mktemp -u "${TMPDIR:-/tmp}/phi-agy-fifo.XXXXXX" 2>/dev/null) || exec "$@"
-mkfifo -m 600 "$phi_fifo" 2>/dev/null || exec "$@"
-phi_child=""
-phi_py=""
-cleanup() {
-  rm -f "$phi_fifo"
-}
-forward_sig() {
-  if [ -n "$phi_child" ]; then
-    kill "-$1" "$phi_child" 2>/dev/null || :
-  fi
-}
-trap cleanup EXIT
-trap 'forward_sig INT' INT
-trap 'forward_sig TERM' TERM
-trap 'forward_sig HUP' HUP
+exec python3 -u -c '
+import json, re, signal, subprocess, sys
 
-python3 -u -c '
-import json, re, sys
+argv = sys.argv[1:]
+if not argv:
+    sys.exit(2)
 
-ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])|\x9b[0-?]*[ -/]*[@-~]")
 EXIT_LINE_RE = re.compile(r"^Command exited with code (\d+)\.?$")
 
 def strip_ansi(s):
@@ -65,15 +54,13 @@ def tool_succeeded(state, info):
         out = raw_out if isinstance(raw_out, str) else ""
     else:
         out = ""
-    header = out.split("\nCommand output:", 1)[0]
+    header = out.split("Command output:", 1)[0]
     codes = []
     for line in header.splitlines():
         m = EXIT_LINE_RE.match(line.strip())
         if m:
             codes.append(int(m.group(1)))
-    if codes:
-        return all(c == 0 for c in codes)
-    return True
+    return all(c == 0 for c in codes) if codes else True
 
 at_bol = True
 def emit_line(line):
@@ -84,7 +71,19 @@ def emit_line(line):
     sys.stdout.write(line + "\n")
     sys.stdout.flush()
 
-for raw_bytes in sys.stdin.buffer:
+proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+def forward(signum, _frame):
+    try:
+        if proc.poll() is None:
+            proc.send_signal(signum)
+    except Exception:
+        pass
+
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, forward)
+
+for raw_bytes in iter(proc.stdout.readline, b""):
     raw = raw_bytes.decode("utf-8", errors="replace")
     try:
         s = raw.strip()
@@ -152,16 +151,7 @@ for raw_bytes in sys.stdin.buffer:
             emit_line("\n\033[2m─── \033[0m\033[%sm%s\033[0m\033[2m%s%s ───\033[0m" % (color, status, dur_s, tok))
     except Exception:
         emit_line(strip_ansi(raw.rstrip("\r\n")))
-' <"$phi_fifo" &
-phi_py=$!
 
-"$@" >"$phi_fifo" 2>&1 &
-phi_child=$!
-
-while :; do
-  wait "$phi_child"
-  phi_rc=$?
-  kill -0 "$phi_child" 2>/dev/null || break
-done
-wait "$phi_py" 2>/dev/null || :
-exit "$phi_rc"
+rc = proc.wait()
+sys.exit(128 + (-rc) if rc < 0 else rc)
+' "$@"

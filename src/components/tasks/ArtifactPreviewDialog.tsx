@@ -155,12 +155,12 @@ export function ArtifactPreviewDialog({
   const handleReveal = () => {
     if (!artifact) return;
     if (onReveal) {
-      onReveal(artifact.path);
+      onReveal(path);
       return;
     }
     if (!root) return;
     void tasksApi
-      .revealArtifact(root, artifact.path, taskId ?? undefined)
+      .revealArtifact(root, path, taskId ?? undefined)
       .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
   };
 
