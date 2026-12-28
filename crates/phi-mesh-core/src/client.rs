@@ -221,11 +221,14 @@ impl MeshClient {
         .await
         .map_err(|_| "连接超时（请确认对方 PHI 已开启）".to_string())?
         .map_err(|e| format!("连接对方失败：{e}"))?;
-        if let Some(old) = self.pool.lock().await.insert(target_clean, conn.clone()) {
-            if old.stable_id() != conn.stable_id() {
-                old.close(0u32.into(), b"replaced");
+        let mut pool = self.pool.lock().await;
+        if let Some(existing) = pool.get(&target_clean).cloned() {
+            if existing.close_reason().is_none() && existing.stable_id() != conn.stable_id() {
+                conn.close(0u32.into(), b"duplicate");
+                return Ok((existing, true));
             }
         }
+        pool.insert(target_clean, conn.clone());
         Ok((conn, false))
     }
 
