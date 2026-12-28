@@ -301,6 +301,8 @@ export interface DeliverResult {
   targetBranch: string | null;
   commit: string | null;
   prUrl: string | null;
+  /** Full source commit pinned by the delivering host (absent on older hosts). */
+  sourceCommit?: string;
   worktreeCleaned: boolean;
 }
 

@@ -288,3 +288,8 @@ export function commandErrorMessage(error: unknown): string {
   if (typeof error === "string") return error;
   return String(error);
 }
+
+/** One user-initiated read, no browser session or redirect handling. */
+export function readVisualPage(address: string): Promise<string> {
+  return invoke<string>("visual_read_local_page", { address });
+}

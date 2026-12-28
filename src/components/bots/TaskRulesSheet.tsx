@@ -48,7 +48,10 @@ function StatusBadge({ status }: { status?: string | null }) {
     cls: "bg-surface text-fg-3",
   };
   return (
-    <span title={status} className={cn("rounded px-1.5 py-0.5 text-[10px]", meta.cls)}>
+    <span
+      title={status}
+      className={cn("rounded px-1.5 py-0.5 text-[10px]", meta.cls)}
+    >
       {meta.label}
     </span>
   );
@@ -83,7 +86,9 @@ export function TaskRulesSheet({
   const runsSeqRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
   const [runsBySpec, setRunsBySpec] = useState<Record<string, TaskSpecRun[]>>(
     {},
@@ -94,10 +99,12 @@ export function TaskRulesSheet({
     setLoading(true);
     try {
       const list = await taskSpecsApi.list({ nodeId, targetKind, targetId });
-      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current)
+        return;
       setSpecs(list);
     } catch (e) {
-      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current)
+        return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (mountedRef.current && seq === loadSeqRef.current) setLoading(false);
@@ -109,10 +116,20 @@ export function TaskRulesSheet({
       const seq = ++runsSeqRef.current;
       try {
         const list = await taskSpecsApi.runs(specId, 12, nodeId);
-        if (!mountedRef.current || !openRef.current || seq !== runsSeqRef.current) return;
+        if (
+          !mountedRef.current ||
+          !openRef.current ||
+          seq !== runsSeqRef.current
+        )
+          return;
         setRunsBySpec((prev) => ({ ...prev, [specId]: list }));
       } catch (e) {
-        if (!mountedRef.current || !openRef.current || seq !== runsSeqRef.current) return;
+        if (
+          !mountedRef.current ||
+          !openRef.current ||
+          seq !== runsSeqRef.current
+        )
+          return;
         toast.error(e instanceof Error ? e.message : String(e));
       }
     },
@@ -145,7 +162,10 @@ export function TaskRulesSheet({
       void load();
       if (expandedSpecIdRef.current) void loadRuns(expandedSpecIdRef.current);
     })
-      .then((fn) => { if (disposed) fn(); else unlisten = fn; })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
       .catch(() => {});
     return () => {
       disposed = true;
@@ -191,7 +211,8 @@ export function TaskRulesSheet({
       await load();
       if (expandedSpecIdRef.current === spec.id) await loadRuns(spec.id);
     } catch (e) {
-      if (mountedRef.current) toast.error(e instanceof Error ? e.message : String(e));
+      if (mountedRef.current)
+        toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (mountedRef.current) setRunningId(null);
     }

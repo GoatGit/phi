@@ -77,7 +77,9 @@ export function ReviewQueue({
   const notesSeqRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const load = useCallback(async () => {
@@ -270,19 +272,23 @@ export function ReviewQueue({
     superAgentApi
       .reviewNotes(currentRoot, currentTaskId)
       .then((value) => {
-        if (alive && mountedRef.current && seq === notesSeqRef.current) setNotes(value);
+        if (alive && mountedRef.current && seq === notesSeqRef.current)
+          setNotes(value);
       })
       .catch(() => {
-        if (alive && mountedRef.current && seq === notesSeqRef.current) setNotes([]);
+        if (alive && mountedRef.current && seq === notesSeqRef.current)
+          setNotes([]);
       });
     superAgentApi
       .arenaCompare?.(currentRoot, currentTaskId)
       .then((value) => {
-        if (alive && mountedRef.current && seq === notesSeqRef.current) setArena(value);
+        if (alive && mountedRef.current && seq === notesSeqRef.current)
+          setArena(value);
       })
       .catch((error: unknown) => {
         console.warn("[ReviewQueue] arenaCompare failed:", error);
-        if (alive && mountedRef.current && seq === notesSeqRef.current) setArena(null);
+        if (alive && mountedRef.current && seq === notesSeqRef.current)
+          setArena(null);
       });
     return () => {
       alive = false;
@@ -292,12 +298,22 @@ export function ReviewQueue({
   const reloadItem = async () => {
     const requestKey = currentKeyRef.current;
     await load();
-    if (!mountedRef.current || !requestKey || currentKeyRef.current !== requestKey) return;
+    if (
+      !mountedRef.current ||
+      !requestKey ||
+      currentKeyRef.current !== requestKey
+    )
+      return;
     const [root, taskId] = requestKey.split("\u0000");
     if (!root || !taskId) return;
     const seq = ++notesSeqRef.current;
     const nextNotes = await superAgentApi.reviewNotes(root, taskId);
-    if (mountedRef.current && seq === notesSeqRef.current && currentKeyRef.current === requestKey) setNotes(nextNotes);
+    if (
+      mountedRef.current &&
+      seq === notesSeqRef.current &&
+      currentKeyRef.current === requestKey
+    )
+      setNotes(nextNotes);
   };
 
   const run = async (action: () => Promise<unknown>, done: string) => {

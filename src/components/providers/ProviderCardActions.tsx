@@ -204,7 +204,9 @@ export function ProviderCardActions({
             </DropdownMenuItem>
           )}
           {onOpenTerminal && (
-            <DropdownMenuItem onSelect={() => deferAfterMenuClose(onOpenTerminal)}>
+            <DropdownMenuItem
+              onSelect={() => deferAfterMenuClose(onOpenTerminal)}
+            >
               {t("provider.openTerminal")}
             </DropdownMenuItem>
           )}

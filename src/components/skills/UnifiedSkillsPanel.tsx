@@ -991,7 +991,11 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[220px]">
-              <DropdownMenuItem onSelect={() => deferAfterMenuClose(() => void handleInstallFromZip())}>
+              <DropdownMenuItem
+                onSelect={() =>
+                  deferAfterMenuClose(() => void handleInstallFromZip())
+                }
+              >
                 {t("skillsPage.addMenu.zip")}
               </DropdownMenuItem>
             </DropdownMenuContent>

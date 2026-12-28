@@ -67,7 +67,9 @@ export function TeamBlueprintCard({
           memberNames: Array.from(
             new Set(
               g.memberNames.map((origName) => {
-                const idx = blueprint.bots.findIndex((b) => b.name === origName);
+                const idx = blueprint.bots.findIndex(
+                  (b) => b.name === origName,
+                );
                 return idx >= 0 ? (botNames[idx] ?? origName).trim() : origName;
               }),
             ),

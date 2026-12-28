@@ -39,9 +39,12 @@ export function useBaseUrlState({
       isUpdatingRef.current = false;
     }, 0);
   }, []);
-  useEffect(() => () => {
-    if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (resetTimerRef.current !== null) clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
 
   // 从配置同步到 state（Claude / Claude Desktop）
   useEffect(() => {

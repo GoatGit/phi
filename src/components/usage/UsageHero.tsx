@@ -47,6 +47,7 @@ export function aggregateSummaries(items: UsageSummary[]): UsageSummary {
   let totalRequests = 0;
   let successCount = 0;
   let totalCostNum = 0;
+  let completeCost = true;
   let input = 0;
   let output = 0;
   let cacheCreation = 0;
@@ -55,7 +56,9 @@ export function aggregateSummaries(items: UsageSummary[]): UsageSummary {
   for (const s of items) {
     totalRequests += s.totalRequests;
     successCount += Math.round((s.totalRequests * s.successRate) / 100);
-    totalCostNum += parseFiniteNumber(s.totalCost) ?? 0;
+    const cost = parseFiniteNumber(s.totalCost);
+    if (cost == null && s.totalRequests > 0) completeCost = false;
+    else totalCostNum += cost ?? 0;
     input += s.totalInputTokens;
     output += s.totalOutputTokens;
     cacheCreation += s.totalCacheCreationTokens;
@@ -65,7 +68,7 @@ export function aggregateSummaries(items: UsageSummary[]): UsageSummary {
   const cacheableInput = input + cacheCreation + cacheRead;
   return {
     totalRequests,
-    totalCost: totalCostNum.toFixed(6),
+    totalCost: completeCost ? totalCostNum.toFixed(6) : "",
     totalInputTokens: input,
     totalOutputTokens: output,
     totalCacheCreationTokens: cacheCreation,
@@ -243,6 +246,14 @@ export function UsageHero({
         >
           <MetricCard
             label={t("usage.totalCost")}
+            help={
+              totalCost !== null && requests > 0
+                ? {
+                    title: t("usage.perThousand"),
+                    body: fmtUsd((totalCost / requests) * 1000, 4),
+                  }
+                : undefined
+            }
             value={
               placeholder ?? (totalCost == null ? "--" : fmtUsd(totalCost, 2))
             }

@@ -173,10 +173,12 @@ export function RemotePtyPanel({
         activeSidRef.current = null;
         setSessionId(null);
       }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       mountedRef.current = false;

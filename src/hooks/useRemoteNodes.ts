@@ -85,14 +85,18 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
       setOnlineNodeIds(Array.from(online));
       if (
         online.size === 0 &&
-        (typeof document === "undefined" || document.visibilityState === "visible")
+        (typeof document === "undefined" ||
+          document.visibilityState === "visible")
       ) {
         // 已配对但暂时无在线响应（对方可能正在重启或网络切换），仅在窗口可见时退避重试
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         const delay = backoffRef.current;
         backoffRef.current = Math.min(delay * 2, pollMs);
         retryTimerRef.current = setTimeout(() => {
-          if (typeof document === "undefined" || document.visibilityState === "visible") {
+          if (
+            typeof document === "undefined" ||
+            document.visibilityState === "visible"
+          ) {
             void load();
           }
         }, delay);
@@ -110,11 +114,19 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
   useEffect(() => {
     void load();
     const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      )
+        return;
       void load();
     }, pollMs);
     const onWake = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      )
+        return;
       if (Date.now() - lastLoadAtRef.current < 5_000) return;
       backoffRef.current = 10_000;
       void load();

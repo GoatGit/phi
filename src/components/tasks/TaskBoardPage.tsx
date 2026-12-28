@@ -241,7 +241,9 @@ export function TaskBoardPage({
   const pickingWorkspaceRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const loadWorkspaces = useCallback(async () => {
@@ -270,7 +272,12 @@ export function TaskBoardPage({
     async (root: string) => {
       const seq = ++boardSeqRef.current;
       const next = await tasksApi.board(root);
-      if (!mountedRef.current || seq !== boardSeqRef.current || activeRootRef.current !== root) return next;
+      if (
+        !mountedRef.current ||
+        seq !== boardSeqRef.current ||
+        activeRootRef.current !== root
+      )
+        return next;
       setBoard(next);
       refreshTaskSpecs();
       return next;
@@ -282,8 +289,13 @@ export function TaskBoardPage({
     if (!isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    void listen("taskspec:updated", () => { if (!disposed) refreshTaskSpecs(); })
-      .then((fn) => { if (disposed) fn(); else unlisten = fn; })
+    void listen("taskspec:updated", () => {
+      if (!disposed) refreshTaskSpecs();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
       .catch(() => {});
     return () => {
       disposed = true;
@@ -364,9 +376,14 @@ export function TaskBoardPage({
     }
     try {
       await loadBoard(root);
-      if (mountedRef.current && activeRootRef.current === root && workspaces.some((entry) => entry.root === root && !entry.valid)) {
+      if (
+        mountedRef.current &&
+        activeRootRef.current === root &&
+        workspaces.some((entry) => entry.root === root && !entry.valid)
+      ) {
         await loadWorkspaces();
-        if (mountedRef.current && activeRootRef.current === root) onWorkspacesChangedRef.current?.();
+        if (mountedRef.current && activeRootRef.current === root)
+          onWorkspacesChangedRef.current?.();
       }
     } catch (error) {
       if (mountedRef.current && activeRootRef.current === root) {
@@ -385,7 +402,13 @@ export function TaskBoardPage({
       if (currentTaskId && activeRootRef.current === root) {
         const seq = ++detailSeqRef.current;
         const nextDetail = await tasksApi.detail(root, currentTaskId);
-        if (mountedRef.current && seq === detailSeqRef.current && activeRootRef.current === root && openTaskIdRef.current === currentTaskId) setDetail(nextDetail);
+        if (
+          mountedRef.current &&
+          seq === detailSeqRef.current &&
+          activeRootRef.current === root &&
+          openTaskIdRef.current === currentTaskId
+        )
+          setDetail(nextDetail);
       }
     } catch (error) {
       if (!mountedRef.current || activeRootRef.current !== root) return;
@@ -671,7 +694,13 @@ export function TaskBoardPage({
       void tasksApi
         .board(root)
         .then((nextBoard) => {
-          if (alive && mountedRef.current && bSeq === boardSeqRef.current && activeRootRef.current === root) setBoard(nextBoard);
+          if (
+            alive &&
+            mountedRef.current &&
+            bSeq === boardSeqRef.current &&
+            activeRootRef.current === root
+          )
+            setBoard(nextBoard);
         })
         .catch(() => {
           // 轮询失败不打扰用户：下一次刷新会再试，手动刷新仍有明确报错。
@@ -682,7 +711,14 @@ export function TaskBoardPage({
         void tasksApi
           .detail(root, currentTaskId)
           .then((nextDetail) => {
-            if (alive && mountedRef.current && dSeq === detailSeqRef.current && activeRootRef.current === root && openTaskIdRef.current === currentTaskId) setDetail(nextDetail);
+            if (
+              alive &&
+              mountedRef.current &&
+              dSeq === detailSeqRef.current &&
+              activeRootRef.current === root &&
+              openTaskIdRef.current === currentTaskId
+            )
+              setDetail(nextDetail);
           })
           .catch(() => {});
       }
@@ -1031,12 +1067,12 @@ export function TaskBoardPage({
       id: typeof boardFilter;
       label: string;
     }> = [
-      { id: "all", label: "全部" },
-      { id: "needs_you", label: "等你看" },
-      { id: "timer", label: "定时" },
-      { id: "signal", label: "信号" },
-      { id: "arena", label: "竞跑" },
-      { id: "relay", label: "接力" },
+      { id: "all", label: t("tasks.boardFilters.all") },
+      { id: "needs_you", label: t("tasks.boardFilters.needs_you") },
+      { id: "timer", label: t("tasks.boardFilters.timer") },
+      { id: "signal", label: t("tasks.boardFilters.signal") },
+      { id: "arena", label: t("tasks.boardFilters.arena") },
+      { id: "relay", label: t("tasks.boardFilters.relay") },
     ];
 
     return (
@@ -1255,7 +1291,12 @@ export function TaskBoardPage({
     try {
       setFocusDiscussion(false);
       const next = await tasksApi.detail(root, task.id);
-      if (!mountedRef.current || seq !== detailSeqRef.current || activeRootRef.current !== root) return;
+      if (
+        !mountedRef.current ||
+        seq !== detailSeqRef.current ||
+        activeRootRef.current !== root
+      )
+        return;
       setDetail(next);
       // 运行态一起带出来：抽屉开着时不该等下一次轮询才看到状态。
       void router.refresh();
@@ -1285,10 +1326,25 @@ export function TaskBoardPage({
     } finally {
       if (mountedRef.current) setBusy(false);
       await router.refresh();
-      if (mountedRef.current && rootAtStart && taskIdAtStart && activeRootRef.current === rootAtStart && openTaskIdRef.current === taskIdAtStart) {
+      if (
+        mountedRef.current &&
+        rootAtStart &&
+        taskIdAtStart &&
+        activeRootRef.current === rootAtStart &&
+        openTaskIdRef.current === taskIdAtStart
+      ) {
         const seq = ++detailSeqRef.current;
-        const next = await tasksApi.detail(rootAtStart, taskIdAtStart).catch(() => null);
-        if (next && mountedRef.current && seq === detailSeqRef.current && activeRootRef.current === rootAtStart && openTaskIdRef.current === taskIdAtStart) setDetail(next);
+        const next = await tasksApi
+          .detail(rootAtStart, taskIdAtStart)
+          .catch(() => null);
+        if (
+          next &&
+          mountedRef.current &&
+          seq === detailSeqRef.current &&
+          activeRootRef.current === rootAtStart &&
+          openTaskIdRef.current === taskIdAtStart
+        )
+          setDetail(next);
       }
     }
   };
@@ -1469,10 +1525,16 @@ export function TaskBoardPage({
     try {
       setFocusDiscussion(false);
       const next = await tasksApi.detail(root, taskId);
-      if (!mountedRef.current || seq !== detailSeqRef.current || activeRootRef.current !== root) return;
+      if (
+        !mountedRef.current ||
+        seq !== detailSeqRef.current ||
+        activeRootRef.current !== root
+      )
+        return;
       setDetail(next);
     } catch (error) {
-      if (mountedRef.current && seq === detailSeqRef.current) toast.error(taskErrorMessage(error, t));
+      if (mountedRef.current && seq === detailSeqRef.current)
+        toast.error(taskErrorMessage(error, t));
     }
   };
 
@@ -1703,7 +1765,11 @@ export function TaskBoardPage({
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => deferAfterMenuClose(() => void handleAddWorkspace())}>
+              <DropdownMenuItem
+                onSelect={() =>
+                  deferAfterMenuClose(() => void handleAddWorkspace())
+                }
+              >
                 <FolderPlus
                   aria-hidden="true"
                   className="h-3.5 w-3.5 shrink-0"

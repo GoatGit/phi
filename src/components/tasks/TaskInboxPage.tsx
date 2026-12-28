@@ -1,3 +1,4 @@
+import type { WorkspaceTab } from "@/lib/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -114,6 +115,7 @@ function itemKey(item: UnifiedInboxItem): string {
  * 点击任意任务原地打开同一个精简版 `TaskDetailSheet`，支持直接远程启停/暂停/指派/审批。
  */
 export function TaskInboxPage({
+  recent = [],
   remoteNodes = [],
   onOpenWorkspace,
   onOpenRemoteWorkspace,
@@ -121,7 +123,8 @@ export function TaskInboxPage({
   headerTitle,
 }: {
   remoteNodes?: Array<{ nodeId: string; displayName: string }>;
-  onOpenWorkspace: (root: string, tab?: "board" | "review") => void;
+  recent?: { root: string; name: string; tab: WorkspaceTab }[];
+  onOpenWorkspace: (root: string, tab?: WorkspaceTab) => void;
   onOpenRemoteWorkspace?: (
     nodeId: string,
     nodeName: string,
@@ -554,6 +557,31 @@ export function TaskInboxPage({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         <div className="mx-auto max-w-4xl space-y-4">
+          {recent.length > 0 && (
+            <nav
+              aria-label={t("recentProjects.title")}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <span className="text-xs text-fg-2">
+                {t("recentProjects.title")}
+              </span>
+              {recent.map(({ root, name, tab }) => (
+                <Button
+                  key={root}
+                  size="compact"
+                  variant="outline"
+                  className="min-w-0 max-w-full"
+                  title={root}
+                  onClick={() => onOpenWorkspace(root, tab)}
+                >
+                  <span className="max-w-40 truncate">{name}</span>
+                  <span className="text-fg-2">
+                    {t(`recentProjects.${tab}`)}
+                  </span>
+                </Button>
+              ))}
+            </nav>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="search"

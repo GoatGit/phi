@@ -31,7 +31,12 @@ import {
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { GlobalPage } from "@/lib/navigation";
-import { readStoredToolboxTab, toolboxView } from "@/lib/navigation";
+import { visualId } from "@/components/plugins/visual/contract";
+import {
+  pluginView,
+  readStoredToolboxTab,
+  toolboxView,
+} from "@/lib/navigation";
 import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import { isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -93,6 +98,10 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [messageHits, setMessageHits] = useState<BotMessageSearchHit[]>([]);
+  const [searchState, setSearchState] = useState<"idle" | "loading" | "error">(
+    "idle",
+  );
+  const [retry, setRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -108,26 +117,30 @@ export function CommandPalette({
   const hasMessageSearch = Boolean(onSelectMessageHit);
   useEffect(() => {
     const q = query.trim();
+    setMessageHits([]);
     if (!open || !hasMessageSearch || q.length < 2) {
-      setMessageHits([]);
+      setSearchState("idle");
       return;
     }
+    setSearchState("loading");
     let alive = true;
     const timer = setTimeout(() => {
       void botsApi
         .searchMessages(q, 8)
         .then((hits) => {
-          if (alive) setMessageHits(hits);
+          if (!alive) return;
+          setMessageHits(hits);
+          setSearchState("idle");
         })
         .catch(() => {
-          if (alive) setMessageHits([]);
+          if (alive) setSearchState("error");
         });
     }, 180);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [open, query, hasMessageSearch]);
+  }, [open, query, hasMessageSearch, retry]);
 
   const allEntries = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
@@ -262,6 +275,34 @@ export function CommandPalette({
       },
     ];
 
+    // 深层入口仅搜索时展示，保持默认列表简短。
+    if (query.trim()) {
+      const tools = [
+        ["mcp", "MCP", "mcp servers"],
+        ["connectors", t("nav.connectors"), "connectors integrations"],
+        ["skills", "Skills", "skills 技能"],
+        ["prompts", t("nav.prompts"), "prompts 提示词"],
+        ["sessions", t("nav.sessions"), "sessions 历史会话"],
+      ] as const;
+      for (const [tab, title, extraSearch] of tools) {
+        actions.push({
+          id: "jump:" + tab,
+          title,
+          extraSearch,
+          subtitle: t("nav.toolbox"),
+          icon: "toolbox",
+          run: () => onSelectPage(toolboxView(tab)),
+        });
+      }
+      actions.push({
+        id: "jump:" + visualId,
+        title: t("visual.title"),
+        extraSearch: "visual studio design mode 截图 视觉工作台",
+        subtitle: t("pluginCenter.title"),
+        icon: "plugins",
+        run: () => onSelectPage(pluginView(visualId)),
+      });
+    }
     for (const act of actions) {
       items.push({
         id: act.id,
@@ -277,6 +318,7 @@ export function CommandPalette({
 
     return items;
   }, [
+    query,
     workspaces,
     groups,
     bots,
@@ -442,7 +484,7 @@ export function CommandPalette({
         <DialogTitle className="sr-only">
           {t("commandPalette.title")}
         </DialogTitle>
-        <div className="flex items-center gap-2.5 border-b border-border/70 px-3.5 py-2.5">
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-border/70 px-3.5 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-fg-3" />
           <input
             ref={inputRef}
@@ -458,12 +500,13 @@ export function CommandPalette({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t("commandPalette.placeholder")}
-            className="flex-1 bg-transparent text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
           />
           <button
             type="button"
             onClick={() => onOpenChange(false)}
-            className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-fg-3 transition-colors hover:text-fg-1"
+            aria-label={t("common.close")}
+            className="shrink-0 rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-fg-3 transition-colors hover:text-fg-1"
           >
             ESC
           </button>
@@ -472,9 +515,10 @@ export function CommandPalette({
         <div
           id="phi-command-palette-list"
           role="listbox"
-          className="max-h-80 overflow-y-auto p-1.5"
+          aria-busy={searchState === "loading"}
+          className="min-h-0 max-h-80 overflow-y-auto p-1.5"
         >
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && searchState === "idle" ? (
             <div className="py-10 text-center text-caption text-fg-3">
               {t("commandPalette.empty")}
             </div>
@@ -494,6 +538,7 @@ export function CommandPalette({
                     id={`phi-cp-opt-${idx}`}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={selected}
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => executeEntry(entry)}
@@ -510,7 +555,10 @@ export function CommandPalette({
                         {entry.title}
                       </div>
                       {entry.subtitle && (
-                        <div className="truncate text-[11px] text-fg-3">
+                        <div
+                          title={entry.subtitle}
+                          className="truncate text-[11px] leading-5 text-fg-2"
+                        >
                           {entry.subtitle}
                         </div>
                       )}
@@ -521,6 +569,30 @@ export function CommandPalette({
             })
           )}
         </div>
+        {searchState !== "idle" && (
+          <div
+            role="status"
+            className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3.5 py-2 text-caption text-fg-2"
+          >
+            {searchState === "loading" ? (
+              t("commandPalette.searching")
+            ) : (
+              <>
+                {t("commandPalette.searchFailed")}
+                <button
+                  type="button"
+                  className="shrink-0 rounded-control px-2 py-1 font-medium text-action hover:bg-subtle"
+                  onClick={() => {
+                    inputRef.current?.focus();
+                    setRetry((n) => n + 1);
+                  }}
+                >
+                  {t("common.retry")}
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

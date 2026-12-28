@@ -200,10 +200,12 @@ export function VoiceInputButton({
         level > prev ? prev * 0.25 + level * 0.75 : prev * 0.55 + level * 0.45;
       buf.shift();
       buf.push(smoothed);
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();

@@ -27,7 +27,11 @@ function GatewayCatalogGate({
   const query = useGatewayCatalog();
   if (query.isPending) {
     return (
-      <div role="status" aria-label={t("gateway.loading")} className="space-y-2.5">
+      <div
+        role="status"
+        aria-label={t("gateway.loading")}
+        className="space-y-2.5"
+      >
         <div className="h-10 animate-pulse rounded-panel bg-subtle" />
         <div className="h-24 animate-pulse rounded-panel bg-subtle" />
       </div>

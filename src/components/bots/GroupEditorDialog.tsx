@@ -62,7 +62,8 @@ export function GroupEditorDialog({
         const specialists = Array.from(
           new Set(
             initialGroup.memberBotIds.filter(
-              (id) => id !== LEAD_BOT_ID && (!hasLoadedBots || validIds.has(id)),
+              (id) =>
+                id !== LEAD_BOT_ID && (!hasLoadedBots || validIds.has(id)),
             ),
           ),
         );

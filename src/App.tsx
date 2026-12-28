@@ -1,3 +1,4 @@
+import { recentWorkspaces, recordVisit } from "@/lib/recentWorkspaces";
 import { useTerminalWorkspace } from "@/components/terminal/useTerminalWorkspace";
 import {
   AppTerminalTabs,
@@ -101,7 +102,13 @@ import type {
   RemoteWorkspaceItem,
 } from "@/lib/api/net";
 import { useBots } from "@/hooks/useBots";
-import { BotChatPage } from "@/components/bots/BotChatPage";
+import { usePluginSummaries } from "@/hooks/usePluginCatalog";
+import {
+  visualId,
+  isVisualPanel,
+  type VisualHost,
+} from "@/components/plugins/visual/contract";
+import { BotChatPage, stageVisualDraft } from "@/components/bots/BotChatPage";
 import { dispatchComposerFileDrop } from "@/components/bots/taskCommands";
 import { TuiStatusBar } from "@/components/shell/TuiStatusBar";
 import { TuiKeybindLayer } from "@/components/shell/TuiKeybindLayer";
@@ -883,15 +890,18 @@ function App() {
           }
         }
       } catch (error) {
-        if (!cancelled) console.error(
-          "[App] Failed to check environment conflicts on app switch:",
-          error,
-        );
+        if (!cancelled)
+          console.error(
+            "[App] Failed to check environment conflicts on app switch:",
+            error,
+          );
       }
     };
 
     void checkEnvOnSwitch();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [activeApp]);
 
   const currentViewRef = useRef(currentView);
@@ -954,6 +964,25 @@ function App() {
       : null,
   );
   const workspaceStore = useWorkspaces(terminals.sessions);
+  const visualAvailable =
+    usePluginSummaries().data?.plugins?.some(
+      (item) => item.enabled && isVisualPanel(item),
+    ) ?? false;
+  useEffect(() => {
+    if (!selectedRemote && !workspaceStore.loading) {
+      recordVisit(
+        workspaceStore.workspaces,
+        workspaceStore.activeRoot,
+        workspaceTabFromView(currentView),
+      );
+    }
+  }, [
+    selectedRemote,
+    workspaceStore.loading,
+    workspaceStore.workspaces,
+    workspaceStore.activeRoot,
+    currentView,
+  ]);
 
   const selectWorkspace = (root: string) => {
     if (managementBusyRef.current) return;
@@ -983,11 +1012,21 @@ function App() {
         const paths = (event.payload.paths ?? []).filter(Boolean);
         const firstPath = paths[0];
         if (!firstPath) return;
-        if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return;
+        if (
+          document.querySelector(
+            '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+          )
+        )
+          return;
         const pos = event.payload.position;
         if (pos && typeof document.elementFromPoint === "function") {
           const dpr = window.devicePixelRatio || 1;
-          if (document.elementFromPoint(pos.x / dpr, pos.y / dpr)?.closest?.("[data-bot-chat-pane]") && dispatchComposerFileDrop(paths)) {
+          if (
+            document
+              .elementFromPoint(pos.x / dpr, pos.y / dpr)
+              ?.closest?.("[data-bot-chat-pane]") &&
+            dispatchComposerFileDrop(paths)
+          ) {
             return;
           }
         }
@@ -1003,7 +1042,9 @@ function App() {
             if (disposed) return;
             const msg = extractErrorMessage(error);
             if (msg.includes("invalid-directory")) {
-              toast.error("请拖入文件夹以添加工作区；如需发送图片或文件，请进入对话页拖入。");
+              toast.error(
+                "请拖入文件夹以添加工作区；如需发送图片或文件，请进入对话页拖入。",
+              );
               return;
             }
             toast.error(humanizeError(error));
@@ -2252,7 +2293,33 @@ function App() {
     // 两者共用同一个页面，页签高亮与「钉在侧栏」都读同一个视图值。
     const selectPlugin = (pluginId: string | null) =>
       setCurrentView(pluginId ? pluginView(pluginId) : "plugins");
+    const activePluginId = pluginIdFromView(currentView);
     const pluginPageProps = {
+      visualHost:
+        activePluginId === visualId
+          ? ({
+              bots: botsStore.bots.map(({ id, name }) => ({ id, name })),
+              workspaces: workspaceStore.workspaces
+                .filter((ws) => ws.valid && !ws.missing)
+                .map(({ root, name }) => ({ root, name })),
+              async prepareDraft({ botId, root, text, png }, signal) {
+                const filename = "visual-feedback.png";
+                const path = png
+                  ? await botsApi.saveTempAttachment(filename, png)
+                  : null;
+                if (signal.aborted) return;
+                const thread = await botsApi.createThread(
+                  "bot",
+                  botId,
+                  t("visual.title"),
+                  root,
+                );
+                if (signal.aborted) return;
+                stageVisualDraft(thread.id, text, path, filename);
+                handleOpenMountedBotThread("bot", botId, thread.id);
+              },
+            } satisfies VisualHost)
+          : undefined,
       onBack: drillInReturn ? exitDrillIn : undefined,
       onSelectPlugin: selectPlugin,
       pinnedPluginIds: pinnedPlugins,
@@ -2293,7 +2360,6 @@ function App() {
       },
       liveSessionIds: terminals.sessions.map((session) => session.id),
     };
-    const activePluginId = pluginIdFromView(currentView);
     if (activePluginId) {
       return (
         <PluginCenterPage
@@ -2495,6 +2561,7 @@ function App() {
       }
       return (
         <WorkspacePage
+          visualAvailable={visualAvailable}
           workspace={activeWs}
           tab={workspaceTab}
           onTabChange={(nextTab) => setCurrentView(workspaceView(nextTab))}
@@ -2632,6 +2699,14 @@ function App() {
       case "inbox":
         return (
           <TaskInboxPage
+            recent={recentWorkspaces(workspaceStore.workspaces).map(
+              ({ root, tab }) => {
+                const ws = workspaceStore.workspaces.find(
+                  (item) => item.root === root,
+                )!;
+                return { root, tab, name: ws.projectName || ws.name || root };
+              },
+            )}
             headerTitle={renderCommandCenterHeader("inbox")}
             remoteNodes={remoteNodes.onlineNodeIds.map((nodeId) => {
               const name =

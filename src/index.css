@@ -998,8 +998,8 @@
 
   /* v7 设计 token（docs/research/2026-09-30-ui-design-v7/project/tokens.css）。
      --border / --ring 沿用上面的 HSL 版本，其余照设计稿的名字。
-     --action-* 是实心按钮、开关的开、勾选框的操作色；主题色 #F97316 只覆盖这一组和 --ring。
-     --action-text：橙色当文字用（链接）时用深一档，保证对比度。 */
+     --action-* 是实心按钮、开关的开、勾选框的操作色；实心按钮的文字与底色需保持 4.5:1 对比度。
+     --action-text：用于链接等文字，按明暗背景独立取色。 */
   :root {
     --bg-app: #ffffff;
     --bg-sidebar: #f5f5f7;
@@ -1009,10 +1009,10 @@
     --border-strong: #cfcfd6;
     --text-1: #18181b;
     --text-2: #52525b;
-    --text-3: #65656e;
-    --action-bg: #f97316;
+    --text-3: #61616a;
+    --action-bg: #c2410c;
     --action-fg: #ffffff;
-    --action-hover: #ea620a;
+    --action-hover: #aa380b;
     --action-text: #c2410c;
     --action-soft: #fff1e6;
     --inverse-bg: #18181b;
@@ -1143,11 +1143,11 @@
        次级、三级对卡片底、选中底（--bg-card / --bg-selected）都 ≥ 4.5:1 */
     --text-1: #e4e4e7;
     --text-2: #ababb3;
-    --text-3: #9a9aa2;
+    --text-3: #a0a0a9;
     /* 深色模式：实心块压暗一档（大面积不刺眼）+ 白字；文字、焦点描边用亮一档的 #fb923c */
-    --action-bg: #ea580c;
+    --action-bg: #cb460c;
     --action-fg: #ffffff;
-    --action-hover: #f06d1f;
+    --action-hover: #b63b09;
     --action-text: #fb923c;
     /* 深色下浅橙底用半透明叠在卡片 / 侧栏底色上：不透明的深橙会发闷、像一块棕色 */
     --action-soft: rgba(249, 115, 21, 0.12);
@@ -1597,6 +1597,16 @@ body {
   @apply m-0 p-0 text-body;
   background-color: hsl(var(--background));
   color: hsl(var(--foreground));
+}
+
+/* 标题避免短尾行；长路径只在非截断标题中断行。 */
+:where(h1, h2, h3, [role="heading"]) {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+:where(table, time, [role="timer"]) {
+  font-variant-numeric: tabular-nums;
 }
 
 html.dark {
@@ -2147,7 +2157,7 @@ body.tray-window #root {
   background: hsl(var(--background) / 0.52);
 }
 .tray-metric-strip dt {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--text-3);
 }
 .tray-metric-strip dd {
@@ -2168,6 +2178,9 @@ body.tray-window #root {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.tray-scroll > * {
+  flex-shrink: 0;
 }
 .tray-agent-group {
   overflow: hidden;
@@ -2194,6 +2207,9 @@ body.tray-window #root {
   background: hsl(var(--foreground) / 0.035);
 }
 .tray-agent-heading strong {
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 550;
 }
@@ -2361,7 +2377,7 @@ html.tui {
 
   --text-1: #d8dee9;
   --text-2: #9aa5b4;
-  --text-3: #6e7887;
+  --text-3: #8d99a9;
 
   /* TUI 终端强调色：琥珀光标 + 翠绿成功 + 青色信息 */
   --action-bg: #f59e0b;

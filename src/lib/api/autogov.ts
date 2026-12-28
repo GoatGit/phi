@@ -72,7 +72,9 @@ const BLUEPRINT_END = "[[/TEAM_BLUEPRINT]]";
 
 function unwrapBlueprintCodeFence(raw: string): string {
   const trimmed = raw.trim();
-  const match = trimmed.match(/^(`{3,}|~{3,})(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?\1$/i);
+  const match = trimmed.match(
+    /^(`{3,}|~{3,})(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?\1$/i,
+  );
   return match ? match[2].trim() : trimmed;
 }
 
@@ -83,42 +85,92 @@ function parseRawBlueprintJson(raw: string): TeamBlueprint | null {
     const parsed = JSON.parse(cleaned) as Partial<TeamBlueprint>;
     if (!parsed || typeof parsed !== "object") return null;
     const bots = Array.isArray(parsed.bots)
-      ? parsed.bots.filter((b): b is TeamBlueprintBot => Boolean(b) && typeof b.name === "string" && b.name.trim().length > 0).slice(0, 12).map((b) => ({
-          name: b.name.trim(),
-          description: typeof b.description === "string" ? b.description.trim() : "",
-          appId: typeof b.appId === "string" && b.appId.trim() ? b.appId.trim() : "claude",
-          chatModel: typeof b.chatModel === "string" ? b.chatModel : null,
-          canEscalateToUser: Boolean(b.canEscalateToUser),
-          defaultWorkspace: typeof b.defaultWorkspace === "string" ? b.defaultWorkspace : null,
-          avatar: typeof b.avatar === "string" ? b.avatar : null,
-        }))
+      ? parsed.bots
+          .filter(
+            (b): b is TeamBlueprintBot =>
+              Boolean(b) &&
+              typeof b.name === "string" &&
+              b.name.trim().length > 0,
+          )
+          .slice(0, 12)
+          .map((b) => ({
+            name: b.name.trim(),
+            description:
+              typeof b.description === "string" ? b.description.trim() : "",
+            appId:
+              typeof b.appId === "string" && b.appId.trim()
+                ? b.appId.trim()
+                : "claude",
+            chatModel: typeof b.chatModel === "string" ? b.chatModel : null,
+            canEscalateToUser: Boolean(b.canEscalateToUser),
+            defaultWorkspace:
+              typeof b.defaultWorkspace === "string"
+                ? b.defaultWorkspace
+                : null,
+            avatar: typeof b.avatar === "string" ? b.avatar : null,
+          }))
       : [];
     const groups = Array.isArray(parsed.groups)
-      ? parsed.groups.filter((g): g is TeamBlueprintGroup => Boolean(g) && typeof g.name === "string" && g.name.trim().length > 0).slice(0, 4).map((g) => ({
-          name: g.name.trim(),
-          description: typeof g.description === "string" ? g.description.trim() : "",
-          mode: typeof g.mode === "string" ? g.mode : "relay",
-          maxHops: typeof g.maxHops === "number" && Number.isFinite(g.maxHops) ? Math.max(1, Math.min(5, Math.trunc(g.maxHops))) : 3,
-          memberNames: Array.isArray(g.memberNames) ? g.memberNames.filter((m): m is string => typeof m === "string") : [],
-        }))
+      ? parsed.groups
+          .filter(
+            (g): g is TeamBlueprintGroup =>
+              Boolean(g) &&
+              typeof g.name === "string" &&
+              g.name.trim().length > 0,
+          )
+          .slice(0, 4)
+          .map((g) => ({
+            name: g.name.trim(),
+            description:
+              typeof g.description === "string" ? g.description.trim() : "",
+            mode: typeof g.mode === "string" ? g.mode : "relay",
+            maxHops:
+              typeof g.maxHops === "number" && Number.isFinite(g.maxHops)
+                ? Math.max(1, Math.min(5, Math.trunc(g.maxHops)))
+                : 3,
+            memberNames: Array.isArray(g.memberNames)
+              ? g.memberNames.filter((m): m is string => typeof m === "string")
+              : [],
+          }))
       : [];
-    const policy = parsed.policy && typeof parsed.policy === "object"
-      ? {
-          autoDigestEnabled: Boolean(parsed.policy.autoDigestEnabled),
-          digestHour: typeof parsed.policy.digestHour === "number" ? Math.max(0, Math.min(23, Math.trunc(parsed.policy.digestHour))) : 18,
-          digestMinute: typeof parsed.policy.digestMinute === "number" ? Math.max(0, Math.min(59, Math.trunc(parsed.policy.digestMinute))) : 0,
-          digestPushMobile: Boolean(parsed.policy.digestPushMobile),
-        }
-      : null;
+    const policy =
+      parsed.policy && typeof parsed.policy === "object"
+        ? {
+            autoDigestEnabled: Boolean(parsed.policy.autoDigestEnabled),
+            digestHour:
+              typeof parsed.policy.digestHour === "number"
+                ? Math.max(
+                    0,
+                    Math.min(23, Math.trunc(parsed.policy.digestHour)),
+                  )
+                : 18,
+            digestMinute:
+              typeof parsed.policy.digestMinute === "number"
+                ? Math.max(
+                    0,
+                    Math.min(59, Math.trunc(parsed.policy.digestMinute)),
+                  )
+                : 0,
+            digestPushMobile: Boolean(parsed.policy.digestPushMobile),
+          }
+        : null;
     if (bots.length === 0 && groups.length === 0 && !policy) return null;
     return {
-      id: typeof parsed.id === "string" && parsed.id.trim() ? parsed.id.trim() : `bp-${Date.now()}`,
-      summary: typeof parsed.summary === "string" && parsed.summary.trim() ? parsed.summary.trim() : "AI 自动治理建队方案",
+      id:
+        typeof parsed.id === "string" && parsed.id.trim()
+          ? parsed.id.trim()
+          : `bp-${Date.now()}`,
+      summary:
+        typeof parsed.summary === "string" && parsed.summary.trim()
+          ? parsed.summary.trim()
+          : "AI 自动治理建队方案",
       scenario: typeof parsed.scenario === "string" ? parsed.scenario : "",
       bots,
       groups,
       policy,
-      warnings: Array.isArray(parsed.warnings) ? parsed.warnings.filter((w): w is string => typeof w === "string") : [],
+      warnings: Array.isArray(parsed.warnings)
+        ? parsed.warnings.filter((w): w is string => typeof w === "string")
+        : [],
     };
   } catch {
     return null;
@@ -141,7 +193,8 @@ function fencedCodeRanges(text: string): Array<[number, number]> {
       if (run >= 3) {
         const rest = t.slice(run);
         if (!fence) {
-          if (ch === "~" || !rest.includes("`")) fence = { ch, len: run, start: lineStart };
+          if (ch === "~" || !rest.includes("`"))
+            fence = { ch, len: run, start: lineStart };
         } else if (fence.ch === ch && run >= fence.len && rest.trim() === "") {
           ranges.push([fence.start, offset]);
           fence = null;
@@ -158,9 +211,12 @@ function isInsideRanges(pos: number, ranges: Array<[number, number]>): boolean {
 }
 
 /** 扫描围栏代码块外的成对 `[[TEAM_BLUEPRINT]]...[[/TEAM_BLUEPRINT]]`，跳过正文内联提及，仅返回合法 JSON 块。 */
-function findValidBlueprintSpans(text: string): Array<{ start: number; end: number; blueprint: TeamBlueprint }> {
+function findValidBlueprintSpans(
+  text: string,
+): Array<{ start: number; end: number; blueprint: TeamBlueprint }> {
   const ranges = fencedCodeRanges(text);
-  const spans: Array<{ start: number; end: number; blueprint: TeamBlueprint }> = [];
+  const spans: Array<{ start: number; end: number; blueprint: TeamBlueprint }> =
+    [];
   let searchFrom = 0;
   while (searchFrom < text.length) {
     const start = text.indexOf(BLUEPRINT_START, searchFrom);

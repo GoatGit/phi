@@ -396,15 +396,23 @@ export function useTerminalWorkspace(
         }
         setTrees(nextTrees);
         const group = sessions.filter((item) => item.appId === session.appId);
-        const left = group[group.findIndex((item) => item.id === session.id) - 1];
-        setSessions((previous) => previous.filter((item) => !closedIds.has(item.id)));
+        const left =
+          group[group.findIndex((item) => item.id === session.id) - 1];
+        setSessions((previous) =>
+          previous.filter((item) => !closedIds.has(item.id)),
+        );
         setSelected((previous) => {
-          if (!previous[session.appId] || !closedIds.has(previous[session.appId]!)) return previous;
+          if (
+            !previous[session.appId] ||
+            !closedIds.has(previous[session.appId]!)
+          )
+            return previous;
           if (collapsedRootId && !closedIds.has(collapsedRootId))
             return { ...previous, [session.appId]: collapsedRootId };
           if (rerootTo && !closedIds.has(rerootTo))
             return { ...previous, [session.appId]: rerootTo };
-          const fallback = left && !closedIds.has(left.id) ? left.id : undefined;
+          const fallback =
+            left && !closedIds.has(left.id) ? left.id : undefined;
           return { ...previous, [session.appId]: fallback };
         });
         setActivePanes((previous) =>
@@ -414,7 +422,9 @@ export function useTerminalWorkspace(
         );
       }
       if (closeError) {
-        closeTargetExtras.current = closeTargetExtras.current.filter((e) => !closedIds.has(e.id));
+        closeTargetExtras.current = closeTargetExtras.current.filter(
+          (e) => !closedIds.has(e.id),
+        );
         throw closeError;
       }
       setCloseTarget(null);

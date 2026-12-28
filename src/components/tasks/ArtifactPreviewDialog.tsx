@@ -141,7 +141,9 @@ export function ArtifactPreviewDialog({
     if (!root) return;
     void tasksApi
       .revealArtifact(root, artifact.path, taskId ?? undefined)
-      .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
+      .catch((err) =>
+        toast.error(err instanceof Error ? err.message : String(err)),
+      );
   };
 
   const displaySize = formatBytes(data?.size ?? artifact?.size);
@@ -264,7 +266,11 @@ export function ArtifactPreviewDialog({
               <p className="m-0 max-w-md text-caption text-danger-text">
                 {error}
               </p>
-              <Button variant="outline" size="compact" onClick={() => void load()}>
+              <Button
+                variant="outline"
+                size="compact"
+                onClick={() => void load()}
+              >
                 <RotateCcw className="h-3.5 w-3.5" />
                 重试
               </Button>

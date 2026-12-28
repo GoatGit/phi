@@ -592,9 +592,15 @@ export function RemoteGroupChatView({
     workspaces.find((w) => w.root === mountedRoot)?.name ??
     (mountedRoot ? pathBasename(mountedRoot) : null);
 
-  useEffect(() => registerComposerFileDropHandler(() => {
-    toast.info("远端群聊暂不支持直接附加本地文件，请粘贴文本或使用远端技能。");
-  }), []);
+  useEffect(
+    () =>
+      registerComposerFileDropHandler(() => {
+        toast.info(
+          "远端群聊暂不支持直接附加本地文件，请粘贴文本或使用远端技能。",
+        );
+      }),
+    [],
+  );
 
   return (
     <div data-bot-chat-pane className="flex min-h-0 flex-1 flex-col">
@@ -846,7 +852,12 @@ export function RemoteGroupChatView({
                       {m.role === "assistant" && (
                         <button
                           type="button"
-                          onClick={() => void handleCopy(m.id, stripBlueprintBlock(m.content))}
+                          onClick={() =>
+                            void handleCopy(
+                              m.id,
+                              stripBlueprintBlock(m.content),
+                            )
+                          }
                           className="ms-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-3 opacity-0 transition-opacity hover:bg-subtle hover:text-fg-1 group-hover:opacity-100"
                         >
                           {copiedId === m.id ? (
@@ -898,7 +909,8 @@ export function RemoteGroupChatView({
                           const bp = parseBlueprintFromText(m.content);
                           return bp ? (
                             <div className="mt-2 rounded-control border border-border bg-subtle px-2.5 py-1.5 text-[11.5px] text-fg-2">
-                              远端建队蓝图：{bp.summary}（{bp.bots.length} Bot · {bp.groups.length} 群，请在该节点本地确认创建）
+                              远端建队蓝图：{bp.summary}（{bp.bots.length} Bot ·{" "}
+                              {bp.groups.length} 群，请在该节点本地确认创建）
                             </div>
                           ) : null;
                         })()}

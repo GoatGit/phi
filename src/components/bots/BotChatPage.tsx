@@ -124,7 +124,11 @@ import {
   type WorkspaceLiveStatus,
 } from "@/lib/api/bots";
 import { superAgentApi, type RouterAgent } from "@/lib/api/superAgent";
-import { taskErrorMessage, tasksApi, type TaskWorkspace } from "@/lib/api/tasks";
+import {
+  taskErrorMessage,
+  tasksApi,
+  type TaskWorkspace,
+} from "@/lib/api/tasks";
 import {
   normalizeWorkspacePath,
   workspaceBasename,
@@ -189,13 +193,34 @@ const loadBlueprintStates = (): Record<string, BlueprintCardStatus> => {
   try {
     const raw = localStorage.getItem(BLUEPRINT_STATE_KEY);
     return raw ? (JSON.parse(raw) as Record<string, BlueprintCardStatus>) : {};
-  } catch { return {}; }
+  } catch {
+    return {};
+  }
 };
 const saveBlueprintStates = (m: Record<string, BlueprintCardStatus>) => {
-  try { localStorage.setItem(BLUEPRINT_STATE_KEY, JSON.stringify(Object.fromEntries(Object.entries(m).slice(-200)))); } catch {}
+  try {
+    localStorage.setItem(
+      BLUEPRINT_STATE_KEY,
+      JSON.stringify(Object.fromEntries(Object.entries(m).slice(-200))),
+    );
+  } catch {}
 };
 const draftsByThread = loadPersistedDrafts();
 const attachmentsByThread = new Map<string, ComposerAttachment[]>();
+/** 仅供宿主在新建话题后填充待确认的图文草稿。 */
+export function stageVisualDraft(
+  threadId: string,
+  text: string,
+  path: string | null,
+  name: string,
+) {
+  draftsByThread.set(threadId, text);
+  if (!path) return;
+  attachmentsByThread.set(threadId, [
+    { id: `img-${threadId}`, kind: "image", name, value: path },
+  ]);
+}
+
 const pendingOptimisticByThread = new Map<string, BotMessage>();
 const stepsByThread = new Map<string, CapturedThreadStep[]>();
 const inFlightListeners = new Set<() => void>();
@@ -555,15 +580,20 @@ export function BotChatPage({
   const [pendingBlueprint, setPendingBlueprint] =
     useState<TeamBlueprint | null>(null);
   const [blueprintSubmitting, setBlueprintSubmitting] = useState(false);
-  const [blueprintStates, setBlueprintStates] = useState<Record<string, BlueprintCardStatus>>(loadBlueprintStates);
-  const updateBlueprintState = useCallback((id: string, status: BlueprintCardStatus | null) => {
-    setBlueprintStates((prev) => {
-      const next = { ...prev };
-      if (status) next[id] = status; else delete next[id];
-      saveBlueprintStates(next);
-      return next;
-    });
-  }, []);
+  const [blueprintStates, setBlueprintStates] =
+    useState<Record<string, BlueprintCardStatus>>(loadBlueprintStates);
+  const updateBlueprintState = useCallback(
+    (id: string, status: BlueprintCardStatus | null) => {
+      setBlueprintStates((prev) => {
+        const next = { ...prev };
+        if (status) next[id] = status;
+        else delete next[id];
+        saveBlueprintStates(next);
+        return next;
+      });
+    },
+    [],
+  );
   const [taskSubmitting, setTaskSubmitting] = useState(false);
   const [distillState, setDistillState] = useState<{
     sourceText: string;
@@ -2610,16 +2640,20 @@ export function BotChatPage({
       </div>
     ) : null;
 
-  useEffect(() => registerComposerFileDropHandler((paths) => {
-    const next = pathsToComposerAttachments(paths);
-    if (next.length === 0) return;
-    setAttachments((prev) => {
-      const seen = new Set(prev.map((a) => a.value));
-      const unique = next.filter((a) => !seen.has(a.value));
-      return unique.length > 0 ? [...prev, ...unique] : prev;
-    });
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  }), []);
+  useEffect(
+    () =>
+      registerComposerFileDropHandler((paths) => {
+        const next = pathsToComposerAttachments(paths);
+        if (next.length === 0) return;
+        setAttachments((prev) => {
+          const seen = new Set(prev.map((a) => a.value));
+          const unique = next.filter((a) => !seen.has(a.value));
+          return unique.length > 0 ? [...prev, ...unique] : prev;
+        });
+        requestAnimationFrame(() => textareaRef.current?.focus());
+      }),
+    [],
+  );
 
   return (
     <div data-bot-chat-pane className="flex min-h-0 flex-1 flex-col">
@@ -2895,16 +2929,29 @@ export function BotChatPage({
                       }}
                       blueprintStatus={blueprintStates[msg.id] ?? null}
                       blueprintSubmitting={blueprintSubmitting}
-                      onSetBlueprintStatus={(s) => updateBlueprintState(msg.id, s)}
+                      onSetBlueprintStatus={(s) =>
+                        updateBlueprintState(msg.id, s)
+                      }
                       onApplyBlueprint={(finalBp) => {
                         if (blueprintSubmittingRef.current) return;
                         blueprintSubmittingRef.current = true;
                         setBlueprintSubmitting(true);
-                        void autogovApi.applyBlueprint(finalBp).then((res) => {
-                          updateBlueprintState(msg.id, "applied");
-                          window.dispatchEvent(new CustomEvent("phi:bots-updated"));
-                          toast.success(`自动治理组建完成：新建 ${res.createdBots.length} Bot · ${res.createdGroups.length} 群`);
-                        }).catch((err) => toast.error(humanizeError(err))).finally(() => { blueprintSubmittingRef.current = false; setBlueprintSubmitting(false); });
+                        void autogovApi
+                          .applyBlueprint(finalBp)
+                          .then((res) => {
+                            updateBlueprintState(msg.id, "applied");
+                            window.dispatchEvent(
+                              new CustomEvent("phi:bots-updated"),
+                            );
+                            toast.success(
+                              `自动治理组建完成：新建 ${res.createdBots.length} Bot · ${res.createdGroups.length} 群`,
+                            );
+                          })
+                          .catch((err) => toast.error(humanizeError(err)))
+                          .finally(() => {
+                            blueprintSubmittingRef.current = false;
+                            setBlueprintSubmitting(false);
+                          });
                       }}
                       onOpenWorkspaceBoard={onOpenWorkspaceBoard}
                       onOpenWorkspaceTerminal={onOpenWorkspaceTerminal}
@@ -3080,7 +3127,11 @@ export function BotChatPage({
 
                       {hasStreamText && (
                         <div className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1">
-                          <BotMarkdown content={stripStreamingBlueprintTail(streamingReply!.text)} />
+                          <BotMarkdown
+                            content={stripStreamingBlueprintTail(
+                              streamingReply!.text,
+                            )}
+                          />
                         </div>
                       )}
                     </div>
@@ -4241,15 +4292,20 @@ function MessageBubble({
 
   const mountedRef = useRef(true);
   const arenaAtt = message.attachments.find(
-    (a): a is Extract<BotAttachment, { kind: "arena-compare" }> => a.kind === "arena-compare",
+    (a): a is Extract<BotAttachment, { kind: "arena-compare" }> =>
+      a.kind === "arena-compare",
   );
   const inlineTaskCard = parseTaskCardMessage(message.content);
   const inlineTaskResult = parseTaskResultMessage(message.content);
   const rawContentForBp = arenaAtt?.winnerBotId
-    ? (arenaAtt.candidates.find((c) => c.botId === arenaAtt.winnerBotId)?.content ?? message.content)
+    ? (arenaAtt.candidates.find((c) => c.botId === arenaAtt.winnerBotId)
+        ?.content ?? message.content)
     : message.content;
   const inlineBlueprint = useMemo(
-    () => (message.senderKind !== "user" && message.status !== "error" ? parseBlueprintFromText(rawContentForBp) : null),
+    () =>
+      message.senderKind !== "user" && message.status !== "error"
+        ? parseBlueprintFromText(rawContentForBp)
+        : null,
     [message.senderKind, message.status, rawContentForBp],
   );
   useEffect(() => {
@@ -4470,14 +4526,32 @@ function MessageBubble({
           </div>
         )}
 
-        {inlineBlueprint && onApplyBlueprint && (blueprintStatus ? (
-          <div className="flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-1.5 text-[11.5px] text-fg-2">
-            <span className="truncate">{blueprintStatus === "applied" ? `已组建完成：${inlineBlueprint.summary}` : `已收起建队方案：${inlineBlueprint.summary}`}</span>
-            <button type="button" onClick={() => onSetBlueprintStatus?.(null)} className="shrink-0 font-medium text-action hover:underline">{blueprintStatus === "applied" ? "展开方案" : "重新展开"}</button>
-          </div>
-        ) : (
-          <TeamBlueprintCard key={inlineBlueprint.id} blueprint={inlineBlueprint} submitting={Boolean(blueprintSubmitting)} onCancel={() => onSetBlueprintStatus?.("dismissed")} onConfirm={onApplyBlueprint} />
-        ))}
+        {inlineBlueprint &&
+          onApplyBlueprint &&
+          (blueprintStatus ? (
+            <div className="flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-1.5 text-[11.5px] text-fg-2">
+              <span className="truncate">
+                {blueprintStatus === "applied"
+                  ? `已组建完成：${inlineBlueprint.summary}`
+                  : `已收起建队方案：${inlineBlueprint.summary}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSetBlueprintStatus?.(null)}
+                className="shrink-0 font-medium text-action hover:underline"
+              >
+                {blueprintStatus === "applied" ? "展开方案" : "重新展开"}
+              </button>
+            </div>
+          ) : (
+            <TeamBlueprintCard
+              key={inlineBlueprint.id}
+              blueprint={inlineBlueprint}
+              submitting={Boolean(blueprintSubmitting)}
+              onCancel={() => onSetBlueprintStatus?.("dismissed")}
+              onConfirm={onApplyBlueprint}
+            />
+          ))}
 
         {showActionBar && (
           <div className="flex flex-wrap items-center gap-1 text-[11px] text-fg-3 opacity-55 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100">

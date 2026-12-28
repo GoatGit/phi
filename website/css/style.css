@@ -149,7 +149,7 @@ h1, h2, h3, p, ul, ol, figure { margin: 0; }
 }
 .icon-btn:hover { border-color: var(--accent); color: var(--accent-deep); transform: translateY(-1px); }
 
-.lang-select {
+.lang-select, .language-switch select {
   appearance: none; -webkit-appearance: none;
   padding: 6px 26px 6px 12px; border-radius: 999px;
   border: 1px solid var(--line-strong); background-color: var(--glass);
@@ -680,7 +680,7 @@ h2 { font-family: var(--display); font-size: clamp(28px, 3.6vw, 44px); line-heig
 /* ── Footer ── */
 footer { margin-top: 64px; padding: 30px 0 44px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted-soft); }
 .footer-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
-.footer-links { display: flex; gap: 22px; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 10px 22px; }
 .footer-links a:hover { color: var(--accent-deep); }
 .credits { font-size: 12px; line-height: 1.65; }
 .credits a { color: var(--ink-soft); text-decoration: underline; }
@@ -945,4 +945,50 @@ footer { margin-top: 64px; padding: 30px 0 44px; border-top: 1px solid var(--lin
   background: var(--paper-2);
   border: 1px solid var(--line);
   color: var(--ink-soft);
+}
+
+/* 版本索引、单版详情与政策正文使用窄阅读栏。 */
+.changelog .chapter {
+  max-width: 780px;
+  padding-block: clamp(36px, 6vw, 76px);
+  overflow-wrap: anywhere;
+}
+.changelog .chapter-intro { margin-bottom: 32px; }
+.changelog h1 {
+  font: 700 clamp(32px, 5vw, 48px)/1.15 var(--display);
+  letter-spacing: -0.035em;
+  margin-block: 8px 12px;
+}
+.changelog .chapter-copy, .changelog time, .changelog-kicker { color: var(--muted); }
+.changelog time { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.changelog-list { list-style: none; margin: 0; padding: 0; }
+.changelog-entry { padding-block: 28px; border-top: 1px solid var(--line-strong); }
+.changelog-entry h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  font: 650 24px/1.35 var(--display);
+  margin: 0 0 14px;
+}
+.changelog ul { padding-inline-start: 1.25em; color: var(--ink-soft); line-height: 1.8; }
+.changelog ul li { padding-inline-start: 4px; }
+.changelog ul li + li { margin-top: 12px; }
+.changelog ul li::marker { color: var(--muted); }
+.changelog-more, .changelog-back { margin-top: 20px; font-size: 15px; }
+.changelog :is(.changelog-more, .changelog-back) a, .policy-wrap a { color: var(--accent-deep); font-weight: 600; }
+.changelog a:hover, .policy-wrap a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.footer-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.policy-wrap { overflow-wrap: anywhere; }
+.policy-wrap li + li { margin-top: 8px; }
+.policy-wrap p, .section-head p, .hero-center .lede { text-wrap: pretty; }
+:where(.policy-wrap, .changelog) :is(h1, h2, h3) { scroll-margin-top: 88px; }
+.btn-primary { background: #c2410c; border-color: transparent; }
+.btn-primary:hover, .btn-sm:hover { background: #aa380b; }
+@media (max-width: 480px) {
+  .header-inner { gap: 8px; }
+  .header-right { gap: 6px; }
+  .header-right .btn-sm { padding-inline: 10px; white-space: nowrap; }
+  main .policy-wrap { padding-block: 32px 52px; }
+  .changelog-entry { padding-block: 22px; }
 }

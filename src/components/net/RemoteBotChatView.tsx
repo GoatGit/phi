@@ -233,9 +233,10 @@ export function RemoteBotChatView({
         patchBotState(keyAtStart, (prev) => ({
           threadId: tid,
           sending:
-            prev.threadId === tid && prev.activeRequestId ? prev.sending : false,
-          activeRequestId:
-            prev.threadId === tid ? prev.activeRequestId : null,
+            prev.threadId === tid && prev.activeRequestId
+              ? prev.sending
+              : false,
+          activeRequestId: prev.threadId === tid ? prev.activeRequestId : null,
           messages: list.map((m) => ({
             id: m.id,
             role:
@@ -559,7 +560,9 @@ export function RemoteBotChatView({
       if (parsed) {
         setPendingTaskDraft({
           ...parsed,
-          prompt: [parsed.prompt, formatAttachmentsForPrompt(attachments)].filter(Boolean).join("\n\n"),
+          prompt: [parsed.prompt, formatAttachmentsForPrompt(attachments)]
+            .filter(Boolean)
+            .join("\n\n"),
         });
         // 保留草稿与附件，避免用户取消确认卡片时丢失输入。
         return;
@@ -744,9 +747,15 @@ export function RemoteBotChatView({
     workspaces.find((w) => w.root === mountedRoot)?.name ??
     (mountedRoot ? pathBasename(mountedRoot) : null);
 
-  useEffect(() => registerComposerFileDropHandler(() => {
-    toast.info("远端对话暂不支持直接附加本地文件，请粘贴文本或使用远端技能。");
-  }), []);
+  useEffect(
+    () =>
+      registerComposerFileDropHandler(() => {
+        toast.info(
+          "远端对话暂不支持直接附加本地文件，请粘贴文本或使用远端技能。",
+        );
+      }),
+    [],
+  );
 
   return (
     <div data-bot-chat-pane className="flex h-full min-h-0 flex-col bg-canvas">
@@ -1016,7 +1025,8 @@ export function RemoteBotChatView({
                           </div>
                           {bp && (
                             <div className="mt-2 rounded-panel border border-border bg-subtle px-3 py-2 text-[11.5px] text-fg-2">
-                              远端建队蓝图：{bp.summary}（{bp.bots.length} Bot · {bp.groups.length} 群，请在该节点本地确认创建）
+                              远端建队蓝图：{bp.summary}（{bp.bots.length} Bot ·{" "}
+                              {bp.groups.length} 群，请在该节点本地确认创建）
                             </div>
                           )}
                           <div className="mt-1.5 flex items-center gap-2 text-[11px] text-fg-3">
@@ -1030,7 +1040,9 @@ export function RemoteBotChatView({
                               ) : (
                                 <Copy className="h-3 w-3" />
                               )}
-                              <span>{copiedId === m.id ? "已复制" : "复制"}</span>
+                              <span>
+                                {copiedId === m.id ? "已复制" : "复制"}
+                              </span>
                             </button>
                             <button
                               type="button"

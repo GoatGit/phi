@@ -209,7 +209,16 @@ export function syncDraftPrefixForGroupMode(
   return `${match[1]}${nextCmd}${match[3]}${draft.slice(match[0].length)}`;
 }
 
-const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "bmp"]);
+const IMAGE_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "heic",
+  "heif",
+  "bmp",
+]);
 export function pathBasename(path: string): string {
   const clean = path.replace(/[\\/]+$/, "");
   const parts = clean.split(/[\\/]/);
@@ -218,19 +227,40 @@ export function pathBasename(path: string): string {
 export function isImagePath(path: string): boolean {
   const base = pathBasename(path);
   const dot = base.lastIndexOf(".");
-  return dot >= 0 && dot < base.length - 1 && IMAGE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+  return (
+    dot >= 0 &&
+    dot < base.length - 1 &&
+    IMAGE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase())
+  );
 }
-export function pathsToComposerAttachments(paths: string[], defaultKind: "file" | "folder" = "file"): ComposerAttachment[] {
+export function pathsToComposerAttachments(
+  paths: string[],
+  defaultKind: "file" | "folder" = "file",
+): ComposerAttachment[] {
   const now = Date.now();
-  return paths.map((p) => p.trim()).filter(Boolean).map((p, idx) => {
-    const kind: ComposerAttachmentKind = isImagePath(p) ? "image" : defaultKind;
-    return { id: `${kind}-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`, kind, name: pathBasename(p), value: p };
-  });
+  return paths
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p, idx) => {
+      const kind: ComposerAttachmentKind = isImagePath(p)
+        ? "image"
+        : defaultKind;
+      return {
+        id: `${kind}-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        name: pathBasename(p),
+        value: p,
+      };
+    });
 }
 let activeComposerDropHandler: ((paths: string[]) => void) | null = null;
-export function registerComposerFileDropHandler(handler: (paths: string[]) => void): () => void {
+export function registerComposerFileDropHandler(
+  handler: (paths: string[]) => void,
+): () => void {
   activeComposerDropHandler = handler;
-  return () => { if (activeComposerDropHandler === handler) activeComposerDropHandler = null; };
+  return () => {
+    if (activeComposerDropHandler === handler) activeComposerDropHandler = null;
+  };
 }
 export function dispatchComposerFileDrop(paths: string[]): boolean {
   if (!activeComposerDropHandler || paths.length === 0) return false;

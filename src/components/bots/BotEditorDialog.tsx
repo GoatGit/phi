@@ -403,7 +403,13 @@ export function BotEditorDialog({
   const resolvedEngineModel = engineModels[0] ?? null;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next && saving) return; onOpenChange(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && saving) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         className="max-w-[540px] overflow-hidden"
         onEscapeKeyDown={(e) => {

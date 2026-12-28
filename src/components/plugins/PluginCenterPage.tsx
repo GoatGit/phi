@@ -1,3 +1,5 @@
+import { lazy, Suspense } from "react";
+import { isVisualPanel, type VisualHost } from "./visual/contract";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpRight,
@@ -28,10 +30,12 @@ import { pluginCardPageClass, pluginPageClass } from "./pluginPage";
 import { PluginProtocolPage } from "./PluginProtocolPage";
 import { PrivacyPanel } from "./PrivacyPanel";
 
+const VisualStudio = lazy(() => import("./visual/VisualStudio"));
 // 主页页签用插件 id 不可能出现的字符，避免和某个叫 "home" 的插件撞名。
 const HOME_TAB = "@home";
 
 interface PluginCenterPageProps {
+  visualHost?: VisualHost;
   /** 从别处下钻进来时的返回入口 */
   onBack?: () => void;
   /** 当前打开的插件 id；`null` 表示停在插件中心主页 */
@@ -66,6 +70,7 @@ interface PluginCenterPageProps {
  * 插件主页右上角可以把它钉在侧栏一级导航里，钉住状态只存在本地。
  */
 export function PluginCenterPage({
+  visualHost,
   onBack,
   activePluginId,
   onSelectPlugin,
@@ -148,7 +153,7 @@ export function PluginCenterPage({
           className={cn(fullHeightPage && "flex min-h-0 flex-1 flex-col")}
         >
           {activePluginId ? (
-            <PluginPage entry={activeEntry} />
+            <PluginPage entry={activeEntry} visualHost={visualHost} />
           ) : (
             <PluginHomePage
               entries={entries}
@@ -163,7 +168,13 @@ export function PluginCenterPage({
 }
 
 /** 插件主页：按 id 分派到具体面板；未知插件给一句可恢复的提示。 */
-function PluginPage({ entry }: { entry: PluginCenterEntry | null }) {
+function PluginPage({
+  entry,
+  visualHost,
+}: {
+  entry: PluginCenterEntry | null;
+  visualHost?: VisualHost;
+}) {
   const { t } = useTranslation();
   if (!entry) {
     return (
@@ -180,6 +191,15 @@ function PluginPage({ entry }: { entry: PluginCenterEntry | null }) {
   }
   if (entry.kind === "panel" && entry.id === "report-card") {
     return <ReportCardPage embedded />;
+  }
+  if (visualHost && isVisualPanel(entry.summary)) {
+    return (
+      <PluginDetailPage entry={entry}>
+        <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
+          <VisualStudio host={visualHost} />
+        </Suspense>
+      </PluginDetailPage>
+    );
   }
   return <PluginDetailPage entry={entry} />;
 }

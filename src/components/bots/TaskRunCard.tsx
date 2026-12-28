@@ -29,23 +29,21 @@ import {
 } from "./taskCardProtocol";
 import { patternLabel, triggerLabel } from "./taskCommands";
 
-const STATE_META: Record<
-  string,
-  { label: string; dot: string; tone: string }
-> = {
-  queued: { label: "排队中", dot: "bg-fg-3", tone: "text-fg-2" },
-  dispatched: { label: "已派发", dot: "bg-action", tone: "text-action" },
-  working: { label: "运行中", dot: "bg-action", tone: "text-action" },
-  done: { label: "已完成", dot: "bg-success", tone: "text-success-text" },
-  "needs-you": {
-    label: "待你确认",
-    dot: "bg-warning",
-    tone: "text-warning-text",
-  },
-  failed: { label: "失败", dot: "bg-danger", tone: "text-danger-text" },
-  paused: { label: "已暂停", dot: "bg-fg-3", tone: "text-fg-3" },
-  idle: { label: "待开始", dot: "bg-fg-3", tone: "text-fg-2" },
-};
+const STATE_META: Record<string, { label: string; dot: string; tone: string }> =
+  {
+    queued: { label: "排队中", dot: "bg-fg-3", tone: "text-fg-2" },
+    dispatched: { label: "已派发", dot: "bg-action", tone: "text-action" },
+    working: { label: "运行中", dot: "bg-action", tone: "text-action" },
+    done: { label: "已完成", dot: "bg-success", tone: "text-success-text" },
+    "needs-you": {
+      label: "待你确认",
+      dot: "bg-warning",
+      tone: "text-warning-text",
+    },
+    failed: { label: "失败", dot: "bg-danger", tone: "text-danger-text" },
+    paused: { label: "已暂停", dot: "bg-fg-3", tone: "text-fg-3" },
+    idle: { label: "待开始", dot: "bg-fg-3", tone: "text-fg-2" },
+  };
 
 export interface TaskRunCardProps {
   card: InlineTaskCard;
@@ -109,16 +107,12 @@ export function TaskRunCard({
               <span
                 className={cn(
                   "h-1.5 w-1.5 rounded-full",
-                  running
-                    ? "bg-action"
-                    : enabled
-                      ? "bg-success"
-                      : "bg-fg-3",
+                  running ? "bg-action" : enabled ? "bg-success" : "bg-fg-3",
                 )}
               />
               <span className="font-medium text-fg-2">
-                {triggerLabel(card.triggerKind ?? spec?.triggerKind ?? "once")} ·{" "}
-                {patternLabel(card.pattern ?? spec?.pattern ?? "solo")}
+                {triggerLabel(card.triggerKind ?? spec?.triggerKind ?? "once")}{" "}
+                · {patternLabel(card.pattern ?? spec?.pattern ?? "solo")}
               </span>
               {spec?.runCount ? <span>已跑 {spec.runCount} 次</span> : null}
             </div>

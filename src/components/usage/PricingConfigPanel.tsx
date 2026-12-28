@@ -102,11 +102,12 @@ function useBillingSources() {
         for (const result of results) next[result.app] = result.source;
         setSources(next);
       } catch (error) {
-        if (isMounted) toast.error(
-          t("settings.globalProxy.pricingLoadFailed", {
-            error: errorText(error),
-          }),
-        );
+        if (isMounted)
+          toast.error(
+            t("settings.globalProxy.pricingLoadFailed", {
+              error: errorText(error),
+            }),
+          );
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -137,7 +138,9 @@ function BillingDefaultsDialog({
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -159,11 +162,12 @@ function BillingDefaultsDialog({
       onSaved({ ...draft });
       onClose();
     } catch (error) {
-      if (mountedRef.current) toast.error(
-        t("settings.globalProxy.pricingSaveFailed", {
-          error: errorText(error),
-        }),
-      );
+      if (mountedRef.current)
+        toast.error(
+          t("settings.globalProxy.pricingSaveFailed", {
+            error: errorText(error),
+          }),
+        );
     } finally {
       if (mountedRef.current) setIsSaving(false);
     }

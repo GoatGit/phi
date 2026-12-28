@@ -15,6 +15,7 @@
   ],
   "type": "module",
   "scripts": {
+    "check:workbench": "python3 scripts/check_workbench.py",
     "dev": "pnpm tauri dev",
     "build": "pnpm tauri build",
     "build:local": "pnpm tauri build --config src-tauri/tauri.local.conf.json",

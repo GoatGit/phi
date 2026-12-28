@@ -1,3 +1,4 @@
+import { WorkspaceDock, DockSelect, useWorkspaceDock } from "./WorkspaceDock";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { humanizeError } from "@/utils/errorUtils";
 import { useTranslation } from "react-i18next";
@@ -61,6 +62,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 export interface WorkspacePageProps {
+  visualAvailable?: boolean;
   workspace: TaskWorkspace;
   tab: WorkspaceTab;
   onTabChange: (tab: WorkspaceTab) => void;
@@ -118,6 +120,7 @@ export interface WorkspacePageProps {
  * 普通目录可以直接在「终端」和「会话」里使用，进看板时按需一步初始化。
  */
 export function WorkspacePage({
+  visualAvailable = false,
   workspace,
   tab,
   onTabChange,
@@ -146,6 +149,7 @@ export function WorkspacePage({
   onSummonBotForWorkspace,
 }: WorkspacePageProps) {
   const { t } = useTranslation();
+  const dock = useWorkspaceDock(workspace.root);
   const [launching, setLaunching] = useState(false);
   const [shellCfg, setShellCfg] = useState(() =>
     getWorkspaceShellOverride(workspace.root),
@@ -654,6 +658,73 @@ export function WorkspacePage({
     );
   };
 
+  const renderPanel = (tab: WorkspaceTab) =>
+    isMissing ? (
+      renderMissingNotice()
+    ) : tab === "chat" ? (
+      <WorkspaceChatView
+        key={workspace.root}
+        workspace={workspace}
+        workspaces={allWorkspaces ?? [workspace]}
+        bots={bots}
+        groups={botGroups}
+        onEditBot={(b) => onEditBot?.(b)}
+        onEditGroup={(g) => onEditGroup?.(g)}
+        onUpdateBotEngine={onUpdateBotEngine}
+        onCreateBot={onCreateBot}
+        onCreateGroup={onCreateGroup}
+        onOpenBoardTab={() => onTabChange("board")}
+        onOpenFilesTab={() => onTabChange("files")}
+        onOpenTerminal={(appId) => {
+          void onStartSession(workspace.root, appId || "claude", "").catch(
+            (err) => toast.error(humanizeError(err)),
+          );
+        }}
+      />
+    ) : tab === "board" ? (
+      <TaskBoardPage
+        embedded
+        controlledRoot={workspace.root}
+        defaultViewMode="board"
+        hideReviewInSwitch
+        hidePluginGuide
+        terminalApps={terminals.supportedApps}
+        onStartSession={onStartSession}
+        onOpenSession={onOpenSession}
+        onOpenWorker={onOpenWorker}
+        liveSessionIds={liveSessionIds}
+        onWorkspacesChanged={onWorkspacesChanged}
+      />
+    ) : tab === "review" ? (
+      <TaskBoardPage
+        embedded
+        controlledRoot={workspace.root}
+        controlledViewMode="review"
+        hidePluginGuide
+        terminalApps={terminals.supportedApps}
+        onStartSession={onStartSession}
+        onOpenSession={onOpenSession}
+        onOpenWorker={onOpenWorker}
+        liveSessionIds={liveSessionIds}
+        onWorkspacesChanged={onWorkspacesChanged}
+      />
+    ) : tab === "files" ? (
+      <RepoFilesBrowser
+        root={workspace.root}
+        onRevealWorkspace={isMissing ? undefined : onRevealWorkspace}
+        bots={bots}
+        onWorkspacesChanged={onWorkspacesChanged}
+        onOpenTerminal={() => onTabChange("terminal")}
+      />
+    ) : tab === "terminal" ? (
+      renderTerminalTab()
+    ) : (
+      <SessionManagerPage
+        appId="claude"
+        workspaceRoot={workspace.root}
+        onOpenTerminalSettings={onOpenSettingsApps}
+      />
+    );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <AppPageHeader
@@ -678,7 +749,7 @@ export function WorkspacePage({
                     ? `${t("workspace.tabReview")} (${reviewCount})`
                     : t("workspace.tabReview"),
               },
-              { value: "files", label: "文件" },
+              { value: "files", label: t("dock.files") },
               {
                 value: "terminal",
                 label:
@@ -691,6 +762,9 @@ export function WorkspacePage({
         }
         actions={
           <div className="flex items-center gap-1.5">
+            {!isMissing && (
+              <DockSelect layout={dock} browser={visualAvailable} />
+            )}
             {tab === "terminal" && (
               <>
                 <select
@@ -775,72 +849,15 @@ export function WorkspacePage({
         aria-labelledby={`workspace-tab-${tab}`}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        {isMissing ? (
-          renderMissingNotice()
-        ) : tab === "chat" ? (
-          <WorkspaceChatView
-            key={workspace.root}
-            workspace={workspace}
-            workspaces={allWorkspaces ?? [workspace]}
-            bots={bots}
-            groups={botGroups}
-            onEditBot={(b) => onEditBot?.(b)}
-            onEditGroup={(g) => onEditGroup?.(g)}
-            onUpdateBotEngine={onUpdateBotEngine}
-            onCreateBot={onCreateBot}
-            onCreateGroup={onCreateGroup}
-            onOpenBoardTab={() => onTabChange("board")}
-            onOpenFilesTab={() => onTabChange("files")}
-            onOpenTerminal={(appId) => {
-              void onStartSession(workspace.root, appId || "claude", "").catch(
-                (err) => toast.error(humanizeError(err)),
-              );
-            }}
-          />
-        ) : tab === "board" ? (
-          <TaskBoardPage
-            embedded
-            controlledRoot={workspace.root}
-            defaultViewMode="board"
-            hideReviewInSwitch
-            hidePluginGuide
-            terminalApps={terminals.supportedApps}
-            onStartSession={onStartSession}
-            onOpenSession={onOpenSession}
-            onOpenWorker={onOpenWorker}
-            liveSessionIds={liveSessionIds}
-            onWorkspacesChanged={onWorkspacesChanged}
-          />
-        ) : tab === "review" ? (
-          <TaskBoardPage
-            embedded
-            controlledRoot={workspace.root}
-            controlledViewMode="review"
-            hidePluginGuide
-            terminalApps={terminals.supportedApps}
-            onStartSession={onStartSession}
-            onOpenSession={onOpenSession}
-            onOpenWorker={onOpenWorker}
-            liveSessionIds={liveSessionIds}
-            onWorkspacesChanged={onWorkspacesChanged}
-          />
-        ) : tab === "files" ? (
-          <RepoFilesBrowser
-            root={workspace.root}
-            onRevealWorkspace={isMissing ? undefined : onRevealWorkspace}
-            bots={bots}
-            onWorkspacesChanged={onWorkspacesChanged}
-            onOpenTerminal={() => onTabChange("terminal")}
-          />
-        ) : tab === "terminal" ? (
-          renderTerminalTab()
-        ) : (
-          <SessionManagerPage
-            appId="claude"
-            workspaceRoot={workspace.root}
-            onOpenTerminalSettings={onOpenSettingsApps}
-          />
-        )}
+        <WorkspaceDock
+          root={workspace.root}
+          layout={dock}
+          tab={tab}
+          browser={visualAvailable}
+          render={renderPanel}
+        >
+          {renderPanel(tab)}
+        </WorkspaceDock>
       </div>
     </div>
   );

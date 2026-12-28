@@ -167,6 +167,8 @@ const HUMAN_ERROR_CODES: Record<string, string> = {
   "workspace-not-dir": "工作区路径不是有效目录。",
   "workspace-not-registered": "该目录尚未注册为工作区。",
   "no-branch": "未找到对应的分支。",
+  "worktree-branch-changed":
+    "任务工作树的分支或提交已变化，请重新核对改动后再交付。",
   "same-branch": "源分支与目标分支相同，无需合并。",
   "main-detached-head": "主仓库当前处于游离 HEAD 状态，请先切回分支。",
   "empty-prompt": "消息内容不能为空。",

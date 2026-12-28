@@ -648,7 +648,7 @@ function MainDirectory({
         {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
         {!collapsed && (
           <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
-            <span className="text-[11px] font-medium text-fg-3">
+            <span className="text-caption font-medium text-fg-2">
               {t("nav.botsGroup")}
             </span>
             {(onCreateBot || onCreateGroup) && (
@@ -702,7 +702,7 @@ function MainDirectory({
                 onChange={(e) => setBotQuery(e.target.value)}
                 placeholder="筛选 Bot / 群组…"
                 aria-label="筛选 Bot 或群组"
-                className="h-6 w-full rounded-control border border-border bg-surface px-2 text-[11px] text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
+                className="h-7 w-full rounded-control border border-border bg-surface px-2 text-caption text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
               />
             </div>
           )}
@@ -927,7 +927,7 @@ function MainDirectory({
         {!collapsed && (
           <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
             <span
-              className="text-[11px] font-medium text-fg-3"
+              className="text-caption font-medium text-fg-2"
               title="工作区用于绑定代码仓库、任务看板、审阅与终端；Bot/群组用于跨工作区长期对话与记忆"
             >
               {t("nav.workspacesGroup")}
@@ -1642,10 +1642,12 @@ function WorkspaceNavItem({
     if (isTauri()) {
       void listen("bot:thread-updated", () => {
         if (!cancelled) refresh();
-      }).then((fn) => {
-        if (cancelled) fn();
-        else unlisten = fn;
-      }).catch(() => {});
+      })
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
     }
     return () => {
       cancelled = true;
@@ -1885,7 +1887,7 @@ function WorkspaceNavItem({
                 <button
                   type="button"
                   onClick={() => setShowAllThreads((prev) => !prev)}
-                  className="flex h-6 w-full items-center rounded-control px-1.5 text-start text-[11px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                  className="flex h-6 w-full items-center rounded-control px-1.5 text-start text-caption font-medium text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
                 >
                   {showAllThreads
                     ? t("bots.showLess", "收起")
