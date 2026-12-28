@@ -18,7 +18,12 @@ export function formatSendToBotDraft(payload: SendToBotPayload): string {
   }
   const body = payload.context.trim();
   if (body) {
-    lines.push("", body.slice(0, 2400));
+    const closeTag = "</untrusted_external>";
+    if (body.length > 2400 && body.includes(closeTag)) {
+      lines.push("", `${body.slice(0, 2375)}\n…\n${closeTag}`);
+    } else {
+      lines.push("", body.slice(0, 2400));
+    }
   }
   return lines.join("\n");
 }

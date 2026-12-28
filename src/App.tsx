@@ -1273,6 +1273,9 @@ function App() {
     if (target) setCurrentView(target);
   };
 
+  const botsRef = useRef(botsStore.bots);
+  botsRef.current = botsStore.bots;
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -1310,8 +1313,8 @@ function App() {
       if (!detail?.title) return;
       const targetBotId =
         detail.botId ||
-        botsStore.bots.find((b) => b.id === "lead")?.id ||
-        botsStore.bots[0]?.id;
+        botsRef.current.find((b) => b.id === "lead")?.id ||
+        botsRef.current[0]?.id;
       if (!targetBotId) {
         toast.info("请先创建一个 Bot");
         return;
@@ -1326,7 +1329,7 @@ function App() {
       window.removeEventListener(SEND_TO_BOT_EVENT, onSendToBot);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [botsStore.bots]);
+  }, []);
 
   const [launchDashboardOpen, setLaunchDashboardOpen] = useState(false);
   const openHermesWebUI = useOpenHermesWebUI(() =>

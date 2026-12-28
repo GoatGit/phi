@@ -133,7 +133,7 @@ export function childPaneIds(rootId: string, tree: SplitNode | null): string[] {
   return paneIds(tree).filter((id) => id !== rootId);
 }
 
-/** 统计某个子树沿指定轴串联的叶子份数，用于自动等比均衡分屏（I-091） */
+/** 统计某个子树沿指定轴串联的叶子份数，用于自动等比均衡分屏（I-087） */
 function axisSpanCount(node: SplitNode, axis: "x" | "y"): number {
   if (node.kind === "pane") return 1;
   if (node.axis === axis) {

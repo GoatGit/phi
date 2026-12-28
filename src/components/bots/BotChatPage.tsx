@@ -1,4 +1,8 @@
 import {
+  consumePendingBotDraft,
+  PREFILL_BOT_DRAFT_EVENT,
+} from "@/lib/sendToBot";
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -151,10 +155,6 @@ interface CapturedThreadStep {
 }
 const inFlightThreads = new Map<string, InFlightThreadState>();
 /** 按 threadId 持久化未发送草稿与附件，切换 Bot/群组/话题时不丢失、不串发附件。 */
-import {
-  consumePendingBotDraft,
-  PREFILL_BOT_DRAFT_EVENT,
-} from "@/lib/sendToBot";
 const BOT_DRAFTS_STORAGE_KEY = "phi:bot-drafts:v1";
 const MAX_PERSISTED_DRAFTS = 50;
 const MAX_CACHED_ATTACHMENTS_THREADS = 20;
@@ -746,11 +746,20 @@ export function BotChatPage({
     blueprintSeqRef.current += 1;
     setPendingBlueprint(null);
     setPendingTaskDraft(null);
+    const baseDraft = activeThreadId
+      ? (draftsByThread.get(activeThreadId) ?? "")
+      : "";
+    // 仅在 activeThreadId 就绪后才消费 pending 草稿，避免挂载/切 Bot 期间
+    // activeThreadId === null 提前消费并在 listThreads 返回后被 "" 覆盖丢失。
     const stashed =
-      targetKind === "bot" ? consumePendingBotDraft(targetId) : null;
-    const restored =
-      stashed ||
-      (activeThreadId ? (draftsByThread.get(activeThreadId) ?? "") : "");
+      targetKind === "bot" && activeThreadId
+        ? consumePendingBotDraft(targetId)
+        : null;
+    const restored = stashed
+      ? baseDraft.trim()
+        ? `${baseDraft.trimEnd()}\n\n${stashed}`
+        : stashed
+      : baseDraft;
     setDraft(restored);
     setAttachments(
       activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : [],
@@ -764,13 +773,16 @@ export function BotChatPage({
         event as CustomEvent<{ botId: string; text: string }>
       ).detail;
       if (!detail || detail.botId !== targetId || !detail.text) return;
+      if (!activeThreadId) return;
       const consumed = consumePendingBotDraft(targetId) ?? detail.text;
-      setDraft(consumed);
+      setDraft((prev) =>
+        prev.trim() ? `${prev.trimEnd()}\n\n${consumed}` : consumed,
+      );
       requestAnimationFrame(() => textareaRef.current?.focus());
     };
     window.addEventListener(PREFILL_BOT_DRAFT_EVENT, onPrefill);
     return () => window.removeEventListener(PREFILL_BOT_DRAFT_EVENT, onPrefill);
-  }, [targetId, targetKind]);
+  }, [activeThreadId, targetId, targetKind]);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
     null,
@@ -2142,7 +2154,15 @@ export function BotChatPage({
         "high",
         "xhigh",
       ];
-      const curIdx = levels.indexOf(activeReasoningEffort as (typeof levels)[number]);
+      if (activeReasoningEffort === "max") {
+        if (e.key === "ArrowDown") {
+          void handleSelectReasoningEffort("xhigh");
+        }
+        return;
+      }
+      const curIdx = levels.indexOf(
+        activeReasoningEffort as (typeof levels)[number],
+      );
       const baseIdx = curIdx >= 0 ? curIdx : 0;
       const nextIdx =
         e.key === "ArrowUp"
@@ -3217,18 +3237,23 @@ export function BotChatPage({
           </div>
         </div>
         {(() => {
-          const pendingAwaitMsg = [...messages].reverse().find(
-            (m) =>
-              m.status === "awaiting-user" ||
-              m.attachments?.some(
-                (att) =>
-                  att.kind === "relay-handoff" && Boolean(att.awaitingUser),
-              ),
-          );
+          const pendingAwaitMsg = showJumpToBottom
+            ? [...messages]
+                .reverse()
+                .find(
+                  (m) =>
+                    m.status === "awaiting-user" ||
+                    m.attachments?.some(
+                      (att) =>
+                        att.kind === "relay-handoff" &&
+                        Boolean(att.awaitingUser),
+                    ),
+                )
+            : undefined;
           if (!showJumpToBottom && !pendingAwaitMsg) return null;
           return (
             <div className="absolute bottom-3 end-6 z-10 flex items-center gap-2">
-              {pendingAwaitMsg && showJumpToBottom && (
+              {pendingAwaitMsg && (
                 <button
                   type="button"
                   onClick={() => {
@@ -3247,7 +3272,7 @@ export function BotChatPage({
                   title="跳转到待确认问题"
                   className="phi-glass-popover inline-flex h-8 items-center gap-1 rounded-full border border-warning bg-warning-soft px-3 text-caption font-medium text-warning-text transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning"
                 >
-                  待确认 ↑
+                  待确认
                 </button>
               )}
               {showJumpToBottom && (

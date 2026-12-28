@@ -271,35 +271,61 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 fn kill_pid(pid: u32, expected_start: Option<u64>) -> Result<(), String> {
+    if pid <= 1 || pid == std::process::id() {
+        return Err(format!("process-kill-refused:{pid}"));
+    }
+    let Some(expected) = expected_start else {
+        // 缺少可验证的进程启动时间时不盲杀，防 PID 复用误伤无关进程或进程组。
+        return Ok(());
+    };
     let mut system = System::new();
     let target = Pid::from_u32(pid);
     system.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
     let Some(process) = system.process(target) else {
         return Ok(());
     };
-    if let Some(expected) = expected_start {
-        if process.start_time() != expected {
-            // PID 已被系统复用给无关进程，绝不误杀。
-            return Ok(());
-        }
+    if process.start_time() != expected {
+        return Ok(());
     }
     #[cfg(unix)]
     {
         // 因 spawn_process 建立了独立进程组 (pgid == pid)，向 -pid 发信号可一并回收子孙进程。
         let pgid = format!("-{pid}");
-        let _ = Command::new("/bin/kill").args(["-TERM", &pgid]).status();
+        let _ = Command::new("/bin/kill")
+            .args(["-TERM", "--", &pgid])
+            .status();
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
-        while std::time::Instant::now() < deadline && pid_alive(pid) {
+        while std::time::Instant::now() < deadline {
+            if process_start_time(pid) != Some(expected) {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        if pid_alive(pid) {
-            let _ = Command::new("/bin/kill").args(["-KILL", &pgid]).status();
+        if process_start_time(pid) == Some(expected) {
+            let _ = Command::new("/bin/kill")
+                .args(["-KILL", "--", &pgid])
+                .status();
+            let kill_deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+            while std::time::Instant::now() < kill_deadline
+                && process_start_time(pid) == Some(expected)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
         }
-        if !pid_alive(pid) {
+        if process_start_time(pid) != Some(expected) {
             return Ok(());
         }
     }
-    if process.kill() {
+    // 兜底前再次核验进程身份防 TOCTOU 复用。
+    let mut verify = System::new();
+    verify.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
+    let Some(live) = verify.process(target) else {
+        return Ok(());
+    };
+    if live.start_time() != expected {
+        return Ok(());
+    }
+    if live.kill() {
         Ok(())
     } else {
         Err(format!("process-kill-failed:{pid}"))
