@@ -27,6 +27,7 @@ const MAX_TRACKED_EXITED_PROCESSES: usize = 256;
 #[derive(Clone, Debug)]
 struct TrackedProcess {
     pid: u32,
+    start_time: Option<u64>,
     exited: Option<i32>,
     updated_at: i64,
 }
@@ -182,17 +183,24 @@ pub(crate) fn spawn_process(
     for (key, value) in extra_env {
         command.env(key, value);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
 
     let child = command
         .spawn()
         .map_err(|error| format!("process-spawn-failed:{error}"))?;
     let pid = child.id();
+    let start_time = process_start_time(pid);
 
     if let Ok(mut map) = registry().lock() {
         map.insert(
             session_id.to_string(),
             TrackedProcess {
                 pid,
+                start_time,
                 exited: None,
                 updated_at: crate::super_agent::store::now_ms(),
             },
@@ -225,6 +233,7 @@ pub(crate) fn spawn_process(
                     wait_session.clone(),
                     TrackedProcess {
                         pid,
+                        start_time,
                         exited: Some(code),
                         updated_at: crate::super_agent::store::now_ms(),
                     },
@@ -247,6 +256,13 @@ pub(crate) fn spawn_process(
     Ok(pid)
 }
 
+fn process_start_time(pid: u32) -> Option<u64> {
+    let mut system = System::new();
+    let target = Pid::from_u32(pid);
+    system.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
+    system.process(target).map(|p| p.start_time())
+}
+
 fn pid_alive(pid: u32) -> bool {
     let mut system = System::new();
     let target = Pid::from_u32(pid);
@@ -254,13 +270,35 @@ fn pid_alive(pid: u32) -> bool {
     system.process(target).is_some()
 }
 
-fn kill_pid(pid: u32) -> Result<(), String> {
+fn kill_pid(pid: u32, expected_start: Option<u64>) -> Result<(), String> {
     let mut system = System::new();
     let target = Pid::from_u32(pid);
     system.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
     let Some(process) = system.process(target) else {
         return Ok(());
     };
+    if let Some(expected) = expected_start {
+        if process.start_time() != expected {
+            // PID 已被系统复用给无关进程，绝不误杀。
+            return Ok(());
+        }
+    }
+    #[cfg(unix)]
+    {
+        // 因 spawn_process 建立了独立进程组 (pgid == pid)，向 -pid 发信号可一并回收子孙进程。
+        let pgid = format!("-{pid}");
+        let _ = Command::new("/bin/kill").args(["-TERM", &pgid]).status();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while std::time::Instant::now() < deadline && pid_alive(pid) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if pid_alive(pid) {
+            let _ = Command::new("/bin/kill").args(["-KILL", &pgid]).status();
+        }
+        if !pid_alive(pid) {
+            return Ok(());
+        }
+    }
     if process.kill() {
         Ok(())
     } else {
@@ -296,17 +334,17 @@ pub(crate) fn cancel_process(session_id: &str, recorded_pid: Option<u32>) -> Res
         .lock()
         .ok()
         .and_then(|map| map.get(session_id).cloned());
-    let pid = match tracked {
+    let (pid, expected_start) = match tracked {
         Some(entry) => {
             if entry.exited.is_some() {
                 return Ok(());
             }
-            Some(entry.pid)
+            (Some(entry.pid), entry.start_time)
         }
-        None => recorded_pid,
+        None => (recorded_pid, None),
     };
     if let Some(pid) = pid {
-        kill_pid(pid)?;
+        kill_pid(pid, expected_start)?;
     }
     Ok(())
 }

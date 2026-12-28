@@ -370,6 +370,8 @@ pub fn stop_daemon(state_dir: &Path) -> Result<DaemonStatus, String> {
             if is_pid_alive(pid) {
                 return Err(format!("daemon-stop-timeout:pid={pid}"));
             }
+        } else {
+            return Err(format!("daemon-stop-unverified:pid={pid}"));
         }
     }
     clean_files(state_dir);

@@ -45,6 +45,7 @@ import {
   GOLDEN_FINGER_PROMOTED_EVENT,
   type GoldenFingerPromotedDetail,
 } from "@/lib/goldenFinger";
+import { dispatchSendToBot } from "@/lib/sendToBot";
 import { cn } from "@/lib/utils";
 
 const SEARCH_DEBOUNCE_MS = 320;
@@ -1704,6 +1705,22 @@ export function WorkspaceGithubPanel({
                     金手指 · 提炼选中片段
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    dispatchSendToBot({
+                      workspaceRoot: root,
+                      title: `#${detail.number} · ${detail.title}`,
+                      context: detail.distillSource,
+                      sourceUrl: detail.url || null,
+                    })
+                  }
+                  className="h-7 px-2.5 text-[11.5px]"
+                >
+                  派给 Bot
+                </Button>
                 <Button
                   type="button"
                   size="sm"
