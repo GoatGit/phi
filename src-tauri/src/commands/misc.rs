@@ -4762,6 +4762,16 @@ fn resolve_launch_cwd(cwd: Option<String>) -> Result<Option<PathBuf>, String> {
 
 /// 创建临时配置文件并启动 claude 终端
 /// 使用 --settings 参数传入提供商特定的 API 配置
+#[cfg_attr(windows, allow(dead_code))]
+fn build_posix_trap_command(paths: &[&str]) -> String {
+    let args = paths
+        .iter()
+        .map(|p| shell_single_quote(p))
+        .collect::<Vec<_>>()
+        .join(" ");
+    shell_single_quote(&format!("rm -f -- {args}"))
+}
+
 fn sanitize_temp_label(raw: &str) -> String {
     let clean: String = raw
         .chars()
@@ -4869,22 +4879,22 @@ fn launch_macos_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> R
     let config_path = config_file.to_string_lossy();
     let quoted_config = shell_single_quote(&config_path);
     let script_path = script_file.to_string_lossy();
-    let quoted_script = shell_single_quote(&script_path);
+    let trap_cmd = build_posix_trap_command(&[config_path.as_ref(), script_path.as_ref()]);
     let provider_command = build_provider_command_line(&shell, &config_path, cwd);
 
     // Write the shell script to a temp file
     // 脚本使用 POSIX sh 语法确保可移植性，exec 行切换到用户交互式 shell
     let script_content = format!(
         r#"#!/usr/bin/env sh
-trap 'rm -f {quoted_config} {quoted_script}' EXIT
+trap {trap_cmd} EXIT
 echo "Using provider-specific claude config:"
 printf '%s\n' {quoted_config}
 {provider_command}
 {final_cd_command}
 {exec_line}
 "#,
+        trap_cmd = trap_cmd,
         quoted_config = quoted_config,
-        quoted_script = quoted_script,
         provider_command = provider_command,
         final_cd_command = final_cd_command,
         exec_line = exec_line,
@@ -5247,7 +5257,6 @@ fn launch_macos_warp(script_file: &std::path::Path) -> Result<(), String> {
 /// Linux: 根据用户首选终端启动
 #[cfg(target_os = "linux")]
 fn launch_linux_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     let preferred = crate::settings::get_preferred_terminal();
@@ -5273,20 +5282,20 @@ fn launch_linux_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> R
     let config_path = config_file.to_string_lossy();
     let quoted_config = shell_single_quote(&config_path);
     let script_path = script_file.to_string_lossy();
-    let quoted_script = shell_single_quote(&script_path);
+    let trap_cmd = build_posix_trap_command(&[config_path.as_ref(), script_path.as_ref()]);
     let provider_command = build_provider_command_line(&shell, &config_path, cwd);
 
     let script_content = format!(
         r#"#!/usr/bin/env sh
-trap 'rm -f {quoted_config} {quoted_script}' EXIT
+trap {trap_cmd} EXIT
 echo "Using provider-specific claude config:"
 printf '%s\n' {quoted_config}
 {provider_command}
 {final_cd_command}
 {exec_line}
 "#,
+        trap_cmd = trap_cmd,
         quoted_config = quoted_config,
-        quoted_script = quoted_script,
         provider_command = provider_command,
         final_cd_command = final_cd_command,
         exec_line = exec_line,
@@ -5544,18 +5553,18 @@ pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result
     let (script_file, script_content) = {
         let file = build_private_temp_path("phi", &safe_label, "sh");
         let script_path = file.to_string_lossy();
-        let quoted_script = shell_single_quote(&script_path);
+        let trap_cmd = build_posix_trap_command(&[script_path.as_ref()]);
         let quoted_label = shell_single_quote(&safe_label);
         let content = format!(
             r#"#!/usr/bin/env sh
-trap 'rm -f {quoted_script}' EXIT
+trap {trap_cmd} EXIT
 printf '[phi] Starting: %s\n\n' {quoted_label}
 {cmd}
 echo ""
 echo "[phi] Command exited. Press Enter to close."
 read -r _
 "#,
-            quoted_script = quoted_script,
+            trap_cmd = trap_cmd,
             quoted_label = quoted_label,
             cmd = command_line,
         );
@@ -5707,7 +5716,7 @@ read -r _
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        let _ = (temp_dir, pid, command_line, label);
+        let _ = (command_line, label, safe_label);
         Err("不支持的操作系统".to_string())
     }
 }
@@ -9559,5 +9568,35 @@ mod tests {
             "create_new must reject colliding path"
         );
         let _ = std::fs::remove_file(&p1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_trap_command_never_executes_metacharacters_and_cleans_spaced_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let weird_dir = dir.path().join("my dir o'brien $(echo INJECTED >&2);#");
+        std::fs::create_dir_all(&weird_dir).expect("mkdir");
+        let target = weird_dir.join("claude.json");
+        std::fs::write(&target, "{}").expect("write");
+
+        let target_str = target.to_string_lossy();
+        let trap_cmd = build_posix_trap_command(&[target_str.as_ref(), "-rf"]);
+        let script = format!("trap {trap_cmd} EXIT\n");
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .expect("run sh");
+        assert!(
+            output.status.success(),
+            "trap script failed: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.is_empty(), "unexpected stderr from trap: {stderr}");
+        assert!(
+            !target.exists(),
+            "trap must remove file inside special-char dir"
+        );
     }
 }

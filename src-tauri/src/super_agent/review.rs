@@ -752,17 +752,21 @@ fn validate_base_ref(base: &str) -> Result<(), String> {
 }
 
 fn validate_safe_branch_name(branch: &str) -> Result<(), String> {
-    let b = branch.trim();
-    if b.is_empty()
-        || b.starts_with('-')
-        || b.starts_with('+')
-        || b.ends_with('/')
-        || b.ends_with('.')
-        || b.ends_with(".lock")
-        || b.contains("..")
-        || b.contains("@{")
-        || b.contains(':')
-        || b.chars().any(|c| {
+    if branch.is_empty()
+        || branch == "@"
+        || branch.starts_with('-')
+        || branch.starts_with('+')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with('.')
+        || branch.ends_with(".lock")
+        || branch.contains("//")
+        || branch.contains("/.")
+        || branch.contains(".lock/")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.contains(':')
+        || branch.chars().any(|c| {
             c.is_whitespace() || c.is_control() || matches!(c, '\\' | '~' | '^' | '?' | '*' | '[')
         })
     {
@@ -1935,8 +1939,31 @@ mod tests {
         assert!(validate_safe_branch_name("phi/task-6").is_ok());
         assert!(validate_safe_branch_name("feat/foo_bar-1").is_ok());
         for bad in [
-            "", "   ", "+main", "-main", "a..b", "a:b", "a@{0}", "a.lock", "a/", "a.", "a~1",
-            "a^2", "a?b", "a*b", "a[0]", "a\\b", "a b", "a\nb",
+            "",
+            "   ",
+            "+main",
+            "-main",
+            " main",
+            "main ",
+            "@",
+            "/main",
+            "a//b",
+            "a/.hidden",
+            "a.lock/b",
+            "a..b",
+            "a:b",
+            "a@{0}",
+            "a.lock",
+            "a/",
+            "a.",
+            "a~1",
+            "a^2",
+            "a?b",
+            "a*b",
+            "a[0]",
+            "a\\b",
+            "a b",
+            "a\nb",
         ] {
             assert!(
                 validate_safe_branch_name(bad).is_err(),
