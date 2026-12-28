@@ -17,6 +17,7 @@ pub mod arena;
 pub mod autogov;
 pub(crate) mod commands;
 pub(crate) mod control;
+mod delivery_gate;
 pub(crate) mod discussion;
 pub(crate) mod episode;
 pub(crate) mod event;

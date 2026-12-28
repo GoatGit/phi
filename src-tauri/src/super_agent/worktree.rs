@@ -400,9 +400,17 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output, Str
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
+    run_bounded(cmd, "git", 120)
+}
+
+pub(super) fn run_bounded(
+    mut cmd: Command,
+    name: &str,
+    seconds: u64,
+) -> Result<std::process::Output, String> {
     let mut child = cmd
         .spawn()
-        .map_err(|error| format!("git-unavailable:{error}"))?;
+        .map_err(|error| format!("{name}-unavailable:{error}"))?;
     let mut out_pipe = child.stdout.take();
     let mut err_pipe = child.stderr.take();
     let out_t = std::thread::spawn(move || {
@@ -419,17 +427,17 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output, Str
         }
         v
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     let status = loop {
         match child
             .try_wait()
-            .map_err(|error| format!("git-wait:{error}"))?
+            .map_err(|error| format!("{name}-wait:{error}"))?
         {
             Some(s) => break s,
             None if std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("git-timeout".into());
+                return Err(format!("{name}-timeout"));
             }
             None => std::thread::sleep(std::time::Duration::from_millis(25)),
         }

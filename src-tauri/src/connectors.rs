@@ -1243,7 +1243,7 @@ fn embedded_slot() -> &'static Mutex<EmbeddedOpenConnectorRuntime> {
     })
 }
 
-fn resolve_phi_node_binary(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn resolve_phi_node_binary(app: &AppHandle) -> Option<PathBuf> {
     let exe_name = if cfg!(target_os = "windows") {
         "phi-node.exe"
     } else {
@@ -1278,7 +1278,7 @@ fn resolve_phi_node_binary(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn resolve_embedded_sidecar_script(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn resolve_embedded_sidecar_script(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(res_dir) = app.path().resource_dir() {
         let bundled = res_dir
             .join("sidecar-connectors")

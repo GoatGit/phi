@@ -139,6 +139,8 @@ struct BrokerPairPollResp {
 
 #[derive(Deserialize)]
 struct BrokerWakeResp {
+    #[serde(rename = "eventId", default)]
+    event_id: Option<String>,
     ok: bool,
     #[serde(default)]
     delivered: bool,
@@ -204,7 +206,10 @@ pub async fn pair_create(
         .map_err(|e| format!("连接配对服务失败：{e}"))?;
     let data: BrokerPairCreateResp = read_broker_json(resp, "配对").await?;
     if !data.ok {
-        return Err(translate_broker_error(data.error.as_deref(), "生成配对码失败"));
+        return Err(translate_broker_error(
+            data.error.as_deref(),
+            "生成配对码失败",
+        ));
     }
     Ok(PairCreateResult {
         code: data
@@ -242,7 +247,9 @@ pub async fn pair_accept(
     if !data.ok {
         return Err(translate_broker_error(data.error.as_deref(), "配对失败"));
     }
-    let peer = data.peer.ok_or_else(|| "配对响应缺少对端信息".to_string())?;
+    let peer = data
+        .peer
+        .ok_or_else(|| "配对响应缺少对端信息".to_string())?;
     Ok(TrustedNode {
         node_id: peer.node_id,
         display_name: peer.display_name,
@@ -269,7 +276,10 @@ pub async fn pair_poll(
         .map_err(|e| format!("轮询配对状态失败：{e}"))?;
     let data: BrokerPairPollResp = read_broker_json(resp, "轮询配对").await?;
     if !data.ok {
-        return Err(translate_broker_error(data.error.as_deref(), "轮询配对失败"));
+        return Err(translate_broker_error(
+            data.error.as_deref(),
+            "轮询配对失败",
+        ));
     }
     let status = data.status.unwrap_or_else(|| "expired".into());
     let peer = data.peer.map(|p| TrustedNode {
@@ -352,6 +362,18 @@ pub async fn send_wake_signal(
     kind: WakeEventKind,
     signing_key: Option<&SecretKey>,
 ) -> Result<(bool, Option<String>), String> {
+    send_wake_with_id(origin, from_node_id, target_node_id, kind, signing_key)
+        .await
+        .map(|(ok, reason, _)| (ok, reason))
+}
+
+pub async fn send_wake_with_id(
+    origin: Option<&str>,
+    from_node_id: &str,
+    target_node_id: &str,
+    kind: WakeEventKind,
+    signing_key: Option<&SecretKey>,
+) -> Result<(bool, Option<String>, Option<String>), String> {
     let base = normalize_origin(origin);
     let path = "/push/wake";
     let body = serde_json::to_vec(&json!({
@@ -370,9 +392,12 @@ pub async fn send_wake_signal(
         .map_err(|e| format!("发送唤醒信号失败：{e}"))?;
     let data: BrokerWakeResp = read_broker_json(resp, "唤醒").await?;
     if !data.ok {
-        return Err(translate_broker_error(data.error.as_deref(), "发送唤醒信号失败"));
+        return Err(translate_broker_error(
+            data.error.as_deref(),
+            "发送唤醒信号失败",
+        ));
     }
-    Ok((data.delivered, data.reason))
+    Ok((data.delivered, data.reason, data.event_id))
 }
 
 /// 拉取并消费目标设备的待处理无正文唤醒事件（回前台/无 APNs 环境降级兜底）。
@@ -391,7 +416,10 @@ pub async fn poll_wake_inbox(
         .map_err(|e| format!("拉取唤醒队列失败：{e}"))?;
     let data: BrokerInboxResp = read_broker_json(resp, "唤醒队列").await?;
     if !data.ok {
-        return Err(translate_broker_error(data.error.as_deref(), "拉取唤醒队列失败"));
+        return Err(translate_broker_error(
+            data.error.as_deref(),
+            "拉取唤醒队列失败",
+        ));
     }
     Ok(data.events)
 }
@@ -415,7 +443,10 @@ mod tests {
         );
         assert_eq!(headers[0].0, HEADER_NODE_ID);
         assert_eq!(headers[0].1.len(), 64);
-        assert_eq!(decode_hex_32(&headers[0].1).unwrap(), *key.public().as_bytes());
+        assert_eq!(
+            decode_hex_32(&headers[0].1).unwrap(),
+            *key.public().as_bytes()
+        );
         assert_eq!(headers[3].0, HEADER_SIGNATURE);
         assert_eq!(headers[3].1.len(), 128);
 
@@ -437,9 +468,12 @@ mod tests {
 
     #[test]
     fn build_url_with_query_keeps_signed_path_and_wire_url_in_sync() {
-        let (url, path_and_query) =
-            build_url_with_query("https://broker.example", "/push/inbox", &[("nodeId", "abc 123")])
-                .unwrap();
+        let (url, path_and_query) = build_url_with_query(
+            "https://broker.example",
+            "/push/inbox",
+            &[("nodeId", "abc 123")],
+        )
+        .unwrap();
         assert_eq!(url.path(), "/push/inbox");
         assert_eq!(path_and_query, "/push/inbox?nodeId=abc+123");
     }

@@ -212,8 +212,23 @@ pub(crate) fn handle(
         task_id,
         detail,
     };
+    // 同一进程内按工作区串行执行查重、工作树写入和记账。固定锁表避免随事件数量增长。
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::sync::Mutex;
+    static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let mut hasher = DefaultHasher::new();
+    trigger.root.hash(&mut hasher);
+    let _guard = match LOCKS[hasher.finish() as usize % LOCKS.len()].lock() {
+        Ok(guard) => guard,
+        Err(_) => return outcome("failed", None, Some("delivery-lock-unavailable".into())),
+    };
     let window = trigger.dedupe_minutes.max(0).saturating_mul(60 * 1000);
-    match db.event_seen(&trigger.root, &trigger.id, &event.fingerprint, now - window) {
+    match db.event_seen(
+        &trigger.root,
+        &trigger.id,
+        &event.fingerprint,
+        now.saturating_sub(window),
+    ) {
         Ok(true) => {
             log::info!(
                 "event duplicated trigger={} fingerprint={}",
@@ -225,6 +240,7 @@ pub(crate) fn handle(
         Ok(false) => {}
         Err(error) => {
             log::warn!("event dedupe lookup failed trigger={}: {error}", trigger.id);
+            return outcome("failed", None, Some("dedupe-unavailable".into()));
         }
     }
     let origin = EventOrigin {
@@ -271,6 +287,8 @@ pub(crate) fn handle(
             None,
         ) {
             log::warn!("event append to open card failed task={task_id}: {error}");
+            let _ = db.record_event(origin, Some(&task_id), Some("append-failed"), now);
+            return outcome("failed", Some(task_id), Some(error));
         }
         let _ = db.record_event(origin, Some(&task_id), Some("reused"), now);
         return outcome("reused", Some(task_id), None);

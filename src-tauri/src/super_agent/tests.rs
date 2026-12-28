@@ -1196,12 +1196,32 @@ async fn a_worker_that_never_ends_is_stopped_and_retried() {
         .expect("run")
         .expect("row");
     assert_eq!(run.state, RunState::Failed);
-    assert_eq!(run.attempts, 2);
+    assert_eq!(run.attempts, 1, "看门狗结算不能重复扣除派发次数");
+    assert!(run.session_id.is_none());
     assert!(run.detail.expect("detail").contains("没有结束"));
     assert!(report
         .degraded
         .iter()
         .any(|note| note.starts_with("stalled:TASK-1")));
+
+    // 只有真正重新派发，尝试次数才从 1 变成 2。
+    let mut retry = settings(false);
+    retry.cooldown_seconds = 0;
+    run_tick(
+        &workspace.db,
+        retry,
+        &FixedJudge::noul(0.9),
+        &workers,
+        &RuleEpisode,
+    )
+    .await;
+    assert_eq!(workers.count(), 1);
+    let run = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.attempts, 2);
 }
 
 /// 还在跑的 worker 不能被看门狗误伤：上限没到就得继续等。
@@ -4960,4 +4980,44 @@ fn assign_on(workspace: &Workspace, ids: &[&str]) {
     let values: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
     repository::set_assignees(&opened, "TASK-1", &values, &detail.task.fingerprint)
         .expect("assign");
+}
+
+#[tokio::test]
+async fn skipped_delivery_does_not_block_corrected_ci_event() {
+    let workspace = workspace(0, "In Progress");
+    let mut trigger = trigger_for(&workspace, "");
+    let event = webhook_event();
+    let now = crate::super_agent::store::now_ms();
+    let deliver = |rule: &crate::super_agent::model::EventTrigger, time| {
+        crate::super_agent::event::handle(&workspace.db, rule, &event, time).action
+    };
+    trigger.branch = "main".into();
+    assert_eq!(deliver(&trigger, now), "skipped");
+    trigger.branch = event.branch.clone();
+    assert_eq!(deliver(&trigger, now + 1), "created");
+    assert_eq!(deliver(&trigger, now + 2), "duplicate");
+}
+
+#[test]
+fn concurrent_webhook_replays_create_one_task() {
+    let workspace = workspace(0, "In Progress");
+    let rule = &trigger_for(&workspace, "");
+    let db = &workspace.db;
+    let now = crate::super_agent::store::now_ms();
+    let barrier = &std::sync::Barrier::new(10);
+    let actions = std::thread::scope(|scope| {
+        let deliver = move || {
+            barrier.wait();
+            (0..10)
+                .map(|_| crate::super_agent::event::handle(db, rule, &webhook_event(), now).action)
+                .collect::<Vec<_>>()
+        };
+        let threads: Vec<_> = (0..10).map(|_| scope.spawn(deliver)).collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(actions.iter().filter(|a| *a == "created").count(), 1);
+    assert_eq!(actions.iter().filter(|a| *a == "duplicate").count(), 99);
 }

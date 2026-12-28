@@ -279,6 +279,18 @@ pub(crate) fn notify_origin_threads(app: &tauri::AppHandle, db: &crate::Database
             })
             .is_ok()
         {
+            let kind = match notice.state.as_str() {
+                "done" => Some(crate::net::protocol::WakeEventKind::TaskDone),
+                "failed" => Some(crate::net::protocol::WakeEventKind::TaskFailed),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                emit_wake_for_task(
+                    app,
+                    kind,
+                    Some((notice.root.clone(), notice.task_id.clone())),
+                );
+            }
             let _ = db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
             let _ = app.emit(
                 "bot:thread-updated",
@@ -297,6 +309,14 @@ pub(crate) fn emit_wake_debounced(
     app: &tauri::AppHandle,
     _db: &crate::Database,
     kind: crate::net::protocol::WakeEventKind,
+) {
+    emit_wake_for_task(app, kind, None);
+}
+
+fn emit_wake_for_task(
+    app: &tauri::AppHandle,
+    kind: crate::net::protocol::WakeEventKind,
+    task: Option<(String, String)>,
 ) {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -328,7 +348,7 @@ pub(crate) fn emit_wake_debounced(
     let db_arc = app.state::<AppState>().db.clone();
     tauri::async_runtime::spawn(async move {
         if let Ok(from_id) = crate::net::transport::current_node_id().await {
-            crate::net::wake::emit_mobile_wake_async(db_arc.as_ref(), from_id, None, kind);
+            crate::net::wake::emit_mobile_wake_async(db_arc.as_ref(), from_id, None, kind, task);
         }
     });
 }

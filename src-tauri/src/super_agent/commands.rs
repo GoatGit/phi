@@ -771,8 +771,12 @@ pub(crate) fn deliver_review(
     pr_title: Option<&str>,
     pr_body: Option<&str>,
 ) -> Result<crate::super_agent::review::DeliverResult, String> {
+    let _guard = super::delivery_gate::DeliveryGuard::acquire(std::path::Path::new(root))?;
     let workspace = crate::tasks::commands::open_in(db, root)?;
     let detail = crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+    if detail.task.status == "Done" {
+        return Err("task-already-delivered".into());
+    }
     let worktree = detail
         .task
         .worktree
@@ -814,6 +818,8 @@ pub(crate) fn deliver_review(
             .unwrap_or_default()
     });
 
+    let keep_for_review = mode == super::review::DeliverMode::Pr
+        && super::delivery_gate::required(std::path::Path::new(root))?;
     let mut result =
         crate::super_agent::review::deliver_worktree(&crate::super_agent::review::DeliverInput {
             repo_root: root,
@@ -845,6 +851,11 @@ pub(crate) fn deliver_review(
         None,
     );
 
+    // 严格模式下创建 PR 只是提交审阅，保留卡片和工作树等待审批。
+    if keep_for_review {
+        return Ok(result);
+    }
+
     // 重新读取最新指纹再置 Done，避免追加交付记录导致指纹冲突。
     if let Ok(fresh) = crate::tasks::repository::read(&workspace, task_id) {
         if fresh.task.status != "Done" {
@@ -863,7 +874,23 @@ pub(crate) fn deliver_review(
 
     let should_clean =
         cleanup_worktree.unwrap_or(!matches!(mode, crate::super_agent::review::DeliverMode::Pr));
-    if should_clean && tick::drop_worktree(root, task_id, true).is_some() {
+    if should_clean
+        && crate::super_agent::review::source_unchanged(
+            std::path::Path::new(worktree),
+            branch,
+            &result.source_commit,
+        )
+        && crate::super_agent::worktree::git(
+            std::path::Path::new(worktree),
+            &["status", "--porcelain", "--untracked-files=normal"],
+        )
+        .is_ok_and(|status| status.status.success() && status.stdout.is_empty())
+        && crate::tasks::repository::read(&workspace, task_id).is_ok_and(|fresh| {
+            fresh.task.worktree.as_deref() == Some(worktree)
+                && fresh.task.branch.as_deref() == Some(branch)
+        })
+        && tick::drop_worktree(root, task_id, true).is_some()
+    {
         result.worktree_cleaned = true;
     }
     Ok(result)

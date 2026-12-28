@@ -10,7 +10,9 @@ const NET_TRANSPORT_RS: &str = include_str!("../src/net/transport.rs");
 #[test]
 fn r03_database_memory_has_bot_tables_and_init_sets_wal_and_busy_timeout() {
     let db = phi_lib::Database::memory().expect("in-memory DB");
-    let groups = db.list_bot_groups().expect("bot_groups table must exist in Database::memory()");
+    let groups = db
+        .list_bot_groups()
+        .expect("bot_groups table must exist in Database::memory()");
     assert!(groups.is_empty());
 
     assert!(
@@ -25,10 +27,17 @@ fn r03_bots_engine_and_store_fixes() {
     let send_fn = BOTS_ENGINE_RS
         .split("pub async fn send_message_with_attachments")
         .nth(1)
-        .and_then(|s| s.split("let user_message = if !user_text.is_empty()").next())
+        .and_then(|s| {
+            s.split("let user_message = if !user_text.is_empty()")
+                .next()
+        })
         .unwrap_or("");
-    let insert_pos = BOTS_ENGINE_RS.find("db.update_bot_thread_title_if_empty(thread_id, &user_text)?").unwrap_or(usize::MAX);
-    let validate_pos = BOTS_ENGINE_RS.find("select_arena_contenders").unwrap_or(usize::MAX);
+    let insert_pos = BOTS_ENGINE_RS
+        .find("db.update_bot_thread_title_if_empty(thread_id, &user_text)?")
+        .unwrap_or(usize::MAX);
+    let validate_pos = BOTS_ENGINE_RS
+        .find("select_arena_contenders")
+        .unwrap_or(usize::MAX);
     let _ = send_fn;
     assert!(
         BOTS_ENGINE_RS.contains("arena-group-requires-two-bots")

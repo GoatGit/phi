@@ -1969,6 +1969,13 @@ pub fn run() {
             commands::resync_mcp_to_apps,
             // Plugin system: request-body stages discovered from <config>/plugins
             commands::list_plugins,
+            commands::visual_read_local_page,
+            commands::visual_browser,
+            commands::remote_job,
+            commands::remote_model,
+            commands::remote_flow,
+            commands::remote_job_catalog,
+            commands::remote_job_install,
             commands::get_plugin_protocol,
             commands::set_plugin_enabled,
             commands::preview_plugin_request,

@@ -429,7 +429,7 @@ pub fn build_snapshot(
     let budget_usage_pct = settings
         .daily_cost_budget_usd
         .filter(|b| *b > 0.0)
-        .map(|b| ((today_cost_usd / b) * 100.0).round().min(999.0) as u32);
+        .map(|b| ((today_cost_usd / b) * 100.0).floor().min(999.0) as u32);
     let wasted_attempts: usize = runs
         .iter()
         .map(|r| r.attempts.saturating_sub(1) as usize)
@@ -977,6 +977,28 @@ mod tests {
             exit_code: Some(if state == RunState::Done { 0 } else { 1 }),
             evidence: None,
             updated_at: 6_000,
+        }
+    }
+
+    #[test]
+    fn budget_warning_does_not_round_up_before_threshold() {
+        let settings = RouterSettings {
+            daily_cost_budget_usd: Some(100.0),
+            ..Default::default()
+        };
+        for (cost, expected) in [(79.99, 79), (80.0, 80), (99.99, 99), (100.0, 100)] {
+            let snap = build_snapshot(
+                &[],
+                &settings,
+                &QuotaUsage {
+                    dispatches: 0,
+                    judge_calls: 0,
+                },
+                cost,
+                CompanyBrain::default(),
+                10_000,
+            );
+            assert_eq!(snap.finops.budget_usage_pct, Some(expected));
         }
     }
 

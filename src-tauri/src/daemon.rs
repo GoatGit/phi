@@ -407,6 +407,12 @@ async fn health_handler(
         Json(json!({
             "ok": true,
             "headless": true,
+            "capabilities": {
+                "schemaVersion": 1,
+                "gateway": gateway_url.is_some(),
+                "agentRuntime": false,
+                "taskScheduler": false,
+            },
             "pid": std::process::id(),
             "version": env!("CARGO_PKG_VERSION"),
             "gatewayUrl": gateway_url,
@@ -711,6 +717,41 @@ pub fn start_detached(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn health_describes_available_services_over_loopback() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        for enabled in [false, true] {
+            let handle = spawn_health_server_with_gateway(
+                0,
+                enabled.then(|| "http://127.0.0.1:15821".to_owned()),
+            )
+            .await
+            .unwrap();
+            assert!(handle.addr.ip().is_loopback());
+            let data: Value = client
+                .get(format!("http://{}/health", handle.addr))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            handle.shutdown().await;
+            assert_eq!(
+                data["capabilities"],
+                json!({
+                    "schemaVersion":1,"gateway":enabled,"agentRuntime":false,"taskScheduler":false
+                })
+            );
+        }
+    }
 
     #[test]
     fn gateway_origin_enforces_loopback_only() {

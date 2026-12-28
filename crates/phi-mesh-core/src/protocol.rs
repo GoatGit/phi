@@ -312,9 +312,30 @@ pub struct WakeEvent {
 #[serde(rename_all = "camelCase")]
 pub struct PushTokenRegistration {
     pub node_id: String,
+    #[serde(default)]
+    pub allowed_senders: Vec<PushSender>,
     /// "ios" | "android"
     pub platform: String,
     pub token: String,
+}
+
+/// A push registration carries only IDs and the two relevant notification permissions.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PushSender {
+    pub node_id: String,
+    pub chat: bool,
+    pub tasks: bool,
+}
+
+impl From<TrustedNode> for PushSender {
+    fn from(node: TrustedNode) -> Self {
+        Self {
+            node_id: node.node_id,
+            chat: node.permissions.chat,
+            tasks: node.permissions.tasks,
+        }
+    }
 }
 
 /// 判断文本是否包含 `[[AWAIT_USER]]` 确认信号。

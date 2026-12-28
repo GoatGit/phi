@@ -122,7 +122,10 @@ fn r02_super_agent_lifecycle_fingerprint_begin_finish_stall_and_timeouts() {
     let stall_body = SUPER_AGENT_TICK_RS
         .split("// 超过上限还没结束")
         .nth(1)
-        .and_then(|s| s.split("report\n                .degraded\n                .push(format!(\"stalled:").next())
+        .and_then(|s| {
+            s.split("report\n                .degraded\n                .push(format!(\"stalled:")
+                .next()
+        })
         .unwrap_or("");
     assert!(
         !stall_body.contains("let attempts = run.attempts + 1;"),

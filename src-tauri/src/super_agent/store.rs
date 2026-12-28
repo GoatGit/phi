@@ -1100,7 +1100,7 @@ impl Database {
 
     // ------------------------------------------------------------- events (R-EV)
 
-    /// 同一条事件在窗口内已经处理过吗（R-EV-3）。
+    /// 仅成功建卡或复用才消费去重窗口，跳过与失败保留审计记录并允许重试。
     pub(crate) fn event_seen(
         &self,
         root: &str,
@@ -1112,7 +1112,8 @@ impl Database {
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM event_log
-                  WHERE root = ?1 AND trigger_id = ?2 AND fingerprint = ?3 AND at >= ?4",
+                  WHERE root = ?1 AND trigger_id = ?2 AND fingerprint = ?3 AND at >= ?4
+                    AND task_id IS NOT NULL AND detail IN ('created', 'reused')",
                 params![root, trigger_id, fingerprint, since],
                 |row| row.get(0),
             )

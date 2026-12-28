@@ -21,26 +21,100 @@ pub fn emit_mobile_wake_async(
     from_node_id: String,
     origin: Option<String>,
     kind: WakeEventKind,
+    task: Option<TaskRef>,
 ) {
     let targets: Vec<String> = list_trusted_nodes(db)
         .into_iter()
         .filter(|n| is_mobile_platform(&n.platform))
+        .filter(|n| match kind {
+            WakeEventKind::AwaitUser | WakeEventKind::GroupReply => n.permissions.chat,
+            WakeEventKind::TaskDone | WakeEventKind::TaskFailed => n.permissions.tasks,
+        })
         .map(|n| n.node_id)
         .collect();
     if targets.is_empty() {
         return;
     }
     tokio::spawn(async move {
-        let signing_key = super::identity::load_or_create_secret_key().ok();
+        let Ok(signing_key) = super::identity::load_or_create_secret_key() else {
+            return;
+        };
         for target_id in targets {
-            let _ = phi_mesh_core::broker::send_wake_signal(
+            if let Ok((_, _, Some(event))) = phi_mesh_core::broker::send_wake_with_id(
                 origin.as_deref(),
                 &from_node_id,
                 &target_id,
                 kind.clone(),
-                signing_key.as_ref(),
+                Some(&signing_key),
             )
-            .await;
+            .await
+            {
+                if let Some(target) = task.as_ref() {
+                    remember(target_id, event, target.clone());
+                }
+            }
         }
     });
+}
+
+// 工作区路径和任务 ID 仅保留在桌面内存，经授权的 P2P 连接按事件 ID 查询。
+use std::collections::VecDeque;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+type TaskRef = (String, String);
+struct WakeLink {
+    peer: String,
+    event: String,
+    task: TaskRef,
+    created: Instant,
+}
+static LINKS: LazyLock<Mutex<VecDeque<WakeLink>>> = LazyLock::new(Default::default);
+
+fn remember(peer: String, event: String, task: TaskRef) {
+    let mut links = LINKS.lock().unwrap_or_else(|e| e.into_inner());
+    if links.len() >= 512 {
+        links.pop_front();
+    }
+    links.push_back(WakeLink {
+        peer,
+        event,
+        task,
+        created: Instant::now(),
+    });
+}
+
+pub(super) fn task_for(peer: &str, event: &str, roots: &[String]) -> Option<TaskRef> {
+    let links = LINKS.lock().unwrap_or_else(|e| e.into_inner());
+    links
+        .iter()
+        .rev()
+        .find(|link| {
+            link.peer == peer
+                && link.event == event
+                && link.created.elapsed() < Duration::from_secs(86400)
+                && roots.contains(&link.task.0)
+        })
+        .map(|link| link.task.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wake_task_bound_to_peer_event_and_visible_workspace() {
+        remember(
+            "phone".into(),
+            "notice".into(),
+            ("root".into(), "TASK".into()),
+        );
+        let roots = ["root".to_string()];
+        assert_eq!(
+            task_for("phone", "notice", &roots),
+            Some(("root".into(), "TASK".into()))
+        );
+        assert!(task_for("other", "notice", &roots).is_none());
+        assert!(task_for("phone", "other", &roots).is_none());
+        assert!(task_for("phone", "notice", &[]).is_none());
+    }
 }

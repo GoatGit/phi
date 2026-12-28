@@ -1,3 +1,4 @@
+import { deliverNative, configured, type ProviderEnv } from "./push.ts";
 /**
  * PHI Net Control Plane (Cloudflare Worker + SQLite Durable Object)
  *
@@ -7,7 +8,7 @@
  * 3. Zero user code, chat messages, terminal streams, or API keys ever touch this Worker.
  */
 
-export interface Env {
+export interface Env extends ProviderEnv {
   BROKER_ORIGIN: string;
   PAIRING_HUB: DurableObjectNamespace;
   /** Optional zero-body APNs/FCM wake webhook (receives only { id, kind, fromNodeId, targetNodeId, platform, token }). */
@@ -37,7 +38,9 @@ interface PairingRecord {
 
 type WakeEventKind = "await_user" | "task_done" | "task_failed" | "group_reply";
 
+interface SenderGrant { nodeId: string; chat: boolean; tasks: boolean; }
 interface PushTokenRecord {
+  allowedSenders?: SenderGrant[];
   nodeId: string;
   platform: "ios" | "android";
   token: string;
@@ -50,6 +53,11 @@ interface WakeEventRecord {
   targetNodeId: string;
   kind: WakeEventKind;
   createdAt: number;
+}
+
+function permits(grants: SenderGrant[], event: WakeEventRecord) {
+  const channel = event.kind === "group_reply" || event.kind === "await_user" ? "chat" : "tasks";
+  return grants.some((grant) => grant.nodeId === event.fromNodeId && grant[channel]);
 }
 
 const PAIR_TTL_MS = 60_000;
@@ -426,12 +434,30 @@ export class PairingHub {
       if (verifiedNodeId && body.nodeId.trim().toLowerCase() !== verifiedNodeId) {
         return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
+      const grants = body.allowedSenders;
+      if (grants !== undefined && (!verifiedNodeId || !Array.isArray(grants) || grants.length > 256 ||
+          !grants.every(g => g && typeof g.nodeId === "string" && /^[a-f0-9]{64}$/.test(g.nodeId) &&
+            typeof g.chat === "boolean" && typeof g.tasks === "boolean"))) {
+        return json({ok:false,error:"invalid_sender_grants"},400);
+      }
+      const previous = await this.state.storage.get<PushTokenRecord>(`push:token:${body.nodeId.trim()}`);
+      if (previous?.allowedSenders && !verifiedNodeId) return json({ok:false,error:"signature_required"},401);
       const record: PushTokenRecord = {
+        allowedSenders: grants?.map(({nodeId, chat, tasks}: SenderGrant) => ({nodeId, chat, tasks})) ?? previous?.allowedSenders,
         nodeId: body.nodeId.trim(),
         platform: body.platform,
         token: body.token.trim(),
         updatedAt: now,
       };
+      if (record.allowedSenders) {
+        const inboxKey = `push:inbox:${record.nodeId}`;
+        // 旧版未校验签名的历史事件不可迁移成已授权消息。
+        const inbox = previous?.allowedSenders
+          ? (await this.state.storage.get<WakeEventRecord[]>(inboxKey)) ?? []
+          : [];
+        const grants = record.allowedSenders;
+        await this.state.storage.put(inboxKey, inbox.filter((item) => permits(grants, item)));
+      }
       await this.state.storage.put(`push:token:${record.nodeId}`, record);
       return json({ ok: true, nodeId: record.nodeId, platform: record.platform });
     }
@@ -445,6 +471,9 @@ export class PairingHub {
       if (verifiedNodeId && nodeId.toLowerCase() !== verifiedNodeId) {
         return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
+      if (!verifiedNodeId && (await this.state.storage.get<PushTokenRecord>(`push:token:${nodeId}`))?.allowedSenders)
+        return json({ok:false,error:"signature_required"},401);
+      await this.state.storage.delete(`push:inbox:${nodeId}`);
       await this.state.storage.delete(`push:token:${nodeId}`);
       return json({ ok: true });
     }
@@ -479,6 +508,14 @@ export class PairingHub {
         kind: body.kind as WakeEventKind,
         createdAt: now,
       };
+      const tokenRecord = await this.state.storage.get<PushTokenRecord>(
+        `push:token:${event.targetNodeId}`,
+      );
+      if (tokenRecord?.allowedSenders) {
+        if (!verifiedNodeId || !permits(tokenRecord.allowedSenders, event)) {
+          return json({ok:false,error:"sender_not_paired"},403);
+        }
+      }
       const inboxKey = `push:inbox:${event.targetNodeId}`;
       const existing =
         (await this.state.storage.get<WakeEventRecord[]>(inboxKey)) ?? [];
@@ -488,13 +525,12 @@ export class PairingHub {
       fresh.push(event);
       await this.state.storage.put(inboxKey, fresh);
 
-      const tokenRecord = await this.state.storage.get<PushTokenRecord>(
-        `push:token:${event.targetNodeId}`,
-      );
+
       return json({
         ok: true,
         event,
         hasToken: Boolean(tokenRecord),
+        scoped: Boolean(tokenRecord?.allowedSenders),
         tokenPlatform: tokenRecord?.platform ?? null,
         token: tokenRecord?.token ?? null,
       });
@@ -509,6 +545,8 @@ export class PairingHub {
       if (verifiedNodeId && nodeId.toLowerCase() !== verifiedNodeId) {
         return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
+      if (!verifiedNodeId && (await this.state.storage.get<PushTokenRecord>(`push:token:${nodeId}`))?.allowedSenders)
+        return json({ok:false,error:"signature_required"},401);
       const inboxKey = `push:inbox:${nodeId}`;
       const existing =
         (await this.state.storage.get<WakeEventRecord[]>(inboxKey)) ?? [];
@@ -586,6 +624,7 @@ export default {
         ok: boolean;
         event: WakeEventRecord;
         hasToken: boolean;
+        scoped: boolean;
         tokenPlatform: "ios" | "android" | null;
         token: string | null;
       };
@@ -593,6 +632,9 @@ export default {
       let reason: string | null = null;
       if (!data.hasToken || !data.token || !data.tokenPlatform) {
         reason = "no_registered_push_token";
+      } else if (data.scoped && configured(env, data.tokenPlatform === "ios")) {
+        reason = await deliverNative(env, data.tokenPlatform, data.token);
+        delivered = reason === null;
       } else if (!env.PUSH_WEBHOOK_URL) {
         reason = "push_provider_not_configured";
       } else {
@@ -604,6 +646,7 @@ export default {
             webhookHeaders["X-PHI-Webhook-Secret"] = env.PUSH_WEBHOOK_SECRET;
           }
           const relay = await fetch(env.PUSH_WEBHOOK_URL, {
+            redirect: "error",
             method: "POST",
             headers: webhookHeaders,
             signal: AbortSignal.timeout(PUSH_WEBHOOK_TIMEOUT_MS),

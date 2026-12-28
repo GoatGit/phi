@@ -2435,6 +2435,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let node_id = current_node_id().await.unwrap_or_default();
             let node_name = local_display_name();
             let roots = db.task_workspaces().unwrap_or_default();
+            let focus = req
+                .payload
+                .get("wakeEventId")
+                .and_then(Value::as_str)
+                .and_then(|event| super::wake::task_for(remote_id, event, &roots))
+                .map(|(root, task_id)| json!({"root":root,"taskId":task_id}));
             let mut items = Vec::new();
             for root in roots {
                 let path = std::path::Path::new(&root);
@@ -2470,7 +2476,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             MeshResponse {
                 id: req.id,
                 ok: true,
-                payload: json!({ "workspaces": items }),
+                payload: json!({ "workspaces": items, "focus": focus }),
                 error: None,
             }
         }

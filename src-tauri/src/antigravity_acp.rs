@@ -471,6 +471,13 @@ impl Client {
             .write_all(line.as_bytes())
             .and_then(|_| self.stdin.flush())
             .map_err(|error| {
+                // 子进程可能在请求写入前退出，比接收线程先报告断开。
+                if error.kind() == std::io::ErrorKind::BrokenPipe {
+                    return AcpError::Transport(format!(
+                        "agy acp 进程已经退出或关闭了输入管道: {error}{}",
+                        self.stderr_suffix()
+                    ));
+                }
                 AcpError::Transport(format!(
                     "写入 agy acp 失败: {error}{}",
                     self.stderr_suffix()
@@ -707,9 +714,23 @@ done
     #[cfg(unix)]
     #[test]
     fn exited_process_surfaces_as_transport_error() {
+        check_exit_error(false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exited_before_write_surfaces_as_transport_error() {
+        check_exit_error(true);
+    }
+
+    #[cfg(unix)]
+    fn check_exit_error(wait_for_exit: bool) {
         let mut command = Command::new("/bin/sh");
         command.arg("-c").arg("exit 3");
         let mut client = Client::with_command(command).expect("spawn");
+        if wait_for_exit {
+            assert_eq!(client.child.wait().unwrap().code(), Some(3));
+        }
         let error = client
             .request("session/list", json!({}), Duration::from_secs(5))
             .expect_err("dead process");
