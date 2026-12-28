@@ -421,17 +421,19 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<std::process::Output, Str
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let status = loop {
-        match child
-            .try_wait()
-            .map_err(|error| format!("git-wait:{error}"))?
-        {
-            Some(s) => break s,
-            None if std::time::Instant::now() >= deadline => {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("git-wait:{error}"));
+            }
+            Ok(None) if std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err("git-timeout".into());
             }
-            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
         }
     };
     Ok(std::process::Output {
@@ -702,7 +704,19 @@ pub(crate) fn sync_back(
     file: &str,
     worktree: &str,
 ) -> Result<Option<String>, String> {
-    let target = Path::new(worktree).join(file);
+    let root_str = workspace.root.to_string_lossy();
+    if !owns_path(&root_str, worktree) {
+        return Err("worktree-foreign-path".into());
+    }
+    let rel = Path::new(file);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err("invalid-card-path".into());
+    }
+    let target = Path::new(worktree).join(rel);
     let raw = match std::fs::read_to_string(&target) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1383,6 +1397,12 @@ fn copy_dir_recursive(repo_real: &Path, source: &Path, target: &Path) -> Result<
     {
         let entry = entry.map_err(|error| format!("copy-dir-entry:{error}"))?;
         let entry_path = entry.path();
+        let meta = std::fs::symlink_metadata(&entry_path)
+            .map_err(|error| format!("copy-entry-meta:{error}"))?;
+        if meta.file_type().is_symlink() {
+            // 跳过符号链接避免目录环栈溢出与仓外泄密。
+            continue;
+        }
         let real_entry = entry_path
             .canonicalize()
             .map_err(|error| format!("copy-entry-canonicalize:{error}"))?;

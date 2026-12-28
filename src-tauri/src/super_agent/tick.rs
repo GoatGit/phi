@@ -1153,10 +1153,14 @@ async fn reconcile_inner(
             }
             // 被看门狗停掉的 worker 也可能已经在树里写了卡片：先并回来，再拆树。
             let merged = sync_worktree_card(&run.root, &run.task_id);
-            // 超过上限还没结束：先停掉，再按失败结算，让它进入重试而不是占着位置。
+            // 超过上限还没结束：先停掉，取消失败时保留会话与租约，禁止拆树重派导致并发双写。
             if let Some(session) = run.session_id.as_deref() {
                 if let Err(error) = workers.cancel(session) {
                     log::warn!("router stall cancel failed task={}: {error}", run.task_id);
+                    report
+                        .degraded
+                        .push(format!("stall-cancel-failed:{}", run.task_id));
+                    continue;
                 }
             }
             // 派发时已计过一次 attempt，看门狗停掉不重复累加。
