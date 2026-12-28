@@ -15,6 +15,10 @@ import {
 } from "@/components/icons/phiIconSet";
 import { superAgentApi, type RouterTaskRun } from "@/lib/api/superAgent";
 import { taskSpecsApi, type TaskSpec } from "@/lib/api/taskSpecs";
+import {
+  ArtifactPreviewDialog,
+  type PreviewableArtifact,
+} from "@/components/tasks/ArtifactPreviewDialog";
 import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { isTauri } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
@@ -301,15 +305,15 @@ export function TaskResultCard({
       ? "text-warning-text"
       : "text-danger-text";
 
-  const copyOrOpenArtifact = (path: string) => {
-    if (/^https?:\/\//i.test(path)) {
-      window.open(path, "_blank", "noopener,noreferrer");
+  const [previewArtifact, setPreviewArtifact] =
+    useState<PreviewableArtifact | null>(null);
+
+  const openArtifact = (art: { label: string; path: string }) => {
+    if (/^https?:\/\//i.test(art.path)) {
+      window.open(art.path, "_blank", "noopener,noreferrer");
       return;
     }
-    void navigator.clipboard
-      ?.writeText(path)
-      .then(() => toast.success(`已复制路径：${path}`))
-      .catch(() => toast.info(path));
+    setPreviewArtifact({ label: art.label, path: art.path });
   };
 
   return (
@@ -342,9 +346,9 @@ export function TaskResultCard({
             <button
               key={`${art.path}-${art.label}`}
               type="button"
-              onClick={() => copyOrOpenArtifact(art.path)}
-              className="inline-flex max-w-full items-center gap-1 rounded-control border border-border bg-subtle px-2 py-0.5 text-[11.5px] text-fg-2 transition-colors hover:text-fg-1"
-              title={art.path}
+              onClick={() => openArtifact(art)}
+              className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-control border border-border bg-subtle px-2 py-0.5 text-[11.5px] text-fg-2 transition-colors hover:border-border-strong hover:text-fg-1"
+              title={`点击预览：${art.path}`}
             >
               {/^https?:\/\//i.test(art.path) ? (
                 <ExternalLink className="h-3 w-3 shrink-0" />
@@ -383,6 +387,15 @@ export function TaskResultCard({
           </Button>
         )}
       </div>
+      <ArtifactPreviewDialog
+        open={Boolean(previewArtifact)}
+        onOpenChange={(next) => {
+          if (!next) setPreviewArtifact(null);
+        }}
+        root={result.root || null}
+        taskId={result.taskId}
+        artifact={previewArtifact}
+      />
     </div>
   );
 }

@@ -1368,7 +1368,7 @@ pub async fn net_remote_pty_close(session_id: String) -> Result<bool, String> {
     Ok(super::transport::close_remote_pty(&session_id).await)
 }
 
-fn mime_for_extension(path: &str) -> &'static str {
+pub(crate) fn mime_for_extension(path: &str) -> &'static str {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".png") {
         "image/png"

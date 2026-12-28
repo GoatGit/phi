@@ -198,7 +198,7 @@ async fn kill_child_group(child: &mut tokio::process::Child) {
 }
 
 /// 在 UTF-8 合法边界处按字节上限截断，避免从多字节字符中间劈开。
-fn truncate_utf8_bytes(bytes: &[u8], cap: usize) -> (String, bool) {
+pub(crate) fn truncate_utf8_bytes(bytes: &[u8], cap: usize) -> (String, bool) {
     if bytes.len() <= cap {
         return (String::from_utf8_lossy(bytes).to_string(), false);
     }

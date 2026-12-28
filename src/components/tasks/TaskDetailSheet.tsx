@@ -53,6 +53,10 @@ import { cn } from "@/lib/utils";
 import { AutoRouterSection } from "./AutoRouterSection";
 import { ResumeSessionField } from "./ResumeSessionField";
 import { RunDiffSection } from "./RunDiffSection";
+import {
+  ArtifactPreviewDialog,
+  type PreviewableArtifact,
+} from "./ArtifactPreviewDialog";
 import { TaskAuditSection } from "./TaskAuditSection";
 import {
   INTERVAL_UNITS,
@@ -120,7 +124,7 @@ interface TaskDetailSheetProps {
   /** 刚派生出讨论卡：自动聚焦输入框 */
   focusDiscussion?: boolean;
   /** 在文件管理器中显示一个产物 */
-  onRevealArtifact: (path: string) => void;
+  onRevealArtifact: (path: string, taskId?: string) => void;
   /** 在文件管理器中显示一个绝对路径（工作树是目录，不在产物白名单里） */
   onRevealPath: (path: string) => void;
   onClose: () => void;
@@ -341,6 +345,8 @@ export function TaskDetailSheet({
                     <ResultSection
                       outcome={detail.outcome}
                       artifacts={detail.artifacts}
+                      repoRoot={repoRoot ?? null}
+                      taskId={task.id}
                       onRevealArtifact={onRevealArtifact}
                     />
                   )}
@@ -767,13 +773,33 @@ function DescriptionSection({
 function ResultSection({
   outcome,
   artifacts,
+  repoRoot,
+  taskId,
   onRevealArtifact,
 }: {
   outcome: string | null;
   artifacts: TaskArtifact[];
-  onRevealArtifact: (path: string) => void;
+  repoRoot: string | null;
+  taskId: string;
+  onRevealArtifact: (path: string, taskId?: string) => void;
 }) {
   const { t } = useTranslation();
+  const [previewArtifact, setPreviewArtifact] =
+    useState<PreviewableArtifact | null>(null);
+
+  const openArtifact = (artifact: TaskArtifact) => {
+    if (artifact.url) {
+      window.open(artifact.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    setPreviewArtifact({
+      label: artifact.label,
+      path: artifact.path,
+      size: artifact.size,
+      url: artifact.url,
+    });
+  };
+
   return (
     <section
       aria-label={t("tasks.result.title")}
@@ -801,7 +827,16 @@ function ResultSection({
           {artifacts.map((artifact) => (
             <li
               key={`${artifact.path}-${artifact.label}`}
-              className="flex items-center gap-2.5 rounded-control border border-border bg-subtle px-2.5 py-2"
+              role="button"
+              tabIndex={0}
+              onClick={() => openArtifact(artifact)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  openArtifact(artifact);
+                }
+              }}
+              className="flex cursor-pointer items-center gap-2.5 rounded-control border border-border bg-subtle px-2.5 py-2 transition-colors hover:border-border-strong hover:bg-surface"
             >
               <FileText
                 aria-hidden="true"
@@ -828,7 +863,10 @@ function ResultSection({
                   <Button
                     variant="ghost"
                     size="compact"
-                    onClick={() => onRevealArtifact(artifact.path)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRevealArtifact(artifact.path, taskId);
+                    }}
                   >
                     <FolderOpen
                       data-icon
@@ -847,6 +885,16 @@ function ResultSection({
           ))}
         </ul>
       ) : null}
+      <ArtifactPreviewDialog
+        open={Boolean(previewArtifact)}
+        onOpenChange={(next) => {
+          if (!next) setPreviewArtifact(null);
+        }}
+        root={repoRoot}
+        taskId={taskId}
+        artifact={previewArtifact}
+        onReveal={(p) => onRevealArtifact(p, taskId)}
+      />
     </section>
   );
 }

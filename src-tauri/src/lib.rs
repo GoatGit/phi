@@ -1638,6 +1638,7 @@ pub fn run() {
             tasks::discussion::task_discussion_update,
             tasks::discussion::task_discussion_say,
             tasks::commands::task_reveal_artifact,
+            tasks::commands::task_read_artifact,
             tasks::commands::task_archive,
             tasks::commands::task_discussion_derive,
             tasks::commands::task_discussion_convert,

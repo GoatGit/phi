@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   formatTaskCardDuration,
@@ -11,6 +11,7 @@ import {
   TaskResultCard,
   TaskRunCard,
 } from "@/components/bots/TaskRunCard";
+import { tasksApi } from "@/lib/api/tasks";
 
 describe("taskCardProtocol & inline cards", () => {
   it("roundtrips inline task card and task result messages safely", () => {
@@ -84,5 +85,37 @@ describe("taskCardProtocol & inline cards", () => {
     expect(screen.getByText("已交付完整对标分析。")).toBeTruthy();
     expect(screen.getByText("analysis.md")).toBeTruthy();
     expect(screen.getByText("42s")).toBeTruthy();
+  });
+
+  it("opens preview dialog when clicking an artifact chip", async () => {
+    const readSpy = vi.spyOn(tasksApi, "readArtifact").mockResolvedValue({
+      path: "backlog/analysis.md",
+      content: "# 对标分析正文",
+      size: 128,
+      truncated: false,
+      isBinary: false,
+    });
+    render(
+      <TaskResultCard
+        result={{
+          root: "/tmp/demo",
+          taskId: "TASK-42",
+          title: "修复终端全屏",
+          state: "done",
+          outcome: "已交付完整对标分析。",
+          artifacts: [{ label: "analysis.md", path: "backlog/analysis.md" }],
+          durationMs: 42000,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByText("analysis.md"));
+    await waitFor(() => {
+      expect(readSpy).toHaveBeenCalledWith("/tmp/demo", "backlog/analysis.md", {
+        taskId: "TASK-42",
+        binary: false,
+      });
+    });
+    expect(await screen.findByText("对标分析正文")).toBeTruthy();
+    readSpy.mockRestore();
   });
 });

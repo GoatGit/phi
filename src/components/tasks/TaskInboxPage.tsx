@@ -979,9 +979,13 @@ export function TaskInboxPage({
             toast.success(t("tasks.archived"));
           });
         }}
-        onRevealArtifact={(path) => {
+        onRevealArtifact={(path, taskId) => {
           if (!selectedItem || selectedItem.nodeId) return;
-          void tasksApi.revealArtifact(selectedItem.root, path);
+          void tasksApi.revealArtifact(
+            selectedItem.root,
+            path,
+            taskId ?? detail?.task.id,
+          );
         }}
         onRevealPath={(path) => {
           if (selectedItem?.nodeId) return;

@@ -66,8 +66,9 @@ pub(super) fn detail_with_links(
         .db
         .discussion_turns(&key, &detail.task.id)
         .map_err(|e| e.to_string())?;
-    detail.artifacts = crate::tasks::result::resolve(
+    detail.artifacts = crate::tasks::result::resolve_with_worktree(
         &workspace.root,
+        detail.task.worktree.as_deref(),
         &crate::tasks::result::artifacts(&detail.body),
     );
     Ok(detail)
@@ -483,15 +484,31 @@ pub fn task_set_session(
     detail_with_links(&state, &workspace, &detail.task.id)
 }
 
-/// 在文件管理器中显示一个产物。只接受仓库内、确实存在的文件。
+fn worktree_for_task(workspace: &document::Workspace, task_id: Option<&str>) -> Option<String> {
+    let id = task_id?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    repository::read(workspace, id)
+        .ok()
+        .and_then(|detail| detail.task.worktree)
+}
+
+/// 在文件管理器中显示一个产物。只接受仓库（或其独立工作树）内、确实存在的文件。
 #[tauri::command]
 pub async fn task_reveal_artifact(
     state: State<'_, AppState>,
     root: String,
     path: String,
+    task_id: Option<String>,
 ) -> Result<bool, String> {
     let workspace = open(&state, &root)?;
-    let target = crate::tasks::result::within_workspace(&workspace.root, &path)?;
+    let worktree = worktree_for_task(&workspace, task_id.as_deref());
+    let target = crate::tasks::result::within_workspace_or_worktree(
+        &workspace.root,
+        worktree.as_deref(),
+        &path,
+    )?;
     tauri::async_runtime::spawn_blocking(move || {
         tauri_plugin_opener::reveal_item_in_dir(&target)
             .map_err(|_| "无法在文件管理器中显示该文件".to_string())?;
@@ -499,6 +516,78 @@ pub async fn task_reveal_artifact(
     })
     .await
     .map_err(|e| format!("reveal-failed:{e}"))?
+}
+
+/// 安全读取任务产物用于弹窗预览：支持主仓库与独立工作树回退、文本截断与二进制 base64。
+#[tauri::command]
+pub async fn task_read_artifact(
+    state: State<'_, AppState>,
+    root: String,
+    path: String,
+    task_id: Option<String>,
+    binary: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let workspace = open(&state, &root)?;
+    let worktree = worktree_for_task(&workspace, task_id.as_deref());
+    let target = crate::tasks::result::within_workspace_or_worktree(
+        &workspace.root,
+        worktree.as_deref(),
+        &path,
+    )?;
+    let display_path = path.trim().to_string();
+    let want_binary = binary.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
+        if !meta.is_file() {
+            return Err("target-is-not-file".into());
+        }
+        if want_binary {
+            use base64::Engine as _;
+            const MAX_BINARY_BYTES: u64 = 16 * 1024 * 1024;
+            if meta.len() > MAX_BINARY_BYTES {
+                return Err("文件超过 16MB 预览上限，请在文件夹中显示后用外部应用打开".into());
+            }
+            let bytes = std::fs::read(&target).map_err(|e| format!("读取文件失败：{e}"))?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let mime = crate::net::commands::mime_for_extension(&display_path);
+            return Ok(serde_json::json!({
+                "path": display_path,
+                "mimeType": mime,
+                "base64": encoded,
+                "size": bytes.len(),
+                "truncated": false,
+                "isBinary": true,
+            }));
+        }
+        const MAX_TEXT_BYTES: usize = 256 * 1024;
+        let file = std::fs::File::open(&target).map_err(|e| format!("打开文件失败：{e}"))?;
+        let mut buf = Vec::with_capacity(MAX_TEXT_BYTES.min(meta.len() as usize) + 1);
+        file.take(MAX_TEXT_BYTES as u64 + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取文件失败：{e}"))?;
+        let truncated = buf.len() > MAX_TEXT_BYTES;
+        let is_binary = buf.iter().take(8192).any(|&b| b == 0);
+        if is_binary {
+            return Ok(serde_json::json!({
+                "path": display_path,
+                "content": "",
+                "size": meta.len(),
+                "truncated": truncated,
+                "isBinary": true,
+            }));
+        }
+        let (content, _) = crate::net::transport::truncate_utf8_bytes(&buf, MAX_TEXT_BYTES);
+        Ok(serde_json::json!({
+            "path": display_path,
+            "content": content,
+            "size": meta.len(),
+            "truncated": truncated,
+            "isBinary": false,
+        }))
+    })
+    .await
+    .map_err(|e| format!("读取产物失败：{e}"))?
 }
 
 #[tauri::command]

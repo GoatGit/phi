@@ -1596,11 +1596,11 @@ export function TaskBoardPage({
     });
   };
 
-  /** 在文件管理器中显示产物。路径由后端校验必须在仓库内。 */
-  const handleRevealArtifact = (path: string) => {
+  /** 在文件管理器中显示产物。路径由后端校验必须在仓库或其独立工作树内。 */
+  const handleRevealArtifact = (path: string, taskId?: string) => {
     if (!activeRoot) return;
     void tasksApi
-      .revealArtifact(activeRoot, path)
+      .revealArtifact(activeRoot, path, taskId ?? detail?.task.id)
       .catch((error) => toast.error(taskErrorMessage(error, t)));
   };
 

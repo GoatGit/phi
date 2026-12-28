@@ -77,6 +77,16 @@ export interface TaskArtifact {
   url: string | null;
 }
 
+export interface TaskArtifactPreview {
+  path: string;
+  content?: string;
+  base64?: string;
+  mimeType?: string;
+  size: number;
+  truncated: boolean;
+  isBinary: boolean;
+}
+
 export interface TaskAcceptanceItem {
   text: string;
   done: boolean;
@@ -278,9 +288,25 @@ export const tasksApi = {
       session,
       fingerprint,
     }),
-  /** 在文件管理器中显示一个产物（只接受仓库内确实存在的文件） */
-  revealArtifact: (root: string, path: string) =>
-    invoke<boolean>("task_reveal_artifact", { root, path }),
+  /** 在文件管理器中显示一个产物（支持主仓库与任务独立工作树回退） */
+  revealArtifact: (root: string, path: string, taskId?: string) =>
+    invoke<boolean>("task_reveal_artifact", {
+      root,
+      path,
+      taskId: taskId ?? null,
+    }),
+  /** 安全读取一个任务产物用于弹窗预览（支持文本与二进制 base64） */
+  readArtifact: (
+    root: string,
+    path: string,
+    opts?: { taskId?: string; binary?: boolean },
+  ) =>
+    invoke<TaskArtifactPreview>("task_read_artifact", {
+      root,
+      path,
+      taskId: opts?.taskId ?? null,
+      binary: opts?.binary ?? false,
+    }),
   linkSession: (
     root: string,
     taskId: string,
