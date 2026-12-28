@@ -11,7 +11,7 @@ const SITE_FILES = [
   { file: "website/ja/index.html", base: "website/ja" },
 ];
 
-describe("RSI Focus Round 1: website 32 apps & known-limitations v2.0.6", () => {
+describe("RSI Focus Round 1: website 32 apps & current known limitations", () => {
   it("lists exactly 32 built-in app pills with valid local logos across zh-CN/en/ja", () => {
     for (const { file, base } of SITE_FILES) {
       const html = read(file);
@@ -58,16 +58,16 @@ describe("RSI Focus Round 1: website 32 apps & known-limitations v2.0.6", () => 
     }
   });
 
-  it("updates docs/known-limitations.md and .en.md to v2.0.6 and mobile-v0.1.4", () => {
+  it("matches the desktop and mobile versions in both languages", () => {
+    const desktop = "v" + JSON.parse(read("package.json")).version;
+    const mobile = "mobile-v" + JSON.parse(read("mobile/package.json")).version;
     for (const file of [
       "docs/known-limitations.md",
       "docs/known-limitations.en.md",
     ]) {
       const doc = read(file);
-      expect(doc, `${file} must reference v2.0.6`).toContain("v2.0.6");
-      expect(doc, `${file} must reference mobile-v0.1.4`).toContain(
-        "mobile-v0.1.4",
-      );
+      expect(doc, file).toContain("`" + desktop + "`");
+      expect(doc, file).toContain("`" + mobile + "`");
       expect(doc, `${file} must mention 32`).toContain("32");
     }
   });

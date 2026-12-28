@@ -202,6 +202,22 @@
 
 ---
 
+### 批次 2026-12-28 · 按需启用的专业工作台
+
+| ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
+| --- | --- | --- | --- | --- |
+| `I-073` | `planned` | 视觉工作台 | 文字难描述具体界面位置 | [设计与验收](design/visual-studio.md)，先实现截图框选、并排比较与 Bot 草稿，再引入隔离网页预览和元素选取 |
+| `I-074` | `planned` | 专业能力插件化 | 专业工具挤占通用界面 | 核心管理权限与生命周期，按需加载官方面板，后续扩展布局和版本化接口 |
+| `I-075` | `backlog` | 独立桌面操作插件 | 原生界面需要自动交互验收 | 单独授权、可中止、操作留痕，与截图反馈分离 |
+| `I-076` | `planned` | 可靠性验收 | 多端改动易回归 | 统一检查和故障恢复演练，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-077` | `planned` | 浏览器与视觉插件 | 静态预览不能验证运行页 | 在 I-073 上增加隔离实时预览，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-078` | `planned` | SSH 运行服务 | 离开桌面后任务中断 | 能力探测、远端执行与恢复，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-079` | `planned` | 首页与统一布局 | 工具难找，项目切换费时 | 命令直达、待处理首页与布局恢复，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-080` | `planned` | 审阅与交付 | 检查失败后重复或漏派 | 事件重投、提交绑定和审批门禁，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-081` | `planned` | 移动提醒 | 跨设备等待时易错过回复 | 前台提醒、系统推送与原任务定位，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-082` | `planned` | 智能成本控制 | 未知费用易误判 | 显示单位成本并验证路由策略，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-083` | `planned` | 社区试用 | 难以复现用户卡点 | 体验指南、反馈表与公开演示，见[路线图](design/workbench-competition-roadmap.md) |
+
 ## 三、追加模板
 
 ```markdown
@@ -216,10 +232,10 @@
 
 ---
 
-## 四、当前进度快照（2026-12-24）
+## 四、当前进度快照（2026-12-28）
 
-- **总计**：70 项（`backlog: 0`，ID 无重复）
-- **`shipped`（65 项，92.9%）**：已落地并经类型检查 / 生产构建 / 单测或源码审计验证
-- **`wontfix`（1 项）**：`I-050`
-- **`planned`（4 项，诚实保留，未虚假标完成）**：
-  - 依赖外部证书 / 真机 / 其他 OS / 本地大模型分发（4）：`I-011`、`I-026`、`I-060`、`I-061`
+共 81 项，编号无重复。已交付 65 项，计划中 14 项，待评估 1 项，明确不做 1 项。
+
+- `planned` 包括依赖外部环境的 I-011、I-026、I-060、I-061，视觉与扩展能力 I-073、I-074，以及[八个建设方向](design/workbench-competition-roadmap.md) I-076 至 I-083。首批实现完成后仍按整体验收标准跟踪。
+- `backlog` 为 I-075，独立桌面操作涉及额外授权。
+- `wontfix` 为 I-050。

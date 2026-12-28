@@ -221,7 +221,7 @@ describe("RSI UX R02: 工作区终端状态连续性、分屏几何重排与跨�
     expect(registered).toBeTypeOf("function");
     const handled = registered!("close");
     expect(handled).toBe(true);
-    expect(requestClose).toHaveBeenCalledWith(s1);
+    expect(requestClose).toHaveBeenCalledWith(s1, false, []);
 
     // 点击新建终端按钮仍正常工作
     await userEvent.click(screen.getByRole("button", { name: "新建终端" }));

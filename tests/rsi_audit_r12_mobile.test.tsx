@@ -6,9 +6,10 @@ const read = (rel: string) =>
   fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
 
 describe("R12: mobile draft isolation, voice autoStop/functional update, status normalization & push unregister contract", () => {
-  it("ChatTab guards localStorage draft writes with loadedDraftKeyRef", () => {
+  it("ChatTab guards localStorage draft writes until the matching draft key has loaded", () => {
     const src = read("mobile/src/components/ChatTab.tsx");
-    expect(src).toContain("loadedDraftKeyRef");
+    expect(src).toContain("setLoadedDraftKey(draftCacheKey)");
+    expect(src).toContain("if (!draftCacheKey || loadedDraftKey !== draftCacheKey) return;");
   });
 
   it("TasksTab uses functional setFlashText update, passes autoStop callback to voice.start, and normalizes status in OptionSheet", () => {

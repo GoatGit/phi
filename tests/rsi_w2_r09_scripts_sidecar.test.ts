@@ -26,6 +26,9 @@ describe("RSI W2 R09: build scripts atomic/cleanup safety & sidecar-connectors s
     expect(src.includes("secrets.runtimeToken")).toBe(true);
     expect(src.includes("Number.isInteger(port)")).toBe(true);
     expect(src.includes("port <= 65535")).toBe(true);
-    expect(src.includes("resolvePort(")).toBe(true);
+    expect(src).toContain("port >= 0");
+    expect(src).toContain("port: requestedPort");
+    expect(src).toContain('publicOrigin: `http://${hostname}:${info.port}`');
+    expect(src).toContain("!secrets.encryptionKey.trim()");
   });
 });

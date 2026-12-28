@@ -70,7 +70,7 @@ describe("RSI Cut V3-R4: Tier 4 review fixes (ReDoS, code fence, portal, workspa
     expect(sheet).toContain("createPortal");
     expect(chat).toMatch(/handleWorkspaceChange[\s\S]{0,160}if\s*\(root\s*===\s*selectedWs\)/);
     expect(chat).toContain("panelError");
-    expect(tasks).toContain("if (next === statusTask.status)");
+    expect(tasks).toContain("if (next === normalizeTaskStatus(statusTask.status)) return;");
     expect(review).toContain('f.status === "UU"');
     expect(devices).toContain('effectiveMode === "code"');
   });

@@ -16,8 +16,10 @@ describe("RSI Cut V5-R3: App refresh ordering, honest push toggle, terminal stde
 
   it("prevents fake-success push enable, shows both stdout and stderr in terminal, and adds A11y attributes in DevicesTab", () => {
     const dev = read("mobile/src/components/DevicesTab.tsx");
-    // Must check empty token before enabling push
-    expect(dev).toMatch(/if\s*\(nextEnabled\s*&&\s*!pushToken\.trim\(\)\)/);
+    expect(dev).toContain("useSystem ? await requestPushToken() : manual");
+    expect(dev).toContain("useSystem && !prefs.nativePushAvailable");
+    expect(dev).not.toContain("setPushEnabled(nextEnabled)");
+    expect(dev).toContain("setPushEnabled(updated.pushEnabled)");
     // Must render both stdout and stderr without swallowing stderr
     expect(dev).toContain("[termOut.stdout, termOut.stderr]");
     // Switch semantics & alerts & input labels

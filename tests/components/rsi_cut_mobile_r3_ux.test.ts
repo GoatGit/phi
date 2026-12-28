@@ -24,7 +24,9 @@ describe("RSI Cut R3: mobile DTO alignment, error formatting, cancel requestId &
     expect(fmt("permission-denied:tasks")).toContain("任务权限");
     expect(strip("请确认方案 [[AWAIT_USER]]")).toBe("请确认方案");
     expect(
-      parseStatus("## main...origin/main\n M src/a.ts\n?? src/new.ts\nD  old.ts\n"),
+      parseStatus(
+        "## main...origin/main\n M src/a.ts\n?? src/new.ts\nD  old.ts\n",
+      ),
     ).toEqual([
       { status: "M", path: "src/a.ts" },
       { status: "??", path: "src/new.ts" },
@@ -58,7 +60,10 @@ describe("RSI Cut R3: mobile DTO alignment, error formatting, cancel requestId &
     expect(app).toContain('effectiveTab === "chat"');
     expect(app).toContain('effectiveTab === "devices"');
     expect(app).toContain("<ChatTab key={activeNode.nodeId}");
-    expect(app).toContain("<TasksTab key={activeNode.nodeId}");
+    expect(app).toMatch(
+      /<TasksTab\s+key=\{activeNode\.nodeId \+ ":" \+ \(taskWake\?\.id \?\? ""\)\}/,
+    );
+    expect(app).toContain("taskWake?.fromNodeId === activeNode.nodeId");
     expect(app).toContain("<ReviewTab key={activeNode.nodeId}");
     expect(app).toContain('removeMobileCache("selected-node")');
   });

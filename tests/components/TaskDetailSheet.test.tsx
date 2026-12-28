@@ -177,7 +177,7 @@ describe("TaskDetailSheet — 结果与产物", () => {
     await user.click(
       screen.getByRole("button", { name: zh.tasks.result.reveal }),
     );
-    expect(onRevealArtifact).toHaveBeenCalledWith("daily/report.md");
+    expect(onRevealArtifact).toHaveBeenCalledWith("daily/report.md", "TASK-1");
 
     const result = screen.getByRole("region", {
       name: zh.tasks.result.title,

@@ -117,6 +117,13 @@ jobs:
           # 侧车全部拉起来跑一遍；现在它单独算一类，交给下面那个十几秒的 job 做结构校验。
           filters: |
             frontend:
+              - "sidecar-connectors/**"
+              - "workers/net-broker/**"
+              - "scripts/**.py"
+              - "scripts/tests/**"
+              - "mobile/src/**"
+              - "mobile/tsconfig.json"
+              - "mobile/package.json"
               - "src/**"
               - "tests/**"
               - "index.html"
@@ -131,6 +138,9 @@ jobs:
               - "postcss.config.cjs"
               - "components.json"
             backend:
+              - "scripts/workbench_drill.py"
+              - "scripts/runtime_probe.py"
+              - "crates/phi-mesh-core/**"
               - "src-tauri/**"
               - "rust-toolchain.toml"
             sidecar:
@@ -289,8 +299,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check browser, mobile wake delivery and remote jobs
+        run: |
+          npm ci --prefix sidecar-connectors --ignore-scripts
+          npm ci --prefix workers/net-broker --ignore-scripts
+          node scripts/build-connectors-sidecar.mjs
+          node --test sidecar-connectors/src/design-browser.test.mjs
+          node --experimental-strip-types --test workers/net-broker/test/*.test.mjs
+          python3 -B -m unittest scripts.tests.test_runtime_probe scripts.tests.test_runtime_jobs scripts.tests.test_runtime_flow scripts.tests.test_runtime_session scripts.tests.test_runtime_cloud scripts.tests.test_runtime_install scripts.tests.test_runtime_reconnect scripts.tests.test_workbench_benchmark
+
       - name: TypeScript type check
         run: pnpm typecheck
+
+      - name: Type check and build mobile renderer
+        run: pnpm -C mobile typecheck && pnpm -C mobile build
 
       - name: Check formatting
         run: pnpm format:check
@@ -403,8 +425,8 @@ jobs:
       - name: Check Rust formatting
         run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
 
-      - name: Set up Python for embedded Ghostty
-        if: runner.os == 'macOS'
+      - name: Set up Python for embedded Ghostty and recovery drills
+        if: runner.os == 'macOS' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -423,6 +445,16 @@ jobs:
       # 它们一旦跑起来就该跑全量。
       - name: Run tests
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci
+
+      - name: Repeat scheduler recovery and event replay in 30 fresh processes
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          python scripts/workbench_drill.py
+          cargo build --manifest-path src-tauri/Cargo.toml --bin phi
+          executable="src-tauri/target/debug/phi"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then executable+=".exe"; fi
+          python scripts/workbench_drill.py --app "$executable"
 
   backend-windows-wsl2:
     name: Backend Checks (Windows + WSL2 home)

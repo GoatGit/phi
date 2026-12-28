@@ -239,7 +239,7 @@ describe("RSI Cut R03: 富文本代码卡片、一键沉淀记忆、升格任务
       "thr-mounted",
       "先补边界测试再改 UI",
       true,
-      { maxHops: 2, mode: "relay" },
+      { attachedPaths: [], maxHops: 2, mode: "relay" },
     );
 
     // 4. 手动结束本轮接力

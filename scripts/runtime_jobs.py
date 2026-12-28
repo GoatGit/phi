@@ -1,0 +1,217 @@
+"""Run named jobs on a trusted POSIX host. See --help for the host configuration."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = Path.home() / ".local/share/phi/jobs"
+CONFIG = Path.home() / ".config/phi/jobs.json"
+PAGE = 32768
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
+ACTIVE = {"starting", "running"}
+
+
+def validate(request):
+    if not isinstance(request, dict) or set(request) != {"version", "action", "id", "job", "cursor"}:
+        raise ValueError("invalid request")
+    if type(request["version"]) is not int or request["version"] != 1:
+        raise ValueError("unsupported protocol")
+    if request["action"] not in ("start", "status", "cancel"):
+        raise ValueError("invalid action")
+    if type(request["cursor"]) is not int or not 0 <= request["cursor"] < 2**63:
+        raise ValueError("invalid byte cursor")
+    for field in ("id", "job"):
+        if not isinstance(request[field], str) or not NAME.fullmatch(request[field]):
+            raise ValueError("invalid job or request ID")
+
+
+def configuration():
+    meta = CONFIG.stat()
+    if meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise ValueError("jobs.json must be private and owned by this account")
+    entries = json.loads(CONFIG.read_text(encoding="utf-8"))
+    if not isinstance(entries, dict):
+        raise ValueError("invalid jobs configuration")
+    return entries
+
+
+def approved(name):
+    spec = configuration()[name]
+    root, argv = spec["cwd"], spec["argv"]
+    if not isinstance(argv, list) or not argv or not all(isinstance(s, str) for s in argv):
+        raise ValueError("invalid argv")
+    if not Path(root).is_absolute() or not Path(argv[0]).is_absolute():
+        raise ValueError("use absolute paths for cwd and executable")
+    timeout = spec.get("timeout", 3600)
+    if type(timeout) is not int or not 1 <= timeout <= 86400:
+        raise ValueError("timeout must be between 1 and 86400 seconds")
+    return root, argv, timeout
+
+
+def save(folder, state):
+    temp = folder / "next.json"
+    with temp.open("w", encoding="utf-8") as file:
+        json.dump(state, file)
+        file.flush()
+        os.fsync(file.fileno())
+    temp.replace(folder / "state.json")
+
+
+def supervise(folder, lock):
+    # The inherited descriptor keeps the job lease alive after the SSH session exits.
+    state = json.loads((folder / "state.json").read_text())
+    proc = None
+    try:
+        cwd, argv, limit = approved(state["job"])
+        if (folder / "cancel").exists():
+            state["status"] = "cancelled"
+            return
+        with (folder / "output").open("wb") as log:
+            proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+            deadline = time.monotonic() + limit
+            state.update(status="running", startedAt=int(time.time()))
+            save(folder, state)
+            while proc.poll() is None:
+                cancel = (folder / "cancel").exists()
+                if cancel or time.monotonic() >= deadline or log.tell() >= 64 * 1024**2:
+                    state["status"] = "cancelled" if cancel else "limit"
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    break
+                time.sleep(0.1)
+            state["exitCode"] = proc.wait()
+            if state["status"] == "running":
+                state["status"] = "succeeded" if not proc.returncode else "failed"
+    except Exception:
+        state["status"] = "failed"
+        if proc and proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+    finally:
+        state["finishedAt"] = int(time.time())
+        save(folder, state)
+        os.close(lock)
+
+
+def respond(request):
+    import fcntl
+    if (isinstance(request, dict) and type(request.get("version")) is int
+            and request == {"version": 1, "action": "catalog"}):
+        names = sorted(name for name in configuration() if NAME.fullmatch(name))
+        if len(names) > 256:
+            raise ValueError("too many jobs for catalog")
+        return {"version": 1, "jobs": names}
+    validate(request)
+    os.umask(0o077)
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    job_id = request["id"]
+    folder = ROOT / job_id
+    action = request["action"]
+    with (ROOT / ".registry").open("a") as registry:
+        fcntl.flock(registry, fcntl.LOCK_EX)
+        if not folder.exists():
+            if action != "start":
+                raise ValueError("unknown job ID")
+            approved(request["job"])
+            folder.mkdir(mode=0o700)
+            state = dict(version=1, id=job_id, job=request["job"], status="starting")
+            save(folder, state)
+            with (folder / "lease").open("a") as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()),
+                                  "_worker", job_id, str(lease.fileno())],
+                                 pass_fds=(lease.fileno(),), start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+        state = json.loads((folder / "state.json").read_text())
+        if state["job"] != request["job"]:
+            raise ValueError("ID already used for a different job")
+        if state["status"] in ACTIVE:
+            with (folder / "lease").open("a") as lease:
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if action == "cancel":
+                        (folder / "cancel").touch()
+                else:
+                    state = json.loads((folder / "state.json").read_text())
+                    if state["status"] in ACTIVE:
+                        state["status"] = "interrupted"
+                        save(folder, state)
+        state["cancelRequested"] = (folder / "cancel").exists()
+    cursor = request["cursor"]
+    chunk = b""
+    log = folder / "output"
+    size = log.stat().st_size if log.exists() else 0
+    if cursor > size:
+        raise ValueError("cursor past end of log")
+    if cursor < size:
+        with log.open("rb") as stream:
+            stream.seek(cursor)
+            chunk = stream.read(PAGE)
+    return dict(state, nextCursor=cursor + len(chunk), more=cursor + len(chunk) < size,
+                outputBase64=base64.b64encode(chunk).decode("ascii"))
+
+
+def main():
+    if sys.argv[1:2] == ["_worker"]:
+        if not NAME.fullmatch(sys.argv[2]):
+            raise ValueError("invalid job ID")
+        supervise(ROOT / sys.argv[2], int(sys.argv[3]))
+        return
+    if sys.argv[1:] == ["_serve"]:
+        result = respond(json.loads(sys.stdin.buffer.read(4096)))
+    else:
+        parser = argparse.ArgumentParser(description=__doc__, epilog=(
+            'Host: install this file at ~/.local/share/phi/runtime_jobs.py and create a private '
+            '~/.config/phi/jobs.json (chmod 600), e.g. '
+            '{"check":{"cwd":"/path/project","argv":["/usr/bin/git","status","--short"]}}. '
+            'Use a fresh ID for each run. Logs are base64 encoded with a byte cursor.'))
+        parser.add_argument("action", choices=["start", "status", "cancel", "catalog"])
+        parser.add_argument("job", nargs="?")
+        parser.add_argument("id", nargs="?")
+        parser.add_argument("--cursor", type=int, default=0)
+        parser.add_argument("--ssh", metavar="ALIAS")
+        args = vars(parser.parse_args())
+        host = args.pop("ssh")
+        request = dict(args, version=1)
+        if request["action"] == "catalog":
+            if request["job"] or request["id"] or request["cursor"]:
+                parser.error("catalog takes no job, id or cursor")
+            request = {"version": 1, "action": "catalog"}
+        else:
+            validate(request)
+        if host is None:
+            result = respond(request)
+        else:
+            if not NAME.fullmatch(host):
+                raise ValueError("invalid SSH alias")
+            command = ["ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+                       "-oForwardAgent=no", "-oForwardX11=no", "-oClearAllForwardings=yes",
+                       "-oConnectTimeout=5", "--", host,
+                       'python3 -I "$HOME/.local/share/phi/runtime_jobs.py" _serve']
+            reply = subprocess.run(command, input=json.dumps(request).encode(),
+                                   stdout=subprocess.PIPE, check=True, timeout=15)
+            result = json.loads(reply.stdout)
+            if request["action"] == "catalog":
+                names = result.get("jobs")
+                if (result.get("version") != 1 or not isinstance(names, list) or len(names) > 256
+                        or not all(isinstance(s, str) and NAME.fullmatch(s) for s in names)):
+                    raise ValueError("invalid catalog")
+                result = {"version": 1, "jobs": names}
+            elif any(result.get(key) != request[key] for key in ("version", "id", "job")):
+                raise ValueError("unexpected job reply")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"job request failed: {error}")

@@ -15,7 +15,7 @@ PHI 是你的多 Bots 工作台，一个人指挥上百个 AI Bots 干活。拉�
 
 简体中文 · [English](README.en.md)
 
-[下载安装](https://github.com/GoatGit/phi/releases/latest) · [官网](https://usephi.dev) · [快速上手](docs/getting-started.md) · [文档](docs/README.md) · [反馈问题](https://github.com/GoatGit/phi/issues/new/choose)
+[下载安装](https://github.com/GoatGit/phi/releases/latest) · [官网](https://usephi.dev) · [快速上手](docs/getting-started.md) · [文档](docs/README.md) · [五分钟体验视觉反馈](docs/guides/workbench-first-run.md) · [反馈问题](https://github.com/GoatGit/phi/issues/new/choose)
 
 </div>
 
