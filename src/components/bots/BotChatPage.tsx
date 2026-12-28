@@ -267,6 +267,7 @@ interface BotChatPageProps {
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
   onOpenWorkspaceFiles?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
+  onOpenWorker?: (root: string, taskId: string) => void | Promise<unknown>;
 }
 
 const MAX_ARENA_BOTS = 4;
@@ -364,6 +365,7 @@ export function BotChatPage({
   onOpenWorkspaceBoard,
   onOpenWorkspaceFiles,
   onOpenWorkspaceTerminal,
+  onOpenWorker,
 }: BotChatPageProps) {
   const { t } = useTranslation();
   const targetId = targetKind === "bot" ? (bot?.id ?? "") : (group?.id ?? "");
@@ -676,6 +678,7 @@ export function BotChatPage({
   draftRef.current = draft;
   const blueprintSeqRef = useRef(0);
   const blueprintSubmittingRef = useRef(false);
+  const taskSubmittingRef = useRef(false);
   useEffect(() => {
     const id = draftOwnerThreadRef.current;
     if (!id || id !== activeThreadIdRef.current) return;
@@ -1899,9 +1902,10 @@ export function BotChatPage({
 
   const handleConfirmTask = useCallback(
     async (res: TaskConfirmResult) => {
-      if (!targetId) return;
+      if (!targetId || taskSubmittingRef.current) return;
       const wsRoot = activeThread?.workspaceRoot ?? defaultWorkspace ?? null;
       const threadId = activeThreadIdRef.current;
+      taskSubmittingRef.current = true;
       setTaskSubmitting(true);
       try {
         // 统一执行归属（消除双重跑）：
@@ -1928,11 +1932,19 @@ export function BotChatPage({
           setDraft("");
           setAttachments([]);
           if (threadId) {
-            await superAgentApi
-              .linkOriginThread(wsRoot, detail.task.id, threadId)
-              .catch(() => {});
-            await superAgentApi
-              .postTaskCard(
+            try {
+              await superAgentApi.linkOriginThread(
+                wsRoot,
+                detail.task.id,
+                threadId,
+              );
+            } catch (linkErr) {
+              toast.warning(
+                `任务已创建，但绑定结果回流失败：${linkErr instanceof Error ? linkErr.message : String(linkErr)}`,
+              );
+            }
+            try {
+              await superAgentApi.postTaskCard(
                 threadId,
                 formatTaskCardMessage({
                   kind: "board",
@@ -1942,8 +1954,12 @@ export function BotChatPage({
                   assignee: assigneeName ?? null,
                 }),
                 "任务已派发",
-              )
-              .catch(() => {});
+              );
+            } catch (cardErr) {
+              toast.warning(
+                `任务已创建，但写入会话任务卡失败：${cardErr instanceof Error ? cardErr.message : String(cardErr)}`,
+              );
+            }
           }
           toast.success(`已创建任务 ${detail.task.id}，正在启动…`);
           void superAgentApi.start(wsRoot, detail.task.id).catch((e) => {
@@ -1972,8 +1988,8 @@ export function BotChatPage({
         setDraft("");
         setAttachments([]);
         if (threadId && isTauri()) {
-          await superAgentApi
-            .postTaskCard(
+          try {
+            await superAgentApi.postTaskCard(
               threadId,
               formatTaskCardMessage({
                 kind: "spec",
@@ -1983,8 +1999,12 @@ export function BotChatPage({
                 pattern: res.pattern,
               }),
               res.triggerKind === "once" ? "任务已派发" : "自动化规则",
-            )
-            .catch(() => {});
+            );
+          } catch (cardErr) {
+            toast.warning(
+              `规则已创建，但写入会话卡片失败：${cardErr instanceof Error ? cardErr.message : String(cardErr)}`,
+            );
+          }
         }
         if (res.triggerKind === "once") {
           toast.success("已创建任务，正在执行…");
@@ -1999,6 +2019,7 @@ export function BotChatPage({
       } catch (e) {
         toast.error(e instanceof Error ? e.message : String(e));
       } finally {
+        taskSubmittingRef.current = false;
         setTaskSubmitting(false);
       }
     },
@@ -2908,6 +2929,7 @@ export function BotChatPage({
                       }}
                       onOpenWorkspaceBoard={onOpenWorkspaceBoard}
                       onOpenWorkspaceTerminal={onOpenWorkspaceTerminal}
+                      onOpenWorker={onOpenWorker}
                     />
                   </div>
                 );
@@ -4215,6 +4237,7 @@ function MessageBubble({
   onApplyBlueprint,
   onOpenWorkspaceBoard,
   onOpenWorkspaceTerminal,
+  onOpenWorker,
 }: {
   message: BotMessage;
   allBots: RouterAgent[];
@@ -4233,6 +4256,7 @@ function MessageBubble({
   onApplyBlueprint?: (bp: TeamBlueprint) => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
+  onOpenWorker?: (root: string, taskId: string) => void | Promise<unknown>;
 }) {
   const { t } = useTranslation();
   const [steerText, setSteerText] = useState("");
@@ -4430,6 +4454,19 @@ function MessageBubble({
               </div>
             )}
           </div>
+        ) : inlineTaskCard ? (
+          <TaskRunCard
+            card={inlineTaskCard}
+            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+            onOpenWorkspaceTerminal={onOpenWorkspaceTerminal}
+            onOpenWorker={onOpenWorker}
+          />
+        ) : inlineTaskResult ? (
+          <TaskResultCard
+            result={inlineTaskResult}
+            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
+            onQuoteReply={onQuoteReply}
+          />
         ) : message.status === "error" ? (
           <div className="flex items-start justify-between gap-3 rounded-card border border-danger bg-danger-soft p-3 text-caption text-danger-text">
             <div className="flex items-start gap-2">
@@ -4448,18 +4485,6 @@ function MessageBubble({
               <span>{t("bots.retry")}</span>
             </Button>
           </div>
-        ) : inlineTaskCard ? (
-          <TaskRunCard
-            card={inlineTaskCard}
-            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
-            onOpenWorkspaceTerminal={onOpenWorkspaceTerminal}
-          />
-        ) : inlineTaskResult ? (
-          <TaskResultCard
-            result={inlineTaskResult}
-            onOpenWorkspaceBoard={onOpenWorkspaceBoard}
-            onQuoteReply={onQuoteReply}
-          />
         ) : (
           <div
             data-message-body

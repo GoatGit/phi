@@ -796,6 +796,7 @@ export function WorkspacePage({
                 (err) => toast.error(humanizeError(err)),
               );
             }}
+            onOpenWorker={onOpenWorker}
           />
         ) : tab === "board" ? (
           <TaskBoardPage

@@ -68,8 +68,8 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
                 || d.starts_with("queued-exhausted:")
         });
     // 每次 tick 后检查是否有绑定发起会话的任务进入终态/待确认态（按 last_notified_key 去重，
-    // 确保 force_end_settle 等非 tick 转移也能回流汇报）。
-    notify_origin_threads(app, db.as_ref());
+    // 在 NOTIFY_LOCK 内走 spawn_blocking，防止并发 kick 重复汇报或阻塞 async runtime）。
+    notify_origin_threads(app, db.clone()).await;
     if has_transitions {
         emit_router_updated(app, "tick");
         if !report.report.needs_you.is_empty() {
@@ -214,81 +214,105 @@ pub(crate) fn emit_router_updated(app: &tauri::AppHandle, reason: &str) {
     );
 }
 
+/// 串行化终态回流汇报，防止定时 tick 与手动 kick 并发插入重复结果卡。
+static NOTIFY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// 当看板任务进入 Done / NeedsYou / Failed 时，把 `## 结果` 与 `## 产物`
 /// 自动回流到发起该任务的会话线程，并标记去重键避免重复汇报。
-pub(crate) fn notify_origin_threads(app: &tauri::AppHandle, db: &crate::Database) {
-    let Ok(pending) = db.list_unnotified_origin_threads() else {
-        return;
-    };
-    for notice in pending {
-        let Ok(Some(thread)) = db.get_bot_thread(&notice.thread_id) else {
-            let _ = db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
-            continue;
+pub(crate) async fn notify_origin_threads(
+    app: &tauri::AppHandle,
+    db: std::sync::Arc<crate::Database>,
+) {
+    let _guard = NOTIFY_LOCK.lock().await;
+    let events = match tokio::task::spawn_blocking(move || {
+        let Ok(pending) = db.list_unnotified_origin_threads() else {
+            return Vec::new();
         };
-        let (title, outcome, artifacts) =
-            match crate::tasks::document::open(std::path::Path::new(&notice.root))
-                .and_then(|ws| crate::tasks::repository::read(&ws, &notice.task_id))
-            {
-                Ok(detail) => {
-                    let out = detail.outcome.unwrap_or_default();
-                    let arts: Vec<serde_json::Value> = detail
-                        .artifacts
-                        .into_iter()
-                        .take(8)
-                        .map(|a| serde_json::json!({ "label": a.label, "path": a.path }))
-                        .collect();
-                    (detail.task.title, out, arts)
-                }
-                Err(_) => (notice.task_id.clone(), String::new(), Vec::new()),
+        let mut emitted = Vec::new();
+        for notice in pending {
+            let Ok(Some(thread)) = db.get_bot_thread(&notice.thread_id) else {
+                let _ =
+                    db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
+                continue;
             };
-        let payload = serde_json::json!({
-            "root": notice.root,
-            "taskId": notice.task_id,
-            "title": title,
-            "state": notice.state,
-            "outcome": outcome,
-            "artifacts": artifacts,
-            "detail": notice.detail,
-            "attempts": notice.attempts,
-            "durationMs": notice.duration_ms,
-            "workerApp": notice.worker_app,
-        });
-        let content = format!("[[PHI_TASK_RESULT:{payload}]]");
-        let sender_name = match notice.state.as_str() {
-            "done" => "任务已完成",
-            "needs-you" => "任务待你确认",
-            _ => "任务执行失败",
-        };
-        if db
-            .insert_bot_message(crate::bots::model::BotMessage {
-                id: uuid::Uuid::new_v4().to_string(),
-                thread_id: thread.id.clone(),
-                sender_kind: crate::bots::model::MessageSenderKind::Bot,
-                sender_bot_id: None,
-                sender_name: sender_name.into(),
-                content,
-                attachments: Vec::new(),
-                status: if notice.state == "failed" {
-                    crate::bots::model::MessageStatus::Error
-                } else {
-                    crate::bots::model::MessageStatus::Done
-                },
-                hop_index: 0,
-                duration_ms: notice.duration_ms,
-                created_at: store::now_ms(),
-            })
-            .is_ok()
-        {
-            let _ = db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
-            let _ = app.emit(
-                "bot:thread-updated",
-                serde_json::json!({
+            let (title, outcome, artifacts) =
+                match crate::tasks::document::open(std::path::Path::new(&notice.root))
+                    .and_then(|ws| crate::tasks::repository::read(&ws, &notice.task_id))
+                {
+                    Ok(detail) => {
+                        let raw_out = detail.outcome.unwrap_or_default();
+                        let out = if raw_out.chars().count() > 2000 {
+                            let clipped: String = raw_out.chars().take(2000).collect();
+                            format!("{clipped}…")
+                        } else {
+                            raw_out
+                        };
+                        let resolved_arts = crate::tasks::result::resolve_with_worktree(
+                            std::path::Path::new(&notice.root),
+                            detail.task.worktree.as_deref(),
+                            &crate::tasks::result::artifacts(&detail.body),
+                        );
+                        let arts: Vec<serde_json::Value> = resolved_arts
+                            .into_iter()
+                            .take(8)
+                            .map(|a| serde_json::json!({ "label": a.label, "path": a.path }))
+                            .collect();
+                        (detail.task.title, out, arts)
+                    }
+                    Err(_) => (notice.task_id.clone(), String::new(), Vec::new()),
+                };
+            let payload = serde_json::json!({
+                "root": notice.root,
+                "taskId": notice.task_id,
+                "title": title,
+                "state": notice.state,
+                "outcome": outcome,
+                "artifacts": artifacts,
+                "detail": notice.detail,
+                "attempts": notice.attempts,
+                "durationMs": notice.duration_ms,
+                "workerApp": notice.worker_app,
+            });
+            let content = format!("[[PHI_TASK_RESULT:{payload}]]");
+            let sender_name = match notice.state.as_str() {
+                "done" => "任务已完成",
+                "needs-you" => "任务待你确认",
+                _ => "任务执行失败",
+            };
+            if db
+                .insert_bot_message(crate::bots::model::BotMessage {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    thread_id: thread.id.clone(),
+                    sender_kind: crate::bots::model::MessageSenderKind::Bot,
+                    sender_bot_id: None,
+                    sender_name: sender_name.into(),
+                    content,
+                    attachments: Vec::new(),
+                    status: crate::bots::model::MessageStatus::Done,
+                    hop_index: 0,
+                    duration_ms: notice.duration_ms,
+                    created_at: store::now_ms(),
+                })
+                .is_ok()
+            {
+                let _ =
+                    db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
+                emitted.push(serde_json::json!({
                     "threadId": thread.id,
                     "targetKind": thread.target_kind.as_str(),
                     "targetId": thread.target_id,
-                }),
-            );
+                }));
+            }
         }
+        emitted
+    })
+    .await
+    {
+        Ok(list) => list,
+        Err(_) => return,
+    };
+    for payload in events {
+        let _ = app.emit("bot:thread-updated", payload);
     }
 }
 

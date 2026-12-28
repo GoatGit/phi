@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,6 +51,7 @@ export interface TaskRunCardProps {
   card: InlineTaskCard;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
+  onOpenWorker?: (root: string, taskId: string) => void | Promise<unknown>;
 }
 
 /**
@@ -60,29 +61,51 @@ export function TaskRunCard({
   card,
   onOpenWorkspaceBoard,
   onOpenWorkspaceTerminal,
+  onOpenWorker,
 }: TaskRunCardProps) {
   const [run, setRun] = useState<RouterTaskRun | null>(null);
   const [spec, setSpec] = useState<TaskSpec | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setRun(null);
+    setSpec(null);
+    setLoaded(false);
+  }, [card.kind, card.root, card.specId, card.taskId]);
 
   const refresh = useCallback(async () => {
     if (!isTauri()) return;
+    const seq = ++seqRef.current;
     if (card.kind === "board" && card.root && card.taskId) {
       try {
         const status = await superAgentApi.status();
+        if (!mountedRef.current || seq !== seqRef.current) return;
         const found = status.runs.find(
           (r) => r.root === card.root && r.taskId === card.taskId,
         );
         setRun(found ?? null);
+        setLoaded(true);
       } catch {
-        // ignore transient refresh failure
+        if (mountedRef.current && seq === seqRef.current) setLoaded(true);
       }
     } else if (card.kind === "spec" && card.specId) {
       try {
         const list = await taskSpecsApi.list();
+        if (!mountedRef.current || seq !== seqRef.current) return;
         setSpec(list.find((s) => s.id === card.specId) ?? null);
+        setLoaded(true);
       } catch {
-        // ignore transient refresh failure
+        if (mountedRef.current && seq === seqRef.current) setLoaded(true);
       }
     }
   }, [card.kind, card.root, card.specId, card.taskId]);
@@ -153,7 +176,7 @@ export function TaskRunCard({
     );
   }
 
-  const stateKey = run?.state ?? "queued";
+  const stateKey = run?.state ?? (loaded ? "idle" : "queued");
   const meta = STATE_META[stateKey] ?? STATE_META.queued;
   const canPause = stateKey === "working" || stateKey === "dispatched";
   const canRetry =
@@ -206,15 +229,15 @@ export function TaskRunCard({
             onClick={async () => {
               setBusy(true);
               try {
-                const opened = await superAgentApi.openWorker(
-                  card.root!,
-                  card.taskId!,
-                );
-                onOpenWorkspaceTerminal?.(card.root!, opened.appId);
+                if (onOpenWorker) {
+                  await onOpenWorker(card.root!, card.taskId!);
+                } else {
+                  onOpenWorkspaceTerminal?.(card.root!, run?.workerApp ?? undefined);
+                }
               } catch (err) {
                 toast.error(err instanceof Error ? err.message : String(err));
               } finally {
-                setBusy(false);
+                if (mountedRef.current) setBusy(false);
               }
             }}
           >
