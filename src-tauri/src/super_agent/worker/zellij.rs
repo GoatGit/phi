@@ -200,25 +200,24 @@ impl ZellijWorkers {
     /// 这里不能用 `list-sessions`：它把「可以复活的历史会话」也列出来，
     /// 机器重启后 `phi-workers` 会以 `EXITED - attach to resurrect` 的身份出现，
     /// 拿它当「还在」会让第一次派发直接撞上 "There is no active session"。
-    /// `list-panes` 只问活着的 server，答不上来就是没有。
+    /// 同时注意 zellij 0.46.0 在**别的**会话存在时，对不存在的 `--session` 执行
+    /// `action list-panes -a -j` 会**返回退出码 0**，把提示写到 stderr、把其它会话列表
+    /// 写到 stdout！因此必须同时校验 stderr 不含会话缺失文案且 stdout 是合法 JSON。
     fn session_active_in(&self, session: &str) -> bool {
-        self.run(&["--session", session, "action", "list-panes", "-a", "-j"])
-            .map(|output| output.status.success())
-            .unwrap_or(false)
+        matches!(self.panes_in(session), Ok(_))
     }
 
     fn panes_in(&self, session: &str) -> Result<Vec<PaneState>, String> {
         let output = self.run(&["--session", session, "action", "list-panes", "-a", "-j"])?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if is_session_missing_stderr(&stderr) {
+            return Err("zellij-session-missing".into());
+        }
         if !output.status.success() {
-            let reason = String::from_utf8_lossy(&output.stderr);
-            let lower = reason.to_ascii_lowercase();
-            if lower.contains("no active session")
-                || lower.contains("session not found")
-                || lower.contains("not found")
-            {
+            if stderr.to_ascii_lowercase().contains("not found") {
                 return Err("zellij-session-missing".into());
             }
-            return Err(format!("zellij-list-panes-failed:{}", reason.trim()));
+            return Err(format!("zellij-list-panes-failed:{}", stderr.trim()));
         }
         parse_panes(&String::from_utf8_lossy(&output.stdout))
     }
@@ -276,7 +275,8 @@ impl ZellijWorkers {
         let output = self
             .run(&["--session", session, "action", "list-tabs", "-a", "-j"])
             .ok()?;
-        if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() || is_session_missing_stderr(&stderr) {
             return None;
         }
         parse_tab_fullscreen(&String::from_utf8_lossy(&output.stdout), tab_id)
@@ -547,16 +547,24 @@ impl ZellijWorkers {
         argv: &[String],
     ) -> Result<String, String> {
         self.ensure_session_in(session)?;
+        let mut last_err = String::from("empty-pane-list");
         let initial_pane = (0..READY_ATTEMPTS).find_map(|_| {
-            if let Ok(panes) = self.panes_in(session) {
-                if let Some(first) = panes.first() {
-                    return Some(first.pane_id.clone());
+            match self.panes_in(session) {
+                Ok(panes) => {
+                    if let Some(first) = panes.first() {
+                        return Some(first.pane_id.clone());
+                    }
+                    last_err = "empty-pane-list".into();
+                }
+                Err(err) => {
+                    last_err = err;
                 }
             }
             std::thread::sleep(READY_INTERVAL);
             None
         });
         let Some(initial_pane) = initial_pane else {
+            log::warn!("router zellij initial pane missing session={session} last_err={last_err}");
             let _ = self.kill_worker_session(session);
             return Err("zellij-initial-pane-missing".into());
         };
@@ -945,6 +953,14 @@ fn viewer_cwd(record_root: &str, fallback_dir: &std::path::Path) -> String {
     }
 }
 
+pub(crate) fn is_session_missing_stderr(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("no active session")
+        || lower.contains("session not found")
+        || (lower.contains("session '") && lower.contains("' not found"))
+        || (lower.contains("session \"") && lower.contains("\" not found"))
+}
+
 pub(crate) fn parse_panes(stdout: &str) -> Result<Vec<PaneState>, String> {
     let rows: Vec<PaneJson> =
         serde_json::from_str(stdout).map_err(|_| "zellij-panes".to_string())?;
@@ -1163,5 +1179,25 @@ mod tests {
             recover_pane_id("terminal_7\n", &panes, "terminal_0").as_deref(),
             Some("terminal_7")
         );
+    }
+
+    #[test]
+    fn detects_zellij_046_missing_session_even_on_exit_zero() {
+        assert!(is_session_missing_stderr(
+            "Session 'phi-w-task-7-1234abcd' not found. The following sessions are active:\n"
+        ));
+        assert!(is_session_missing_stderr(
+            "Session \"phi-w-task-7\" not found."
+        ));
+        assert!(is_session_missing_stderr("There is no active session!"));
+        assert!(is_session_missing_stderr("Session not found"));
+        assert!(!is_session_missing_stderr(""));
+        assert!(!is_session_missing_stderr("pane not found"));
+        // 非 JSON 的活跃会话列表输出不得被当成空 pane 列表
+        assert_eq!(
+            parse_panes("phi-w-task-6-5afcab67 [Created 1day ago]\n").unwrap_err(),
+            "zellij-panes"
+        );
+        assert_eq!(parse_panes("").unwrap_err(), "zellij-panes");
     }
 }
