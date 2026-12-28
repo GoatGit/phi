@@ -94,7 +94,10 @@ export function parseTaskResultMessage(
               (a): a is InlineTaskArtifact =>
                 Boolean(a) && typeof a.path === "string",
             )
-            .map((a) => ({ label: String(a.label || a.path), path: a.path }))
+            .map((a) => ({
+              label: String(a.label || a.path.trim()),
+              path: a.path.trim(),
+            }))
         : [],
       detail: parsed.detail ?? null,
       attempts: parsed.attempts ?? null,

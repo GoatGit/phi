@@ -271,6 +271,7 @@ fn is_url(path: &str) -> bool {
 ///
 /// 路径来自卡片正文（不可信输入），所以这里只 stat，不读内容；越出仓库的路径
 /// 一律拒绝，避免把工作区外的文件状态当看板信息展示出来。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn resolve(root: &Path, refs: &[ArtifactRef]) -> Vec<super::model::TaskArtifact> {
     resolve_with_worktree(root, None, refs)
 }
@@ -310,7 +311,13 @@ fn safe_worktree_dir(root: &Path, worktree: Option<&str>) -> Option<PathBuf> {
         return None;
     }
     let dir = resolve_inside(root, raw)?;
-    dir.is_dir().then_some(dir)
+    let wt_base = normalize(&root.join(".worktrees"))?;
+    let real_base = wt_base.canonicalize().ok()?;
+    let real_dir = dir.canonicalize().ok()?;
+    if !real_dir.starts_with(&real_base) || real_dir == real_base {
+        return None;
+    }
+    real_dir.is_dir().then_some(real_dir)
 }
 
 fn resolve_file_in_bases(root: &Path, worktree: Option<&Path>, path: &str) -> Option<PathBuf> {
@@ -333,6 +340,7 @@ fn resolve_file_in_bases(root: &Path, worktree: Option<&Path>, path: &str) -> Op
 ///
 /// 卡片正文里的产物路径是不可信输入，这里除了越界检查还要确认它真的存在：
 /// 把一个不存在的路径交给系统，只会弹一个没有意义的错误。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn within_workspace(root: &Path, path: &str) -> Result<PathBuf, String> {
     within_workspace_or_worktree(root, None, path)
 }

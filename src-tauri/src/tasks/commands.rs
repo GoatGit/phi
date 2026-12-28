@@ -518,6 +518,11 @@ pub async fn task_reveal_artifact(
     .map_err(|e| format!("reveal-failed:{e}"))?
 }
 
+fn is_office_artifact_path(path: &str) -> bool {
+    let lower = path.trim().to_ascii_lowercase();
+    lower.ends_with(".docx") || lower.ends_with(".xlsx") || lower.ends_with(".pptx")
+}
+
 /// 安全读取任务产物用于弹窗预览：支持主仓库与独立工作树回退、文本截断与二进制 base64。
 #[tauri::command]
 pub async fn task_read_artifact(
@@ -527,17 +532,26 @@ pub async fn task_read_artifact(
     task_id: Option<String>,
     binary: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let workspace = open(&state, &root)?;
-    let worktree = worktree_for_task(&workspace, task_id.as_deref());
-    let target = crate::tasks::result::within_workspace_or_worktree(
-        &workspace.root,
-        worktree.as_deref(),
-        &path,
-    )?;
     let display_path = path.trim().to_string();
+    let is_sensitive = display_path.replace('\\', "/").split('/').any(|seg| {
+        let lower = seg.trim().to_ascii_lowercase();
+        lower == ".git" || lower == ".env" || lower.starts_with(".env.")
+    });
+    if is_sensitive {
+        return Err("invalid-artifact".into());
+    }
+    let db = state.db.clone();
     let want_binary = binary.unwrap_or(false);
     tokio::task::spawn_blocking(move || {
         use std::io::Read;
+        let ws_root = registered_in(&db, &root)?;
+        let workspace = document::open_or_init(&ws_root)?;
+        let worktree = worktree_for_task(&workspace, task_id.as_deref());
+        let target = crate::tasks::result::within_workspace_or_worktree(
+            &workspace.root,
+            worktree.as_deref(),
+            &display_path,
+        )?;
         let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
         if !meta.is_file() {
             return Err("target-is-not-file".into());
@@ -545,10 +559,29 @@ pub async fn task_read_artifact(
         if want_binary {
             use base64::Engine as _;
             const MAX_BINARY_BYTES: u64 = 16 * 1024 * 1024;
-            if meta.len() > MAX_BINARY_BYTES {
-                return Err("文件超过 16MB 预览上限，请在文件夹中显示后用外部应用打开".into());
+            const MAX_OFFICE_BYTES: u64 = 8 * 1024 * 1024;
+            let limit = if is_office_artifact_path(&display_path) {
+                MAX_OFFICE_BYTES
+            } else {
+                MAX_BINARY_BYTES
+            };
+            if meta.len() > limit {
+                return Err(format!(
+                    "文件超过 {}MB 预览上限，请在文件夹中显示后用外部应用打开",
+                    limit / (1024 * 1024)
+                ));
             }
-            let bytes = std::fs::read(&target).map_err(|e| format!("读取文件失败：{e}"))?;
+            let file = std::fs::File::open(&target).map_err(|e| format!("打开文件失败：{e}"))?;
+            let mut bytes = Vec::with_capacity((meta.len() as usize).min(limit as usize));
+            file.take(limit + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("读取文件失败：{e}"))?;
+            if bytes.len() as u64 > limit {
+                return Err(format!(
+                    "文件超过 {}MB 预览上限，请在文件夹中显示后用外部应用打开",
+                    limit / (1024 * 1024)
+                ));
+            }
             let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
             let mime = crate::net::commands::mime_for_extension(&display_path);
             return Ok(serde_json::json!({

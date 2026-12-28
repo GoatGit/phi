@@ -907,7 +907,7 @@ export function TaskInboxPage({
         run={activeRun}
         agents={agentsByNode[activeNodeKey] ?? []}
         allowedAgents={allowedByNode[activeNodeKey] ?? []}
-        repoRoot={selectedItem?.root ?? null}
+        repoRoot={selectedItem?.nodeId ? null : (selectedItem?.root ?? null)}
         onClose={() => {
           setDetail(null);
           setSelectedItem(null);
@@ -980,12 +980,14 @@ export function TaskInboxPage({
           });
         }}
         onRevealArtifact={(path, taskId) => {
-          if (!selectedItem || selectedItem.nodeId) return;
-          void tasksApi.revealArtifact(
-            selectedItem.root,
-            path,
-            taskId ?? detail?.task.id,
-          );
+          if (!selectedItem) return;
+          if (selectedItem.nodeId) {
+            toast.info("暂不支持在远端节点打开文件夹");
+            return;
+          }
+          void tasksApi
+            .revealArtifact(selectedItem.root, path, taskId ?? detail?.task.id)
+            .catch((error) => toast.error(taskErrorMessage(error, t)));
         }}
         onRevealPath={(path) => {
           if (selectedItem?.nodeId) return;

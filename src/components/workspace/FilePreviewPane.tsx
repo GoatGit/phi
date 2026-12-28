@@ -227,13 +227,14 @@ export function FilePreviewPane({
     );
   }
 
-  // HTML 沙箱实时预览
+  // HTML 沙箱实时预览（叠加 CSP 阻止外链请求）
   if (category === "html" && textContent !== undefined) {
+    const safeHtml = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">${textContent}`;
     return (
       <iframe
         title={path}
         sandbox=""
-        srcDoc={textContent}
+        srcDoc={safeHtml}
         className="min-h-0 w-full flex-1 border-0 bg-white"
       />
     );
