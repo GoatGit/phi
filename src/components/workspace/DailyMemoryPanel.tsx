@@ -256,6 +256,9 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
       await openFile(filename);
       return;
     }
+    // Cancel any in-flight openFile so it cannot overwrite the new draft
+    openSeqRef.current += 1;
+    setLoadingContent(false);
     // Open editor with empty content — no file created until user saves
     setEditingFile(filename);
     setContent("");

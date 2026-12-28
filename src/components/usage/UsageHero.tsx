@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "@/components/icons/phiIconSet";
 import { useUsageSummaryByApp } from "@/lib/query/usage";
 import { gatewayApi } from "@/lib/api/gateway";
@@ -174,19 +174,24 @@ export function UsageHero({
       refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     },
   );
-  const { startDate } = resolveUsageRange(range);
-  const traceSinceMs = startDate != null ? startDate * 1000 : undefined;
   const routeSummaryQuery = useQuery({
     queryKey: [
       "usage-hero-gateway-summary",
       appType ?? "all",
-      traceSinceMs ?? "all",
+      range.preset,
+      range.customStartDate ?? null,
+      range.customEndDate ?? null,
+      range.liveEndTime ?? null,
     ],
-    queryFn: () =>
-      gatewayApi.tracePage({
+    queryFn: () => {
+      const { startDate } = resolveUsageRange(range);
+      const traceSinceMs = startDate != null ? startDate * 1000 : undefined;
+      return gatewayApi.tracePage({
         appId: appType,
         since: traceSinceMs,
-      }),
+      });
+    },
+    placeholderData: keepPreviousData,
     refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     staleTime: 10_000,
   });

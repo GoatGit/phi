@@ -136,6 +136,8 @@ export function RemoteGroupChatView({
   const threadReqRef = useRef(0);
   const wsReqRef = useRef(0);
   const mountActionSeqRef = useRef(0);
+  const groupKeyRef = useRef(storeKey);
+  groupKeyRef.current = storeKey;
 
   const fallbackWorkspaces = useMemo(
     () => (remoteWorkspaces ?? []).filter((ws) => ws.nodeId === group.nodeId),
@@ -351,28 +353,40 @@ export function RemoteGroupChatView({
   };
 
   const handleMountWorkspace = async (root: string | null) => {
-    const prev = getGroupState(storeKey).workspaceRoot ?? null;
+    const keyAtStart = storeKey;
+    const prev = getGroupState(keyAtStart).workspaceRoot ?? null;
     const actionSeq = ++mountActionSeqRef.current;
     setMountedRoot(root);
-    const activeTid = getGroupState(storeKey).threadId;
+    const activeTid = getGroupState(keyAtStart).threadId;
     if (!activeTid) return;
     try {
       await netApi.peerCall(group.nodeId, "thread.mount_workspace", {
         threadId: activeTid,
         workspaceRoot: root,
       });
-      if (actionSeq !== mountActionSeqRef.current) return;
+      if (
+        actionSeq !== mountActionSeqRef.current ||
+        groupKeyRef.current !== keyAtStart
+      ) {
+        return;
+      }
       const list = await netApi.remoteThreadList(
         group.nodeId,
         "group",
         group.id,
       );
+      if (groupKeyRef.current !== keyAtStart) return;
       if (Array.isArray(list)) setRemoteThreads(list);
     } catch (err) {
-      if (actionSeq !== mountActionSeqRef.current) return;
+      if (
+        actionSeq !== mountActionSeqRef.current ||
+        groupKeyRef.current !== keyAtStart
+      ) {
+        return;
+      }
       const raw = err instanceof Error ? err.message : String(err ?? "");
       if (raw.includes("thread-not-found")) {
-        patchGroupState(storeKey, (cur) => ({
+        patchGroupState(keyAtStart, (cur) => ({
           ...cur,
           threadId: null,
           workspaceRoot: root,

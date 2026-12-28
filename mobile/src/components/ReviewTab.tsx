@@ -38,6 +38,8 @@ export function ReviewTab({
   const [busyTaskIds, setBusyTaskIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const diffSeqRef = useRef(0);
+  const activeRootRef = useRef(activeRoot);
+  activeRootRef.current = activeRoot;
 
   const loadWorkspaces = useCallback(async () => {
     setWsLoading(true);
@@ -98,12 +100,13 @@ export function ReviewTab({
 
   const decideTask = async (taskId: string, nextStatus: "Done" | "In Progress") => {
     if (busyTaskIds[taskId]) return;
+    const rootAtStart = activeRoot;
     setBusyTaskIds((prev) => ({ ...prev, [taskId]: true }));
     try {
-      await mobileApi.updateTaskStatus(node.nodeId, activeRoot, taskId, nextStatus);
-      await loadDiff();
+      await mobileApi.updateTaskStatus(node.nodeId, rootAtStart, taskId, nextStatus);
+      if (activeRootRef.current === rootAtStart) await loadDiff();
     } catch (e) {
-      setError(formatMobileError(e));
+      if (activeRootRef.current === rootAtStart) setError(formatMobileError(e));
     } finally {
       setBusyTaskIds((prev) => {
         const next = { ...prev };
@@ -195,16 +198,21 @@ export function ReviewTab({
                   const conflictFiles = files
                     .filter((f) => f.status === "UU" || f.status === "AA" || f.status === "DD")
                     .map((f) => f.path);
+                  const rootAtStart = activeRoot;
                   setBusyTaskIds((prev) => ({ ...prev, __resolve_conflict__: true }));
                   void mobileApi
                     .createTask(
                       node.nodeId,
-                      activeRoot,
+                      rootAtStart,
                       `解决合并冲突（${conflictFiles.length} 个文件）`,
                       `请通过结构化任务排查并解决以下冲突文件：\n${conflictFiles.map((p) => `- ${p}`).join("\n")}`,
                     )
-                    .then(() => loadDiff())
-                    .catch((e) => setError(formatMobileError(e)))
+                    .then(() => {
+                      if (activeRootRef.current === rootAtStart) return loadDiff();
+                    })
+                    .catch((e) => {
+                      if (activeRootRef.current === rootAtStart) setError(formatMobileError(e));
+                    })
                     .finally(() => {
                       setBusyTaskIds((prev) => {
                         const next = { ...prev };

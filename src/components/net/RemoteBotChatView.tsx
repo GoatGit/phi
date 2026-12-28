@@ -387,6 +387,7 @@ export function RemoteBotChatView({
 
   const handleNewThread = async () => {
     if (sending) return;
+    const keyAtStart = storeKey;
     try {
       const res = await netApi.peerCall<{ thread: RemoteThreadSummary }>(
         bot.nodeId,
@@ -397,7 +398,8 @@ export function RemoteBotChatView({
           workspaceRoot: mountedRoot,
         },
       );
-      patchBotState(storeKey, () => ({
+      if (botKeyRef.current !== keyAtStart) return;
+      patchBotState(keyAtStart, () => ({
         messages: [],
         threadId: res.thread.id,
         sending: false,
@@ -405,7 +407,8 @@ export function RemoteBotChatView({
       }));
       void loadThreads();
     } catch {
-      patchBotState(storeKey, () => ({
+      if (botKeyRef.current !== keyAtStart) return;
+      patchBotState(keyAtStart, () => ({
         messages: [],
         threadId: null,
         sending: false,
@@ -415,13 +418,16 @@ export function RemoteBotChatView({
   };
 
   const handleDeleteThread = async (tid: string) => {
+    const keyAtStart = storeKey;
     try {
       await netApi.peerCall(bot.nodeId, "thread.delete", { threadId: tid });
+      if (botKeyRef.current !== keyAtStart) return;
       const list = await loadThreads();
+      if (botKeyRef.current !== keyAtStart) return;
       if (threadId === tid) {
         if (list.length > 0) void loadThreadMessages(list[0].id);
         else {
-          patchBotState(storeKey, () => ({
+          patchBotState(keyAtStart, () => ({
             messages: [],
             threadId: null,
             sending: false,
@@ -637,6 +643,7 @@ export function RemoteBotChatView({
   const handleConfirmDistill = async (payload: DistillTaskConfirmPayload) => {
     const wsRoot = mountedRoot ?? workspaces[0]?.root ?? null;
     if (!wsRoot || !distillState) return;
+    const keyAtStart = storeKey;
     setDistillSubmitting(true);
     try {
       const res = await netApi.peerCall<{
@@ -661,6 +668,7 @@ export function RemoteBotChatView({
         },
         30_000,
       );
+      if (botKeyRef.current !== keyAtStart) return;
       setDistillState(null);
       setDistillReceipt({
         id: res.detail.task.id,
@@ -676,13 +684,15 @@ export function RemoteBotChatView({
             : `已在 ${machineLabel} 创建 ${res.detail.task.id}`,
       );
     } catch (err) {
+      if (botKeyRef.current !== keyAtStart) return;
       toast.error(formatRemotePeerError(err, "建卡失败"));
     } finally {
-      setDistillSubmitting(false);
+      if (botKeyRef.current === keyAtStart) setDistillSubmitting(false);
     }
   };
 
   const handleConfirmTask = async (result: TaskConfirmResult) => {
+    const keyAtStart = storeKey;
     setTaskSubmitting(true);
     try {
       await taskSpecsApi.create(
@@ -706,14 +716,16 @@ export function RemoteBotChatView({
         },
         bot.nodeId,
       );
+      if (botKeyRef.current !== keyAtStart) return;
       toast.success(`已在 ${machineLabel} 创建任务「${result.title}」`);
       setPendingTaskDraft(null);
       setDraft("");
       setAttachments([]);
     } catch (err) {
+      if (botKeyRef.current !== keyAtStart) return;
       toast.error(formatRemotePeerError(err, "创建任务失败"));
     } finally {
-      setTaskSubmitting(false);
+      if (botKeyRef.current === keyAtStart) setTaskSubmitting(false);
     }
   };
 

@@ -102,8 +102,10 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
     } catch {
       // ignore in non-Tauri test environments
     } finally {
-      inFlightRef.current = false;
-      if (seq === seqRef.current) setLoading(false);
+      if (seq === seqRef.current) {
+        inFlightRef.current = false;
+        setLoading(false);
+      }
     }
   }, [pollMs]);
 
@@ -124,6 +126,7 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
     document.addEventListener("visibilitychange", onWake);
     return () => {
       seqRef.current += 1;
+      inFlightRef.current = false;
       clearInterval(timer);
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
