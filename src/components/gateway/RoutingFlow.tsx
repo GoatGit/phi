@@ -1359,22 +1359,23 @@ export function RoutingFlow({
                                   })}
                                 </span>
                               )}
-                              {provider.state === "completed" ? (
-                                <Check
-                                  aria-label={t(
-                                    "gateway.trace.outcomes.completed",
-                                  )}
-                                  className="phi-flow-status-icon"
-                                  data-state="completed"
-                                />
-                              ) : provider.state ? (
-                                <span
-                                  className="phi-flow-status"
-                                  data-state={provider.state}
-                                >
-                                  {t(`gateway.flow.states.${provider.state}`)}
-                                </span>
-                              ) : null}
+                              {!(hasModels && expanded) &&
+                                (provider.state === "completed" ? (
+                                  <Check
+                                    aria-label={t(
+                                      "gateway.trace.outcomes.completed",
+                                    )}
+                                    className="phi-flow-status-icon"
+                                    data-state="completed"
+                                  />
+                                ) : provider.state ? (
+                                  <span
+                                    className="phi-flow-status"
+                                    data-state={provider.state}
+                                  >
+                                    {t(`gateway.flow.states.${provider.state}`)}
+                                  </span>
+                                ) : null)}
                               {hasModels && (
                                 <button
                                   type="button"
