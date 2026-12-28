@@ -59,50 +59,6 @@
     });
   });
 
-  document.querySelectorAll('.m-tab-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var target = btn.getAttribute('data-pane');
-      document.querySelectorAll('.m-tab-btn').forEach(function (b) {
-        b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
-      });
-      document.querySelectorAll('[data-pane-panel]').forEach(function (p) {
-        p.classList.toggle('active', p.getAttribute('data-pane-panel') === target);
-      });
-    });
-  });
-
-  var arenaCards = document.querySelectorAll('[data-arena-card]');
-  var arenaReply = document.getElementById('arena-reply');
-  arenaCards.forEach(function (card) {
-    var pickBtn = card.querySelector('.m-pick-btn');
-    if (!pickBtn) return;
-    pickBtn.addEventListener('click', function () {
-      var pickedLabel = pickBtn.getAttribute('data-picked-label') || pickBtn.textContent;
-      var optionLabel = pickBtn.getAttribute('data-option-label') || pickBtn.textContent;
-      var tagPicked = pickBtn.getAttribute('data-tag-picked') || '';
-      var tagOption = pickBtn.getAttribute('data-tag-option') || '';
-      var replyTpl = arenaReply ? arenaReply.getAttribute('data-reply-template') || '' : '';
-
-      arenaCards.forEach(function (c) {
-        var active = c === card;
-        c.classList.toggle('picked', active);
-        var tag = c.querySelector('[data-pick-tag]');
-        if (tag) {
-          if (tagPicked && tagOption) tag.textContent = active ? tagPicked : tagOption;
-          tag.classList.toggle('hot', active);
-        }
-        var b = c.querySelector('.m-pick-btn');
-        if (b) {
-          b.textContent = active ? (b.getAttribute('data-picked-label') || pickedLabel) : (b.getAttribute('data-option-label') || optionLabel);
-        }
-      });
-      var title = card.querySelector('b span');
-      if (arenaReply && title && replyTpl) {
-        arenaReply.textContent = replyTpl.replace('{title}', title.textContent);
-      }
-    });
-  });
-
   var reveals = document.querySelectorAll('.reveal');
   if ('IntersectionObserver' in window) {
     var io = new IntersectionObserver(
