@@ -288,11 +288,7 @@ pub(crate) async fn notify_origin_threads(
                     sender_name: sender_name.into(),
                     content,
                     attachments: Vec::new(),
-                    status: if notice.state == "failed" {
-                        crate::bots::model::MessageStatus::Error
-                    } else {
-                        crate::bots::model::MessageStatus::Done
-                    },
+                    status: crate::bots::model::MessageStatus::Done,
                     hop_index: 0,
                     duration_ms: notice.duration_ms,
                     created_at: store::now_ms(),
