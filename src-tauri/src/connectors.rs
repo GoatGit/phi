@@ -2269,6 +2269,13 @@ pub async fn connector_oauth_broker_start(
     apps: Option<McpApps>,
 ) -> Result<OAuthStartResult, String> {
     let prov = provider.trim().to_ascii_lowercase();
+    if prov.is_empty()
+        || !prov
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("无效的连接器标识".into());
+    }
     let origin = broker_origin
         .as_deref()
         .map(str::trim)
@@ -2276,7 +2283,7 @@ pub async fn connector_oauth_broker_start(
         .unwrap_or(DEFAULT_OAUTH_BROKER_ORIGIN)
         .trim_end_matches('/')
         .to_string();
-    validate_http_url(&origin)?;
+    validate_oauth_endpoint(&origin)?;
 
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
@@ -2408,7 +2415,11 @@ pub async fn connector_oauth_broker_start(
                     }),
                     _ => json!({
                         "type": "http",
-                        "url": format!("{}/oauth/{prov_name}/mcp", origin_cb.trim_end_matches('/')),
+                        "url": format!(
+                            "{}/oauth/{}/mcp",
+                            origin_cb.trim_end_matches('/'),
+                            percent_encode(&prov_name)
+                        ),
                         "headers": { "Authorization": format!("Bearer {token}") }
                     }),
                 };
@@ -2469,7 +2480,15 @@ pub async fn connector_mcp_dcr_oauth_start(
     mcp_url: String,
     apps: Option<McpApps>,
 ) -> Result<OAuthStartResult, String> {
-    let checked = validate_http_url(&mcp_url)?;
+    if !connector_id.starts_with("connector-")
+        || connector_id.len() <= "connector-".len()
+        || !connector_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("无效的连接器 ID（必须以 connector- 开头）".into());
+    }
+    let checked = validate_oauth_endpoint(&mcp_url)?;
     let parsed_origin =
         url::Url::parse(&checked).map_err(|_| "无法解析 MCP URL 域名".to_string())?;
     let host = parsed_origin

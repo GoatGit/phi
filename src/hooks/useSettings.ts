@@ -222,8 +222,9 @@ export function useSettings(): UseSettingsResult {
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
         const prevLiveSettings = queryClient.getQueryData<Settings>(["settings"]);
         const prevPluginEnabled = prevLiveSettings?.enableClaudePluginIntegration;
-        const prevLaunchOnStartup = queryClient.getQueryData<Settings>(["settings"])?.launchOnStartup;
-        const prevSkipClaudeOnboarding = queryClient.getQueryData<Settings>(["settings"])?.skipClaudeOnboarding ?? false;
+        const prevLaunchOnStartup = prevLiveSettings?.launchOnStartup;
+        const prevSkipClaudeOnboarding =
+          prevLiveSettings?.skipClaudeOnboarding ?? false;
 
         // 保存到配置文件
         await saveMutation.mutateAsync(payload);
@@ -311,7 +312,7 @@ export function useSettings(): UseSettingsResult {
         throw error;
       }
     },
-    [data, queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
+    [queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
   );
 
   // 完整保存设置（用于 Advanced 标签页的手动保存）
@@ -339,7 +340,7 @@ export function useSettings(): UseSettingsResult {
         const sanitizedHermesDir = sanitizeDir(mergedSettings.hermesConfigDir);
         const previousAppDir = initialAppConfigDir;
         const prevLiveSettings = queryClient.getQueryData<Settings>(["settings"]);
-        const prevLaunchOnStartup = queryClient.getQueryData<Settings>(["settings"])?.launchOnStartup;
+        const prevLaunchOnStartup = prevLiveSettings?.launchOnStartup;
         const previousClaudeDir = sanitizeDir(prevLiveSettings?.claudeConfigDir);
         const previousCodexDir = sanitizeDir(prevLiveSettings?.codexConfigDir);
         const previousGeminiDir = sanitizeDir(prevLiveSettings?.geminiConfigDir);

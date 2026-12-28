@@ -118,7 +118,15 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
             match chunk {
                 Ok(bytes) => {
                     append_utf8_safe(&mut buffer, &mut utf8_remainder, &bytes);
-                    if buffer.len() > MAX_SSE_BUFFER_BYTES {
+                    while let Some(block) = take_sse_block(&mut buffer) {
+                        for event in process_anthropic_block(&mut state, &block) {
+                            yield Ok(event);
+                        }
+                        if state.failed {
+                            break;
+                        }
+                    }
+                    if !state.failed && buffer.len() > MAX_SSE_BUFFER_BYTES {
                         state.failed = true;
                         yield Ok(sse_data(&json!({
                             "error": {
@@ -128,14 +136,6 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
                         })));
                         yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
                         break;
-                    }
-                    while let Some(block) = take_sse_block(&mut buffer) {
-                        for event in process_anthropic_block(&mut state, &block) {
-                            yield Ok(event);
-                        }
-                        if state.failed {
-                            break;
-                        }
                     }
                     if state.failed {
                         break;

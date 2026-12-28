@@ -590,7 +590,12 @@ export default {
       const hubResp = await stub.fetch(hubRequest);
       if (!hubResp.ok) {
         const headers = new Headers(hubResp.headers);
-        if (origin) headers.set("Access-Control-Allow-Origin", origin);
+        if (origin) {
+          headers.set("Access-Control-Allow-Origin", origin);
+          headers.set("Vary", "Origin");
+        } else {
+          headers.delete("Access-Control-Allow-Origin");
+        }
         return new Response(hubResp.body, { status: hubResp.status, headers });
       }
       const data = (await hubResp.json()) as {
@@ -647,7 +652,12 @@ export default {
       const stub = env.PAIRING_HUB.get(id);
       const hubResp = await stub.fetch(hubRequest);
       const headers = new Headers(hubResp.headers);
-      headers.set("Access-Control-Allow-Origin", origin);
+      if (origin) {
+        headers.set("Access-Control-Allow-Origin", origin);
+        headers.set("Vary", "Origin");
+      } else {
+        headers.delete("Access-Control-Allow-Origin");
+      }
       return new Response(hubResp.body, { status: hubResp.status, headers });
     }
     return json({ ok: false, error: "not_found" }, 404, origin);

@@ -258,6 +258,8 @@ export function RepoFilesBrowser({
     setDirChildren({});
     setContentHits([]);
     setGitChangeCount(null);
+    setSaving(false);
+    setLoadingDirs(new Set());
     void loadDir("");
     void refreshGitCount();
   }, [loadDir, refreshGitCount]);

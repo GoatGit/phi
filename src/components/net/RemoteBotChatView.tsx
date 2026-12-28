@@ -278,6 +278,8 @@ export function RemoteBotChatView({
     setPendingTaskDraft(null);
     setDistillState(null);
     setDistillReceipt(null);
+    setDistillSubmitting(false);
+    setTaskSubmitting(false);
     setSelectionMenu(null);
 
     const existingThreadId = getBotState(storeKey).threadId;

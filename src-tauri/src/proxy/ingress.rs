@@ -391,9 +391,13 @@ async fn authenticate_inner(
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| {
-                v.split_once(' ')
-                    .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-                    .map(|(_, cred)| cred)
+                let mut parts = v.split_ascii_whitespace();
+                let scheme = parts.next()?;
+                let cred = parts.next()?;
+                if !scheme.eq_ignore_ascii_case("bearer") || parts.next().is_some() {
+                    return None;
+                }
+                Some(cred)
             })
             .is_some_and(is_local_credential)
     {
@@ -668,5 +672,29 @@ mod tests {
         assert!(permitted("typesafe", "/typesafe/v1/systemone"));
         assert!(!permitted("typesafe", "/v1/responses"));
         assert!(!permitted("codex", "/typesafe/v1/systemone"));
+    }
+
+    #[test]
+    fn authorization_bearer_parser_handles_case_and_whitespace() {
+        let local = token("claude");
+        for header in [
+            format!("Bearer {local}"),
+            format!("bearer {local}"),
+            format!("BEARER  {local}"),
+            format!("Bearer\t{local}"),
+            format!("Bearer {local}  "),
+        ] {
+            let mut parts = header.split_ascii_whitespace();
+            let matched = parts
+                .next()
+                .filter(|s| s.eq_ignore_ascii_case("bearer"))
+                .and_then(|_| parts.next())
+                .filter(|_| parts.next().is_none())
+                .is_some_and(is_local_credential);
+            assert!(
+                matched,
+                "expected {header:?} to be recognized as local credential"
+            );
+        }
     }
 }

@@ -755,9 +755,16 @@ fn validate_safe_branch_name(branch: &str) -> Result<(), String> {
     let b = branch.trim();
     if b.is_empty()
         || b.starts_with('-')
+        || b.starts_with('+')
+        || b.ends_with('/')
+        || b.ends_with('.')
+        || b.ends_with(".lock")
         || b.contains("..")
+        || b.contains("@{")
         || b.contains(':')
-        || b.chars().any(|c| c.is_whitespace() || c.is_control())
+        || b.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '\\' | '~' | '^' | '?' | '*' | '[')
+        })
     {
         return Err(format!("invalid-branch-name:{branch}"));
     }
@@ -1921,5 +1928,20 @@ mod tests {
             String::from_utf8_lossy(&status.stdout).trim().is_empty(),
             "冲突后主仓库不能残留脏状态"
         );
+    }
+
+    #[test]
+    fn validate_safe_branch_name_blocks_refspec_and_git_specials() {
+        assert!(validate_safe_branch_name("phi/task-6").is_ok());
+        assert!(validate_safe_branch_name("feat/foo_bar-1").is_ok());
+        for bad in [
+            "", "   ", "+main", "-main", "a..b", "a:b", "a@{0}", "a.lock", "a/", "a.", "a~1",
+            "a^2", "a?b", "a*b", "a[0]", "a\\b", "a b", "a\nb",
+        ] {
+            assert!(
+                validate_safe_branch_name(bad).is_err(),
+                "expected branch name {bad:?} to be rejected"
+            );
+        }
     }
 }

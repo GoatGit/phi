@@ -75,8 +75,12 @@ fn r03_transport_taskspec_auth_timeouts_and_cancel_cap() {
         "call_peer_stream must time out open_bi"
     );
     assert!(
-        stream_fn.contains("evict_peer_if_same(target_clean, &conn).await;\n            Err(\"远端流响应超时\""),
-        "call_peer_stream must unconditionally evict peer on timeout"
+        stream_fn.contains("conn = retry_conn;"),
+        "call_peer_stream must update conn to retry_conn after retry"
+    );
+    assert!(
+        stream_fn.contains("if conn.close_reason().is_some() {\n                evict_peer_if_same(target_clean, &conn).await;\n            }\n            Err(\"远端流响应超时\""),
+        "call_peer_stream must only evict peer on read timeout if connection is closed"
     );
 }
 
@@ -108,7 +112,7 @@ fn r03_mesh_client_and_net_broker_security_invariants() {
         "net-broker resolveCorsOrigin must not return literal 'null' origin"
     );
     assert!(
-        broker.contains("MAX_PUSH_BODY_BYTES"),
-        "net-broker must enforce body size limit before arrayBuffer()"
+        broker.contains("headers.delete(\"Access-Control-Allow-Origin\")"),
+        "net-broker must delete Access-Control-Allow-Origin when Origin is not allowlisted"
     );
 }

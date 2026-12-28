@@ -74,10 +74,17 @@ describe("RSI Deep R04: frontend & mobile URL safety, queryKey stability, and as
     expect(src).toContain("sanitizeDir(mergedSettings.hermesConfigDir)");
     expect(src).toContain("hermesDirChanged");
     const liveReads = src.match(/queryClient\.getQueryData<Settings>\(\[\s*"settings"\s*\]\)/g) ?? [];
-    expect(liveReads.length).toBeGreaterThanOrEqual(4);
+    expect(liveReads.length).toBeGreaterThanOrEqual(2);
     expect(src).not.toMatch(/payload\.launchOnStartup\s*!==\s*data\?\.launchOnStartup/);
     expect(src).not.toMatch(/nextSkipClaudeOnboarding\s*!==\s*\(data\?\.skipClaudeOnboarding/);
     expect(src).not.toMatch(/prevSkipClaudeOnboarding\s*=\s*data\?\.skipClaudeOnboarding/);
+
+    const bot = read("src/components/net/RemoteBotChatView.tsx");
+    expect(bot).toContain("setDistillSubmitting(false);");
+    expect(bot).toContain("setTaskSubmitting(false);");
+    const rfb = read("src/components/workspace/RepoFilesBrowser.tsx");
+    expect(rfb).toContain("setSaving(false);");
+    expect(rfb).toContain("setLoadingDirs(new Set());");
   });
 
   it("mobile ReviewTab and DevicesTab guard async results on workspace/node switch", () => {

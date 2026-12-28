@@ -381,10 +381,7 @@ pub(crate) fn review_queue(db: &crate::Database) -> Result<Vec<ReviewItem>, Stri
         );
         let notes = db.review_notes(&run.root, &run.task_id).unwrap_or_default();
         let unsent = notes.iter().filter(|note| !note.sent).count();
-        let branch = detail
-            .task
-            .worktree
-            .as_deref()
+        let branch = owned_wt
             .filter(|p| std::path::Path::new(p).is_dir())
             .and(detail.task.branch.clone());
         // 「无代码改动 / 无 worktree / 非 Git 目录」且已经 exit 0 的已完成任务自动收下；

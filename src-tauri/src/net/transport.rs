@@ -1584,13 +1584,13 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         };
                     }
                 };
-            if let Some(ws) = input
+            match input
                 .workspace_root
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                match crate::bots::bridge::validate_registered_workspace(db, ws) {
+                Some(ws) => match crate::bots::bridge::validate_registered_workspace(db, ws) {
                     Ok(valid) => input.workspace_root = Some(valid),
                     Err(e) => {
                         return MeshResponse {
@@ -1600,7 +1600,8 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                             error: Some(e.to_string()),
                         };
                     }
-                }
+                },
+                None => input.workspace_root = None,
             }
             match db.create_task_spec(input) {
                 Ok(spec) => {
@@ -4517,7 +4518,7 @@ where
         return Err("设备不在受信任列表中".into());
     }
     let connect_budget = timeout.min(Duration::from_secs(8));
-    let conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
+    let mut conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
     let req = MeshRequest {
         id: uuid::Uuid::new_v4().to_string(),
         op: op.to_string(),
@@ -4528,10 +4529,12 @@ where
         _ => {
             evict_peer_if_same(target_clean, &conn).await;
             let retry_conn = get_or_connect_peer(&db, target_clean, connect_budget, true).await?;
-            tokio::time::timeout(connect_budget, retry_conn.open_bi())
+            let pair = tokio::time::timeout(connect_budget, retry_conn.open_bi())
                 .await
                 .map_err(|_| "打开流超时".to_string())?
-                .map_err(|e| format!("打开流失败：{e}"))?
+                .map_err(|e| format!("打开流失败：{e}"))?;
+            conn = retry_conn;
+            pair
         }
     };
     match tokio::time::timeout(connect_budget, write_frame(&mut send, &req)).await {
@@ -4576,7 +4579,11 @@ where
             Err(e)
         }
         Err(_) => {
-            evict_peer_if_same(target_clean, &conn).await;
+            // Only evict the shared QUIC connection when the transport is actually dead;
+            // a single slow stream hitting caller timeout must not tear down healthy RPC/PTYs.
+            if conn.close_reason().is_some() {
+                evict_peer_if_same(target_clean, &conn).await;
+            }
             Err("远端流响应超时".to_string())
         }
     }
