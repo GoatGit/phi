@@ -227,13 +227,18 @@ export function FilePreviewPane({
     );
   }
 
-  // HTML 沙箱实时预览
+  // HTML 沙箱实时预览（叠加 CSP 阻止外链请求，并保留前置 DOCTYPE 避免 quirks mode）
   if (category === "html" && textContent !== undefined) {
+    const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">`;
+    const doctypeMatch = textContent.match(/^\s*<!DOCTYPE[^>]*>/i);
+    const safeHtml = doctypeMatch
+      ? `${doctypeMatch[0]}${cspMeta}${textContent.slice(doctypeMatch[0].length)}`
+      : `${cspMeta}${textContent}`;
     return (
       <iframe
         title={path}
         sandbox=""
-        srcDoc={textContent}
+        srcDoc={safeHtml}
         className="min-h-0 w-full flex-1 border-0 bg-white"
       />
     );

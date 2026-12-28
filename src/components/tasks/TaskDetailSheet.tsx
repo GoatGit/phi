@@ -788,7 +788,7 @@ function ResultSection({
     useState<PreviewableArtifact | null>(null);
 
   const openArtifact = (artifact: TaskArtifact) => {
-    if (artifact.url) {
+    if (artifact.url && /^https?:\/\//i.test(artifact.url)) {
       window.open(artifact.url, "_blank", "noopener,noreferrer");
       return;
     }
@@ -831,6 +831,7 @@ function ResultSection({
               tabIndex={0}
               onClick={() => openArtifact(artifact)}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   openArtifact(artifact);

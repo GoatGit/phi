@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Check,
@@ -78,23 +78,37 @@ export function ArtifactPreviewDialog({
   const [data, setData] = useState<TaskArtifactPreview | null>(null);
   const [viewMode, setViewMode] = useState<"preview" | "source">("preview");
   const [copied, setCopied] = useState(false);
+  const reqSeqRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const path = artifact?.path ?? "";
+  const path = (artifact?.path ?? "").trim();
   const category = detectPreviewCategory(path);
   const wantBinary = isBinaryPreviewCategory(category);
   const canToggleMode = supportsPreviewToggle(category) && !wantBinary;
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const load = useCallback(async () => {
     if (!open || !artifact || !root || artifact.url) return;
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
+    setData(null);
     try {
-      const res = await tasksApi.readArtifact(root, artifact.path, {
+      const res = await tasksApi.readArtifact(root, path, {
         taskId: taskId ?? undefined,
         binary: wantBinary,
       });
+      if (seq !== reqSeqRef.current) return;
       setData(res);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       setData(null);
       setError(
@@ -105,28 +119,34 @@ export function ArtifactPreviewDialog({
             : msg,
       );
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [artifact, open, root, taskId, wantBinary]);
+  }, [artifact, open, path, root, taskId, wantBinary]);
 
   useEffect(() => {
-    if (!open) {
-      setError(null);
-      setData(null);
-      setCopied(false);
-      return;
-    }
+    reqSeqRef.current++;
+    setError(null);
+    setData(null);
+    setCopied(false);
+    setLoading(false);
+    if (!open) return;
     setViewMode("preview");
     void load();
-  }, [load, open]);
+  }, [load, open, path]);
 
   const handleCopy = async () => {
     if (!artifact) return;
     try {
-      await copyText(artifact.path);
+      await copyText(path);
       setCopied(true);
       toast.success("已复制路径");
-      setTimeout(() => setCopied(false), 1500);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1500);
     } catch {
       toast.error("复制失败");
     }
@@ -135,12 +155,12 @@ export function ArtifactPreviewDialog({
   const handleReveal = () => {
     if (!artifact) return;
     if (onReveal) {
-      onReveal(artifact.path);
+      onReveal(path);
       return;
     }
     if (!root) return;
     void tasksApi
-      .revealArtifact(root, artifact.path, taskId ?? undefined)
+      .revealArtifact(root, path, taskId ?? undefined)
       .catch((err) =>
         toast.error(err instanceof Error ? err.message : String(err)),
       );
@@ -151,7 +171,7 @@ export function ArtifactPreviewDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        zIndex="nested"
+        zIndex="alert"
         className="h-[82vh] max-h-[82vh] w-[calc(100vw-3rem)] max-w-4xl overflow-hidden p-0"
       >
         <div className="flex shrink-0 items-center gap-2.5 border-b border-border px-4 py-3">
@@ -227,7 +247,7 @@ export function ArtifactPreviewDialog({
                 </Button>
               ) : null}
             </>
-          ) : artifact?.url ? (
+          ) : artifact?.url && /^https?:\/\//i.test(artifact.url) ? (
             <Button
               variant="outline"
               size="compact"

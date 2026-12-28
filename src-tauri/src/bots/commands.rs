@@ -836,6 +836,9 @@ pub async fn task_spec_fire_signal(
     Ok(crate::bots::task_specs::fire_signal_event(app, state.db.clone(), source, detail).await)
 }
 
+const MAX_TASK_CARD_BYTES: usize = 8192;
+const MAX_TASK_CARD_SENDER_CHARS: usize = 64;
+
 #[tauri::command]
 pub fn task_link_origin_thread(
     state: State<'_, AppState>,
@@ -843,11 +846,20 @@ pub fn task_link_origin_thread(
     task_id: String,
     thread_id: String,
 ) -> Result<(), String> {
+    let tid = task_id.trim();
+    if tid.is_empty() {
+        return Err("empty-task-id".into());
+    }
+    let thread = state
+        .db
+        .get_bot_thread(thread_id.trim())
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "thread-not-found".to_string())?;
     let valid_root = crate::bots::bridge::validate_registered_workspace(&state.db, &root)
         .map_err(|e| e.to_string())?;
     state
         .db
-        .link_task_origin_thread(&valid_root, &task_id, &thread_id)
+        .link_task_origin_thread(&valid_root, tid, &thread.id)
         .map_err(|e| e.to_string())
 }
 
@@ -868,6 +880,35 @@ pub fn bot_post_task_card(
     if trimmed.is_empty() {
         return Err("empty-task-card".into());
     }
+    if trimmed.len() > MAX_TASK_CARD_BYTES {
+        return Err("task-card-too-large".into());
+    }
+    let Some(raw_json) = trimmed
+        .strip_prefix("[[PHI_TASK_CARD:")
+        .and_then(|s| s.strip_suffix("]]"))
+    else {
+        return Err("invalid-task-card".into());
+    };
+    let parsed: serde_json::Value =
+        serde_json::from_str(raw_json).map_err(|_| "invalid-task-card".to_string())?;
+    let kind = parsed.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let title = parsed
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if !matches!(kind, "board" | "spec") || title.is_empty() {
+        return Err("invalid-task-card".into());
+    }
+    let safe_sender = sender_name
+        .map(|s| {
+            s.trim()
+                .chars()
+                .take(MAX_TASK_CARD_SENDER_CHARS)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "任务卡片".into());
     let msg = state
         .db
         .insert_bot_message(BotMessage {
@@ -875,10 +916,7 @@ pub fn bot_post_task_card(
             thread_id: thread.id.clone(),
             sender_kind: crate::bots::model::MessageSenderKind::Bot,
             sender_bot_id: None,
-            sender_name: sender_name
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "任务卡片".into()),
+            sender_name: safe_sender,
             content: trimmed.to_string(),
             attachments: Vec::new(),
             status: crate::bots::model::MessageStatus::Done,

@@ -996,9 +996,10 @@ export function TaskBoardPage({
     });
     const isHistoricalOnce = (spec: TaskSpec) =>
       spec.triggerKind === "once" && !spec.activeRunId;
+    const totalHistoricalOnceCount = wsSpecs.filter(isHistoricalOnce).length;
     const hiddenOnceCount =
       boardFilter === "all" && !showHistoricalOnce
-        ? wsSpecs.filter(isHistoricalOnce).length
+        ? totalHistoricalOnceCount
         : 0;
     const visibleSpecs = wsSpecs.filter((spec) => {
       if (boardFilter === "all") {
@@ -1098,18 +1099,18 @@ export function TaskBoardPage({
               {chip.label}
             </button>
           ))}
-          {(hiddenOnceCount > 0 || showHistoricalOnce) &&
-            boardFilter === "all" && (
-              <button
-                type="button"
-                onClick={() => setShowHistoricalOnce((prev) => !prev)}
-                className="rounded-full px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-              >
-                {showHistoricalOnce
-                  ? "收起历史单次规则"
-                  : `已隐藏 ${hiddenOnceCount} 条历史单次规则`}
-              </button>
-            )}
+          {totalHistoricalOnceCount > 0 && boardFilter === "all" && (
+            <button
+              type="button"
+              aria-pressed={showHistoricalOnce}
+              onClick={() => setShowHistoricalOnce((prev) => !prev)}
+              className="rounded-full px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              {showHistoricalOnce
+                ? "收起历史单次规则"
+                : `已隐藏 ${hiddenOnceCount} 条历史单次规则`}
+            </button>
+          )}
         </div>
         {visibleSpecs.length > 0 && (
           <div

@@ -2470,6 +2470,19 @@ function App() {
               }
             })();
           }}
+          onOpenWorker={async (root, taskId) => {
+            const opened = await superAgentApi.openWorker(root, taskId);
+            const shown = await terminals.openSession(
+              opened.appId as AppId,
+              opened.sessionId,
+            );
+            if (shown) {
+              workspaceStore.setActiveRoot(root);
+              setActiveWorkspaceTerminalId(opened.sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return shown;
+          }}
         />
       );
     }
@@ -2530,6 +2543,19 @@ function App() {
                 setCurrentView(workspaceView("terminal"));
               }
             })();
+          }}
+          onOpenWorker={async (root, taskId) => {
+            const opened = await superAgentApi.openWorker(root, taskId);
+            const shown = await terminals.openSession(
+              opened.appId as AppId,
+              opened.sessionId,
+            );
+            if (shown) {
+              workspaceStore.setActiveRoot(root);
+              setActiveWorkspaceTerminalId(opened.sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return shown;
           }}
         />
       );
