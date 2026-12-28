@@ -1,18 +1,36 @@
 # Format `agy --output-format stream-json` NDJSON into live human-readable progress
-# while preserving agy's exact exit code (POSIX sh has no pipefail).
+# while preserving agy's exact exit code and forwarding INT/TERM/HUP cleanly.
 if ! command -v python3 >/dev/null 2>&1; then
   exec "$@"
 fi
-phi_st=$(mktemp "${TMPDIR:-/tmp}/phi-agy-status.XXXXXX" 2>/dev/null) || exec "$@"
-trap 'rm -f "$phi_st"' EXIT INT TERM
-(
-  "$@" 2>&1
-  printf "%s" "$?" >"$phi_st"
-) | python3 -u -c '
-import json, sys
+phi_fifo=$(mktemp -u "${TMPDIR:-/tmp}/phi-agy-fifo.XXXXXX" 2>/dev/null) || exec "$@"
+mkfifo -m 600 "$phi_fifo" 2>/dev/null || exec "$@"
+phi_child=""
+phi_py=""
+cleanup() {
+  rm -f "$phi_fifo"
+}
+forward_sig() {
+  if [ -n "$phi_child" ]; then
+    kill "-$1" "$phi_child" 2>/dev/null || :
+  fi
+}
+trap cleanup EXIT
+trap 'forward_sig INT' INT
+trap 'forward_sig TERM' TERM
+trap 'forward_sig HUP' HUP
+
+python3 -u -c '
+import json, re, sys
+
+ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+EXIT_LINE_RE = re.compile(r"^Command exited with code (\d+)\.?$")
+
+def strip_ansi(s):
+    return ANSI_RE.sub("", s)
 
 def short(v, limit=120):
-    s = " ".join(str(v).split())
+    s = " ".join(strip_ansi(str(v)).split())
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 def fmt_tokens(n):
@@ -23,7 +41,9 @@ def fmt_tokens(n):
     return "%.1fk" % (n / 1000.0) if n >= 1000 else str(n)
 
 def tool_detail(info):
-    params = (info or {}).get("parameters") or {}
+    if not isinstance(info, dict):
+        return ""
+    params = info.get("parameters")
     if not isinstance(params, dict):
         return ""
     for key in ("CommandLine", "Path", "AbsolutePath", "TargetFile", "Query", "SearchPath", "Url", "Description", "Role", "Prompt"):
@@ -34,6 +54,27 @@ def tool_detail(info):
             return short(v)
     return ""
 
+def tool_succeeded(state, info):
+    if state != "DONE":
+        return False
+    if isinstance(info, dict):
+        code = info.get("exit_code")
+        if isinstance(code, int) and not isinstance(code, bool):
+            return code == 0
+        raw_out = info.get("output")
+        out = raw_out if isinstance(raw_out, str) else ""
+    else:
+        out = ""
+    header = out.split("\nCommand output:", 1)[0]
+    codes = []
+    for line in header.splitlines():
+        m = EXIT_LINE_RE.match(line.strip())
+        if m:
+            codes.append(int(m.group(1)))
+    if codes:
+        return all(c == 0 for c in codes)
+    return True
+
 at_bol = True
 def emit_line(line):
     global at_bol
@@ -43,67 +84,84 @@ def emit_line(line):
     sys.stdout.write(line + "\n")
     sys.stdout.flush()
 
-for raw in sys.stdin:
-    s = raw.strip()
-    if not s:
-        continue
-    if not s.startswith("{"):
-        emit_line(raw.rstrip("\r\n"))
-        continue
+for raw_bytes in sys.stdin.buffer:
+    raw = raw_bytes.decode("utf-8", errors="replace")
     try:
-        ev = json.loads(s)
+        s = raw.strip()
+        if not s:
+            continue
+        if not s.startswith("{"):
+            emit_line(strip_ansi(raw.rstrip("\r\n")))
+            continue
+        try:
+            ev = json.loads(s)
+        except Exception:
+            emit_line(strip_ansi(raw.rstrip("\r\n")))
+            continue
+        if not isinstance(ev, dict):
+            emit_line(strip_ansi(raw.rstrip("\r\n")))
+            continue
+        kind = ev.get("event")
+        if kind == "init":
+            init_obj = ev.get("init") if isinstance(ev.get("init"), dict) else {}
+            cid = strip_ansi(str(ev.get("conversation_id") or ""))[:8]
+            cwd = strip_ansi(str(init_obj.get("cwd") or ""))
+            emit_line("\033[2m▸ 会话 %s · %s\033[0m" % (cid, cwd))
+        elif kind == "step_update":
+            su = ev.get("step_update")
+            if not isinstance(su, dict):
+                continue
+            st = su.get("step_type")
+            state = su.get("state")
+            if st == "tool":
+                ti = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+                name = strip_ansi(str(su.get("tool_name") or ti.get("name") or "tool"))
+                if state == "ACTIVE":
+                    detail = tool_detail(ti)
+                    suffix = "  \033[2m%s\033[0m" % detail if detail else ""
+                    emit_line("\033[36m● %s\033[0m%s" % (name, suffix))
+                elif state in ("DONE", "ERROR", "FAILED"):
+                    dur = su.get("duration_seconds")
+                    dur_s = " %.2fs" % dur if isinstance(dur, (int, float)) and not isinstance(dur, bool) else ""
+                    if tool_succeeded(state, ti):
+                        emit_line("  \033[32m✓\033[0m\033[2m%s\033[0m" % dur_s)
+                    else:
+                        first = short(ti.get("output") or "", 140)
+                        msg = " " + first if first else ""
+                        emit_line("  \033[31m✗%s%s\033[0m" % (dur_s, msg))
+            elif st == "agent_response":
+                delta = su.get("text_delta")
+                if isinstance(delta, str) and delta:
+                    clean = strip_ansi(delta)
+                    sys.stdout.write(clean)
+                    sys.stdout.flush()
+                    at_bol = clean.endswith("\n")
+        elif kind == "result":
+            res = ev.get("result") if isinstance(ev.get("result"), dict) else {}
+            status = strip_ansi(str(res.get("status") or "DONE"))
+            dur = res.get("duration_seconds")
+            dur_s = " · %.1fs" % dur if isinstance(dur, (int, float)) and not isinstance(dur, bool) else ""
+            u = res.get("usage") if isinstance(res.get("usage"), dict) else {}
+            tok = ""
+            if u:
+                tin = fmt_tokens(u.get("input_tokens", 0))
+                tout = fmt_tokens(u.get("output_tokens", 0))
+                tcache = fmt_tokens(u.get("cache_read_tokens", 0))
+                tok = " · in %s / out %s / cache %s" % (tin, tout, tcache)
+            color = "32" if status == "SUCCESS" else "31"
+            emit_line("\n\033[2m─── \033[0m\033[%sm%s\033[0m\033[2m%s%s ───\033[0m" % (color, status, dur_s, tok))
     except Exception:
-        emit_line(raw.rstrip("\r\n"))
-        continue
-    kind = ev.get("event")
-    if kind == "init":
-        cid = str(ev.get("conversation_id") or "")[:8]
-        cwd = (ev.get("init") or {}).get("cwd") or ""
-        emit_line("\033[2m▸ 会话 %s · %s\033[0m" % (cid, cwd))
-    elif kind == "step_update":
-        su = ev.get("step_update") or {}
-        st = su.get("step_type")
-        state = su.get("state")
-        if st == "tool":
-            name = su.get("tool_name") or (su.get("tool_info") or {}).get("name") or "tool"
-            if state == "ACTIVE":
-                detail = tool_detail(su.get("tool_info"))
-                suffix = "  \033[2m%s\033[0m" % detail if detail else ""
-                emit_line("\033[36m● %s\033[0m%s" % (name, suffix))
-            elif state in ("DONE", "ERROR", "FAILED"):
-                dur = su.get("duration_seconds")
-                dur_s = " %.2fs" % dur if isinstance(dur, (int, float)) else ""
-                out = str((su.get("tool_info") or {}).get("output") or "")
-                ok = state == "DONE" and ("Command exited with code 0" in out or "Command exited with code " not in out)
-                if ok:
-                    emit_line("  \033[32m✓\033[0m\033[2m%s\033[0m" % dur_s)
-                else:
-                    first = short(out, 140)
-                    msg = " " + first if first else ""
-                    emit_line("  \033[31m✗%s%s\033[0m" % (dur_s, msg))
-        elif st == "agent_response":
-            delta = su.get("text_delta")
-            if delta:
-                sys.stdout.write(delta)
-                sys.stdout.flush()
-                at_bol = delta.endswith("\n")
-    elif kind == "result":
-        res = ev.get("result") or {}
-        status = res.get("status") or "DONE"
-        dur = res.get("duration_seconds")
-        dur_s = " · %.1fs" % dur if isinstance(dur, (int, float)) else ""
-        u = res.get("usage") or {}
-        tok = ""
-        if u:
-            tin = fmt_tokens(u.get("input_tokens", 0))
-            tout = fmt_tokens(u.get("output_tokens", 0))
-            tcache = fmt_tokens(u.get("cache_read_tokens", 0))
-            tok = " · in %s / out %s / cache %s" % (tin, tout, tcache)
-        color = "32" if status == "SUCCESS" else "31"
-        emit_line("\n\033[2m─── \033[0m\033[%sm%s\033[0m\033[2m%s%s ───\033[0m" % (color, status, dur_s, tok))
-'
-phi_rc=$(cat "$phi_st" 2>/dev/null || echo 1)
-case "$phi_rc" in
-  ''|*[!0-9]*) phi_rc=1 ;;
-esac
+        emit_line(strip_ansi(raw.rstrip("\r\n")))
+' <"$phi_fifo" &
+phi_py=$!
+
+"$@" >"$phi_fifo" 2>&1 &
+phi_child=$!
+
+while :; do
+  wait "$phi_child"
+  phi_rc=$?
+  kill -0 "$phi_child" 2>/dev/null || break
+done
+wait "$phi_py" 2>/dev/null || :
 exit "$phi_rc"

@@ -128,8 +128,10 @@ impl ZellijWorkers {
         let config = self.ensure_config()?;
         let data = self.data_dir();
         let socket = self.socket_dir();
+        let cache = self.root_dir().join("cache");
         std::fs::create_dir_all(&data).map_err(|e| format!("zellij-data-dir:{e}"))?;
         std::fs::create_dir_all(&socket).map_err(|e| format!("zellij-socket-dir:{e}"))?;
+        std::fs::create_dir_all(&cache).map_err(|e| format!("zellij-cache-dir:{e}"))?;
         let mut command = Command::new(&self.binary);
         command
             .arg("--config-dir")
@@ -137,6 +139,8 @@ impl ZellijWorkers {
             .arg("--data-dir")
             .arg(&data)
             .env("ZELLIJ_SOCKET_DIR", &socket)
+            .env("ZELLIJ_CACHE_DIR", &cache)
+            .env("XDG_CACHE_HOME", &cache)
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
             .env_remove("ZELLIJ")
@@ -262,7 +266,7 @@ impl ZellijWorkers {
 
     fn tab_is_fullscreen(&self, session: &str, tab_id: u64) -> Option<bool> {
         let output = self
-            .run(&["--session", session, "action", "list-tabs", "-j"])
+            .run(&["--session", session, "action", "list-tabs", "-a", "-j"])
             .ok()?;
         if !output.status.success() {
             return None;
@@ -275,14 +279,12 @@ impl ZellijWorkers {
         if !is_worker_session(session) {
             return Err(format!("refuse-kill-non-worker-session:{session}"));
         }
-        if self.session_active_in(session) {
-            let output = self.run(&["kill-session", session])?;
-            if !output.status.success() {
-                let reason = String::from_utf8_lossy(&output.stderr);
-                let lower = reason.to_ascii_lowercase();
-                if !lower.contains("not found") && !lower.contains("no active session") {
-                    return Err(format!("zellij-kill-session-failed:{}", reason.trim()));
-                }
+        let output = self.run(&["kill-session", session])?;
+        if !output.status.success() {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            let lower = reason.to_ascii_lowercase();
+            if !lower.contains("not found") && !lower.contains("no active session") {
+                return Err(format!("zellij-kill-session-failed:{}", reason.trim()));
             }
         }
         let _ = self.run(&["delete-session", session]);
@@ -414,7 +416,11 @@ impl WorkerRuntime for ZellijWorkers {
         let session = record.session_name.as_deref().unwrap_or(SESSION);
         // 这个 worker 的 pane 已经不在了：不能把人挂到同一个 session 里**别的**
         // worker 的画面上，那样标题写着 A、里面演的是 B。
-        let panes = self.panes_in(session).unwrap_or_default();
+        let panes = match self.panes_in(session) {
+            Ok(list) => list,
+            Err(err) if err == "zellij-session-missing" => return Ok(None),
+            Err(err) => return Err(err),
+        };
         let Some(target) = panes.iter().find(|state| state.pane_id == pane) else {
             log::debug!("router viewer: pane already gone session={session} pane={pane}");
             return Ok(None);
@@ -457,7 +463,11 @@ impl WorkerRuntime for ZellijWorkers {
                 .tab_id
                 .is_some_and(|tid| panes.iter().filter(|p| p.tab_id == Some(tid)).count() > 1);
             if shared_tab {
-                let after = self.panes_in(session).unwrap_or_default();
+                let after = match self.panes_in(session) {
+                    Ok(list) => list,
+                    Err(err) if err == "zellij-session-missing" => return Ok(None),
+                    Err(err) => return Err(err),
+                };
                 let target_fs = after
                     .iter()
                     .find(|p| p.pane_id == pane)
@@ -612,13 +622,17 @@ impl ZellijWorkers {
         for session in sessions {
             match self.panes_in(&session) {
                 Ok(panes) => {
-                    if panes.is_empty() || panes.iter().all(|p| p.exited || p.held) {
+                    // 空会话可能正处于 dispatch 冷启动窗口，不能强杀。
+                    if !panes.is_empty() && panes.iter().all(|p| p.exited || p.held) {
                         finished.push(session);
                     }
                 }
-                Err(_) => {
-                    // 已退出待复活的元数据，直接纳入清理候选。
+                Err(err) if err == "zellij-session-missing" => {
+                    // 仅确认无活跃 server 时视为已退出待复活的元数据。
                     finished.push(session);
+                }
+                Err(err) => {
+                    log::debug!("router prune skip session {session}: {err}");
                 }
             }
         }
