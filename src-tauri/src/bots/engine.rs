@@ -776,6 +776,12 @@ pub fn compose_bot_system_prompt(
         }
     }
 
+    if bot.direct_reply_only {
+        sys.push_str(
+            "\n\n[直答模式已启用]\n当前 Bot 配置为轻量直答模式：请直接在当前对话中给出简洁、完整、可执行的回复，不要派发子任务、不要输出任务卡协议标记（如 `[[PHI_TASK_CARD:...]]`），也不要将普通问答升级为任务追踪流程。",
+        );
+    }
+
     if let Some((grp, members)) = group {
         let roster = members
             .iter()
@@ -2811,6 +2817,17 @@ mod tests {
         let r = parse_mentions("帮我分析这个需求", &members, Some("eng"));
         assert_eq!(r.target_bot_ids, vec!["eng"]);
         assert!(r.routing_note.is_some());
+    }
+
+    #[test]
+    fn direct_reply_only_injects_lightweight_guidance_into_system_prompt() {
+        let mut bot = sample_bot("qa", "快问快答");
+        let off = compose_bot_system_prompt(&bot, None, None, None, None);
+        assert!(!off.contains("[直答模式已启用]"));
+        bot.direct_reply_only = true;
+        let on = compose_bot_system_prompt(&bot, None, None, None, None);
+        assert!(on.contains("[直答模式已启用]"));
+        assert!(on.contains("不要派发子任务"));
     }
 
     #[test]

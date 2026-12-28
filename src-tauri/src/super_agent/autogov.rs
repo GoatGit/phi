@@ -582,6 +582,7 @@ pub fn apply_team_blueprint(
             reasoning_effort: None,
             // L2 安全硬约束：建队蓝图创建的非 Lead Bot 默认禁止直接打断用户
             can_escalate_to_user: false,
+            direct_reply_only: false,
             allowed_skill_ids: None,
         };
         normalize_bot_for_save(&mut agent);

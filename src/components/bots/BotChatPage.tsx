@@ -151,6 +151,10 @@ interface CapturedThreadStep {
 }
 const inFlightThreads = new Map<string, InFlightThreadState>();
 /** 按 threadId 持久化未发送草稿与附件，切换 Bot/群组/话题时不丢失、不串发附件。 */
+import {
+  consumePendingBotDraft,
+  PREFILL_BOT_DRAFT_EVENT,
+} from "@/lib/sendToBot";
 const BOT_DRAFTS_STORAGE_KEY = "phi:bot-drafts:v1";
 const MAX_PERSISTED_DRAFTS = 50;
 const MAX_CACHED_ATTACHMENTS_THREADS = 20;
@@ -742,14 +746,31 @@ export function BotChatPage({
     blueprintSeqRef.current += 1;
     setPendingBlueprint(null);
     setPendingTaskDraft(null);
-    const restored = activeThreadId
-      ? (draftsByThread.get(activeThreadId) ?? "")
-      : "";
+    const stashed =
+      targetKind === "bot" ? consumePendingBotDraft(targetId) : null;
+    const restored =
+      stashed ||
+      (activeThreadId ? (draftsByThread.get(activeThreadId) ?? "") : "");
     setDraft(restored);
     setAttachments(
       activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : [],
     );
-  }, [activeThreadId]);
+  }, [activeThreadId, targetId, targetKind]);
+
+  useEffect(() => {
+    if (targetKind !== "bot") return;
+    const onPrefill = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ botId: string; text: string }>
+      ).detail;
+      if (!detail || detail.botId !== targetId || !detail.text) return;
+      const consumed = consumePendingBotDraft(targetId) ?? detail.text;
+      setDraft(consumed);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    };
+    window.addEventListener(PREFILL_BOT_DRAFT_EVENT, onPrefill);
+    return () => window.removeEventListener(PREFILL_BOT_DRAFT_EVENT, onPrefill);
+  }, [targetId, targetKind]);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
     null,
@@ -2104,6 +2125,34 @@ export function BotChatPage({
         }
       }
     }
+    if (
+      e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      draft.length === 0 &&
+      activeEngineBot &&
+      (e.key === "ArrowUp" || e.key === "ArrowDown")
+    ) {
+      e.preventDefault();
+      const levels: Array<"low" | "medium" | "high" | "xhigh" | null> = [
+        null,
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+      ];
+      const curIdx = levels.indexOf(activeReasoningEffort as (typeof levels)[number]);
+      const baseIdx = curIdx >= 0 ? curIdx : 0;
+      const nextIdx =
+        e.key === "ArrowUp"
+          ? Math.min(levels.length - 1, baseIdx + 1)
+          : Math.max(0, baseIdx - 1);
+      if (nextIdx !== baseIdx) {
+        void handleSelectReasoningEffort(levels[nextIdx]);
+      }
+      return;
+    }
     if (mentionQuery !== null && mentionCandidates.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -2839,7 +2888,11 @@ export function BotChatPage({
                 const savedSteps = persistedStepsMap[msg.id];
                 const savedOpen = expandedMsgStepsId === msg.id;
                 return (
-                  <div key={msg.id} className="space-y-1.5">
+                  <div
+                    key={msg.id}
+                    data-message-id={msg.id}
+                    className="space-y-1.5"
+                  >
                     {savedSteps && savedSteps.length > 0 && (
                       <div className="ps-9">
                         <button
@@ -3163,17 +3216,54 @@ export function BotChatPage({
             <div ref={streamEndRef} />
           </div>
         </div>
-        {showJumpToBottom && (
-          <button
-            type="button"
-            onClick={jumpToBottom}
-            aria-label={t("bots.actions.jumpToBottom")}
-            title={t("bots.actions.jumpToBottom")}
-            className="phi-glass-popover absolute bottom-3 end-6 z-10 flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
-          >
-            <ArrowDown className="h-4 w-4" />
-          </button>
-        )}
+        {(() => {
+          const pendingAwaitMsg = [...messages].reverse().find(
+            (m) =>
+              m.status === "awaiting-user" ||
+              m.attachments?.some(
+                (att) =>
+                  att.kind === "relay-handoff" && Boolean(att.awaitingUser),
+              ),
+          );
+          if (!showJumpToBottom && !pendingAwaitMsg) return null;
+          return (
+            <div className="absolute bottom-3 end-6 z-10 flex items-center gap-2">
+              {pendingAwaitMsg && showJumpToBottom && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const safeId =
+                      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                        ? CSS.escape(pendingAwaitMsg.id)
+                        : pendingAwaitMsg.id.replace(/["\\]/g, "\\$&");
+                    const el = messageListRef.current?.querySelector(
+                      `[data-message-id="${safeId}"]`,
+                    );
+                    if (el && typeof el.scrollIntoView === "function") {
+                      el.scrollIntoView({ behavior: "smooth", block: "center" });
+                    }
+                  }}
+                  aria-label="跳转到待确认问题"
+                  title="跳转到待确认问题"
+                  className="phi-glass-popover inline-flex h-8 items-center gap-1 rounded-full border border-warning bg-warning-soft px-3 text-caption font-medium text-warning-text transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning"
+                >
+                  待确认 ↑
+                </button>
+              )}
+              {showJumpToBottom && (
+                <button
+                  type="button"
+                  onClick={jumpToBottom}
+                  aria-label={t("bots.actions.jumpToBottom")}
+                  title={t("bots.actions.jumpToBottom")}
+                  className="phi-glass-popover flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* 底部悬浮液态玻璃输入坞（支持 @点名直选、同题竞跑选人与按次切换协作模式） */}

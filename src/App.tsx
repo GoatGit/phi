@@ -145,6 +145,12 @@ import {
 import { Sidebar } from "@/components/shell/Sidebar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { GoldenFingerProvider } from "@/components/golden-finger/GoldenFingerModal";
+import {
+  formatSendToBotDraft,
+  SEND_TO_BOT_EVENT,
+  stashPendingBotDraft,
+  type SendToBotPayload,
+} from "@/lib/sendToBot";
 import { isSidebarAppId } from "@/components/shell/sidebarApps";
 import { useUpdate } from "@/contexts/UpdateContext";
 import {
@@ -1299,11 +1305,28 @@ function App() {
       }
     };
 
+    const onSendToBot = (event: Event) => {
+      const detail = (event as CustomEvent<SendToBotPayload>).detail;
+      if (!detail?.title) return;
+      const targetBotId =
+        detail.botId ||
+        botsStore.bots.find((b) => b.id === "lead")?.id ||
+        botsStore.bots[0]?.id;
+      if (!targetBotId) {
+        toast.info("请先创建一个 Bot");
+        return;
+      }
+      setSelectedRemote(null);
+      stashPendingBotDraft(targetBotId, formatSendToBotDraft(detail));
+      setCurrentView(botView(targetBotId));
+    };
+    window.addEventListener(SEND_TO_BOT_EVENT, onSendToBot);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
+      window.removeEventListener(SEND_TO_BOT_EVENT, onSendToBot);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [botsStore.bots]);
 
   const [launchDashboardOpen, setLaunchDashboardOpen] = useState(false);
   const openHermesWebUI = useOpenHermesWebUI(() =>

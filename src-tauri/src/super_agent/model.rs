@@ -145,6 +145,10 @@ pub struct RouterAgent {
     /// 为 `false` 时，底层 Worker 遇阻只能上报 Lead Bot，由群主汇总后再找用户拍板。
     #[serde(default = "default_true")]
     pub can_escalate_to_user: bool,
+    /// 直答模式（`I-084`）：为 `true` 时 Bot 直接在对话中作答，不派发子任务、不生成任务卡、
+    /// 不把轻量问答升级为任务追踪流程（默认 `false` 向后兼容）。
+    #[serde(default)]
+    pub direct_reply_only: bool,
     /// Bot 级技能权限（`I-041`）：`None` = 继承全部已装技能；`Some([])` = 禁用全部；
     /// `Some([...])` = 仅允许清单内技能，防止非开发 Bot 被编程技能污染上下文。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -174,6 +178,7 @@ impl Default for RouterAgent {
             chat_model: None,
             reasoning_effort: None,
             can_escalate_to_user: true,
+            direct_reply_only: false,
             allowed_skill_ids: None,
         }
     }

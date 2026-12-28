@@ -339,6 +339,56 @@ impl Drop for ActiveConnectionGuard {
     }
 }
 
+/// HalfOpen 熔断探测名额的 RAII 守卫。
+///
+/// 当上游 `forward(...).await` 期间客户端断连或 future 被 cancel 时，
+/// 若未显式通过 `take()` 把许可交给 `finish_*`/`record_*`，`Drop` 会异步归还探测名额，
+/// 防止 provider 的 HalfOpen 探测窗口永久卡死。
+pub(crate) struct HalfOpenPermitGuard {
+    router: Arc<ProviderRouter>,
+    provider_id: String,
+    app_type: String,
+    active: bool,
+}
+
+impl HalfOpenPermitGuard {
+    pub(crate) fn new(
+        router: Arc<ProviderRouter>,
+        provider_id: String,
+        app_type: String,
+        active: bool,
+    ) -> Self {
+        Self {
+            router,
+            provider_id,
+            app_type,
+            active,
+        }
+    }
+
+    pub(crate) fn take(&mut self) -> bool {
+        std::mem::replace(&mut self.active, false)
+    }
+}
+
+impl Drop for HalfOpenPermitGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let router = self.router.clone();
+        let provider_id = std::mem::take(&mut self.provider_id);
+        let app_type = std::mem::take(&mut self.app_type);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                router
+                    .release_permit_neutral(&provider_id, &app_type, true)
+                    .await;
+            });
+        }
+    }
+}
+
 pub struct RequestForwarder {
     /// 共享的 ProviderRouter（持有熔断器状态）
     router: Arc<ProviderRouter>,
@@ -931,6 +981,12 @@ impl RequestForwarder {
             if !allowed {
                 continue;
             }
+            let mut half_open_guard = HalfOpenPermitGuard::new(
+                self.router.clone(),
+                provider.id.clone(),
+                app_type_str.to_string(),
+                used_half_open_permit,
+            );
 
             // PRE-SEND 优化器：每个 provider 独立决定是否优化
             // clone body 以避免 Bedrock 优化字段泄漏到非 Bedrock provider（failover 场景）
@@ -978,7 +1034,7 @@ impl RequestForwarder {
                         .finish_success(
                             provider,
                             app_type_str,
-                            used_half_open_permit,
+                            half_open_guard.take(),
                             forwarded,
                             attempted_codex_upstream_format,
                         )
@@ -991,7 +1047,7 @@ impl RequestForwarder {
                                 e,
                                 provider,
                                 app_type_str,
-                                used_half_open_permit,
+                                half_open_guard.take(),
                             )
                             .await);
                     }
@@ -1051,7 +1107,7 @@ impl RequestForwarder {
                                         .finish_success(
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            half_open_guard.take(),
                                             forwarded,
                                             media_retry_codex_upstream_format,
                                         )
@@ -1064,7 +1120,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                half_open_guard.take(),
                                             )
                                             .await);
                                     }
@@ -1076,7 +1132,7 @@ impl RequestForwarder {
                                             retry_err,
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            half_open_guard.take(),
                                             "media 降级",
                                             &mut last_error,
                                             &mut last_provider,
@@ -1114,7 +1170,7 @@ impl RequestForwarder {
                                     unreadable_agent_task_error(),
                                     provider,
                                     app_type_str,
-                                    used_half_open_permit,
+                                    half_open_guard.take(),
                                 )
                                 .await);
                         }
@@ -1150,7 +1206,7 @@ impl RequestForwarder {
                                         .finish_success(
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            half_open_guard.take(),
                                             forwarded,
                                             opaque_retry_codex_upstream_format,
                                         )
@@ -1165,7 +1221,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                half_open_guard.take(),
                                             )
                                             .await);
                                     }
@@ -1193,7 +1249,7 @@ impl RequestForwarder {
                                                 unreadable_agent_task_error(),
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                half_open_guard.take(),
                                             )
                                             .await);
                                     }
@@ -1218,7 +1274,7 @@ impl RequestForwarder {
                                         e,
                                         provider,
                                         app_type_str,
-                                        used_half_open_permit,
+                                        half_open_guard.take(),
                                     )
                                     .await);
                             }
@@ -1266,7 +1322,7 @@ impl RequestForwarder {
                                             .finish_success(
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                half_open_guard.take(),
                                                 forwarded,
                                                 signature_retry_codex_upstream_format,
                                             )
@@ -1279,7 +1335,7 @@ impl RequestForwarder {
                                                     retry_err,
                                                     provider,
                                                     app_type_str,
-                                                    used_half_open_permit,
+                                                    half_open_guard.take(),
                                                 )
                                                 .await);
                                         }
@@ -1291,7 +1347,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                half_open_guard.take(),
                                                 "整流",
                                                 &mut last_error,
                                                 &mut last_provider,
@@ -1324,7 +1380,7 @@ impl RequestForwarder {
                                         e,
                                         provider,
                                         app_type_str,
-                                        used_half_open_permit,
+                                        half_open_guard.take(),
                                     )
                                     .await);
                             }
@@ -1339,7 +1395,7 @@ impl RequestForwarder {
                                         e,
                                         provider,
                                         app_type_str,
-                                        used_half_open_permit,
+                                        half_open_guard.take(),
                                     )
                                     .await);
                             }
@@ -1375,7 +1431,7 @@ impl RequestForwarder {
                                         .finish_success(
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            half_open_guard.take(),
                                             forwarded,
                                             budget_retry_codex_upstream_format,
                                         )
@@ -1388,7 +1444,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                half_open_guard.take(),
                                             )
                                             .await);
                                     }
@@ -1400,7 +1456,7 @@ impl RequestForwarder {
                                             retry_err,
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            half_open_guard.take(),
                                             "budget 整流",
                                             &mut last_error,
                                             &mut last_provider,
@@ -1421,7 +1477,7 @@ impl RequestForwarder {
                                 e,
                                 provider,
                                 app_type_str,
-                                used_half_open_permit,
+                                half_open_guard.take(),
                             )
                             .await);
                     }
@@ -1437,7 +1493,7 @@ impl RequestForwarder {
                             self.record_provider_failure(
                                 provider,
                                 app_type_str,
-                                used_half_open_permit,
+                                half_open_guard.take(),
                                 &e,
                                 format!("Provider {} 失败: {}", provider.name, e),
                             )
@@ -1463,7 +1519,7 @@ impl RequestForwarder {
                                     e,
                                     provider,
                                     app_type_str,
-                                    used_half_open_permit,
+                                    half_open_guard.take(),
                                 )
                                 .await);
                         }
@@ -8815,6 +8871,55 @@ mod tests {
             assert!(!requests[1].to_string().contains("\"signature\""));
             assert_eq!(books(&fwd).await, untouched());
             assert!(breaker_untouched(&fwd, "kimi").await);
+        }
+
+        #[tokio::test]
+        async fn half_open_permit_guard_releases_on_drop_and_respects_take() {
+            let db = Arc::new(crate::Database::memory().expect("db"));
+            db.update_circuit_breaker_config(
+                &crate::proxy::circuit_breaker::CircuitBreakerConfig {
+                    failure_threshold: 1,
+                    timeout_seconds: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("cb config");
+            let router = Arc::new(ProviderRouter::new(db));
+            let up = upstream(vec![]).await;
+            let p = provider("guard-p", &up);
+            router
+                .record_result(&p.id, "claude", false, false, Some("fail".into()))
+                .await
+                .expect("open breaker");
+            let first = router.allow_provider_request(&p.id, "claude").await;
+            assert!(first.allowed && first.used_half_open_permit);
+            assert!(!router.allow_provider_request(&p.id, "claude").await.allowed);
+
+            {
+                let _guard = HalfOpenPermitGuard::new(
+                    router.clone(),
+                    p.id.clone(),
+                    "claude".into(),
+                    first.used_half_open_permit,
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let second = router.allow_provider_request(&p.id, "claude").await;
+            assert!(second.allowed && second.used_half_open_permit);
+
+            {
+                let mut guard = HalfOpenPermitGuard::new(
+                    router.clone(),
+                    p.id.clone(),
+                    "claude".into(),
+                    second.used_half_open_permit,
+                );
+                assert!(guard.take());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            assert!(!router.allow_provider_request(&p.id, "claude").await.allowed);
+            router.release_permit_neutral(&p.id, "claude", true).await;
         }
     }
 }

@@ -50,6 +50,7 @@ pub fn default_lead_bot() -> RouterAgent {
         chat_model: None,
         reasoning_effort: None,
         can_escalate_to_user: true,
+        direct_reply_only: false,
         allowed_skill_ids: None,
     }
 }
