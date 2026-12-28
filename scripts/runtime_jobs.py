@@ -82,7 +82,10 @@ def supervise(folder, lock):
                 cancel = (folder / "cancel").exists()
                 if cancel or time.monotonic() >= deadline or log.tell() >= 64 * 1024**2:
                     state["status"] = "cancelled" if cancel else "limit"
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     break
                 time.sleep(0.1)
             state["exitCode"] = proc.wait()
@@ -91,7 +94,10 @@ def supervise(folder, lock):
     except Exception:
         state["status"] = "failed"
         if proc and proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             proc.wait()
     finally:
         state["finishedAt"] = int(time.time())

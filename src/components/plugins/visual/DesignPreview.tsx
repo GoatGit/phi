@@ -81,6 +81,9 @@ export function DesignPreview({
       if (id === generation.current) setLoading(false);
     }
   }
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
     if (!doc || !html) return;
     try {
@@ -99,11 +102,11 @@ export function DesignPreview({
         element.nodeType !== 1
       )
         return;
-      onChange(sampleElement(element));
+      onChangeRef.current(sampleElement(element));
     }
     doc.addEventListener("click", pick, true);
     return () => doc.removeEventListener("click", pick, true);
-  }, [doc, html, onChange]);
+  }, [doc, html]);
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -129,7 +132,7 @@ export function DesignPreview({
             key={w}
             size="compact"
             variant={w === width ? "outline" : "ghost"}
-            disabled={disabled}
+            disabled={disabled || loading}
             aria-pressed={width === w}
             onClick={() => {
               setWidth(w);
