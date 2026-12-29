@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Switch } from "@/components/ui/switch";
@@ -20,25 +20,35 @@ export function LogConfigPanel() {
     enabled: true,
     level: "info",
   });
+  const configRef = useRef(config);
+  configRef.current = config;
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     settingsApi
       .getLogConfig()
-      .then(setConfig)
+      .then((loaded) => {
+        configRef.current = loaded;
+        setConfig(loaded);
+      })
       .catch((e) => console.error("Failed to load log config:", e))
       .finally(() => setIsLoading(false));
   }, []);
 
   const handleChange = async (updates: Partial<LogConfig>) => {
-    const newConfig = { ...config, ...updates };
+    const prevConfig = configRef.current;
+    const newConfig = { ...prevConfig, ...updates };
+    configRef.current = newConfig;
     setConfig(newConfig);
     try {
       await settingsApi.setLogConfig(newConfig);
     } catch (e) {
       console.error("Failed to save log config:", e);
       toast.error(String(e));
-      setConfig(config);
+      if (configRef.current === newConfig) {
+        configRef.current = prevConfig;
+        setConfig(prevConfig);
+      }
     }
   };
 
