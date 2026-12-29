@@ -82,6 +82,7 @@ fn daemon_stop_guards_against_pid_reuse_and_cli_rejects_extra_args() {
         headless: true,
         gateway_port: None,
         gateway_url: None,
+        os_start_time: None,
     };
     fs::write(
         state_dir.join(DAEMON_STATE_FILENAME),
