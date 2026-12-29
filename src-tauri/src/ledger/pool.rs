@@ -242,7 +242,7 @@ impl Policy {
     fn rate(&self, model: &str, at: i64) -> Decimal {
         let hour = at.div_euclid(3600000).rem_euclid(24) as u32;
         let (a, b) = (self.peak_start, self.peak_end);
-        if self.model == model
+        if self.model.trim() == model.trim()
             && (if a < b {
                 hour >= a && hour < b
             } else {
@@ -323,7 +323,7 @@ struct Decision {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    policy: Policy,
+    pub policy: Policy,
     spent: String,
     held: String,
     available: String,
@@ -371,10 +371,14 @@ impl Database {
             }
         }
         tx.commit().map_err(err)?;
+        let available = decimal(&p.limit)?
+            .checked_sub(decimal(&p.reserve)?)
+            .and_then(|v| v.checked_sub(t.spent))
+            .and_then(|v| v.checked_sub(t.held))
+            .unwrap_or(Decimal::ZERO)
+            .max(Decimal::ZERO);
         Ok(Snapshot {
-            available: usd(
-                (decimal(&p.limit)? - decimal(&p.reserve)? - t.spent - t.held).max(Decimal::ZERO),
-            ),
+            available: usd(available),
             policy: p,
             reset,
             count: t.count,
@@ -405,10 +409,18 @@ pub(super) fn check(
     let (start, end) = p.window(now);
     let t = counts(tx, start, end)?;
     let rule = p.rules.iter().find(|b| b.binding == r.binding_id);
-    let mut free = decimal(&p.limit)? - t.spent - t.held;
+    let mut free = decimal(&p.limit)?
+        .checked_sub(t.spent)
+        .and_then(|v| v.checked_sub(t.held))
+        .ok_or_else(|| err("pool overflow"))?;
     if let Some(b) = rule {
-        free = (free - decimal(&p.reserve)?)
-            .min(decimal(&b.cap)? - t.by_key.get(&b.binding).copied().unwrap_or_default());
+        let pool_free = free
+            .checked_sub(decimal(&p.reserve)?)
+            .ok_or_else(|| err("pool overflow"))?;
+        let key_free = decimal(&b.cap)?
+            .checked_sub(t.by_key.get(&b.binding).copied().unwrap_or_default())
+            .ok_or_else(|| err("binding overflow"))?;
+        free = pool_free.min(key_free);
     }
     let remaining = p
         .requests
@@ -488,7 +500,11 @@ pub(super) fn check(
         }),
         binding: r.binding_id.clone(),
         reason,
-        estimate: usd(estimate),
+        estimate: if p.count_only {
+            "0".into()
+        } else {
+            usd(estimate)
+        },
         available: if p.count_only {
             remaining.to_string()
         } else {

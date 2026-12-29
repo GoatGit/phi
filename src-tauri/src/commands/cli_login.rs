@@ -69,7 +69,10 @@ fn probe(tool: LoginTool) -> LoginState {
             &output.stdout,
             &output.stderr,
         ),
-        Err(_) => LoginState::Unknown,
+        Err(e) => {
+            log::debug!("[cli_login] probe failed tool={name}: {e}");
+            LoginState::Unknown
+        }
     }
 }
 

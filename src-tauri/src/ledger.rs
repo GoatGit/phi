@@ -539,14 +539,18 @@ fn finalize(tx: &Transaction<'_>, a: &Attempt) -> Result<(), AppError> {
         params![a.request_id, a.attempt_no, a.state, json(a)?],
     )
     .map_err(err)?;
-    if a.usage_complete {
-        if let Some(cost) = &a.estimated_cost_usd {
-            tx.execute(
-                "UPDATE dispatch_log SET actual=?3 WHERE request_id=?1 AND attempt=?2",
-                params![a.request_id, a.attempt_no, cost],
-            )
-            .map_err(err)?;
-        }
+    if let Some(cost) = a.estimated_cost_usd.as_deref().filter(|_| a.usage_complete) {
+        tx.execute(
+            "UPDATE dispatch_log SET actual=?3 WHERE request_id=?1 AND attempt=?2",
+            params![a.request_id, a.attempt_no, cost],
+        )
+        .map_err(err)?;
+    } else if a.state == "failed" && !a.response_committed && a.usage.is_none() {
+        tx.execute(
+            "UPDATE dispatch_log SET actual='0' WHERE request_id=?1 AND attempt=?2 AND actual IS NULL",
+            params![a.request_id, a.attempt_no],
+        )
+        .map_err(err)?;
     }
     let mut r = request(tx, &a.request_id)?;
     let mut totals = Totals {

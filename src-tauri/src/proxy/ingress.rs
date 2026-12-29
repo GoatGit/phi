@@ -167,12 +167,21 @@ pub(crate) struct BotIdentity(pub String);
 const BOT_PREFIX: &str = "phi-local-v1:pi:bot:";
 const BOT_LIFETIME: i64 = 15 * 60;
 
+fn bot_signing_key() -> &'static [u8; 32] {
+    static KEY: std::sync::LazyLock<[u8; 32]> = std::sync::LazyLock::new(|| {
+        let mut bytes = [0u8; 32];
+        bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        bytes
+    });
+    &KEY
+}
+
 pub(crate) fn bot_token(id: &str) -> String {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     let expiry = chrono::Utc::now().timestamp() + BOT_LIFETIME;
     let payload = format!("{BOT_PREFIX}{expiry}:{}", URL_SAFE_NO_PAD.encode(id));
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(token("pi").as_bytes()).expect("HMAC accepts any key");
+    let mut mac = Hmac::<Sha256>::new_from_slice(bot_signing_key()).expect("HMAC accepts any key");
     mac.update(payload.as_bytes());
     format!(
         "{payload}:{}",
@@ -186,12 +195,12 @@ fn verified_bot(local: &str, now: i64) -> Option<BotIdentity> {
         return None;
     }
     let (payload, tag) = local.rsplit_once(':')?;
-    let mut mac = Hmac::<Sha256>::new_from_slice(token("pi").as_bytes()).ok()?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(bot_signing_key()).ok()?;
     mac.update(payload.as_bytes());
     mac.verify_slice(&URL_SAFE_NO_PAD.decode(tag).ok()?).ok()?;
     let (expiry, id) = payload.strip_prefix(BOT_PREFIX)?.split_once(':')?;
     let expiry = expiry.parse::<i64>().ok()?;
-    if expiry <= now || expiry > now + BOT_LIFETIME {
+    if expiry <= now || expiry > now + BOT_LIFETIME + 5 {
         return None;
     }
     let id = String::from_utf8(URL_SAFE_NO_PAD.decode(id).ok()?).ok()?;
@@ -207,6 +216,25 @@ fn bot_credential_expires_and_cannot_be_relabelled() {
     assert!(verified_bot(&value, now + BOT_LIFETIME).is_none());
     assert!(verified_bot(&value.replace("c2NoZWR1bGVy", "d29ya2Vy"), now).is_none());
     assert!(verified_bot(token("pi"), now).is_none());
+}
+
+#[test]
+fn bot_credential_cannot_be_forged_with_pi_token() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let now = chrono::Utc::now().timestamp();
+    let payload = format!(
+        "{BOT_PREFIX}{}:{}",
+        now + 60,
+        URL_SAFE_NO_PAD.encode("admin")
+    );
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(token("pi").as_bytes()).expect("HMAC accepts any key");
+    mac.update(payload.as_bytes());
+    let forged = format!(
+        "{payload}:{}",
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    );
+    assert!(verified_bot(&forged, now).is_none());
 }
 
 pub fn is_local_credential(value: &str) -> bool {
