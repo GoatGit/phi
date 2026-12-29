@@ -1209,7 +1209,9 @@ export function BotChatPage({
         .then((rows) => {
           if (disposed) return;
           const visible = lockedWorkspaceRoot
-            ? rows.filter((r) => r.workspaceRoot === lockedWorkspaceRoot)
+            ? rows.filter((r) =>
+                sameWorkspaceRoot(r.workspaceRoot, lockedWorkspaceRoot),
+              )
             : rows;
           setThreads(visible);
           if (!activeThreadIdRef.current && visible[0]?.id) {
@@ -1237,7 +1239,7 @@ export function BotChatPage({
       disposed = true;
       unlisten?.();
     };
-  }, [targetKind, targetId]);
+  }, [targetKind, targetId, lockedWorkspaceRoot]);
 
   // 加载当前线程的消息
   useEffect(() => {
@@ -1926,6 +1928,7 @@ export function BotChatPage({
 
   const handleDraftChange = (value: string) => {
     setDraft(value);
+    setSlashIndex(0);
     if (modePickerOpen) {
       setModePickerOpen(null);
     }
