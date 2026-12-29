@@ -195,6 +195,8 @@ export function RepoFilesBrowser({
   const reqRef = useRef(0);
   const rootRef = useRef(root);
   rootRef.current = root;
+  const activeTabPathRef = useRef<string | null>(activeTabPath);
+  activeTabPathRef.current = activeTabPath;
   const gitCountSeqRef = useRef(0);
   const readReqRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -249,6 +251,7 @@ export function RepoFilesBrowser({
 
   useEffect(() => {
     readReqRef.current += 1;
+    setPreviewLoading(false);
     setOpenTabs([]);
     setActiveTabPath(null);
     setEditDraft(null);
@@ -437,18 +440,19 @@ export function RepoFilesBrowser({
   };
 
   const executeCloseTab = (path: string) => {
+    const idx = openTabs.findIndex((item) => item.path === path);
+    if (idx < 0) return;
+    const fallback =
+      openTabs.filter((item) => item.path !== path)[Math.min(idx, openTabs.length - 2)]?.path ??
+      null;
     setOpenTabs((prev) => {
-      const idx = prev.findIndex((item) => item.path === path);
-      if (idx < 0) return prev;
-      const next = prev.filter((item) => item.path !== path);
-      if (activeTabPath === path) {
-        const fallback = next[Math.min(idx, next.length - 1)]?.path ?? null;
-        setActiveTabPath(fallback);
-        setEditDraft(null);
-        setExtractedText("");
-      }
-      return next;
+      return prev.filter((item) => item.path !== path);
     });
+    if (activeTabPath === path) {
+      setActiveTabPath(fallback);
+      setEditDraft(null);
+      setExtractedText("");
+    }
   };
 
   const handleCloseTab = (path: string) => {
@@ -477,7 +481,9 @@ export function RepoFilesBrowser({
           tab.path === savedPath ? { ...tab, content: savedContent } : tab,
         ),
       );
-      setEditDraft(null);
+      if (activeTabPathRef.current === savedPath) {
+        setEditDraft((prev) => (prev === savedContent ? null : prev));
+      }
       void refreshGitCount();
       toast.success("已保存");
     } catch (e) {
@@ -1024,9 +1030,9 @@ export function RepoFilesBrowser({
                     : undefined,
               });
               const snippet = `// ${header || preview.path}\n${codeContextMenu.text}`;
-              void copyText(snippet).then(() =>
-                toast.success("已复制代码引用"),
-              );
+              void copyText(snippet)
+                .then(() => toast.success("已复制代码引用"))
+                .catch(() => toast.error("复制失败"));
               setCodeContextMenu(null);
             }}
             className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[12px] text-fg-1 hover:bg-subtle"

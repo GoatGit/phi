@@ -1374,6 +1374,7 @@ export function TaskBoardPage({
   const handleSendDiscussion = async (): Promise<boolean> => {
     if (!activeRoot || !detail) return false;
     const root = activeRoot;
+    const taskId = detail.task.id;
     const statuses = board?.statuses ?? [];
     const index = statuses.indexOf(detail.task.status);
     const next = index >= 0 ? statuses[index + 1] : undefined;
@@ -1383,16 +1384,22 @@ export function TaskBoardPage({
       toast.error(t("tasks.discussion.noNextStatus"));
       return false;
     }
+    const isStillViewing = () =>
+      mountedRef.current &&
+      activeRootRef.current === root &&
+      openTaskIdRef.current === taskId;
     setBusy(true);
     try {
       const fresh = await tasksApi.setStatus(
         root,
-        detail.task.id,
+        taskId,
         next,
         detail.task.fingerprint,
       );
-      setDetail(fresh);
-      setFocusDiscussion(false);
+      if (isStillViewing()) {
+        setDetail(fresh);
+        setFocusDiscussion(false);
+      }
       // 发送任务后自动派发执行，不用再手动点一次「开始」。
       try {
         await superAgentApi.start(root, fresh.task.id);
@@ -1405,7 +1412,9 @@ export function TaskBoardPage({
       await loadBoard(root);
       await tasksApi
         .detail(root, fresh.task.id)
-        .then((nextDetail) => setDetail(nextDetail))
+        .then((nextDetail) => {
+          if (isStillViewing()) setDetail(nextDetail);
+        })
         .catch(() => {});
       return true;
     } catch (error) {
@@ -1413,7 +1422,7 @@ export function TaskBoardPage({
       if (String(error) === "stale-fingerprint") await loadBoard(root);
       return false;
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -1436,7 +1445,13 @@ export function TaskBoardPage({
         message,
         fresh.task.fingerprint,
       );
-      setDetail(next);
+      if (
+        mountedRef.current &&
+        activeRootRef.current === root &&
+        openTaskIdRef.current === taskId
+      ) {
+        setDetail(next);
+      }
       await loadBoard(root);
       return true;
     } catch (error) {
