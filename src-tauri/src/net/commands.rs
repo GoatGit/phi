@@ -270,7 +270,11 @@ pub async fn net_node_update_permissions(
     node_id: String,
     permissions: NodePermissions,
 ) -> Result<TrustedNode, String> {
-    update_node_permissions(state.db.as_ref(), &node_id, permissions)
+    let updated = update_node_permissions(state.db.as_ref(), &node_id, permissions)?;
+    if !updated.permissions.terminal {
+        super::transport::revoke_peer_terminal_sessions(node_id.trim()).await;
+    }
+    Ok(updated)
 }
 
 #[tauri::command]

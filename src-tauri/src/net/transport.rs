@@ -133,6 +133,118 @@ fn active_pty_sessions() -> &'static ActivePtySessions {
     PTYS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+type PeerWatchMap = Mutex<HashMap<String, tokio::sync::watch::Sender<u64>>>;
+
+fn inbound_connections() -> &'static Mutex<HashMap<String, Vec<(u64, Connection)>>> {
+    static INBOUND: OnceLock<Mutex<HashMap<String, Vec<(u64, Connection)>>>> = OnceLock::new();
+    INBOUND.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn peer_revoke_watches() -> &'static PeerWatchMap {
+    static WATCHES: OnceLock<PeerWatchMap> = OnceLock::new();
+    WATCHES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn peer_terminal_watches() -> &'static PeerWatchMap {
+    static WATCHES: OnceLock<PeerWatchMap> = OnceLock::new();
+    WATCHES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+async fn subscribe_peer_watch(
+    map: &PeerWatchMap,
+    peer_id: &str,
+) -> tokio::sync::watch::Receiver<u64> {
+    let mut m = map.lock().await;
+    m.entry(peer_id.to_string())
+        .or_insert_with(|| tokio::sync::watch::channel(0u64).0)
+        .subscribe()
+}
+
+async fn bump_peer_watch(map: &PeerWatchMap, peer_id: &str) {
+    let m = map.lock().await;
+    if let Some(tx) = m.get(peer_id) {
+        let next = tx.borrow().wrapping_add(1);
+        let _ = tx.send(next);
+    }
+}
+
+pub async fn revoke_peer_terminal_sessions(target_clean: &str) {
+    bump_peer_watch(peer_terminal_watches(), target_clean).await;
+}
+
+async fn register_inbound_conn(peer_id: &str, conn: &Connection) -> u64 {
+    let id = next_pty_conn_id();
+    let mut map = inbound_connections().lock().await;
+    map.entry(peer_id.to_string())
+        .or_default()
+        .push((id, conn.clone()));
+    id
+}
+
+async fn unregister_inbound_conn(peer_id: &str, id: u64) {
+    let mut map = inbound_connections().lock().await;
+    if let Some(list) = map.get_mut(peer_id) {
+        list.retain(|(entry_id, _)| *entry_id != id);
+        if list.is_empty() {
+            map.remove(peer_id);
+        }
+    }
+}
+
+async fn run_git_stdout_bounded(
+    ws_root: &std::path::Path,
+    args: &[&str],
+    cap: usize,
+    timeout: Duration,
+) -> Option<(Vec<u8>, bool)> {
+    use tokio::io::AsyncReadExt;
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.args(args)
+        .current_dir(ws_root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let read_fut = async move {
+        let mut buf = Vec::with_capacity(cap.min(64 * 1024));
+        let mut limited = stdout.take((cap as u64).saturating_add(1));
+        limited.read_to_end(&mut buf).await.ok()?;
+        let truncated = buf.len() > cap;
+        if truncated {
+            buf.truncate(cap);
+        }
+        Some((buf, truncated))
+    };
+    let result = tokio::time::timeout(timeout, read_fut).await;
+    match result {
+        Ok(Some((buf, true))) => {
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            Some((buf, true))
+        }
+        Ok(Some((buf, false))) => {
+            let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            match status {
+                Ok(Ok(s)) if s.success() => Some((buf, false)),
+                _ => {
+                    kill_child_group(&mut child).await;
+                    let _ = child.wait().await;
+                    None
+                }
+            }
+        }
+        _ => {
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            None
+        }
+    }
+}
+
 fn active_runs() -> &'static Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>> {
     static RUNS: OnceLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> =
         OnceLock::new();
@@ -690,12 +802,25 @@ async fn handle_connection(
     remote_id: String,
     db: Arc<Database>,
 ) -> Result<(), String> {
+    let conn_id = register_inbound_conn(&remote_id, &conn).await;
+    let mut revoke_rx = subscribe_peer_watch(peer_revoke_watches(), &remote_id).await;
     let stream_limit = Arc::new(tokio::sync::Semaphore::new(16));
-    loop {
-        let (mut send, mut recv) = conn
-            .accept_bi()
-            .await
-            .map_err(|e| format!("accept_bi 结束：{e}"))?;
+    let result = loop {
+        if !is_trusted(db.as_ref(), &remote_id) {
+            conn.close(403u32.into(), b"untrusted-node");
+            break Err("peer revoked".to_string());
+        }
+        let accepted = tokio::select! {
+            res = conn.accept_bi() => res,
+            _ = revoke_rx.changed() => {
+                conn.close(403u32.into(), b"peer-revoked");
+                break Err("peer revoked".to_string());
+            }
+        };
+        let (mut send, mut recv) = match accepted {
+            Ok(s) => s,
+            Err(e) => break Err(format!("accept_bi 结束：{e}")),
+        };
         let Ok(permit) = stream_limit.clone().try_acquire_owned() else {
             let _ = send.finish();
             continue;
@@ -730,7 +855,9 @@ async fn handle_connection(
             let _ = send.finish();
             drain_recv_eof(&mut recv).await;
         });
-    }
+    };
+    unregister_inbound_conn(&remote_id, conn_id).await;
+    result
 }
 
 /// 流式执行远端命令，逐行推送 `stdout`/`stderr`/`exit` 帧并支持 `run.cancel` 实时中止。
@@ -927,7 +1054,9 @@ async fn handle_terminal_stream(
     let mut output_truncated = false;
     const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
     let mut cancelled = false;
+    let mut revoked = false;
     let mut timed_out = false;
+    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     let deadline = tokio::time::sleep(Duration::from_secs(120));
     tokio::pin!(deadline);
 
@@ -992,6 +1121,11 @@ async fn handle_terminal_stream(
                 kill_child_group(&mut child).await;
                 break;
             }
+            _ = term_revoke_rx.changed() => {
+                revoked = true;
+                kill_child_group(&mut child).await;
+                break;
+            }
             _ = &mut deadline => {
                 timed_out = true;
                 kill_child_group(&mut child).await;
@@ -1005,7 +1139,9 @@ async fn handle_terminal_stream(
     }
     let exit_code = child.wait().await.ok().and_then(|s| s.code());
     let elapsed_ms = started.elapsed().as_millis() as i64;
-    let err_msg = if output_truncated {
+    let err_msg = if revoked {
+        Some("permission-revoked".into())
+    } else if output_truncated {
         Some("stream-output-truncated".into())
     } else if cancelled {
         Some("cancelled".to_string())
@@ -1178,6 +1314,8 @@ async fn handle_terminal_pty(
     });
 
     let mut seq = 0u64;
+    let mut revoked = false;
+    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     let deadline = tokio::time::sleep(Duration::from_secs(1800));
     tokio::pin!(deadline);
 
@@ -1227,6 +1365,11 @@ async fn handle_terminal_pty(
                     }
                 }
             }
+            _ = term_revoke_rx.changed() => {
+                revoked = true;
+                kill_child_group(&mut child).await;
+                break;
+            }
             _ = &mut deadline => {
                 kill_child_group(&mut child).await;
                 break;
@@ -1240,14 +1383,18 @@ async fn handle_terminal_pty(
         send,
         &MeshResponse {
             id: req.id,
-            ok: true,
+            ok: !revoked,
             payload: json!({
                 "seq": seq + 1,
                 "stream": "exit",
                 "exitCode": exit_code,
                 "elapsedMs": started.elapsed().as_millis() as i64,
             }),
-            error: None,
+            error: if revoked {
+                Some("permission-revoked".into())
+            } else {
+                None
+            },
         },
     )
     .await;
@@ -3011,29 +3158,22 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     };
                 }
             };
-            let run_git = |args: &[&str]| {
-                let mut cmd = tokio::process::Command::new("git");
-                cmd.args(args)
-                    .current_dir(&ws_root)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .kill_on_drop(true);
-                async move { tokio::time::timeout(Duration::from_secs(15), cmd.output()).await }
-            };
-            let status_out = run_git(&[
-                "-c",
-                "core.quotePath=false",
-                "status",
-                "--short",
-                "--branch",
-            ])
+            let status_out = run_git_stdout_bounded(
+                &ws_root,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "status",
+                    "--short",
+                    "--branch",
+                ],
+                64 * 1024,
+                Duration::from_secs(15),
+            )
             .await;
             let (is_repo, status_text) = match status_out {
-                Ok(Ok(o)) if o.status.success() => {
-                    (true, String::from_utf8_lossy(&o.stdout).to_string())
-                }
-                _ => (false, String::new()),
+                Some((buf, _)) => (true, String::from_utf8_lossy(&buf).to_string()),
+                None => (false, String::new()),
             };
             if !is_repo {
                 return MeshResponse {
@@ -3048,10 +3188,19 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: None,
                 };
             }
-            let diff_out = run_git(&["diff", "--no-color"]).await;
+            let diff_out = run_git_stdout_bounded(
+                &ws_root,
+                &["diff", "--no-color"],
+                256 * 1024,
+                Duration::from_secs(15),
+            )
+            .await;
             let (diff_text, truncated) = match diff_out {
-                Ok(Ok(o)) if o.status.success() => truncate_utf8_bytes(&o.stdout, 256 * 1024),
-                _ => (String::new(), false),
+                Some((buf, trunc)) => {
+                    let (text, t2) = truncate_utf8_bytes(&buf, 256 * 1024);
+                    (text, trunc || t2)
+                }
+                None => (String::new(), false),
             };
             MeshResponse {
                 id: req.id,
@@ -4360,6 +4509,16 @@ async fn evict_peer_if_same(target_clean: &str, expected: &Connection) {
 }
 
 pub async fn evict_peer_connection(target_clean: &str) {
+    bump_peer_watch(peer_terminal_watches(), target_clean).await;
+    bump_peer_watch(peer_revoke_watches(), target_clean).await;
+    {
+        let mut inbound = inbound_connections().lock().await;
+        if let Some(conns) = inbound.remove(target_clean) {
+            for (_, conn) in conns {
+                conn.close(403u32.into(), b"peer-revoked");
+            }
+        }
+    }
     let mut pool = connection_pool().lock().await;
     if let Some(conn) = pool.remove(target_clean) {
         conn.close(0u32.into(), b"evicted");
@@ -4614,7 +4773,7 @@ where
         op: "terminal.pty".into(),
         payload: json!({ "cwd": cwd }),
     };
-    let (mut send, mut recv) = {
+    let (conn, (mut send, mut recv)) = {
         let mut last_err = String::new();
         let mut opened = None;
         for attempt in 0..2 {
@@ -4626,14 +4785,21 @@ where
                         break;
                     }
                 };
-            match conn.open_bi().await {
-                Ok(streams) => {
-                    opened = Some(streams);
+            match tokio::time::timeout(Duration::from_secs(8), conn.open_bi()).await {
+                Ok(Ok(streams)) => {
+                    opened = Some((conn, streams));
                     break;
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     last_err = format!("打开 PTY 流失败：{e}");
-                    evict_peer_connection(target_clean).await;
+                    evict_peer_if_same(target_clean, &conn).await;
+                    if attempt == 1 {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    last_err = "打开 PTY 流超时".to_string();
+                    evict_peer_if_same(target_clean, &conn).await;
                     if attempt == 1 {
                         break;
                     }
@@ -4645,9 +4811,16 @@ where
             None => return Err(last_err),
         }
     };
-    if let Err(e) = write_frame(&mut send, &init_req).await {
-        evict_peer_connection(target_clean).await;
-        return Err(e);
+    match tokio::time::timeout(Duration::from_secs(8), write_frame(&mut send, &init_req)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            evict_peer_if_same(target_clean, &conn).await;
+            return Err(e);
+        }
+        Err(_) => {
+            evict_peer_if_same(target_clean, &conn).await;
+            return Err("发送 PTY 初始化请求超时".to_string());
+        }
     }
 
     let my_conn_id = next_pty_conn_id();
@@ -5003,6 +5176,55 @@ mod tests {
         let (out, trunc) = truncate_utf8_bytes(s.as_bytes(), 7);
         assert!(trunc);
         assert_eq!(out, "hello");
+    }
+
+    #[tokio::test]
+    async fn inbound_revoke_and_terminal_watch_are_scoped_per_peer() {
+        let a_conn = subscribe_peer_watch(peer_revoke_watches(), "peer-a").await;
+        let mut a_term = subscribe_peer_watch(peer_terminal_watches(), "peer-a").await;
+        let b_conn = subscribe_peer_watch(peer_revoke_watches(), "peer-b").await;
+        let b_term = subscribe_peer_watch(peer_terminal_watches(), "peer-b").await;
+
+        revoke_peer_terminal_sessions("peer-a").await;
+        assert!(a_term.has_changed().unwrap());
+        assert!(!a_conn.has_changed().unwrap());
+        assert!(!b_term.has_changed().unwrap());
+        a_term.borrow_and_update();
+
+        evict_peer_connection("peer-a").await;
+        assert!(a_conn.has_changed().unwrap());
+        assert!(a_term.has_changed().unwrap());
+        assert!(!b_conn.has_changed().unwrap());
+        assert!(!b_term.has_changed().unwrap());
+    }
+
+    #[tokio::test]
+    async fn run_git_stdout_bounded_truncates_large_output() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .status()
+                .expect("git cmd")
+        };
+        assert!(run(&["init"]).success());
+        assert!(run(&["config", "user.email", "t@example.com"]).success());
+        assert!(run(&["config", "user.name", "t"]).success());
+        std::fs::write(dir.path().join("big.txt"), "a\n").expect("write");
+        assert!(run(&["add", "big.txt"]).success());
+        assert!(run(&["commit", "-m", "init"]).success());
+        std::fs::write(dir.path().join("big.txt"), "x".repeat(400 * 1024)).expect("write big");
+        let (buf, truncated) = run_git_stdout_bounded(
+            dir.path(),
+            &["diff", "--no-color"],
+            64 * 1024,
+            Duration::from_secs(10),
+        )
+        .await
+        .expect("diff output");
+        assert!(truncated);
+        assert_eq!(buf.len(), 64 * 1024);
     }
 
     #[tokio::test]
