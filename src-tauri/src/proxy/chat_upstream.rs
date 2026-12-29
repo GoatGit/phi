@@ -222,12 +222,18 @@ async fn convert_stream(
     // 外部接入令牌的 proxy_request_logs 行由 ledger_observer::log_external_usage
     // 统一写入，这里仅在省略 include_usage 时把原始 Anthropic 用量补报给账本。
     if upstream == Upstream::Anthropic {
+        fn anthropic_ledger_event_filter(data: &str) -> bool {
+            data.contains("\"message_start\"")
+                || data.contains("\"message_delta\"")
+                || data.contains("\"message_stop\"")
+                || data.contains("\"error\"")
+        }
         let raw_usage_collector = if super::ledger_observer::external_binding().is_some() {
             if !include_usage {
                 super::ledger_observer::usage_reporter().map(|reporter| {
                     crate::proxy::response_processor::SseUsageCollector::new(
                         ctx.start_time,
-                        CLAUDE_PARSER_CONFIG.stream_event_filter,
+                        Some(anthropic_ledger_event_filter),
                         move |events, _| {
                             if let Some(usage) = (CLAUDE_PARSER_CONFIG.stream_parser)(&events) {
                                 let has_error = events.iter().any(|e| {
