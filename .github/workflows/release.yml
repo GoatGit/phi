@@ -465,12 +465,21 @@ jobs:
 
       # 编译只做一次：编译失败是确定性的，重试没有意义。签名和公证依赖 Apple 的服务，
       # 在 macos-release 里单独重试，不会再重编。
+      - name: Cache embedded Ghostty SDK
+        id: ghostty-cache
+        uses: actions/cache@v5
+        with:
+          path: src-tauri/ghostty-sdk
+          key: v1-ghostty-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('scripts/build_ghostty.py') }}
+
       - name: Set up Python for embedded Ghostty
+        if: steps.ghostty-cache.outputs.cache-hit != 'true'
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Build embedded Ghostty SDK
+        if: steps.ghostty-cache.outputs.cache-hit != 'true'
         env:
           PHI_RUST_TARGET: ${{ matrix.target }}
         run: python3 scripts/build_ghostty.py --arch "${PHI_RUST_TARGET%%-apple-darwin}"
