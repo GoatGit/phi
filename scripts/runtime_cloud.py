@@ -270,8 +270,33 @@ def approved_project(name):
         require(git(repo, "hash-object", "--stdin", data=raw).strip() == blob.split()[2])
         sources[name] = raw.decode()
     require(sum(len(v.encode()) for v in sources.values()) <= 16384)
-    git(repo, "diff", "--cached", "--quiet", "--no-ext-diff", base, "--", *files)
-    git(repo, "diff", "--quiet", "--no-ext-diff", "--", *files)
+    check_cfg = subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.hooksPath=" + os.devnull,
+            "-c",
+            "core.fsmonitor=false",
+            "config",
+            "--local",
+            "--get-regexp",
+            r"^(filter\.|diff\..*\.(textconv|command))",
+        ],
+        cwd=repo,
+        env={
+            "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+        },
+        timeout=10,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    if check_cfg.returncode == 0 and check_cfg.stdout.strip():
+        raise ValueError("repository has disallowed git filter or textconv driver")
+    git(repo, "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", base, "--", *files)
+    git(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--", *files)
     return dict(repo=str(repo), base=base, sources=sources, check=check)
 
 
@@ -281,6 +306,7 @@ def project_tree(edit, changed):
     with tempfile.TemporaryDirectory(prefix="phi-check-") as scratch:
         work = Path(scratch).resolve() / "checkout"
         git(repo, "worktree", "add", "--detach", "--quiet", str(work), base)
+        primary_error = False
         try:
             for name, source in edit["sources"].items():
                 path = work / name
@@ -299,20 +325,31 @@ def project_tree(edit, changed):
                                     env={"HOME": scratch, "PATH": "/usr/bin:/bin", "LANG": "C"},
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL)
+            primary_error = False
             try:
                 passed = proc.wait(timeout=60) == 0
             except subprocess.TimeoutExpired:
+                primary_error = True
+                raise ValueError("project check timed out")
+            finally:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                proc.wait()
-                raise ValueError("project check timed out")
+                if proc.poll() is None:
+                    proc.wait()
             require(git(work, "write-tree").decode().strip() == tree)
-            git(work, "diff", "--quiet", "--no-ext-diff", "--")
+            git(work, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--")
             return tree, passed
+        except Exception:
+            primary_error = True
+            raise
         finally:
-            git(repo, "worktree", "remove", "--force", str(work))
+            try:
+                git(repo, "worktree", "remove", "--force", str(work))
+            except Exception:
+                if not primary_error:
+                    raise
 
 
 def project_result(edit, response):

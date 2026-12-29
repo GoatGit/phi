@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -58,17 +59,28 @@ def approved(name):
     return root, argv, timeout, isolate
 
 
+def private_dir(path: Path):
+    meta = path.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise ValueError("unsafe job directory")
+    return meta
+
+
 def checkout(root, folder, job_id):
+    private_dir(folder)
     repo = Path(root).resolve(strict=True)
-    target = folder.resolve() / "checkout"
+    target = folder / "checkout"
     branch = "phi/job-" + job_id
     def git(*args):
-        return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, *args],
+        return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
+                               "-c", "core.fsmonitor=false", *args],
                               cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, check=True, timeout=60,
                               env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
                                    "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": os.devnull,
-                                   "GIT_CONFIG_NOSYSTEM": "1"}).stdout.decode().strip()
+                                   "GIT_CONFIG_NOSYSTEM": "1",
+                                   "GIT_NO_REPLACE_OBJECTS": "1",
+                                   "GIT_LITERAL_PATHSPECS": "1"}).stdout.decode().strip()
     if Path(git("rev-parse", "--show-toplevel")).resolve() != repo or os.path.lexists(target):
         raise ValueError("expected repository root and unused checkout")
     base = git("rev-parse", "--verify", "HEAD^{commit}")
@@ -145,12 +157,13 @@ def respond(request):
     validate(request)
     os.umask(0o077)
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_dir(ROOT)
     job_id = request["id"]
     folder = ROOT / job_id
     action = request["action"]
     with (ROOT / ".registry").open("a") as registry:
         fcntl.flock(registry, fcntl.LOCK_EX)
-        if not folder.exists():
+        if not folder.exists() and not folder.is_symlink():
             if action != "start":
                 raise ValueError("unknown job ID")
             _, _, _, isolate = approved(request["job"])
@@ -166,6 +179,7 @@ def respond(request):
                                  pass_fds=(lease.fileno(),), start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
+        private_dir(folder)
         state = json.loads((folder / "state.json").read_text())
         if state["job"] != request["job"]:
             raise ValueError("ID already used for a different job")
