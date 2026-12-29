@@ -147,6 +147,8 @@ fn apply(repo: &Path, expected: &Entry) -> Result<(), String> {
             &[
                 "-c",
                 "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
                 "worktree",
                 "add",
                 "--quiet",
@@ -159,6 +161,9 @@ fn apply(repo: &Path, expected: &Entry) -> Result<(), String> {
         if head_commit(path) != e.commit
             || worktree_current_branch(path).as_ref() != Some(&e.branch)
         {
+            if let Err(err) = run(repo, &["worktree", "remove", "--force", "--", &e.path]) {
+                log::warn!("[worktree::archive] orphan cleanup failed: {err}");
+            }
             return Err("moved".into());
         }
         run(repo, &["update-ref", "-d", &key, &e.commit])?;
@@ -173,8 +178,10 @@ fn apply(repo: &Path, expected: &Entry) -> Result<(), String> {
             }
             run(repo, &["worktree", "remove", "--", &e.path])
         });
-        if result.is_err() && registered(repo, path) {
-            run(repo, &["update-ref", "-d", &key, &e.commit])?;
+        if result.is_err() && (path.exists() || registered(repo, path)) {
+            if let Err(err) = run(repo, &["update-ref", "-d", &key, &e.commit]) {
+                log::warn!("[worktree::archive] pin rollback failed: {err}");
+            }
         }
         result?;
     }

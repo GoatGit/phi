@@ -44,6 +44,14 @@ fn rows(data: &Value) -> Result<&[Value], &'static str> {
         .ok_or("review-incomplete")
 }
 
+fn is_unsafe_label_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
 fn parse(pr: &Value, head: &str) -> Result<Report, &'static str> {
     let commit = &pr["commits"]["nodes"][0]["commit"];
     if pr["isCrossRepository"] != false || pr["headRefOid"] != head || commit["oid"] != head {
@@ -69,7 +77,7 @@ fn parse(pr: &Value, head: &str) -> Result<Report, &'static str> {
             thread,
             label: label
                 .chars()
-                .filter(|c| !c.is_control())
+                .filter(|c| !is_unsafe_label_char(*c))
                 .take(180)
                 .collect(),
         });
@@ -145,5 +153,21 @@ mod tests {
         pr["isCrossRepository"] = json!(false);
         pr["reviewThreads"]["pageInfo"]["hasNextPage"] = json!(true);
         assert!(parse(&pr, "abc").is_err());
+    }
+
+    #[test]
+    fn strips_bidi_and_line_separator_chars_from_labels() {
+        let pr = json!({
+            "number": 4,
+            "headRefOid": "abc",
+            "isCrossRepository": false,
+            "reviewThreads": {
+                "pageInfo": {"hasNextPage": false},
+                "nodes": [{"id": "T1", "path": "a\u{202E}txt\u{2066}.rs\u{2028}x", "line": 7, "isResolved": false, "isOutdated": false}]
+            },
+            "commits": {"nodes": [{"commit": {"oid": "abc", "statusCheckRollup": null}}]}
+        });
+        let report = parse(&pr, "abc").unwrap();
+        assert_eq!(report.findings[0].label, "atxt.rsx:7");
     }
 }

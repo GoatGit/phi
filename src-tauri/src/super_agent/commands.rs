@@ -2269,6 +2269,7 @@ pub async fn router_worktree_archive(
     tokio::task::spawn_blocking(move || {
         let root = crate::bots::bridge::validate_registered_workspace(&db, root.trim())
             .map_err(|e| e.to_string())?;
+        let _delivery = super::delivery_gate::DeliveryGuard::acquire(std::path::Path::new(&root))?;
         let _guard = tick::TICK_LOCK.blocking_lock();
         let workers = super::worker::Workers::new(app);
         super::worktree::archive::manage(&root, &db, &workers, action)
@@ -2288,16 +2289,22 @@ fn has_failed_checks(run: &super::model::TaskRun) -> bool {
 fn repair_head(root: &str, task: &str, tree: &str, branch: &str) -> Option<String> {
     use super::worktree;
     let dir = std::path::Path::new(tree);
+    let base = dir.parent()?;
     let name = worktree::slug(task);
+    let owner = base.join(format!("{name}.owner"));
     if !worktree::owns_path(root, tree)
         || dir.file_name()?.to_str()? != name
         || branch != worktree::branch_for(task)
-        || !dir.join(".git").is_file()
-        || dir.is_symlink()
-        || std::fs::read_to_string(dir.parent()?.join(format!("{name}.owner")))
-            .ok()?
-            .trim()
-            != task
+        || !base.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !dir
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+        || !owner
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 1024)
+        || std::fs::read_to_string(owner).ok()?.trim() != task
         || worktree::worktree_current_branch(dir).as_deref() != Some(branch)
     {
         return None;
@@ -2492,6 +2499,9 @@ pub async fn router_repair_check(
 ) -> Result<(), String> {
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = super::delivery_gate::DeliveryGuard::acquire(std::path::Path::new(
+            &request.target.root,
+        ))?;
         let _lock = tick::TICK_LOCK.blocking_lock();
         repair_check(&db, &request)
     })

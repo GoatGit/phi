@@ -86,6 +86,8 @@ pub(super) fn query_pr(
     cmd.current_dir(root)
         .env("GH_PROMPT_DISABLED", "1")
         .env_remove("GH_REPO")
+        .env_remove("GH_HOST")
+        .env_remove("GH_ENTERPRISE_TOKEN")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
