@@ -279,6 +279,7 @@ pub(crate) async fn handle_non_streaming(
                     &ctx.request_model,
                     status.as_u16(),
                     false,
+                    Some(parser_config.input_token_semantics),
                 );
             } else {
                 let model = json_value
@@ -296,6 +297,7 @@ pub(crate) async fn handle_non_streaming(
                     &ctx.request_model,
                     status.as_u16(),
                     false,
+                    Some(parser_config.input_token_semantics),
                 );
                 log::debug!(
                     "[{}] 未能解析 usage 信息，跳过记录",
@@ -316,6 +318,7 @@ pub(crate) async fn handle_non_streaming(
                 &ctx.request_model,
                 status.as_u16(),
                 false,
+                Some(parser_config.input_token_semantics),
             );
         }
     } else {
@@ -517,6 +520,9 @@ pub(crate) fn create_usage_collector(
         return None;
     }
 
+    if super::ledger_observer::external_binding().is_some() {
+        return None;
+    }
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
     let request_model = ctx.request_model.clone();
@@ -534,6 +540,7 @@ pub(crate) fn create_usage_collector(
     let start_time = ctx.start_time;
     let stream_parser = parser_config.stream_parser;
     let model_extractor = parser_config.model_extractor;
+    let input_token_semantics = parser_config.input_token_semantics;
     let session_id = ctx.session_id.clone();
 
     Some(SseUsageCollector::new(
@@ -551,7 +558,7 @@ pub(crate) fn create_usage_collector(
                 let outbound_model = fallback_model.clone();
 
                 tokio::spawn(async move {
-                    log_usage_internal(
+                    log_usage_internal_with_semantics(
                         &state,
                         &provider_id,
                         app_type_str,
@@ -564,6 +571,7 @@ pub(crate) fn create_usage_collector(
                         true, // is_streaming
                         status_code,
                         Some(session_id),
+                        Some(input_token_semantics),
                     )
                     .await;
                 });
@@ -577,7 +585,7 @@ pub(crate) fn create_usage_collector(
                 let outbound_model = fallback_model.clone();
 
                 tokio::spawn(async move {
-                    log_usage_internal(
+                    log_usage_internal_with_semantics(
                         &state,
                         &provider_id,
                         app_type_str,
@@ -590,6 +598,7 @@ pub(crate) fn create_usage_collector(
                         true, // is_streaming
                         status_code,
                         Some(session_id),
+                        Some(input_token_semantics),
                     )
                     .await;
                 });
@@ -600,6 +609,7 @@ pub(crate) fn create_usage_collector(
 }
 
 /// 异步记录使用量
+#[allow(clippy::too_many_arguments)]
 fn spawn_log_usage(
     state: &ProxyState,
     ctx: &RequestContext,
@@ -608,7 +618,11 @@ fn spawn_log_usage(
     request_model: &str,
     status_code: u16,
     is_streaming: bool,
+    input_token_semantics: Option<i64>,
 ) {
+    if super::ledger_observer::external_binding().is_some() {
+        return;
+    }
     // Check enable_logging before spawning the log task
     if let Ok(config) = state.config.try_read() {
         if !config.enable_logging {
@@ -630,7 +644,7 @@ fn spawn_log_usage(
     let session_id = ctx.session_id.clone();
 
     tokio::spawn(async move {
-        log_usage_internal(
+        log_usage_internal_with_semantics(
             &state,
             &provider_id,
             &app_type_str,
@@ -643,6 +657,7 @@ fn spawn_log_usage(
             is_streaming,
             status_code,
             Some(session_id),
+            input_token_semantics,
         )
         .await;
     });
@@ -663,6 +678,7 @@ pub(crate) fn usage_logging_enabled(state: &ProxyState) -> bool {
 /// 「按代理发出的请求计价、不信任上游回显」，接管场景下发出的请求模型是
 /// 映射后的 Y 而非客户端别名 X，按 X 计价会用错定价表行。
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 async fn log_usage_internal(
     state: &ProxyState,
     provider_id: &str,
@@ -676,6 +692,40 @@ async fn log_usage_internal(
     is_streaming: bool,
     status_code: u16,
     session_id: Option<String>,
+) {
+    log_usage_internal_with_semantics(
+        state,
+        provider_id,
+        app_type,
+        model,
+        request_model,
+        outbound_model,
+        usage,
+        latency_ms,
+        first_token_ms,
+        is_streaming,
+        status_code,
+        session_id,
+        None,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn log_usage_internal_with_semantics(
+    state: &ProxyState,
+    provider_id: &str,
+    app_type: &str,
+    model: &str,
+    request_model: &str,
+    outbound_model: &str,
+    usage: TokenUsage,
+    latency_ms: u64,
+    first_token_ms: Option<u64>,
+    is_streaming: bool,
+    status_code: u16,
+    session_id: Option<String>,
+    input_token_semantics: Option<i64>,
 ) {
     use super::usage::logger::UsageLogger;
 
@@ -711,7 +761,7 @@ async fn log_usage_internal(
         } else {
             model.clone()
         };
-        logger.log_with_calculation(
+        logger.log_with_calculation_and_semantics(
             request_id,
             provider_id,
             app_type,
@@ -725,6 +775,7 @@ async fn log_usage_internal(
             session_id,
             None, // provider_type
             is_streaming,
+            input_token_semantics,
         )
     });
     if let Err(e) = write.await.unwrap_or_else(|e| {

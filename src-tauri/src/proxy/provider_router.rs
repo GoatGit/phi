@@ -150,9 +150,21 @@ impl ProviderRouter {
     /// 注意：调用方必须在请求结束后通过 `record_result()` 释放 HalfOpen 名额，
     /// 否则会导致该 Provider 长时间无法进入探测状态。
     pub async fn allow_provider_request(&self, provider_id: &str, app_type: &str) -> AllowResult {
+        let (result, _) = self
+            .allow_provider_request_with_breaker(provider_id, app_type)
+            .await;
+        result
+    }
+
+    pub(crate) async fn allow_provider_request_with_breaker(
+        &self,
+        provider_id: &str,
+        app_type: &str,
+    ) -> (AllowResult, Arc<CircuitBreaker>) {
         let circuit_key = format!("{app_type}:{provider_id}");
         let breaker = self.get_or_create_circuit_breaker(&circuit_key).await;
-        breaker.allow_request().await
+        let result = breaker.allow_request().await;
+        (result, breaker)
     }
 
     /// 记录供应商请求结果
