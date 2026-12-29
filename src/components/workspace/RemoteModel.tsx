@@ -125,9 +125,11 @@ export default function RemoteModel({
       setResult(reply);
       setFailed(false);
       if (
-        (action === "send" &&
+        reply.status !== "failed" &&
+        reply.status !== "interrupted" &&
+        ((action === "send" &&
           (reply.status === "running" || reply.status === "succeeded")) ||
-        reply.turn > (result?.turn ?? 0)
+          reply.turn > (result?.turn ?? 0))
       ) {
         setPrompt("");
       }

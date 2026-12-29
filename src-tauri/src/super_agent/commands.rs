@@ -2499,6 +2499,7 @@ pub async fn router_repair_check(
 ) -> Result<(), String> {
     let db = state.db.clone();
     tokio::task::spawn_blocking(move || {
+        crate::tasks::commands::open_in(&db, &request.target.root)?;
         let _guard = super::delivery_gate::DeliveryGuard::acquire(std::path::Path::new(
             &request.target.root,
         ))?;

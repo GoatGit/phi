@@ -533,6 +533,20 @@ fn rebuild_budget(tx: &Transaction<'_>, b: &Budget, start: i64, end: i64) -> Res
     }
     Ok(())
 }
+fn is_unbilled_failure_reason(reason: Option<&str>) -> bool {
+    matches!(
+        reason,
+        Some(
+            "connect"
+                | "authentication"
+                | "rate_limit"
+                | "request_rejected"
+                | "circuit_open"
+                | "configuration"
+        )
+    )
+}
+
 fn finalize(tx: &Transaction<'_>, a: &Attempt) -> Result<(), AppError> {
     tx.execute(
         "UPDATE route_attempts SET state=?3,payload=?4 WHERE request_id=?1 AND attempt_no=?2",
@@ -545,7 +559,11 @@ fn finalize(tx: &Transaction<'_>, a: &Attempt) -> Result<(), AppError> {
             params![a.request_id, a.attempt_no, cost],
         )
         .map_err(err)?;
-    } else if a.state == "failed" && !a.response_committed && a.usage.is_none() {
+    } else if a.state == "failed"
+        && !a.response_committed
+        && a.usage.is_none()
+        && is_unbilled_failure_reason(a.reason_code.as_deref())
+    {
         tx.execute(
             "UPDATE dispatch_log SET actual='0' WHERE request_id=?1 AND attempt=?2 AND actual IS NULL",
             params![a.request_id, a.attempt_no],

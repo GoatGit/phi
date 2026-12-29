@@ -293,6 +293,8 @@ def approved_project(name):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
+    if check_cfg.returncode not in (0, 1):
+        raise ValueError("failed to inspect repository git config")
     if check_cfg.returncode == 0 and check_cfg.stdout.strip():
         raise ValueError("repository has disallowed git filter or textconv driver")
     git(repo, "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", base, "--", *files)
@@ -334,7 +336,7 @@ def project_tree(edit, changed):
             finally:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
                 if proc.poll() is None:
                     proc.wait()

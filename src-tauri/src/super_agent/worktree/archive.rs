@@ -178,7 +178,7 @@ fn apply(repo: &Path, expected: &Entry) -> Result<(), String> {
             }
             run(repo, &["worktree", "remove", "--", &e.path])
         });
-        if result.is_err() && (path.exists() || registered(repo, path)) {
+        if result.is_err() && (path.symlink_metadata().is_ok() || registered(repo, path)) {
             if let Err(err) = run(repo, &["update-ref", "-d", &key, &e.commit]) {
                 log::warn!("[worktree::archive] pin rollback failed: {err}");
             }

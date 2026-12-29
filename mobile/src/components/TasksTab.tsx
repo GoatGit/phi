@@ -176,16 +176,18 @@ export function TasksTab({
         autoStart: true,
         extraLabels: ["gf:flash", "from-mobile"],
       });
-      setFlashText("");
-      setFlashOpen(false);
-      setFlashNotice(
-        res.autoStarted
-          ? `已建卡 ${res.detail?.task?.id ?? ""} 并在电脑端启动工作树`
-          : `已建卡 ${res.detail?.task?.id ?? ""}`,
-      );
-      if (activeRoot === activeRootRef.current) await loadBoard();
+      if (activeRoot === activeRootRef.current) {
+        setFlashText("");
+        setFlashOpen(false);
+        setFlashNotice(
+          res.autoStarted
+            ? `已建卡 ${res.detail?.task?.id ?? ""} 并在电脑端启动工作树`
+            : `已建卡 ${res.detail?.task?.id ?? ""}`,
+        );
+        await loadBoard();
+      }
     } catch (e) {
-      setError(formatMobileError(e));
+      if (activeRoot === activeRootRef.current) setError(formatMobileError(e));
     } finally {
       setFlashBusy(false);
     }
