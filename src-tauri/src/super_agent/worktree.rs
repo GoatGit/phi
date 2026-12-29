@@ -411,8 +411,8 @@ pub(super) fn run_bounded(
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("{name}-unavailable:{error}"))?;
-    let mut out_pipe = child.stdout.take();
-    let mut err_pipe = child.stderr.take();
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
     const MAX_OUTPUT_BYTES: u64 = 8 * 1024 * 1024;
     let out_t = std::thread::spawn(move || {
         let mut v = Vec::new();
@@ -435,15 +435,11 @@ pub(super) fn run_bounded(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = out_t.join();
-                let _ = err_t.join();
                 return Err(format!("{name}-wait:{error}"));
             }
             Ok(None) if std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = out_t.join();
-                let _ = err_t.join();
                 return Err(format!("{name}-timeout"));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),

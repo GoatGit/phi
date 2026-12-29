@@ -13,7 +13,7 @@ describe("RSI Orca-Win B5 R1: live_browser graceful shutdown & worktree bounded 
     expect(src).toContain('return Err("busy".into())');
   });
 
-  it("caps stdout/stderr reads and joins threads on cleanup in worktree.rs run_bounded", () => {
+  it("caps stdout/stderr reads without blocking join on timeout in worktree.rs run_bounded", () => {
     const src = fs.readFileSync(
       path.resolve("src-tauri/src/super_agent/worktree.rs"),
       "utf8",
@@ -22,6 +22,6 @@ describe("RSI Orca-Win B5 R1: live_browser graceful shutdown & worktree bounded 
     expect(idx).toBeGreaterThan(-1);
     const slice = src.slice(idx, idx + 1500);
     expect(slice).toContain(".take(");
-    expect(slice).toContain("out_t.join()");
+    expect(slice).not.toContain("let _ = out_t.join()");
   });
 });
