@@ -53,8 +53,8 @@ fn r01_chat_to_anthropic_usage_semantics_are_consistent_and_captured_without_inc
         "anthropic_usage_to_chat must sum input + cache tokens consistently with streaming"
     );
     assert!(
-        !STREAM_ANTHROPIC_TO_CHAT_RS.contains("\"cache_write_tokens\""),
-        "streaming_anthropic_to_chat must use cache_creation_tokens consistently with non-streaming"
+        STREAM_ANTHROPIC_TO_CHAT_RS.contains("\"cache_write_tokens\""),
+        "streaming_anthropic_to_chat must emit canonical cache_write_tokens matching proxy usage parsers"
     );
     assert!(
         CHAT_UPSTREAM_RS.contains("ANTHROPIC_PARSER_CONFIG")

@@ -60,8 +60,14 @@ fn r02_circuit_breaker_and_sse_buffers_and_daemon_safety() {
     );
 
     let daemon = read("src-tauri/src/daemon.rs");
+    let stop_fn = daemon
+        .split("pub fn stop_daemon(")
+        .nth(1)
+        .and_then(|s| s.split("\npub fn ").next())
+        .expect("stop_daemon");
     assert!(
-        !daemon.contains("expected_start.is_none_or("),
+        !stop_fn.contains("expected_start.is_none_or(")
+            && stop_fn.contains("expected_start.is_some_and("),
         "stop_daemon must refuse killing a PID when expected_start is missing"
     );
     assert!(
