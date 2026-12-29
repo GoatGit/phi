@@ -20,7 +20,9 @@ export function mergeWakeInbox(
   for (const event of [...previous, ...events]) {
     if (
       !localId ||
-      !event?.id ||
+      typeof event?.id !== "string" ||
+      !event.id.trim() ||
+      typeof event.fromNodeId !== "string" ||
       event.targetNodeId !== localId ||
       !trusted.includes(event.fromNodeId) ||
       !Object.prototype.hasOwnProperty.call(wakeRoutes, event.kind) ||
@@ -30,7 +32,13 @@ export function mergeWakeInbox(
     )
       continue;
     const { id, fromNodeId, targetNodeId, kind, createdAt } = event;
-    valid.set(id, { id, fromNodeId, targetNodeId, kind, createdAt });
+    valid.set(`${fromNodeId}\u0000${id}`, {
+      id,
+      fromNodeId,
+      targetNodeId,
+      kind,
+      createdAt,
+    });
   }
   return [...valid.values()]
     .sort((a, b) => b.createdAt - a.createdAt)

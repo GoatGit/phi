@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
@@ -60,7 +60,20 @@ export function FirstRunNoticeDialog() {
         ? [name]
         : [],
   );
+  const checkingRef = useRef(false);
+  const scanSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scanSeqRef.current += 1;
+    };
+  }, []);
   async function checkLogin() {
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    const seq = ++scanSeqRef.current;
     setChecking(true);
     setLogin({});
     try {
@@ -68,17 +81,27 @@ export function FirstRunNoticeDialog() {
         supported.map(async (name) => {
           try {
             return [name, await settingsApi.getCliLoginState(name)] as const;
-          } catch {
+          } catch (error) {
+            console.warn("[FirstRunNoticeDialog] login probe failed", {
+              name,
+              error: String(error),
+            });
             return [name, "unknown"] as const;
           }
         }),
       );
-      setLogin(Object.fromEntries(entries));
+      if (mountedRef.current && seq === scanSeqRef.current) {
+        setLogin(Object.fromEntries(entries));
+      }
     } finally {
-      setChecking(false);
+      checkingRef.current = false;
+      if (mountedRef.current && seq === scanSeqRef.current) {
+        setChecking(false);
+      }
     }
   }
   async function detect() {
+    const seq = ++scanSeqRef.current;
     setLogin({});
     setScan("loading");
     try {
@@ -87,10 +110,17 @@ export function FirstRunNoticeDialog() {
         "codex",
         "gemini",
       ]);
-      setTools(versions);
-      setScan("ready");
-    } catch {
-      setScan("failed");
+      if (mountedRef.current && seq === scanSeqRef.current) {
+        setTools(versions);
+        setScan("ready");
+      }
+    } catch (error) {
+      console.warn("[FirstRunNoticeDialog] tool detection failed", {
+        error: String(error),
+      });
+      if (mountedRef.current && seq === scanSeqRef.current) {
+        setScan("failed");
+      }
     }
   }
   const { data: settings } = useSettingsQuery();

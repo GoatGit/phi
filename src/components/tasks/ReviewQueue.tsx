@@ -319,7 +319,10 @@ export function ReviewQueue({
       setNotes(nextNotes);
   };
 
+  const workingRef = useRef(false);
   const run = async (action: () => Promise<unknown>, done: string) => {
+    if (workingRef.current) return;
+    workingRef.current = true;
     setWorking(true);
     try {
       await action();
@@ -328,6 +331,7 @@ export function ReviewQueue({
     } catch (reason: unknown) {
       if (mountedRef.current) toast.error(String(reason));
     } finally {
+      workingRef.current = false;
       if (mountedRef.current) setWorking(false);
     }
   };
@@ -1260,29 +1264,41 @@ function PrFindings({
   const [report, setReport] = useState<PrReport | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const aliveRef = useRef(true);
+  const inspectSeqRef = useRef(0);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      inspectSeqRef.current += 1;
+    };
+  }, []);
   function explain(reason: unknown) {
     const code = String(reason);
-    return t(
-      code.includes("review-changed")
-        ? "firstSteps.stale"
-        : code.includes("review-open-pr-required")
-          ? "prChecks.missing"
-          : code.includes("review-ambiguous-pr") ||
-              code.includes("review-incomplete")
-            ? "prChecks.incomplete"
-            : "prChecks.failed",
-    );
+    if (code.includes("review-changed")) return t("firstSteps.stale");
+    if (code.includes("review-open-pr-required")) return t("prChecks.missing");
+    if (
+      code.includes("review-ambiguous-pr") ||
+      code.includes("review-incomplete")
+    ) {
+      return t("prChecks.incomplete");
+    }
+    console.warn("[PrFindings] unexpected error", { error: code });
+    return t("prChecks.failed");
   }
   async function inspect() {
+    const seq = ++inspectSeqRef.current;
     setLoading(true);
     setReport(null);
     setError("");
     try {
-      setReport(await superAgentApi.prFindings(target));
+      const next = await superAgentApi.prFindings(target);
+      if (aliveRef.current && seq === inspectSeqRef.current) setReport(next);
     } catch (e) {
-      setError(explain(e));
+      if (aliveRef.current && seq === inspectSeqRef.current)
+        setError(explain(e));
     } finally {
-      setLoading(false);
+      if (aliveRef.current && seq === inspectSeqRef.current) setLoading(false);
     }
   }
   return (
@@ -1317,12 +1333,12 @@ function PrFindings({
                   disabled={disabled || loading}
                   onClick={() =>
                     void run(async () => {
-                      setReport(null);
                       try {
                         await superAgentApi.repairPr(target, {
                           number: report.number,
                           id: f.id,
                         });
+                        if (aliveRef.current) setReport(null);
                       } catch (e) {
                         throw explain(e);
                       }

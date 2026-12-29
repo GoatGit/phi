@@ -64,10 +64,12 @@ export default function RemoteModel({
       /* Optional. */
     }
   }
+  const busyRef = useRef(false);
   async function execute(
     action: "catalog" | "status" | "send" | "apply" | "undo" | "deliver",
   ) {
-    if (busy) return;
+    if (busy || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setWriteFailed(false);
     try {
@@ -122,8 +124,15 @@ export default function RemoteModel({
       setModel(reply.model);
       setResult(reply);
       setFailed(false);
-      if (action === "send" || reply.turn > (result?.turn ?? 0)) setPrompt("");
-    } catch {
+      if (
+        (action === "send" &&
+          (reply.status === "running" || reply.status === "succeeded")) ||
+        reply.turn > (result?.turn ?? 0)
+      ) {
+        setPrompt("");
+      }
+    } catch (error) {
+      console.warn("[RemoteModel] action failed", { action, error: String(error) });
       if (mounted.current) {
         setFailed(true);
         setWriteFailed(
@@ -131,6 +140,7 @@ export default function RemoteModel({
         );
       }
     } finally {
+      busyRef.current = false;
       if (mounted.current) {
         setBusy(false);
         setConfirm(false);

@@ -43,6 +43,8 @@ export function TasksTab({
   const [activeRoot, setActiveRoot] = useState<string>(
     () => wakeEventId ? "" : readMobileCache<RemoteWorkspace[]>(wsListCacheKey)?.[0]?.root ?? "",
   );
+  const activeRootRef = useRef(activeRoot);
+  activeRootRef.current = activeRoot;
   const [wsLoading, setWsLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
@@ -135,14 +137,16 @@ export function TasksTab({
 
   const handleCreate = async () => {
     const title = newTitle.trim();
-    if (!activeRoot || !title || creating) return;
+    const rootAtStart = activeRoot;
+    if (!rootAtStart || !title || creating) return;
     setCreating(true);
     try {
-      await mobileApi.createTask(node.nodeId, activeRoot, title);
+      await mobileApi.createTask(node.nodeId, rootAtStart, title);
+      if (rootAtStart !== activeRootRef.current) return;
       setNewTitle("");
       await loadBoard();
     } catch (e) {
-      setError(formatMobileError(e));
+      if (rootAtStart === activeRootRef.current) setError(formatMobileError(e));
     } finally {
       setCreating(false);
     }
@@ -179,7 +183,7 @@ export function TasksTab({
           ? `已建卡 ${res.detail?.task?.id ?? ""} 并在电脑端启动工作树`
           : `已建卡 ${res.detail?.task?.id ?? ""}`,
       );
-      await loadBoard();
+      if (activeRoot === activeRootRef.current) await loadBoard();
     } catch (e) {
       setError(formatMobileError(e));
     } finally {
@@ -254,9 +258,10 @@ export function TasksTab({
   };
 
   const handleStatusChange = async (taskId: string, nextStatus: string) => {
+    const rootAtStart = activeRoot;
     await withBusy(taskId, async () => {
-      await mobileApi.updateTaskStatus(node.nodeId, activeRoot, taskId, nextStatus);
-      await loadBoard();
+      await mobileApi.updateTaskStatus(node.nodeId, rootAtStart, taskId, nextStatus);
+      if (rootAtStart === activeRootRef.current) await loadBoard();
     });
   };
 
@@ -497,8 +502,9 @@ export function TasksTab({
                     disabled={Boolean(busyIds[`toggle:${spec.id}`])}
                     onClick={() =>
                       void withBusy(`toggle:${spec.id}`, async () => {
+                        const rootAtStart = activeRoot;
                         await mobileApi.toggleTaskSpec(node.nodeId, spec.id, !spec.enabled);
-                        await loadBoard();
+                        if (rootAtStart === activeRootRef.current) await loadBoard();
                       })
                     }
                   >
@@ -511,8 +517,9 @@ export function TasksTab({
                     disabled={Boolean(busyIds[`run:${spec.id}`])}
                     onClick={() =>
                       void withBusy(`run:${spec.id}`, async () => {
+                        const rootAtStart = activeRoot;
                         await mobileApi.runTaskSpec(node.nodeId, spec.id);
-                        await loadBoard();
+                        if (rootAtStart === activeRootRef.current) await loadBoard();
                       })
                     }
                   >

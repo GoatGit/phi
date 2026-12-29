@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ export function DispatchPool({
     ...keys,
   ];
   const [draft, setDraft] = useState<PoolPolicy>();
+  const savingRef = useRef(false);
   const cache = useQueryClient();
   const key = ["dispatch-pool"];
   const query = useQuery({
@@ -38,6 +39,9 @@ export function DispatchPool({
     onSuccess: (s) => {
       cache.setQueryData(key, s);
       setDraft(undefined);
+    },
+    onSettled: () => {
+      savingRef.current = false;
     },
   });
   const s = query.data;
@@ -58,10 +62,11 @@ export function DispatchPool({
         {t(`pool.${k}`)}
         <Input
           className="h-8"
-          value={p[k]}
+          value={numeric && !Number.isFinite(p[k]) ? "" : p[k]}
           required={k !== "model" || Number(p.factor) !== 1}
           type={numeric ? "number" : "text"}
           inputMode={k === "model" ? "text" : "decimal"}
+          step={numeric ? 1 : undefined}
           min={numeric ? (k === "hours" ? 1 : 0) : undefined}
           max={
             k === "hours"
@@ -72,13 +77,14 @@ export function DispatchPool({
                   ? 24
                   : undefined
           }
-          onChange={(e) =>
-            patch({
-              [k]: numeric
-                ? e.currentTarget.valueAsNumber
-                : e.currentTarget.value,
-            })
-          }
+          onChange={(e) => {
+            if (numeric) {
+              const raw = e.currentTarget.valueAsNumber;
+              patch({ [k]: Number.isFinite(raw) ? raw : 0 });
+            } else {
+              patch({ [k]: e.currentTarget.value });
+            }
+          }}
         />
       </label>
     );
@@ -130,6 +136,8 @@ export function DispatchPool({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (savingRef.current || save.isPending) return;
+                  savingRef.current = true;
                   save.mutate(p);
                 }}
               >
@@ -266,14 +274,27 @@ export function DispatchPool({
                         <Input
                           className="h-8"
                           type="datetime-local"
-                          value={new Date(p.anchor).toISOString().slice(0, 16)}
-                          onChange={(e) =>
-                            patch({
-                              anchor: e.target.value
-                                ? Date.parse(e.target.value + "Z")
-                                : 0,
-                            })
+                          value={
+                            Number.isFinite(p.anchor) &&
+                            p.anchor >= 0 &&
+                            p.anchor <= 4102444800000
+                              ? new Date(p.anchor).toISOString().slice(0, 16)
+                              : ""
                           }
+                          onChange={(e) => {
+                            if (!e.target.value) {
+                              patch({ anchor: 0 });
+                              return;
+                            }
+                            const parsed = Date.parse(e.target.value + "Z");
+                            if (
+                              Number.isFinite(parsed) &&
+                              parsed >= 0 &&
+                              parsed <= 4102444800000
+                            ) {
+                              patch({ anchor: parsed });
+                            }
+                          }}
                         />
                       </label>
                     </div>
