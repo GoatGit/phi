@@ -196,6 +196,7 @@ export function RemoteGroupChatView({
     setDraft("");
     setAttachments([]);
     setPendingTaskDraft(null);
+    setTaskSubmitting(false);
     setCopiedId(null);
     setMode(
       group.mode === "arena" || group.mode === "relay" ? group.mode : "mention",
