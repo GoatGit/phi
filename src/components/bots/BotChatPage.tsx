@@ -84,6 +84,9 @@ import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import { TeamBlueprintCard } from "./TeamBlueprintCard";
+import { TaskPlanCard } from "./TaskPlanCard";
+import { PlanGateCard } from "./PlanGateCard";
+import { TaskPlansDrawer } from "./TaskPlansDrawer";
 import { TaskRunCard, TaskResultCard } from "./TaskRunCard";
 import {
   formatTaskCardMessage,
@@ -97,6 +100,14 @@ import {
   stripStreamingBlueprintTail,
   type TeamBlueprint,
 } from "@/lib/api/autogov";
+import {
+  parseInlinePlanGate,
+  parseTaskPlanFromText,
+  stripIncompleteTaskPlanTail,
+  stripTaskPlanBlock,
+  taskPlanApi,
+  type TaskPlanDraft,
+} from "@/lib/api/taskPlan";
 import {
   DistillTaskCard,
   type DistillTaskConfirmPayload,
@@ -205,6 +216,23 @@ const saveBlueprintStates = (m: Record<string, BlueprintCardStatus>) => {
   try {
     localStorage.setItem(
       BLUEPRINT_STATE_KEY,
+      JSON.stringify(Object.fromEntries(Object.entries(m).slice(-200))),
+    );
+  } catch {}
+};
+const TASK_PLAN_STATE_KEY = "phi:task-plan-state:v1";
+const loadTaskPlanStates = (): Record<string, BlueprintCardStatus> => {
+  try {
+    const raw = localStorage.getItem(TASK_PLAN_STATE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, BlueprintCardStatus>) : {};
+  } catch {
+    return {};
+  }
+};
+const saveTaskPlanStates = (m: Record<string, BlueprintCardStatus>) => {
+  try {
+    localStorage.setItem(
+      TASK_PLAN_STATE_KEY,
       JSON.stringify(Object.fromEntries(Object.entries(m).slice(-200))),
     );
   } catch {}
@@ -577,6 +605,23 @@ export function BotChatPage({
   }, []);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [plansDrawerOpen, setPlansDrawerOpen] = useState(false);
+  const [planSubmitting, setPlanSubmitting] = useState(false);
+  const planSubmittingRef = useRef(false);
+  const [taskPlanStates, setTaskPlanStates] =
+    useState<Record<string, BlueprintCardStatus>>(loadTaskPlanStates);
+  const updateTaskPlanState = useCallback(
+    (id: string, status: BlueprintCardStatus | null) => {
+      setTaskPlanStates((prev) => {
+        const next = { ...prev };
+        if (status) next[id] = status;
+        else delete next[id];
+        saveTaskPlanStates(next);
+        return next;
+      });
+    },
+    [],
+  );
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -2654,6 +2699,18 @@ export function BotChatPage({
         variant="ghost"
         size="sm"
         className="h-7 w-7 p-0"
+        aria-label="编排计划"
+        title="编排计划（查看/暂停/再跑一轮）"
+        onClick={() => setPlansDrawerOpen((v) => !v)}
+      >
+        <Workflow className="h-3.5 w-3.5" />
+      </Button>
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 w-7 p-0"
         aria-label="定时与信号规则"
         title="定时与信号规则"
         onClick={() => setRulesOpen(true)}
@@ -3049,6 +3106,33 @@ export function BotChatPage({
                             setBlueprintSubmitting(false);
                           });
                       }}
+                      taskPlanStatus={taskPlanStates[msg.id] ?? null}
+                      taskPlanSubmitting={planSubmitting}
+                      onSetTaskPlanStatus={(s) =>
+                        updateTaskPlanState(msg.id, s)
+                      }
+                      onApplyTaskPlan={(finalPlan) => {
+                        if (planSubmittingRef.current) return;
+                        planSubmittingRef.current = true;
+                        setPlanSubmitting(true);
+                        void taskPlanApi
+                          .apply(finalPlan, msg.id)
+                          .then((res) => {
+                            updateTaskPlanState(msg.id, "applied");
+                            if (res.alreadyApplied) {
+                              toast.info("该计划已启动，未重复建卡");
+                            } else {
+                              toast.success(
+                                `已启动计划「${res.plan.title}」（新建 ${res.createdTaskIds.length} 张任务卡）`,
+                              );
+                            }
+                          })
+                          .catch((err) => toast.error(humanizeError(err)))
+                          .finally(() => {
+                            planSubmittingRef.current = false;
+                            setPlanSubmitting(false);
+                          });
+                      }}
                       onOpenWorkspaceBoard={onOpenWorkspaceBoard}
                       onOpenWorkspaceTerminal={onOpenWorkspaceTerminal}
                       onOpenWorker={onOpenWorker}
@@ -3225,8 +3309,8 @@ export function BotChatPage({
                       {hasStreamText && (
                         <div className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1">
                           <BotMarkdown
-                            content={stripStreamingBlueprintTail(
-                              streamingReply!.text,
+                            content={stripIncompleteTaskPlanTail(
+                              stripStreamingBlueprintTail(streamingReply!.text),
                             )}
                           />
                         </div>
@@ -4385,6 +4469,15 @@ export function BotChatPage({
             : (group?.name ?? targetId)
         }
       />
+
+      {plansDrawerOpen && (
+        <div className="fixed inset-y-0 right-0 z-40 shadow-lg">
+          <TaskPlansDrawer
+            threadId={activeThreadId}
+            onClose={() => setPlansDrawerOpen(false)}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -4407,6 +4500,10 @@ function MessageBubble({
   blueprintSubmitting,
   onSetBlueprintStatus,
   onApplyBlueprint,
+  taskPlanStatus,
+  taskPlanSubmitting,
+  onSetTaskPlanStatus,
+  onApplyTaskPlan,
   onOpenWorkspaceBoard,
   onOpenWorkspaceTerminal,
   onOpenWorker,
@@ -4426,6 +4523,10 @@ function MessageBubble({
   blueprintSubmitting?: boolean;
   onSetBlueprintStatus?: (status: BlueprintCardStatus | null) => void;
   onApplyBlueprint?: (bp: TeamBlueprint) => void;
+  taskPlanStatus?: BlueprintCardStatus | null;
+  taskPlanSubmitting?: boolean;
+  onSetTaskPlanStatus?: (status: BlueprintCardStatus | null) => void;
+  onApplyTaskPlan?: (plan: TaskPlanDraft) => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
   onOpenWorker?: (root: string, taskId: string) => void | Promise<unknown>;
@@ -4442,6 +4543,7 @@ function MessageBubble({
   );
   const inlineTaskCard = parseTaskCardMessage(message.content);
   const inlineTaskResult = parseTaskResultMessage(message.content);
+  const inlinePlanGate = parseInlinePlanGate(message.content);
   const rawContentForBp = arenaAtt?.winnerBotId
     ? (arenaAtt.candidates.find((c) => c.botId === arenaAtt.winnerBotId)
         ?.content ?? message.content)
@@ -4450,6 +4552,13 @@ function MessageBubble({
     () =>
       message.senderKind !== "user" && message.status !== "error"
         ? parseBlueprintFromText(rawContentForBp)
+        : null,
+    [message.senderKind, message.status, rawContentForBp],
+  );
+  const inlineTaskPlan = useMemo(
+    () =>
+      message.senderKind !== "user" && message.status !== "error"
+        ? parseTaskPlanFromText(rawContentForBp)
         : null,
     [message.senderKind, message.status, rawContentForBp],
   );
@@ -4498,12 +4607,14 @@ function MessageBubble({
       a.kind === "execution-meta",
   );
 
-  const actionableContent = stripBlueprintBlock(
-    arenaAttachment && arenaAttachment.winnerBotId
-      ? (arenaAttachment.candidates.find(
-          (c) => c.botId === arenaAttachment.winnerBotId,
-        )?.content ?? message.content)
-      : message.content,
+  const actionableContent = stripTaskPlanBlock(
+    stripBlueprintBlock(
+      arenaAttachment && arenaAttachment.winnerBotId
+        ? (arenaAttachment.candidates.find(
+            (c) => c.botId === arenaAttachment.winnerBotId,
+          )?.content ?? message.content)
+        : message.content,
+    ),
   );
   const actionableBotId =
     arenaAttachment?.winnerBotId ?? message.senderBotId ?? null;
@@ -4511,6 +4622,7 @@ function MessageBubble({
     message.status !== "error" &&
     !inlineTaskCard &&
     !inlineTaskResult &&
+    !inlinePlanGate &&
     actionableContent.trim().length > 0 &&
     (!arenaAttachment || Boolean(arenaAttachment.winnerBotId));
 
@@ -4644,6 +4756,8 @@ function MessageBubble({
             onOpenWorkspaceBoard={onOpenWorkspaceBoard}
             onQuoteReply={onQuoteReply}
           />
+        ) : inlinePlanGate ? (
+          <PlanGateCard gate={inlinePlanGate} />
         ) : message.status === "error" ? (
           <div className="flex items-start justify-between gap-3 rounded-card border border-danger bg-danger-soft p-3 text-caption text-danger-text">
             <div className="flex items-start gap-2">
@@ -4668,9 +4782,41 @@ function MessageBubble({
             data-tui-bot-body
             className="phi-glass-card rounded-card px-3.5 py-2.5"
           >
-            <BotMarkdown content={stripBlueprintBlock(message.content)} />
+            <BotMarkdown
+              content={stripTaskPlanBlock(stripBlueprintBlock(message.content))}
+            />
           </div>
         )}
+
+        {inlineTaskPlan &&
+          onApplyTaskPlan &&
+          (taskPlanStatus ? (
+            <div className="flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-1.5 text-[11.5px] text-fg-2">
+              <span className="truncate">
+                {taskPlanStatus === "applied"
+                  ? `已启动任务计划：${inlineTaskPlan.title}`
+                  : `已收起任务计划：${inlineTaskPlan.title}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSetTaskPlanStatus?.(null)}
+                className="shrink-0 font-medium text-action hover:underline"
+              >
+                {taskPlanStatus === "applied" ? "展开计划" : "重新展开"}
+              </button>
+            </div>
+          ) : (
+            <TaskPlanCard
+              key={inlineTaskPlan.id}
+              plan={inlineTaskPlan}
+              bots={allBots.map((b) => ({ id: b.id, name: b.name }))}
+              defaultWorkspaceRoot={mountedWorkspaceRoot}
+              defaultThreadId={message.threadId}
+              submitting={Boolean(taskPlanSubmitting)}
+              onCancel={() => onSetTaskPlanStatus?.("dismissed")}
+              onConfirm={onApplyTaskPlan}
+            />
+          ))}
 
         {inlineBlueprint &&
           onApplyBlueprint &&

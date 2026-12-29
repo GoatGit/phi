@@ -697,6 +697,13 @@ impl Database {
                         Self::migrate_v35_to_v36(conn)?;
                         Self::set_user_version(conn, 36)?;
                     }
+                    36 => {
+                        log::info!(
+                            "迁移数据库从 v36 到 v37（新增 task_plans 与 task_plan_steps 编排表）"
+                        );
+                        Self::migrate_v36_to_v37(conn)?;
+                        Self::set_user_version(conn, 37)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -792,6 +799,11 @@ impl Database {
             .map_err(|e| AppError::Database(format!("更新 router_settings 失败: {e}")))?;
         }
         Ok(())
+    }
+
+    /// v36 -> v37 迁移：新增 Lead 任务编排表（支持单任务/并行/接力/群内门禁/循环周期）。
+    fn migrate_v36_to_v37(conn: &Connection) -> Result<(), AppError> {
+        crate::super_agent::task_plan::create_tables(conn)
     }
 
     /// v0 -> v1 迁移：补齐所有缺失列
@@ -4858,6 +4870,24 @@ mod tests {
             serde_json::json!(["lead", "arch"]),
             "v35->v36 must backfill lead into workerApps"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v36_to_v37_creates_task_plan_tables() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        crate::super_agent::store::create_tables(&conn)?;
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS task_plan_steps; DROP TABLE IF EXISTS task_plans;",
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Database::set_user_version(&conn, 36)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        assert!(Database::table_exists(&conn, "task_plans")?);
+        assert!(Database::table_exists(&conn, "task_plan_steps")?);
         Ok(())
     }
 }

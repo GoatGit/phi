@@ -2044,13 +2044,20 @@ pub async fn send_message_with_attachments(
                     mem.as_deref(),
                     None,
                 );
-                if bot.id == crate::bots::model::LEAD_BOT_ID {
+                if bot.id == crate::bots::model::LEAD_BOT_ID && !bot.direct_reply_only {
                     let config_dir = crate::config::get_app_config_dir();
                     sys.push_str(&crate::super_agent::autogov::compose_autogov_lead_prompt(
                         db,
                         &config_dir,
                         workspace_root,
                     ));
+                    sys.push_str(
+                        &crate::super_agent::task_plan::compose_task_plan_lead_prompt(
+                            db,
+                            workspace_root,
+                            Some(thread_id),
+                        ),
+                    );
                 }
                 let prompt = compose_user_prompt(&history_before, &user_text);
 
@@ -2170,6 +2177,27 @@ pub async fn send_message_with_attachments(
                             .filter_map(|id| members.iter().find(|m| &m.id == id).cloned())
                             .collect();
                         let allow_stream = targets.len() == 1;
+                        let lead_protocol_prompt = if targets.iter().any(|b| {
+                            b.id == crate::bots::model::LEAD_BOT_ID && !b.direct_reply_only
+                        }) {
+                            let config_dir = crate::config::get_app_config_dir();
+                            let mut extra =
+                                crate::super_agent::autogov::compose_autogov_lead_prompt(
+                                    db,
+                                    &config_dir,
+                                    workspace_root,
+                                );
+                            extra.push_str(
+                                &crate::super_agent::task_plan::compose_task_plan_lead_prompt(
+                                    db,
+                                    workspace_root,
+                                    Some(&thread.id),
+                                ),
+                            );
+                            Some(extra)
+                        } else {
+                            None
+                        };
 
                         let mut set = JoinSet::new();
                         for (idx, bot) in targets.into_iter().enumerate() {
@@ -2181,15 +2209,25 @@ pub async fn send_message_with_attachments(
                             let members_clone = members.clone();
                             let prompt_clone = prompt.clone();
                             let attached_owned = attached_paths.to_vec();
+                            let lead_extra = if bot.id == crate::bots::model::LEAD_BOT_ID
+                                && !bot.direct_reply_only
+                            {
+                                lead_protocol_prompt.clone()
+                            } else {
+                                None
+                            };
                             set.spawn(async move {
                                 let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
-                                let sys = compose_bot_system_prompt(
+                                let mut sys = compose_bot_system_prompt(
                                     &bot,
                                     ws_owned.as_deref(),
                                     snap_owned.as_deref(),
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
+                                if let Some(extra) = lead_extra {
+                                    sys.push_str(&extra);
+                                }
                                 // 多 Bot 并发扇出时不传 thread_id，避免共用单槽 streamingReply/streamSteps 互相覆盖；仍透传 workspace_root 与 attached_paths。
                                 let res = invoke_bot_chat_inner(
                                     &app_clone,
@@ -2440,6 +2478,27 @@ pub async fn send_message_with_attachments(
                         let members_ref = &members;
                         let mut saved_replies: Vec<BotMessage> = Vec::new();
                         let mut cleared_awaiting = false;
+                        let relay_lead_protocol_prompt = if members_ref.iter().any(|b| {
+                            b.id == crate::bots::model::LEAD_BOT_ID && !b.direct_reply_only
+                        }) {
+                            let config_dir = crate::config::get_app_config_dir();
+                            let mut extra =
+                                crate::super_agent::autogov::compose_autogov_lead_prompt(
+                                    db,
+                                    &config_dir,
+                                    workspace_root,
+                                );
+                            extra.push_str(
+                                &crate::super_agent::task_plan::compose_task_plan_lead_prompt(
+                                    db,
+                                    workspace_root,
+                                    Some(&thread.id),
+                                ),
+                            );
+                            Some(extra)
+                        } else {
+                            None
+                        };
                         let (_outcomes, awaiting) = run_relay_loop_with_lead_and_hook(
                             members_ref,
                             &start_bot_id,
@@ -2456,18 +2515,28 @@ pub async fn send_message_with_attachments(
                                 let app_clone = app_ref.clone();
                                 let thread_id_owned = thread.id.clone();
                                 let attached_owned = attached_paths.to_vec();
+                                let lead_extra = if bot_clone.id == crate::bots::model::LEAD_BOT_ID
+                                    && !bot_clone.direct_reply_only
+                                {
+                                    relay_lead_protocol_prompt.clone()
+                                } else {
+                                    None
+                                };
                                 async move {
                                     let mem = compose_dual_memory_prompt(
                                         &bot_clone.id,
                                         ws_owned.as_deref(),
                                     );
-                                    let sys = compose_bot_system_prompt(
+                                    let mut sys = compose_bot_system_prompt(
                                         &bot_clone,
                                         ws_owned.as_deref(),
                                         snap_owned.as_deref(),
                                         mem.as_deref(),
                                         Some((&group_clone, &members_owned)),
                                     );
+                                    if let Some(extra) = lead_extra {
+                                        sys.push_str(&extra);
+                                    }
                                     invoke_bot_chat_inner(
                                         &app_clone,
                                         &bot_clone,

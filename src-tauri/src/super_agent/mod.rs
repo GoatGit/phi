@@ -34,6 +34,7 @@ pub(crate) mod sidecar;
 pub(crate) mod snapshot;
 pub(crate) mod store;
 pub(crate) mod studio;
+pub mod task_plan;
 pub(crate) mod tick;
 pub(crate) mod worker;
 pub mod worktree;

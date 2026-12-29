@@ -213,7 +213,46 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_event_log_dedupe
-            ON event_log(root, trigger_id, fingerprint, at);",
+            ON event_log(root, trigger_id, fingerprint, at);
+        CREATE TABLE IF NOT EXISTS task_plans (
+            id TEXT PRIMARY KEY,
+            dedupe_key TEXT UNIQUE,
+            title TEXT NOT NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            mode TEXT NOT NULL,
+            root TEXT NOT NULL,
+            thread_id TEXT,
+            schedule_kind TEXT,
+            schedule_expr TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            cycle INTEGER NOT NULL DEFAULT 1,
+            last_cycle_at INTEGER,
+            next_cycle_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS task_plan_steps (
+            plan_id TEXT NOT NULL,
+            step_key TEXT NOT NULL,
+            step_order INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            assignee_bot_id TEXT,
+            depends_on_json TEXT NOT NULL DEFAULT '[]',
+            acceptance_json TEXT NOT NULL DEFAULT '[]',
+            shared_files_json TEXT NOT NULL DEFAULT '[]',
+            gate TEXT NOT NULL DEFAULT 'auto',
+            current_task_id TEXT,
+            current_cycle INTEGER NOT NULL DEFAULT 1,
+            gate_status TEXT NOT NULL DEFAULT 'none',
+            gate_note TEXT,
+            gate_notified_task_id TEXT,
+            PRIMARY KEY (plan_id, step_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_plans_status
+            ON task_plans(status);
+        CREATE INDEX IF NOT EXISTS idx_task_plan_steps_task
+            ON task_plan_steps(current_task_id);",
     )
     .map_err(error)
 }

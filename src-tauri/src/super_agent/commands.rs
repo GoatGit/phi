@@ -2500,3 +2500,114 @@ pub async fn router_repair_check(
     runtime::kick(&app);
     Ok(())
 }
+
+// ------------------------------------------------------------ TaskPlan 命令
+
+#[tauri::command]
+pub fn task_plan_preflight(
+    state: State<'_, AppState>,
+    plan: crate::super_agent::task_plan::TaskPlanDraft,
+) -> crate::super_agent::task_plan::TaskPlanPreflightReport {
+    crate::super_agent::task_plan::preflight_task_plan(state.db.as_ref(), &plan)
+}
+
+#[tauri::command]
+pub fn task_plan_apply(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    plan: crate::super_agent::task_plan::TaskPlanDraft,
+    source_message_id: Option<String>,
+) -> Result<crate::super_agent::task_plan::ApplyTaskPlanResult, String> {
+    let result = crate::super_agent::task_plan::apply_task_plan(
+        state.db.as_ref(),
+        plan,
+        source_message_id.as_deref(),
+    )?;
+    if !result.already_applied {
+        runtime::emit_router_updated(&app, "task-plan-apply");
+        runtime::kick(&app);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn task_plan_resolve_gate(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    plan_id: String,
+    step_key: String,
+    action: crate::super_agent::task_plan::GateAction,
+    note: Option<String>,
+) -> Result<crate::super_agent::task_plan::TaskPlanView, String> {
+    let view = crate::super_agent::task_plan::resolve_gate(
+        state.db.as_ref(),
+        &plan_id,
+        &step_key,
+        action,
+        note.as_deref(),
+    )?;
+    runtime::emit_router_updated(&app, "task-plan-gate");
+    if let Some(tid) = view.thread_id.as_deref() {
+        use tauri::Emitter;
+        let _ = app.emit("bot:thread-updated", serde_json::json!({ "threadId": tid }));
+    }
+    if matches!(
+        action,
+        crate::super_agent::task_plan::GateAction::Approve
+            | crate::super_agent::task_plan::GateAction::Reject
+    ) {
+        runtime::kick(&app);
+    }
+    Ok(view)
+}
+
+#[tauri::command]
+pub fn task_plan_list(
+    state: State<'_, AppState>,
+    thread_id: Option<String>,
+) -> Result<Vec<crate::super_agent::task_plan::TaskPlanView>, String> {
+    crate::super_agent::task_plan::list_plans(state.db.as_ref(), thread_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn task_plan_set_status(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    plan_id: String,
+    status: String,
+) -> Result<crate::super_agent::task_plan::TaskPlanView, String> {
+    let view =
+        crate::super_agent::task_plan::set_plan_status(state.db.as_ref(), &plan_id, &status)?;
+    runtime::emit_router_updated(&app, "task-plan-status");
+    Ok(view)
+}
+
+#[tauri::command]
+pub fn task_plan_update_schedule(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    plan_id: String,
+    schedule: Option<crate::super_agent::task_plan::TaskPlanSchedule>,
+) -> Result<crate::super_agent::task_plan::TaskPlanView, String> {
+    let view =
+        crate::super_agent::task_plan::update_plan_schedule(state.db.as_ref(), &plan_id, schedule)?;
+    runtime::emit_router_updated(&app, "task-plan-schedule");
+    Ok(view)
+}
+
+#[tauri::command]
+pub fn task_plan_trigger_cycle(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    plan_id: String,
+) -> Result<crate::super_agent::task_plan::TaskPlanView, String> {
+    let view = crate::super_agent::task_plan::trigger_next_cycle(
+        state.db.as_ref(),
+        &plan_id,
+        store::now_ms(),
+    )?;
+    runtime::emit_router_updated(&app, "task-plan-cycle");
+    runtime::kick(&app);
+    Ok(view)
+}

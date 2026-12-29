@@ -66,6 +66,7 @@ async fn tick_once(app: &tauri::AppHandle) -> Result<(), String> {
                 || d.starts_with("reconciled:")
                 || d.starts_with("settled-queued-done:")
                 || d.starts_with("queued-exhausted:")
+                || d.starts_with("plan-cycle-started:")
         });
     // 每次 tick 后检查是否有绑定发起会话的任务进入终态/待确认态（按 last_notified_key 去重，
     // 在 NOTIFY_LOCK 内走 spawn_blocking，防止并发 kick 重复汇报或阻塞 async runtime）。
@@ -310,6 +311,52 @@ pub(crate) async fn notify_origin_threads(
                 };
                 let _ =
                     db.mark_task_origin_notified(&notice.root, &notice.task_id, &notice.notify_key);
+                // 同步所属 TaskPlan：auto 步骤注入上游交接摘要；group-approval 步骤向原群发送审批门禁卡。
+                if notice.state == "done" {
+                    if let Some(gate) = crate::super_agent::task_plan::sync_plan_on_task_done(
+                        &db,
+                        &notice.root,
+                        &notice.task_id,
+                    ) {
+                        let gate_payload = serde_json::json!({
+                            "planId": gate.plan_id,
+                            "planTitle": gate.plan_title,
+                            "root": gate.root,
+                            "stepKey": gate.step_key,
+                            "stepTitle": gate.step_title,
+                            "taskId": gate.task_id,
+                            "cycle": gate.cycle,
+                            "outcome": outcome,
+                            "artifacts": artifacts,
+                            "nextStepTitles": gate.next_step_titles,
+                        });
+                        let _ = db.insert_bot_message(crate::bots::model::BotMessage {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            thread_id: gate.thread_id.clone(),
+                            sender_kind: crate::bots::model::MessageSenderKind::Bot,
+                            sender_bot_id: None,
+                            sender_name: "计划待确认".into(),
+                            content: format!("[[PHI_PLAN_GATE:{gate_payload}]]"),
+                            attachments: Vec::new(),
+                            status: crate::bots::model::MessageStatus::Done,
+                            hop_index: 0,
+                            duration_ms: None,
+                            created_at: store::now_ms(),
+                        });
+                        emitted.push((
+                            serde_json::json!({
+                                "threadId": gate.thread_id,
+                                "targetKind": thread.target_kind.as_str(),
+                                "targetId": thread.target_id,
+                            }),
+                            Some((
+                                crate::net::protocol::WakeEventKind::AwaitUser,
+                                notice.root.clone(),
+                                notice.task_id.clone(),
+                            )),
+                        ));
+                    }
+                }
                 emitted.push((
                     serde_json::json!({
                         "threadId": thread.id,
