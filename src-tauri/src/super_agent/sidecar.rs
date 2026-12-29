@@ -658,6 +658,7 @@ fn view(candidate: &Candidate) -> Value {
         "title": candidate.title,
         "status": candidate.status,
         "file": candidate.file,
+        "assignees": candidate.assignees,
         "dependencies": candidate.dependencies,
         "run": run,
     })
@@ -901,19 +902,50 @@ impl<'a> Session<'a> {
             .get("appId")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::new("bad-args", "缺少 appId"))?;
-        if !self
+        let candidate = self.candidate(args)?;
+        let task_id = candidate.task_id.clone();
+        // workerApps 存的是 Bot id；当模型误把「已指派 Bot 的底层引擎名」（如 antigravity/claude/codex）
+        // 填进 appId 时，仅在卡片本身已明确指派且匹配该 Bot 的底层引擎时归一化回 Bot id。
+        // 绝不猜测未指派卡片的归属，也不放行白名单外的 Bot。
+        let resolved_id = if self
             .input
             .settings
             .worker_apps
             .iter()
             .any(|app| app == app_id)
         {
+            app_id.to_string()
+        } else if let Some(Ok(assigned_id)) = candidate.assignee_agent(self.input.settings) {
+            let matches_engine = self
+                .input
+                .settings
+                .agent(&assigned_id)
+                .is_some_and(|agent| agent.app_id == app_id);
+            if matches_engine
+                && self
+                    .input
+                    .settings
+                    .worker_apps
+                    .iter()
+                    .any(|allowed| allowed == &assigned_id)
+            {
+                assigned_id
+            } else {
+                return Err(ToolError::new(
+                    "gate-denied",
+                    format!(
+                        "{app_id} 不在这一轮允许的智能体里（appId 需传 worker 的 id 字段，如 {assigned_id}，不是底层引擎 app 字段）"
+                    ),
+                ));
+            }
+        } else {
             return Err(ToolError::new(
                 "gate-denied",
-                format!("{app_id} 不在这一轮允许的智能体里"),
+                format!(
+                    "{app_id} 不在这一轮允许的智能体里（appId 需传 worker 的 id 字段，不是底层引擎 app 字段）"
+                ),
             ));
-        }
-        let task_id = self.candidate(args)?.task_id.clone();
+        };
         if self.decisions.iter().any(|d| d.task_id == task_id) {
             return Err(ToolError::new(
                 "gate-denied",
@@ -927,8 +959,8 @@ impl<'a> Session<'a> {
             .trim()
             .to_string();
         self.decisions
-            .push(Decision::dispatch(task_id, app_id, reason));
-        Ok(json!({ "accepted": true }))
+            .push(Decision::dispatch(task_id, &resolved_id, reason));
+        Ok(json!({ "accepted": true, "appId": resolved_id }))
     }
 
     fn ask(&mut self, args: &Value) -> Result<Value, ToolError> {
@@ -1201,6 +1233,74 @@ mod tests {
             outcome.decisions.decisions[0].app_id.as_deref(),
             Some("codex")
         );
+    }
+
+    #[tokio::test]
+    async fn nominate_canonicalizes_engine_name_for_explicitly_assigned_bot() {
+        let mut settings = RouterSettings::default();
+        settings.agents = vec![crate::super_agent::model::RouterAgent {
+            id: "产品经理".into(),
+            name: "产品经理".into(),
+            app_id: "antigravity".into(),
+            ..Default::default()
+        }];
+        settings.worker_apps = vec!["产品经理".into()];
+
+        let mut assigned = candidate("TASK-9", "采集社区动态");
+        assigned.assignees = vec!["产品经理".into()];
+        let candidates = vec![assigned];
+
+        let (episode, sent) = scripted(vec![
+            call(
+                "c1",
+                "nominate_worker",
+                json!({ "taskId": "TASK-9", "appId": "antigravity", "reason": "按指派" }),
+            ),
+            json!({ "type": "episode.done" }),
+        ]);
+        let outcome = episode
+            .run(input(&candidates, &settings))
+            .await
+            .expect("episode");
+
+        let results = tool_results(&sent);
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(results[0]["result"]["appId"], "产品经理");
+        assert_eq!(
+            outcome.decisions.decisions[0].app_id.as_deref(),
+            Some("产品经理")
+        );
+    }
+
+    #[tokio::test]
+    async fn nominate_still_denies_engine_name_when_task_has_no_assignee() {
+        let mut settings = RouterSettings::default();
+        settings.agents = vec![crate::super_agent::model::RouterAgent {
+            id: "产品经理".into(),
+            name: "产品经理".into(),
+            app_id: "antigravity".into(),
+            ..Default::default()
+        }];
+        settings.worker_apps = vec!["产品经理".into()];
+
+        let candidates = vec![candidate("TASK-9", "采集社区动态")];
+        let (episode, sent) = scripted(vec![
+            call(
+                "c1",
+                "nominate_worker",
+                json!({ "taskId": "TASK-9", "appId": "antigravity" }),
+            ),
+            json!({ "type": "episode.done" }),
+        ]);
+        let outcome = episode
+            .run(input(&candidates, &settings))
+            .await
+            .expect("episode");
+
+        let results = tool_results(&sent);
+        assert_eq!(results[0]["ok"], false);
+        assert_eq!(results[0]["error"]["code"], "gate-denied");
+        assert!(outcome.decisions.decisions.is_empty());
     }
 
     #[tokio::test]
