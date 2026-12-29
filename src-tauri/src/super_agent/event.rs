@@ -212,19 +212,23 @@ pub(crate) fn handle(
         task_id,
         detail,
     };
-    // 同一进程内按工作区串行执行查重、工作树写入和记账。固定锁表避免随事件数量增长。
+    // 同一进程内按规范化工作区路径串行执行查重、工作树写入和记账。固定锁表避免随事件数量增长。
     use std::hash::{DefaultHasher, Hash, Hasher};
     use std::sync::Mutex;
+    let canonical_root = std::path::Path::new(&trigger.root)
+        .canonicalize()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| trigger.root.trim().to_string());
     static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
     let mut hasher = DefaultHasher::new();
-    trigger.root.hash(&mut hasher);
+    canonical_root.hash(&mut hasher);
     let _guard = match LOCKS[hasher.finish() as usize % LOCKS.len()].lock() {
         Ok(guard) => guard,
         Err(_) => return outcome("failed", None, Some("delivery-lock-unavailable".into())),
     };
     let window = trigger.dedupe_minutes.max(0).saturating_mul(60 * 1000);
     match db.event_seen(
-        &trigger.root,
+        &canonical_root,
         &trigger.id,
         &event.fingerprint,
         now.saturating_sub(window),
@@ -244,7 +248,7 @@ pub(crate) fn handle(
         }
     }
     let origin = EventOrigin {
-        root: &trigger.root,
+        root: &canonical_root,
         trigger_id: &trigger.id,
         kind: &trigger.kind,
         fingerprint: &event.fingerprint,
@@ -549,19 +553,56 @@ pub(crate) fn pull_requests(payload: &serde_json::Value) -> Vec<PullRequest> {
     out
 }
 
-/// 仓库的 `owner/name`：先看配置，再问 git remote。
+fn validate_repo_slug(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split('/');
+    let owner = parts.next()?;
+    let name = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let is_valid = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if !is_valid(owner) || !is_valid(name) {
+        return None;
+    }
+    Some(format!("{owner}/{name}"))
+}
+
+fn validate_github_api_base(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = url::Url::parse(trimmed).map_err(|_| "invalid-github-api-url".to_string())?;
+    let host = parsed.host_str().unwrap_or_default();
+    let is_loopback = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1";
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+        return Err("insecure-github-api-url".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("invalid-github-api-url".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 仓库的 `owner/name`：先看配置（严格校验防路径/查询注入），再问 git remote。
 pub(crate) fn repository_slug(root: &str, configured: &str) -> Option<String> {
     let configured = configured.trim();
     if !configured.is_empty() {
-        return Some(configured.to_string());
+        return validate_repo_slug(configured);
     }
     let dir = std::path::Path::new(root);
-    let output = std::process::Command::new("git")
-        .arg("-C")
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
         .arg(dir)
         .args(["remote", "get-url", "origin"])
-        .output()
-        .ok()?;
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = crate::super_agent::worktree::run_bounded(cmd, "git", 10).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -615,12 +656,13 @@ fn github_token() -> Option<String> {
             }
         }
     }
-    let output = std::process::Command::new("gh")
-        .env("GH_PROMPT_DISABLED", "1")
+    let mut cmd = std::process::Command::new("gh");
+    cmd.env("GH_PROMPT_DISABLED", "1")
         .stdin(std::process::Stdio::null())
-        .args(["auth", "token"])
-        .output()
-        .ok()?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .args(["auth", "token"]);
+    let output = crate::super_agent::worktree::run_bounded(cmd, "gh", 10).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -701,8 +743,10 @@ async fn poll_trigger(
     trigger: &EventTrigger,
     outcomes: &mut Vec<EventOutcome>,
 ) -> Result<(), String> {
-    let base = std::env::var("PHI_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".into());
-    let pulls_url = format!("{base}/repos/{slug}/pulls?state=open&per_page=50");
+    let base_raw =
+        std::env::var("PHI_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".into());
+    let base = validate_github_api_base(&base_raw)?;
+    let pulls_url = format!("{base}/repos/{slug}/pulls?state=open&per_page=100");
     let open_pulls = get(client, &pulls_url, token).await?;
     for pull in pull_requests(&open_pulls) {
         let event = match trigger.kind.as_str() {
@@ -710,7 +754,10 @@ async fn poll_trigger(
                 if pull.sha.is_empty() {
                     continue;
                 }
-                let url = format!("{base}/repos/{slug}/commits/{}/check-runs", pull.sha);
+                let url = format!(
+                    "{base}/repos/{slug}/commits/{}/check-runs?per_page=100",
+                    pull.sha
+                );
                 let payload = get(client, &url, token).await?;
                 let failures = failed_checks(&payload);
                 if failures.is_empty() {
@@ -743,7 +790,10 @@ async fn poll_trigger(
                 }
             }
             "pr-review" => {
-                let url = format!("{base}/repos/{slug}/pulls/{}/reviews", pull.number);
+                let url = format!(
+                    "{base}/repos/{slug}/pulls/{}/reviews?per_page=100",
+                    pull.number
+                );
                 let payload = get(client, &url, token).await?;
                 let requests = change_requests(&payload);
                 let Some(latest) = latest_change_request(&requests) else {

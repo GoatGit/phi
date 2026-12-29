@@ -5,17 +5,52 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = Path.home() / ".local/share/phi/jobs"
 CONFIG = Path.home() / ".config/phi/jobs.json"
 PAGE = 32768
+MAX_LOG_BYTES = 64 * 1024**2
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
 ACTIVE = {"starting", "running"}
+
+
+def private_dir(path: Path):
+    meta = path.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise ValueError("unsafe job directory")
+    return meta
+
+
+def private_file_open(path: Path, flags=os.O_RDONLY, mode=0o600):
+    fd = os.open(str(path), flags | getattr(os, "O_NOFOLLOW", 0), mode)
+    try:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+            raise ValueError("file must be private and owned by this account")
+        return fd, meta
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def read_private_json(path: Path, max_bytes=1024 * 1024):
+    fd, meta = private_file_open(path)
+    try:
+        if meta.st_size > max_bytes:
+            raise ValueError("json file too large")
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = -1
+            return json.load(stream)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def validate(request):
@@ -33,10 +68,7 @@ def validate(request):
 
 
 def configuration():
-    meta = CONFIG.stat()
-    if meta.st_uid != os.getuid() or meta.st_mode & 0o077:
-        raise ValueError("jobs.json must be private and owned by this account")
-    entries = json.loads(CONFIG.read_text(encoding="utf-8"))
+    entries = read_private_json(CONFIG)
     if not isinstance(entries, dict):
         raise ValueError("invalid jobs configuration")
     return entries
@@ -57,13 +89,6 @@ def approved(name):
     if type(timeout) is not int or not 1 <= timeout <= 86400:
         raise ValueError("timeout must be between 1 and 86400 seconds")
     return root, argv, timeout, isolate
-
-
-def private_dir(path: Path):
-    meta = path.lstat()
-    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
-        raise ValueError("unsafe job directory")
-    return meta
 
 
 def checkout(root, folder, job_id):
@@ -90,17 +115,25 @@ def checkout(root, folder, job_id):
 
 
 def save(folder, state):
-    temp = folder / "next.json"
-    with temp.open("w", encoding="utf-8") as file:
-        json.dump(state, file)
-        file.flush()
-        os.fsync(file.fileno())
-    temp.replace(folder / "state.json")
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=folder, prefix=".state-", suffix=".tmp", delete=False
+        ) as file:
+            tmp_path = Path(file.name)
+            json.dump(state, file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp_path, folder / "state.json")
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 def supervise(folder, lock):
     # The inherited descriptor keeps the job lease alive after the SSH session exits.
-    state = json.loads((folder / "state.json").read_text())
+    state = read_private_json(folder / "state.json")
     proc = None
     try:
         cwd, argv, limit, isolate = approved(state["job"])
@@ -113,22 +146,49 @@ def supervise(folder, lock):
             if (folder / "cancel").exists():
                 state["status"] = "cancelled"
                 return
-        with (folder / "output").open("wb") as log:
-            proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
+        out_fd, _ = private_file_open(
+            folder / "output", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+        )
+        with os.fdopen(out_fd, "wb") as log:
+            proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.monotonic() + limit
+            written = 0
+            pipe_fd = proc.stdout.fileno()
             state.update(status="running", startedAt=int(time.time()))
             save(folder, state)
-            while proc.poll() is None:
+            eof = False
+            while not eof:
                 cancel = (folder / "cancel").exists()
-                if cancel or time.monotonic() >= deadline or log.tell() >= 64 * 1024**2:
+                if cancel or time.monotonic() >= deadline:
                     state["status"] = "cancelled" if cancel else "limit"
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
                     break
-                time.sleep(0.1)
+                ready, _, _ = select.select([pipe_fd], [], [], 0.1)
+                if ready:
+                    chunk = os.read(pipe_fd, 65536)
+                    if not chunk:
+                        eof = True
+                        break
+                    remaining = MAX_LOG_BYTES - written
+                    if len(chunk) > remaining:
+                        if remaining > 0:
+                            log.write(chunk[:remaining])
+                            written += remaining
+                        state["status"] = "limit"
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        break
+                    log.write(chunk)
+                    written += len(chunk)
+                elif proc.poll() is not None:
+                    break
+            proc.stdout.close()
             state["exitCode"] = proc.wait()
             if state["status"] == "running":
                 state["status"] = "succeeded" if not proc.returncode else "failed"
@@ -161,7 +221,8 @@ def respond(request):
     job_id = request["id"]
     folder = ROOT / job_id
     action = request["action"]
-    with (ROOT / ".registry").open("a") as registry:
+    reg_fd, _ = private_file_open(ROOT / ".registry", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(reg_fd, "a") as registry:
         fcntl.flock(registry, fcntl.LOCK_EX)
         if not folder.exists() and not folder.is_symlink():
             if action != "start":
@@ -172,7 +233,10 @@ def respond(request):
             folder.mkdir(mode=0o700)
             state = dict(version=1, id=job_id, job=request["job"], status="starting")
             save(folder, state)
-            with (folder / "lease").open("a") as lease:
+            lease_fd, _ = private_file_open(
+                folder / "lease", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
+            )
+            with os.fdopen(lease_fd, "a") as lease:
                 fcntl.flock(lease, fcntl.LOCK_EX)
                 subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()),
                                   "_worker", job_id, str(lease.fileno())],
@@ -180,18 +244,28 @@ def respond(request):
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
         private_dir(folder)
+<<<<<<< HEAD
         state = json.loads((folder / "state.json").read_text())
+=======
+        state = read_private_json(folder / "state.json")
+>>>>>>> 5fb6929c (fix(runtime,super-agent): harden runtime_jobs/flow symlink and cap checks, event slug/HTTPS/timeout/dedup, and GH_HOST strip)
         if state["job"] != request["job"]:
             raise ValueError("ID already used for a different job")
         if state["status"] in ACTIVE:
-            with (folder / "lease").open("a") as lease:
+            lease_fd, _ = private_file_open(
+                folder / "lease", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
+            )
+            with os.fdopen(lease_fd, "a") as lease:
                 try:
                     fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     if action == "cancel":
-                        (folder / "cancel").touch()
+                        cfd, _ = private_file_open(
+                            folder / "cancel", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
+                        )
+                        os.close(cfd)
                 else:
-                    state = json.loads((folder / "state.json").read_text())
+                    state = read_private_json(folder / "state.json")
                     if state["status"] in ACTIVE:
                         state["status"] = "interrupted"
                         save(folder, state)
@@ -199,18 +273,29 @@ def respond(request):
     cursor = request["cursor"]
     chunk = b""
     log = folder / "output"
-    size = log.stat().st_size if log.exists() else 0
-    if cursor > size:
+    size = 0
+    if log.exists() or log.is_symlink():
+        fd, meta = private_file_open(log, os.O_RDONLY)
+        try:
+            size = meta.st_size
+            if cursor > size:
+                raise ValueError("cursor past end of log")
+            if cursor < size:
+                with os.fdopen(fd, "rb") as stream:
+                    fd = -1
+                    stream.seek(cursor)
+                    chunk = stream.read(PAGE)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+    elif cursor > 0:
         raise ValueError("cursor past end of log")
-    if cursor < size:
-        with log.open("rb") as stream:
-            stream.seek(cursor)
-            chunk = stream.read(PAGE)
     return dict(state, nextCursor=cursor + len(chunk), more=cursor + len(chunk) < size,
                 outputBase64=base64.b64encode(chunk).decode("ascii"))
 
 
 def main():
+    os.umask(0o077)
     if sys.argv[1:2] == ["_worker"]:
         if not NAME.fullmatch(sys.argv[2]):
             raise ValueError("invalid job ID")

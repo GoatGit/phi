@@ -870,14 +870,17 @@ fn create_or_find_pr(
     body: &str,
 ) -> Result<String, String> {
     validate_safe_branch_name(branch)?;
-    let create = Command::new("gh")
+    let mut create_cmd = Command::new("gh");
+    create_cmd
         .current_dir(tree_dir)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .args([
             "pr", "create", "--head", branch, "--title", title, "--body", body,
-        ])
-        .output()
+        ]);
+    let create = crate::super_agent::worktree::run_bounded(create_cmd, "gh", 30)
         .map_err(|error| format!("gh-unavailable:{error}"))?;
     if create.status.success() {
         let url = String::from_utf8_lossy(&create.stdout)
@@ -889,13 +892,15 @@ fn create_or_find_pr(
         return Ok(url);
     }
     // 幂等兜底：同分支已存在 PR 时查回已有链接。
-    if let Ok(view) = Command::new("gh")
+    let mut view_cmd = Command::new("gh");
+    view_cmd
         .current_dir(tree_dir)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(std::process::Stdio::null())
-        .args(["pr", "view", branch, "--json", "url"])
-        .output()
-    {
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .args(["pr", "view", branch, "--json", "url"]);
+    if let Ok(view) = crate::super_agent::worktree::run_bounded(view_cmd, "gh", 20) {
         if view.status.success() {
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&view.stdout) {
                 if let Some(url) = value.get("url").and_then(serde_json::Value::as_str) {
