@@ -107,13 +107,15 @@ pub(super) fn verify(
     if response.get("errors").is_some() {
         return Err("review-query-failed".into());
     }
-    let [pr] = response
+    let pr = match response
         .pointer("/data/repository/pullRequests/nodes")
         .and_then(Value::as_array)
         .ok_or("review-query-failed")?
         .as_slice()
-    else {
-        return Err("review-open-pr-required".into());
+    {
+        [] => return Err("review-open-pr-required".into()),
+        [pr] => pr,
+        _ => return Err("review-ambiguous-pr".into()),
     };
     validate(pr, head, base).map_err(str::to_owned)
 }

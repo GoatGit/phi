@@ -5,9 +5,11 @@ const MAX_BYTES: usize = 1024 * 1024;
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 pub(super) fn local_url(input: &str) -> Result<reqwest::Url, String> {
+    if input.len() > 2048 {
+        return Err("invalid-url".into());
+    }
     let mut url = reqwest::Url::parse(input).map_err(|_| "invalid-url")?;
-    if input.len() > 2048
-        || url.scheme() != "http"
+    if url.scheme() != "http"
         || !matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
         || !matches!(url.port(), Some(1024..=65535))
         || !url.username().is_empty()

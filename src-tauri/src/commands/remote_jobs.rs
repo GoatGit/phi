@@ -451,18 +451,23 @@ async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Resul
     timeout(Duration::from_secs(15), async {
         let mut child = cmd.spawn().map_err(|_| "ssh-unavailable")?;
         let mut input = child.stdin.take().ok_or("ssh-unavailable")?;
-        input.write_all(&payload).await.map_err(|_| "ssh-write")?;
-        drop(input);
+        let output = child.stdout.take().ok_or("ssh-unavailable")?;
         let mut data = Vec::new();
-        child
-            .stdout
-            .take()
-            .ok_or("ssh-unavailable")?
-            .take(65536)
-            .read_to_end(&mut data)
-            .await
-            .map_err(|_| "ssh-read")?;
-        if data.len() >= 65536 || !child.wait().await.map_err(|_| "ssh-failed")?.success() {
+        let write_fut = async {
+            input.write_all(&payload).await.map_err(|_| "ssh-write")?;
+            drop(input);
+            Ok::<(), String>(())
+        };
+        let read_fut = async {
+            output
+                .take(131_072)
+                .read_to_end(&mut data)
+                .await
+                .map_err(|_| "ssh-read")?;
+            Ok::<(), String>(())
+        };
+        tokio::try_join!(write_fut, read_fut)?;
+        if data.len() >= 131_072 || !child.wait().await.map_err(|_| "ssh-failed")?.success() {
             return Err("ssh-failed".into());
         }
         Ok(data)
