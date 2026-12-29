@@ -209,12 +209,12 @@
 | `I-073` | `planned` | 视觉工作台 | 文字难描述具体界面位置 | [设计与验收](design/visual-studio.md)，先实现截图框选、并排比较与 Bot 草稿，再引入隔离网页预览和元素选取 |
 | `I-074` | `planned` | 专业能力插件化 | 专业工具挤占通用界面 | 核心管理权限与生命周期，按需加载官方面板，后续扩展布局和版本化接口 |
 | `I-075` | `backlog` | 独立桌面操作插件 | 原生界面需要自动交互验收 | 单独授权、可中止、操作留痕，与截图反馈分离 |
-| `I-076` | `planned` | 可靠性验收 | 多端改动易回归 | 统一检查和故障恢复演练，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-076` | `planned` | 可靠性验收 | 多端改动易回归 | 逐版本核验 Windows、Linux 安装包、首次请求、升级、卸载及 WSL2 切换，公布验证范围和校验值，推进 Windows 发布者签名，见[路线图](design/workbench-competition-roadmap.md) |
 | `I-077` | `planned` | 浏览器与视觉插件 | 静态预览不能验证运行页 | 在 I-073 上增加隔离实时预览，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-078` | `planned` | SSH 运行服务 | 离开桌面后任务中断 | 能力探测、远端执行与恢复，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-079` | `planned` | 首页与统一布局 | 工具难找，项目切换费时 | 命令直达、待处理首页与布局恢复，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-080` | `planned` | 审阅与交付 | 检查失败后重复或漏派 | 事件重投、提交绑定和审批门禁，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-081` | `planned` | 移动提醒 | 跨设备等待时易错过回复 | 前台提醒、系统推送与原任务定位，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-078` | `planned` | SSH 运行服务 | 离开桌面后任务中断 | 先接一种 POSIX 主机的编码 CLI，主机授权、独立工作树、断线续读、重启中断提示、审阅与费用归集，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-079` | `planned` | 首页与统一布局 | 工具难找，项目切换费时 | 首次使用检测 CLI 安装与登录，提供示例项目，跟踪首次建卡到看见差异的耗时，统一上手文档，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-080` | `planned` | 审阅与交付 | 检查失败后重复或漏派 | 选取当前提交的失败检查和未解决意见，交回原会话修复复验，自动重试默认关闭并受预算和审批限制，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-081` | `planned` | 移动提醒 | 跨设备等待时易错过回复 | 签名真机验证锁屏直达、测试通知、事件静音和跨端已处理状态，取消配对即停止投递，见[路线图](design/workbench-competition-roadmap.md) |
 | `I-082` | `planned` | 智能成本控制 | 未知费用易误判 | 显示单位成本并验证路由策略，见[路线图](design/workbench-competition-roadmap.md) |
 | `I-083` | `planned` | 社区试用 | 难以复现用户卡点 | 体验指南、反馈表与公开演示，见[路线图](design/workbench-competition-roadmap.md) |
 

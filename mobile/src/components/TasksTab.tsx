@@ -1,3 +1,4 @@
+import { wakeTargetRoot } from "../lib/wakeInbox";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy, GoldenFinger, Mic, Play, Plus, RefreshCw } from "./icons/phiIconSet";
 import { OptionSheet } from "./BottomSheet";
@@ -46,6 +47,8 @@ export function TasksTab({
   const [loading, setLoading] = useState(false);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [focus, setFocus] = useState<{root: string; taskId: string} | null>(null);
+  const [wakeMissing, setWakeMissing] = useState(false);
+  const [boardLoaded, setBoardLoaded] = useState("");
   const focusRow = useRef<HTMLDivElement>(null);
   const [tasks, setTasks] = useState<RemoteTask[]>([]);
   const [specs, setSpecs] = useState<RemoteTaskSpec[]>([]);
@@ -63,6 +66,7 @@ export function TasksTab({
   const [flashNotice, setFlashNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const boardSeqRef = useRef(0);
+  const workspaceSeqRef = useRef(0);
   const voiceAbortRef = useRef<AbortController | null>(null);
   const voice = useVoiceRecorder();
 
@@ -73,21 +77,24 @@ export function TasksTab({
   }, []);
 
   const loadWorkspaces = useCallback(async () => {
+    const seq = ++workspaceSeqRef.current;
     setWsLoading(true);
     setError(null);
     try {
       const res = await mobileApi.remoteWorkspaces(node.nodeId, wakeEventId);
+      if (seq !== workspaceSeqRef.current) return;
       const list = res.workspaces ?? [];
       setWorkspaces(list);
       writeMobileCache(wsListCacheKey, list);
-      const target = wakeEventId && res.focus && list.some((w) => w.root === res.focus?.root)
-        ? res.focus : null;
-      setFocus(target);
-      setActiveRoot((prev) => target?.root ?? (prev && list.some((w) => w.root === prev) ? prev : list[0]?.root || ""));
+      const roots = list.map((w) => w.root);
+      const target = wakeEventId && wakeTargetRoot(wakeEventId, res.focus, roots, "") ? res.focus : null;
+      setWakeMissing(Boolean(wakeEventId && !target));
+      setFocus(target ?? null);
+      setActiveRoot((prev) => wakeTargetRoot(wakeEventId, target, roots, prev));
     } catch (e) {
-      setError(formatMobileError(e));
+      if (seq === workspaceSeqRef.current) setError(formatMobileError(e));
     } finally {
-      setWsLoading(false);
+      if (seq === workspaceSeqRef.current) setWsLoading(false);
     }
   }, [node.nodeId, wsListCacheKey, wakeEventId]);
 
@@ -106,6 +113,7 @@ export function TasksTab({
         mobileApi.remoteTaskSpecs(node.nodeId),
       ]);
       if (seq !== boardSeqRef.current) return;
+      setBoardLoaded(activeRoot);
       setTasks(tRes.tasks ?? []);
       setSpecs((sRes.specs ?? []).filter((s) => !s.workspaceRoot || s.workspaceRoot === activeRoot));
       onConnected?.();
@@ -117,10 +125,13 @@ export function TasksTab({
   }, [node.nodeId, activeRoot, onConnected]);
 
   useEffect(() => {
+    ++boardSeqRef.current;
+    if (!activeRoot) setLoading(false);
+    setBoardLoaded("");
     setTasks([]);
     setSpecs([]);
     void loadBoard();
-  }, [loadBoard]);
+  }, [activeRoot, loadBoard]);
 
   const handleCreate = async () => {
     const title = newTitle.trim();
@@ -311,6 +322,11 @@ export function TasksTab({
         </button>
       </div>
 
+      {(wakeMissing || (focusedId && boardLoaded === activeRoot && !tasks.some(task => task.id === focusedId))) && (
+        <div className="pm-card" role="status">
+          通知对应的任务已不可用，可能已处理或权限已变化。请重新选择工作区查看。
+        </div>
+      )}
       {flashNotice && (
         <div className="pm-card" role="status" style={{ fontSize: 12, color: "var(--fg-2)" }}>
           {flashNotice}
@@ -517,7 +533,13 @@ export function TasksTab({
           label: ws.name,
           meta: `${ws.openTasks} 待办`,
         }))}
-        onSelect={setActiveRoot}
+        onSelect={(root) => {
+            ++workspaceSeqRef.current;
+            setWsLoading(false);
+            setWakeMissing(false);
+            setFocus(null);
+            setActiveRoot(root);
+          }}
         onClose={() => setWsPickerOpen(false)}
         emptyText={wsLoading ? "加载工作区中…" : error ? error : "暂无工作区，请确认 PC 端 PHI 已启动"}
       />

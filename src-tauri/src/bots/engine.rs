@@ -1825,6 +1825,7 @@ pub(crate) async fn invoke_bot_chat_inner(
             "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string()
         })?
         .with_model(model.clone())
+        .with_bot(&bot.id)
         .with_reasoning_effort(bot.reasoning_effort.clone())
         .with_mcp_servers(mcp_servers)
         .with_deadline(std::time::Duration::from_secs(600));

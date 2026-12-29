@@ -482,7 +482,12 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         };
         record
     } else {
-        RequestRecord::new(identity.app, &format!("local:{}", identity.app), None)
+        let key = request
+            .extensions()
+            .get::<crate::proxy::ingress::BotIdentity>()
+            .map(|bot| format!("bot:{}", bot.0))
+            .unwrap_or_else(|| format!("local:{}", identity.app));
+        RequestRecord::new(identity.app, &key, None)
     };
     if persist(&state.db, state.db.ledger_start(&record)).is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE,Json(serde_json::json!({"error":{"type":"ledger_unavailable","message":"PHI could not persist request admission; no upstream call was made."}}))).into_response();

@@ -1,4 +1,4 @@
-//! 仅在仓库显式开启 phi.requireReviewedPr 后查询远端。检查结果不落盘、不复用。
+//! 交付门禁仅在仓库显式开启 phi.requireReviewedPr 后查询。手动审阅复用只读查询。检查结果不落盘、不复用。
 use super::worktree::{git, run_bounded};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -72,6 +72,16 @@ pub(super) fn verify(
     target: &str,
     base: &str,
 ) -> Result<(), String> {
+    let pr = query_pr(root, branch, Some(target), QUERY)?;
+    validate(&pr, head, base).map_err(str::to_owned)
+}
+
+pub(super) fn query_pr(
+    root: &Path,
+    branch: &str,
+    target: Option<&str>,
+    query: &str,
+) -> Result<Value, String> {
     let mut cmd = Command::new("gh");
     cmd.current_dir(root)
         .env("GH_PROMPT_DISABLED", "1")
@@ -89,10 +99,11 @@ pub(super) fn verify(
             "-f",
             &format!("head={branch}"),
             "-f",
-            &format!("base={target}"),
-            "-f",
-            &format!("query={QUERY}"),
+            &format!("query={query}"),
         ]);
+    if let Some(target) = target {
+        cmd.args(["-f", &format!("base={target}")]);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -117,7 +128,7 @@ pub(super) fn verify(
         [pr] => pr,
         _ => return Err("review-ambiguous-pr".into()),
     };
-    validate(pr, head, base).map_err(str::to_owned)
+    Ok(pr.clone())
 }
 
 fn validate(pr: &Value, head: &str, base: &str) -> Result<(), &'static str> {

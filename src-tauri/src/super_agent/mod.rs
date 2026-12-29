@@ -25,6 +25,7 @@ pub mod governance;
 pub(crate) mod judge;
 pub(crate) mod memory;
 pub mod model;
+mod pr_repair;
 pub(crate) mod prefilter;
 pub(crate) mod proposals;
 pub mod review;

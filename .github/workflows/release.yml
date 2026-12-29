@@ -992,10 +992,94 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
           fi
 
+  installed-smoke:
+    name: Installed daemon • ${{ matrix.os }}
+    needs: release
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            artifact: Windows-X64
+          - os: windows-11-arm
+            artifact: Windows-arm64
+          - os: ubuntu-22.04
+            artifact: Linux-X64
+          - os: ubuntu-22.04-arm
+            artifact: Linux-arm64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets-${{ matrix.artifact }}
+          path: packages
+      - name: Install DEB and exercise the installed daemon
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(packages/*.deb)
+          test "${#packages[@]}" -eq 1
+          deb="${packages[0]}"
+          package=$(dpkg-deb --field "$deb" Package)
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y "./$deb"
+          trap 'sudo apt-get remove -y "$package"' EXIT
+          exe=$(dpkg-query -L "$package" | grep -E '/bin/phi$')
+          test -x "$exe"
+          python3 -B scripts/workbench_drill.py --app "$exe" --rounds 1
+          sudo apt-get remove -y "$package"
+          trap - EXIT
+          test ! -e "$exe"
+          printf '%s\t%s\t%s\t%s\n' "$(basename "$deb")" "$(uname -m)" "install, daemon restart, uninstall: passed" "GUI, model, upgrade: untested" > result.tsv
+      - name: Install MSI and exercise the installed daemon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem packages -Filter *.msi -File)
+          if ($files.Count -ne 1) { throw 'Expected exactly one MSI' }
+          $msi = $files[0]
+          $target = Join-Path $env:RUNNER_TEMP "phi-smoke"
+          $setup = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart INSTALLDIR=`"$target`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "MSI install: $($setup.ExitCode)" }
+          try {
+            $locations = @($target, (Join-Path $env:ProgramFiles 'PHI'), (Join-Path $env:LOCALAPPDATA 'PHI'))
+            $exe = $locations | ForEach-Object { Join-Path $_ 'phi.exe' } | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+            if (!$exe) { throw 'Installed phi.exe missing' }
+            python -B scripts/workbench_drill.py --app "$exe" --rounds 1
+            if ($LASTEXITCODE -ne 0) { throw 'Installed daemon drill failed' }
+          } finally {
+            $remove = Start-Process msiexec.exe -ArgumentList "/x `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
+            if ($remove.ExitCode -ne 0) { throw "MSI uninstall: $($remove.ExitCode)" }
+          }
+          if (Test-Path $exe) { throw 'Executable still present after uninstall' }
+          $signature = (Get-AuthenticodeSignature -FilePath $msi.FullName).Status
+          "$($msi.Name)`t$env:RUNNER_ARCH`tinstall, daemon restart, uninstall: passed`tAuthenticode: $signature; GUI, model, upgrade, WSL2: untested" | Set-Content result.tsv -Encoding utf8NoBOM
+      - name: Record package checks
+        shell: bash
+        env:
+          REPORT: ${{ matrix.artifact }}
+        run: |
+          set -euo pipefail
+          mkdir reports
+          mv result.tsv "reports/$REPORT.tsv"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-check-${{ matrix.artifact }}
+          path: reports/*.tsv
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-22.04
-    needs: [release, macos-release]
+    needs: [release, macos-release, installed-smoke]
     # 只有推 tag 才发布。手动触发时也能选 tag 作为运行版本，单看 ref_type 会把干跑当成正式发布，
     # 覆盖已发布 release 的正文和安装包
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -1141,6 +1225,23 @@ jobs:
           } > "$tmp_json"
           echo "Generated latest.json:" && cat "$tmp_json"
           mv "$tmp_json" release-assets/latest.json
+      - name: Download platform checks
+        uses: actions/download-artifact@v8
+        with:
+          pattern: package-check-*
+          path: checks
+          merge-multiple: true
+      - name: Attach package verification and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          for platform in Windows-X64 Windows-arm64 Linux-X64 Linux-arm64; do
+            test -s "checks/$platform.tsv"
+          done
+          cat checks/*.tsv > release-assets/platform-checks.tsv
+          cd release-assets
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\0' | LC_ALL=C sort -z | xargs -0 -r sha256sum -- > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
       - name: Upload Release Assets
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
@@ -1160,6 +1261,9 @@ jobs:
             Your multi-bot workbench: divide work in groups, race ideas, and hand off tasks across isolated Git worktrees, with a built-in failover gateway and local-first multi-device sync.
 
             ### 下载
+
+            请查看 `platform-checks.tsv` 中的 MSI、DEB 安装、守护进程重启及卸载结果。桌面界面、真实模型请求、升级与 WSL2 仍需单独验证。
+            在 Windows 使用 `Get-FileHash -Algorithm SHA256 <安装包路径>`，Linux 使用 `sha256sum <安装包路径>`，核对 `SHA256SUMS.txt` 中同名文件的值。校验值不能替代发布者签名。
 
             - **macOS**: `PHI-${{ github.ref_name }}-macOS.dmg`（推荐）或 `PHI-${{ github.ref_name }}-macOS.zip`（解压即用）
             - **Windows (x86_64)**: `PHI-${{ github.ref_name }}-Windows.msi`（安装版）或 `PHI-${{ github.ref_name }}-Windows-Portable.zip`（绿色版）

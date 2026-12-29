@@ -15,6 +15,7 @@
 //! 不是 git 仓库的工作区没有工作树可言：`ensure` 返回 `None`，调用方按原地执行处理，
 //! 并把这件事写进运行详情——既不假装隔离成功，也不把原来的用法挡死。
 
+pub(crate) mod archive;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -375,7 +376,7 @@ fn repository_root(root: &str) -> Result<Option<PathBuf>, String> {
 }
 
 /// 仓库当前 HEAD 的提交号。取不到时返回空串：基线缺失不该让派发失败。
-fn head_commit(repo: &Path) -> String {
+pub(super) fn head_commit(repo: &Path) -> String {
     let Ok(output) = git(repo, &["rev-parse", "HEAD"]) else {
         return String::new();
     };
@@ -417,14 +418,16 @@ pub(super) fn run_bounded(
     let out_t = std::thread::spawn(move || {
         let mut v = Vec::new();
         if let Some(p) = out_pipe {
-            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(p, MAX_OUTPUT_BYTES), &mut v);
+            let _ =
+                std::io::Read::read_to_end(&mut std::io::Read::take(p, MAX_OUTPUT_BYTES), &mut v);
         }
         v
     });
     let err_t = std::thread::spawn(move || {
         let mut v = Vec::new();
         if let Some(p) = err_pipe {
-            let _ = std::io::Read::read_to_end(&mut std::io::Read::take(p, MAX_OUTPUT_BYTES), &mut v);
+            let _ =
+                std::io::Read::read_to_end(&mut std::io::Read::take(p, MAX_OUTPUT_BYTES), &mut v);
         }
         v
     });
@@ -582,6 +585,9 @@ fn ensure_named(
     let Some(repo) = repository_root(root)? else {
         return Ok(None);
     };
+    if archive::pinned(&repo, tree_name)?.is_some() {
+        return Err("worktree-archived".into());
+    }
     let default_base = head_commit(&repo);
     let dir = repo.join(WORKTREES_DIR).join(tree_name);
     let path = dir.to_string_lossy().into_owned();
@@ -847,6 +853,16 @@ pub fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(), String
     if dir.is_dir() {
         run_before_remove(&repo, &dir, branch);
     }
+    if let Some(name) = dir.file_name().and_then(|v| v.to_str()) {
+        if archive::pinned(&repo, name)?.is_some() {
+            return Err("worktree-archived".into());
+        }
+    }
+    if let Some(name) = branch.and_then(|b| b.strip_prefix(BRANCH_PREFIX)) {
+        if archive::pinned(&repo, name)?.is_some() {
+            return Err("worktree-archived".into());
+        }
+    }
     let target = dir.to_string_lossy().into_owned();
     match git(&repo, &["worktree", "remove", "--force", &target]) {
         Ok(output) if output.status.success() => {}
@@ -928,7 +944,7 @@ fn worktree_is_dirty(dir: &Path) -> bool {
     }
 }
 
-fn worktree_current_branch(dir: &Path) -> Option<String> {
+pub(super) fn worktree_current_branch(dir: &Path) -> Option<String> {
     let output = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
     if !output.status.success() {
         return None;
@@ -1151,6 +1167,14 @@ pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String
     let folder = slug(trimmed_name);
     if folder.is_empty() {
         return Err("invalid-worktree-name".into());
+    }
+    if archive::pinned(repo, &folder)?.is_some() {
+        return Err("worktree-archived".into());
+    }
+    if let Some(name) = clean_branch.strip_prefix(BRANCH_PREFIX) {
+        if archive::pinned(repo, name)?.is_some() {
+            return Err("worktree-archived".into());
+        }
     }
     let target_dir = repo.join(WORKTREES_DIR).join(&folder);
     if target_dir.exists() {

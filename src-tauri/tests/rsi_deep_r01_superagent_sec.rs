@@ -53,7 +53,9 @@ fn r01_superagent_worktree_ownership_and_base_ref_guards() {
     );
 
     let git_fn = wt
-        .split("let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);")
+        .split(
+            "let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);",
+        )
         .nth(1)
         .and_then(|s| s.split("fn stderr(").next())
         .expect("git wait loop");

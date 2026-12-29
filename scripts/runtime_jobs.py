@@ -43,7 +43,11 @@ def configuration():
 
 def approved(name):
     spec = configuration()[name]
-    root, argv = spec["cwd"], spec["argv"]
+    # Older hosts require argv. A separate key prevents a silent in-place fallback.
+    isolate = "worktreeArgv" in spec
+    if "isolate" in spec or isolate == ("argv" in spec):
+        raise ValueError("specify exactly one of argv or worktreeArgv")
+    root, argv = spec["cwd"], spec["worktreeArgv" if isolate else "argv"]
     if not isinstance(argv, list) or not argv or not all(isinstance(s, str) for s in argv):
         raise ValueError("invalid argv")
     if not Path(root).is_absolute() or not Path(argv[0]).is_absolute():
@@ -51,7 +55,26 @@ def approved(name):
     timeout = spec.get("timeout", 3600)
     if type(timeout) is not int or not 1 <= timeout <= 86400:
         raise ValueError("timeout must be between 1 and 86400 seconds")
-    return root, argv, timeout
+    return root, argv, timeout, isolate
+
+
+def checkout(root, folder, job_id):
+    repo = Path(root).resolve(strict=True)
+    target = folder.resolve() / "checkout"
+    branch = "phi/job-" + job_id
+    def git(*args):
+        return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, *args],
+                              cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, check=True, timeout=60,
+                              env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+                                   "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": os.devnull,
+                                   "GIT_CONFIG_NOSYSTEM": "1"}).stdout.decode().strip()
+    if Path(git("rev-parse", "--show-toplevel")).resolve() != repo or os.path.lexists(target):
+        raise ValueError("expected repository root and unused checkout")
+    base = git("rev-parse", "--verify", "HEAD^{commit}")
+    git("check-ref-format", "--branch", branch)
+    git("worktree", "add", "--quiet", "-b", branch, "--", str(target), base)
+    return str(target), branch, base
 
 
 def save(folder, state):
@@ -68,10 +91,16 @@ def supervise(folder, lock):
     state = json.loads((folder / "state.json").read_text())
     proc = None
     try:
-        cwd, argv, limit = approved(state["job"])
+        cwd, argv, limit, isolate = approved(state["job"])
         if (folder / "cancel").exists():
             state["status"] = "cancelled"
             return
+        if isolate:
+            cwd, state["branch"], state["base"] = checkout(cwd, folder, state["id"])
+            save(folder, state)
+            if (folder / "cancel").exists():
+                state["status"] = "cancelled"
+                return
         with (folder / "output").open("wb") as log:
             proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True)
@@ -124,7 +153,9 @@ def respond(request):
         if not folder.exists():
             if action != "start":
                 raise ValueError("unknown job ID")
-            approved(request["job"])
+            _, _, _, isolate = approved(request["job"])
+            if isolate and (".." in job_id or job_id.endswith((".", ".lock"))):
+                raise ValueError("invalid isolated run ID")
             folder.mkdir(mode=0o700)
             state = dict(version=1, id=job_id, job=request["job"], status="starting")
             save(folder, state)
@@ -178,6 +209,8 @@ def main():
             'Host: install this file at ~/.local/share/phi/runtime_jobs.py and create a private '
             '~/.config/phi/jobs.json (chmod 600), e.g. '
             '{"check":{"cwd":"/path/project","argv":["/usr/bin/git","status","--short"]}}. '
+            'Replace argv with worktreeArgv for a Git-root job to create a checkout in '
+            '~/.local/share/phi/jobs/<id>/checkout on branch phi/job-<id>. '
             'Use a fresh ID for each run. Logs are base64 encoded with a byte cursor.'))
         parser.add_argument("action", choices=["start", "status", "cancel", "catalog"])
         parser.add_argument("job", nargs="?")

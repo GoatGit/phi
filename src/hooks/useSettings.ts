@@ -220,8 +220,11 @@ export function useSettings(): UseSettingsResult {
 
         // 在 mutate 之前从实时缓存捕获上一次持久化的状态，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevLiveSettings = queryClient.getQueryData<Settings>(["settings"]);
-        const prevPluginEnabled = prevLiveSettings?.enableClaudePluginIntegration;
+        const prevLiveSettings = queryClient.getQueryData<Settings>([
+          "settings",
+        ]);
+        const prevPluginEnabled =
+          prevLiveSettings?.enableClaudePluginIntegration;
         const prevLaunchOnStartup = prevLiveSettings?.launchOnStartup;
         const prevSkipClaudeOnboarding =
           prevLiveSettings?.skipClaudeOnboarding ?? false;
@@ -339,11 +342,17 @@ export function useSettings(): UseSettingsResult {
         const sanitizedPiDir = sanitizeDir(mergedSettings.piConfigDir);
         const sanitizedHermesDir = sanitizeDir(mergedSettings.hermesConfigDir);
         const previousAppDir = initialAppConfigDir;
-        const prevLiveSettings = queryClient.getQueryData<Settings>(["settings"]);
+        const prevLiveSettings = queryClient.getQueryData<Settings>([
+          "settings",
+        ]);
         const prevLaunchOnStartup = prevLiveSettings?.launchOnStartup;
-        const previousClaudeDir = sanitizeDir(prevLiveSettings?.claudeConfigDir);
+        const previousClaudeDir = sanitizeDir(
+          prevLiveSettings?.claudeConfigDir,
+        );
         const previousCodexDir = sanitizeDir(prevLiveSettings?.codexConfigDir);
-        const previousGeminiDir = sanitizeDir(prevLiveSettings?.geminiConfigDir);
+        const previousGeminiDir = sanitizeDir(
+          prevLiveSettings?.geminiConfigDir,
+        );
         const previousGrokDir = sanitizeDir(prevLiveSettings?.grokConfigDir);
         const previousOpencodeDir = sanitizeDir(
           prevLiveSettings?.opencodeConfigDir,
@@ -370,7 +379,8 @@ export function useSettings(): UseSettingsResult {
 
         // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = prevLiveSettings?.enableClaudePluginIntegration;
+        const prevPluginEnabled =
+          prevLiveSettings?.enableClaudePluginIntegration;
 
         await saveMutation.mutateAsync(payload);
 

@@ -7,6 +7,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, str::FromStr};
 pub(crate) mod notifications;
+pub(crate) mod pool;
 mod rollups;
 
 fn err(e: impl std::fmt::Display) -> AppError {
@@ -538,6 +539,15 @@ fn finalize(tx: &Transaction<'_>, a: &Attempt) -> Result<(), AppError> {
         params![a.request_id, a.attempt_no, a.state, json(a)?],
     )
     .map_err(err)?;
+    if a.usage_complete {
+        if let Some(cost) = &a.estimated_cost_usd {
+            tx.execute(
+                "UPDATE dispatch_log SET actual=?3 WHERE request_id=?1 AND attempt=?2",
+                params![a.request_id, a.attempt_no, cost],
+            )
+            .map_err(err)?;
+        }
+    }
     let mut r = request(tx, &a.request_id)?;
     let mut totals = Totals {
         cost: "0".into(),
@@ -611,7 +621,7 @@ impl Database {
         provider: &str,
         account: Option<String>,
         model: &str,
-        price: Option<PriceSnapshot>,
+        mut price: Option<PriceSnapshot>,
     ) -> Result<Admission, AppError> {
         if let Some(price) = &price {
             price.validate()?;
@@ -680,18 +690,28 @@ impl Database {
                 r.reason_codes.push(reason.clone());
             }
         }
+        let no: u64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(attempt_no),0)+1 FROM route_attempts WHERE request_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(err)?;
+        pool::check(
+            &tx,
+            &r,
+            model,
+            provider,
+            account.as_deref(),
+            &mut price,
+            &mut blocked,
+            no,
+        )?;
         let attempt = if let Some(reason) = &blocked {
             r.state = "blocked".into();
             r.reason_codes.push(reason.clone());
             None
         } else {
-            let no: u64 = tx
-                .query_row(
-                    "SELECT COALESCE(MAX(attempt_no),0)+1 FROM route_attempts WHERE request_id=?1",
-                    [id],
-                    |row| row.get(0),
-                )
-                .map_err(err)?;
             let a = Attempt {
                 request_id: id.into(),
                 attempt_no: no,

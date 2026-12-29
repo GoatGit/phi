@@ -1,3 +1,4 @@
+import { DispatchPool } from "./DispatchPool";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -98,6 +99,7 @@ function ExternalKeyManager() {
         </Button>
       </div>
 
+      <DispatchPool bindings={keys} />
       {/* 启用/禁用失败不能静默：开关弹回时用户要知道原因。 */}
       {(bindings.error || usage.error || enabled.error) && (
         <Notice

@@ -65,6 +65,7 @@ pub use ledger::*;
 pub use mcp::*;
 pub use mcp_router::*;
 pub use misc::*;
+pub mod cli_login;
 pub use model_fetch::*;
 pub use omo::*;
 pub use openclaw::*;

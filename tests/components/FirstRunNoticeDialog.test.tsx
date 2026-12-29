@@ -3,12 +3,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  versions: vi.fn(),
+  login: vi.fn(),
   save: vi.fn(),
   settings: undefined as { firstRunNoticeConfirmed?: boolean } | undefined,
 }));
 
 vi.mock("@/lib/api", () => ({
-  settingsApi: { save: mocks.save },
+  settingsApi: {
+    getCliLoginState: mocks.login,
+    save: mocks.save,
+    getToolVersions: mocks.versions,
+  },
 }));
 vi.mock("@/lib/query", () => ({
   useSettingsQuery: () => ({ data: mocks.settings }),
@@ -50,6 +56,37 @@ describe("FirstRunNoticeDialog", () => {
     expect(screen.getByText("firstRunNotice.keepBody")).toBeInTheDocument();
   });
 
+  it("only checks installed versions when requested and does not imply login", async () => {
+    mocks.versions.mockResolvedValueOnce([
+      { name: "codex", version: "1.2.3" },
+      { name: "gemini", version: null, installed_but_broken: true },
+    ]);
+    renderDialog();
+    expect(mocks.versions).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText("firstSteps.scan"));
+    expect(await screen.findByText("1.2.3")).toBeTruthy();
+    expect(screen.getByText("firstSteps.broken")).toBeTruthy();
+    expect(screen.getByText("firstSteps.ready")).toBeTruthy();
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("checks sign-in only on request and skips unsupported or broken tools", async () => {
+    mocks.versions.mockResolvedValueOnce([
+      { name: "codex", version: "1.0" },
+      { name: "gemini", version: "1.2" },
+      { name: "claude", version: "2", installed_but_broken: true },
+    ]);
+    mocks.login.mockResolvedValueOnce("signedIn");
+    renderDialog();
+    fireEvent.click(await screen.findByText("firstSteps.scan"));
+    const button = await screen.findByText("firstSteps.checkLogin");
+    expect(mocks.login).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await screen.findByText("firstSteps.signedIn")).toBeTruthy();
+    expect(mocks.login).toHaveBeenCalledTimes(1);
+    expect(mocks.login).toHaveBeenCalledWith("codex");
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
   it("records the confirmation and closes", async () => {
     const view = renderDialog();
     fireEvent.click(

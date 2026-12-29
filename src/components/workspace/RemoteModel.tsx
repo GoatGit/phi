@@ -27,6 +27,8 @@ export default function RemoteModel({
   });
   const [models, setModels] = useState<string[]>();
   const [targets, setTargets] = useState<string[]>([]);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [repair, setRepair] = useState(false);
   const [target, setTarget] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [writeFailed, setWriteFailed] = useState(false);
@@ -44,6 +46,10 @@ export default function RemoteModel({
     };
   }, []);
   const review = result?.review;
+  const project = projects.includes(target);
+  const approvalTitle = review?.base
+    ? t("jobs.deliverBranch")
+    : t(review?.applied ? "jobs.undoChange" : "jobs.writeChange");
   const running = result?.status === "running";
   const canWrite =
     !id ||
@@ -59,7 +65,7 @@ export default function RemoteModel({
     }
   }
   async function execute(
-    action: "catalog" | "status" | "send" | "apply" | "undo",
+    action: "catalog" | "status" | "send" | "apply" | "undo" | "deliver",
   ) {
     if (busy) return;
     setBusy(true);
@@ -70,6 +76,7 @@ export default function RemoteModel({
         if (mounted.current) {
           setModels(reply.models);
           setTargets(reply.targets ?? []);
+          setProjects(reply.projects ?? []);
           setTarget("");
           setModel("");
           setFailed(false);
@@ -80,26 +87,36 @@ export default function RemoteModel({
       if (action === "send") remember(session);
       const reply = await remoteModel(
         alias,
-        action === "apply" || action === "undo"
+        action === "apply" || action === "undo" || action === "deliver"
           ? { action, id: session, digest: review!.digest }
-          : action === "send" && target
+          : action === "send" && project
             ? {
-                action: "propose",
+                action: "project",
                 id: session,
-                target,
                 model,
+                target,
+                repair,
                 turn: 1,
                 prompt: prompt.trim(),
               }
-            : action === "send"
+            : action === "send" && target
               ? {
-                  action,
+                  action: "propose",
                   id: session,
+                  target,
                   model,
-                  turn: (result?.turn ?? 0) + 1,
+                  turn: 1,
                   prompt: prompt.trim(),
                 }
-              : { action, id: session },
+              : action === "send"
+                ? {
+                    action,
+                    id: session,
+                    model,
+                    turn: (result?.turn ?? 0) + 1,
+                    prompt: prompt.trim(),
+                  }
+                : { action, id: session },
       );
       if (!mounted.current) return;
       setModel(reply.model);
@@ -109,7 +126,9 @@ export default function RemoteModel({
     } catch {
       if (mounted.current) {
         setFailed(true);
-        setWriteFailed(action === "apply" || action === "undo");
+        setWriteFailed(
+          action === "apply" || action === "undo" || action === "deliver",
+        );
       }
     } finally {
       if (mounted.current) {
@@ -162,7 +181,7 @@ export default function RemoteModel({
             ))}
           </select>
         )}
-        {!id && model && targets.length > 0 && (
+        {!id && model && targets.length + projects.length > 0 && (
           <label className="block space-y-1 text-fg-2">
             <span>{t("jobs.editTarget")}</span>
             <select
@@ -170,16 +189,45 @@ export default function RemoteModel({
               className="block h-9 w-full rounded-control border border-border bg-surface px-2 text-fg-1"
               value={target}
               disabled={busy}
-              onChange={(e) => setTarget(e.target.value)}
+              onChange={(e) => {
+                setTarget(e.target.value);
+                setRepair(false);
+              }}
             >
               <option value="">{t("jobs.chatOnly")}</option>
+              {projects.length > 0 && (
+                <optgroup label={t("jobs.projectGroup")}>
+                  {projects.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {targets.map((name) => (
                 <option key={name}>{name}</option>
               ))}
             </select>
           </label>
         )}
-        {!id && target && (
+        {!id && project && (
+          <div className="space-y-2 rounded-control bg-subtle p-3">
+            <p className="break-words text-fg-2">
+              {t("jobs.projectHint", { target })}
+            </p>
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={repair}
+                disabled={busy}
+                onChange={(e) => setRepair(e.target.checked)}
+              />
+              <span>{t("jobs.allowRepair")}</span>
+            </label>
+          </div>
+        )}
+        {!id && target && !project && (
           <p className="break-words text-fg-2">
             {t("jobs.editHint", { target })}
           </p>
@@ -200,13 +248,30 @@ export default function RemoteModel({
                       review.reverted
                         ? "jobs.reverted"
                         : review.applied
-                          ? "jobs.written"
+                          ? review.base
+                            ? "jobs.delivered"
+                            : "jobs.written"
                           : review.passed
                             ? "jobs.checkPassed"
                             : "jobs.checkFailed",
                     )}
                   </span>
                 </div>
+                {review.base && (
+                  <div className="space-y-1">
+                    <p className="text-fg-2">
+                      {t("jobs.projectBase", {
+                        base: review.base.slice(0, 10),
+                        attempts: review.attempts,
+                      })}
+                    </p>
+                    {review.branch && (
+                      <code className="block select-all break-all rounded-control bg-surface p-2">
+                        {review.branch}
+                      </code>
+                    )}
+                  </div>
+                )}
                 <pre className="max-h-64 select-text overflow-auto rounded-control border border-border bg-surface p-2 font-mono text-xs leading-5">
                   {result.answer?.split("\n").map((line, i) => (
                     <span
@@ -224,30 +289,41 @@ export default function RemoteModel({
                     </span>
                   ))}
                 </pre>
-                {review.passed && !review.reverted && !failed && (
-                  <Button
-                    size="compact"
-                    variant={review.applied ? "outline" : "default"}
-                    disabled={busy}
-                    onClick={() => setConfirm(true)}
-                  >
-                    {t(review.applied ? "jobs.undoChange" : "jobs.writeChange")}
-                  </Button>
-                )}
+                {review.passed &&
+                  !review.branch &&
+                  !review.reverted &&
+                  !failed && (
+                    <Button
+                      size="compact"
+                      variant={review.applied ? "outline" : "default"}
+                      disabled={busy}
+                      onClick={() => setConfirm(true)}
+                    >
+                      {approvalTitle}
+                    </Button>
+                  )}
                 <ConfirmDialog
                   isOpen={confirm}
                   pending={busy}
-                  title={t(
-                    review.applied ? "jobs.undoChange" : "jobs.writeChange",
-                  )}
+                  title={approvalTitle}
                   message={t(
-                    review.applied ? "jobs.undoHint" : "jobs.writeHint",
+                    review.base
+                      ? "jobs.deliverHint"
+                      : review.applied
+                        ? "jobs.undoHint"
+                        : "jobs.writeHint",
                     { host: alias, target: review.target },
                   )}
                   confirmText={t("jobs.confirmChange")}
                   onCancel={() => setConfirm(false)}
                   onConfirm={() =>
-                    void execute(review.applied ? "undo" : "apply")
+                    void execute(
+                      review.base
+                        ? "deliver"
+                        : review.applied
+                          ? "undo"
+                          : "apply",
+                    )
                   }
                 />
               </div>
@@ -318,6 +394,7 @@ export default function RemoteModel({
               disabled={busy || (running && !failed)}
               onClick={() => {
                 remember("");
+                setRepair(false);
                 setTarget("");
                 setWriteFailed(false);
                 setModel("");

@@ -161,6 +161,54 @@ pub fn token(app: &str) -> &'static str {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct BotIdentity(pub String);
+
+const BOT_PREFIX: &str = "phi-local-v1:pi:bot:";
+const BOT_LIFETIME: i64 = 15 * 60;
+
+pub(crate) fn bot_token(id: &str) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let expiry = chrono::Utc::now().timestamp() + BOT_LIFETIME;
+    let payload = format!("{BOT_PREFIX}{expiry}:{}", URL_SAFE_NO_PAD.encode(id));
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(token("pi").as_bytes()).expect("HMAC accepts any key");
+    mac.update(payload.as_bytes());
+    format!(
+        "{payload}:{}",
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    )
+}
+
+fn verified_bot(local: &str, now: i64) -> Option<BotIdentity> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    if !local.starts_with(BOT_PREFIX) || local.len() > 512 {
+        return None;
+    }
+    let (payload, tag) = local.rsplit_once(':')?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(token("pi").as_bytes()).ok()?;
+    mac.update(payload.as_bytes());
+    mac.verify_slice(&URL_SAFE_NO_PAD.decode(tag).ok()?).ok()?;
+    let (expiry, id) = payload.strip_prefix(BOT_PREFIX)?.split_once(':')?;
+    let expiry = expiry.parse::<i64>().ok()?;
+    if expiry <= now || expiry > now + BOT_LIFETIME {
+        return None;
+    }
+    let id = String::from_utf8(URL_SAFE_NO_PAD.decode(id).ok()?).ok()?;
+    (!id.is_empty() && id.len() <= 252 && !id.chars().any(char::is_control))
+        .then_some(BotIdentity(id))
+}
+
+#[test]
+fn bot_credential_expires_and_cannot_be_relabelled() {
+    let value = bot_token("scheduler");
+    let now = chrono::Utc::now().timestamp();
+    assert_eq!(verified_bot(&value, now).unwrap().0, "scheduler");
+    assert!(verified_bot(&value, now + BOT_LIFETIME).is_none());
+    assert!(verified_bot(&value.replace("c2NoZWR1bGVy", "d29ya2Vy"), now).is_none());
+    assert!(verified_bot(token("pi"), now).is_none());
+}
+
 pub fn is_local_credential(value: &str) -> bool {
     value == "PROXY_MANAGED"
         || value.starts_with("phi-local-v1:")
@@ -371,10 +419,13 @@ async fn authenticate_inner(
         }
         _ => return reject(),
     };
+    let bot = verified_bot(local, chrono::Utc::now().timestamp())
+        .filter(|_| permitted("pi", request.uri().path()));
     let local_app = APPS
         .iter()
         .find(|app| equal(token(app), local) && permitted(app, request.uri().path()))
-        .copied();
+        .copied()
+        .or_else(|| bot.as_ref().map(|_| "pi"));
     let binding = if local_app.is_none() {
         db.and_then(|db| db.authenticate_binding(local).ok().flatten())
     } else {
@@ -414,6 +465,9 @@ async fn authenticate_inner(
         }
     }
     // Discovery is bound to the authenticated client, never its self-reported UA.
+    if let Some(bot) = bot {
+        request.extensions_mut().insert(bot);
+    }
     request.extensions_mut().insert(Identity { app, binding });
     next.run(request).await
 }
@@ -484,6 +538,28 @@ mod tests {
     use axum::{body::Body, http::Request as HttpRequest, routing::any, Router};
     use serial_test::serial;
     use tower::Service;
+
+    #[tokio::test]
+    async fn bot_identity_is_scoped_to_pi_and_credentials_are_stripped() {
+        let mut router = Router::new()
+            .fallback(any(|req: Request| async move {
+                assert!(!req.headers().contains_key("authorization"));
+                assert_eq!(req.extensions().get::<BotIdentity>().unwrap().0, "review");
+                StatusCode::OK
+            }))
+            .layer(axum::middleware::from_fn(authenticate));
+        for (path, status) in [
+            ("/pi/v1/chat/completions", StatusCode::OK),
+            ("/claude/v1/messages", StatusCode::UNAUTHORIZED),
+        ] {
+            let req = HttpRequest::builder()
+                .uri(path)
+                .header("authorization", format!("Bearer {}", bot_token("review")))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(router.call(req).await.unwrap().status(), status);
+        }
+    }
 
     #[tokio::test]
     async fn authentication_precedes_body_reads_and_strips_only_local_credentials() {

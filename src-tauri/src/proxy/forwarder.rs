@@ -8885,9 +8885,11 @@ mod tests {
             )
             .await
             .expect("cb config");
-            let router = Arc::new(ProviderRouter::new(db));
             let up = upstream(vec![]).await;
             let p = provider("guard-p", &up);
+            db.save_provider("claude", &p)
+                .expect("register test provider");
+            let router = Arc::new(ProviderRouter::new(db));
             router
                 .record_result(&p.id, "claude", false, false, Some("fail".into()))
                 .await

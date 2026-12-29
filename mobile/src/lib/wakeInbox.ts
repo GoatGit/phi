@@ -48,3 +48,14 @@ export function permittedWakeEvents(
     return node?.permissions?.[wakeRoutes[event.kind].tab] === true;
   });
 }
+
+/** A stale notice must not silently open the first unrelated workspace. */
+export function wakeTargetRoot(
+  eventId: string | undefined,
+  focus: { root: string; taskId: string } | null | undefined,
+  roots: string[],
+  previous: string,
+): string {
+  if (eventId) return focus?.taskId && roots.includes(focus.root) ? focus.root : "";
+  return roots.includes(previous) ? previous : roots[0] ?? "";
+}

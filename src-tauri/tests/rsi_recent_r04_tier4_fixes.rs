@@ -17,10 +17,7 @@ fn r04_agy_stream_delivers_sigint_to_child_with_default_handler() {
     let script = repo_root().join("src-tauri/src/terminal/agy_stream.sh");
     let dir = tempfile::tempdir().expect("tempdir");
     let ready = dir.path().join("ready");
-    let child_cmd = format!(
-        "echo READY > \"{}\" && exec sleep 5",
-        ready.display()
-    );
+    let child_cmd = format!("echo READY > \"{}\" && exec sleep 5", ready.display());
     let mut child = Command::new("/bin/sh")
         .arg(&script)
         .args(["/bin/sh", "-c", &child_cmd])
@@ -67,7 +64,9 @@ fn r04_tier4_symlink_sensitive_check_readonly_open_and_panes_in_stderr() {
         read_fn.contains("document::open(&ws_root)"),
         "task_read_artifact must use read-only document::open instead of open_or_init"
     );
-    let resolve_pos = read_fn.find("within_workspace_or_worktree").expect("resolve");
+    let resolve_pos = read_fn
+        .find("within_workspace_or_worktree")
+        .expect("resolve");
     let target_check_pos = read_fn[resolve_pos..]
         .find(".git")
         .expect("post-canonicalize sensitive check on target");
@@ -76,8 +75,9 @@ fn r04_tier4_symlink_sensitive_check_readonly_open_and_panes_in_stderr() {
         "task_read_artifact must re-check sensitive segments after canonicalizing target"
     );
 
-    let zellij = std::fs::read_to_string(repo_root().join("src-tauri/src/super_agent/worker/zellij.rs"))
-        .expect("read zellij.rs");
+    let zellij =
+        std::fs::read_to_string(repo_root().join("src-tauri/src/super_agent/worker/zellij.rs"))
+            .expect("read zellij.rs");
     let panes_fn = zellij
         .split("fn panes_in(")
         .nth(1)
@@ -88,8 +88,9 @@ fn r04_tier4_symlink_sensitive_check_readonly_open_and_panes_in_stderr() {
         "panes_in must distinguish missing session from other non-zero errors"
     );
 
-    let pane = std::fs::read_to_string(repo_root().join("src/components/workspace/FilePreviewPane.tsx"))
-        .expect("read FilePreviewPane.tsx");
+    let pane =
+        std::fs::read_to_string(repo_root().join("src/components/workspace/FilePreviewPane.tsx"))
+            .expect("read FilePreviewPane.tsx");
     assert!(
         pane.to_ascii_lowercase().contains("doctype"),
         "FilePreviewPane HTML CSP injection must preserve leading DOCTYPE"

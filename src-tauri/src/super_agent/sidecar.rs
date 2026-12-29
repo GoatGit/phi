@@ -236,6 +236,7 @@ impl ToolError {
 /// sidecar 版 episode。每次 run 起一个新进程：一个进程只服务一次 tick，
 /// 这样上一轮残留的状态（模型上下文、半截工具调用）不会污染下一轮。
 pub(crate) struct SidecarEpisode {
+    bot_id: Option<String>,
     program: String,
     args: Vec<String>,
     deadline: Option<Duration>,
@@ -257,6 +258,7 @@ impl SidecarEpisode {
             deadline: Some(deadline),
             model: None,
             reasoning_effort: None,
+            bot_id: None,
             mcp_servers: Vec::new(),
             factory: None,
         }
@@ -269,6 +271,11 @@ impl SidecarEpisode {
     }
 
     /// 指定模型名。真正能不能问成，还要看 phi 的网关是否在监听。
+    pub(crate) fn with_bot(mut self, id: &str) -> Self {
+        self.bot_id = Some(id.to_owned());
+        self
+    }
+
     pub(crate) fn with_model(mut self, model: impl Into<String>) -> Self {
         let model = model.into();
         if !model.trim().is_empty() {
@@ -307,7 +314,7 @@ impl SidecarEpisode {
         let mut channel = json!({
             // pi 的 OpenAI 兼容客户端会把 `/chat/completions` 接在后面。
             "baseUrl": format!("http://127.0.0.1:{port}/pi/v1"),
-            "apiKey": crate::proxy::ingress::token("pi"),
+            "apiKey": self.bot_id.as_deref().map(crate::proxy::ingress::bot_token).unwrap_or_else(||crate::proxy::ingress::token("pi").to_owned()),
             "model": model,
         });
         if let Some(effort) = self.reasoning_effort.as_deref() {
@@ -365,6 +372,7 @@ impl SidecarEpisode {
             deadline: Some(deadline),
             model: None,
             reasoning_effort: None,
+            bot_id: None,
             mcp_servers: Vec::new(),
             factory: Some(factory),
         }

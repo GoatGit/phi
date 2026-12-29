@@ -29,7 +29,10 @@ fn connectors_enforce_oauth_endpoint_validation_and_safe_ids() {
     let broker_start = src
         .split("pub async fn connector_oauth_broker_start(")
         .nth(1)
-        .and_then(|s| s.split("pub async fn connector_mcp_dcr_oauth_start(").next())
+        .and_then(|s| {
+            s.split("pub async fn connector_mcp_dcr_oauth_start(")
+                .next()
+        })
         .expect("locate connector_oauth_broker_start");
     assert!(
         broker_start.contains("validate_oauth_endpoint(&origin)?"),

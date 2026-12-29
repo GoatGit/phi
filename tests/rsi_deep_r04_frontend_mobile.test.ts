@@ -73,7 +73,7 @@ describe("RSI Deep R04: frontend & mobile URL safety, queryKey stability, and as
     const src = read("src/hooks/useSettings.ts");
     expect(src).toContain("sanitizeDir(mergedSettings.hermesConfigDir)");
     expect(src).toContain("hermesDirChanged");
-    const liveReads = src.match(/queryClient\.getQueryData<Settings>\(\[\s*"settings"\s*\]\)/g) ?? [];
+    const liveReads = src.match(/queryClient\.getQueryData<Settings>\(\[\s*"settings"\s*,?\s*\]\)/g) ?? [];
     expect(liveReads.length).toBeGreaterThanOrEqual(2);
     expect(src).not.toMatch(/payload\.launchOnStartup\s*!==\s*data\?\.launchOnStartup/);
     expect(src).not.toMatch(/nextSkipClaudeOnboarding\s*!==\s*\(data\?\.skipClaudeOnboarding/);

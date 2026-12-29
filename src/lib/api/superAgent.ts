@@ -259,7 +259,19 @@ export interface ReviewAcceptance {
 }
 
 /** 审阅队列里的一项（R-RV-5）。 */
+export interface RepairTarget {
+  root: string;
+  taskId: string;
+  sessionId: string;
+  updatedAt: number;
+  head: string;
+}
+export interface PrReport {
+  number: number;
+  findings: Array<{ id: string; label: string; thread: boolean }>;
+}
 export interface ReviewItem {
+  repairHead?: string | null;
   root: string;
   taskId: string;
   title: string;
@@ -673,6 +685,12 @@ export const superAgentApi = {
       agentId: agentId ?? null,
     }),
   /** 审阅队列（R-RV-5）。 */
+  repairCheck: (request: RepairTarget & { check: number }) =>
+    invoke<void>("router_repair_check", { request }),
+  prFindings: (target: RepairTarget) =>
+    invoke<PrReport>("router_pr_findings", { target }),
+  repairPr: (target: RepairTarget, selection: { id: string; number: number }) =>
+    invoke<void>("router_repair_pr", { target, selection }),
   reviewQueue: () => invoke<ReviewItem[]>("router_review_queue"),
   reviewNotes: (root: string, taskId: string) =>
     invoke<ReviewNote[]>("router_review_notes", { root, taskId }),
