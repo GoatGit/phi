@@ -867,6 +867,7 @@ async fn handle_terminal_stream(
     db: &Database,
     send: &mut iroh::endpoint::SendStream,
 ) {
+    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     if !peer_can_terminal(db, remote_id) {
         let _ = write_frame(
             send,
@@ -1056,7 +1057,6 @@ async fn handle_terminal_stream(
     let mut cancelled = false;
     let mut revoked = false;
     let mut timed_out = false;
-    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     let deadline = tokio::time::sleep(Duration::from_secs(120));
     tokio::pin!(deadline);
 
@@ -1176,6 +1176,7 @@ async fn handle_terminal_pty(
     send: &mut iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
 ) {
+    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     if !peer_can_terminal(db, remote_id) {
         let _ = write_frame(
             send,
@@ -1315,7 +1316,6 @@ async fn handle_terminal_pty(
 
     let mut seq = 0u64;
     let mut revoked = false;
-    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     let deadline = tokio::time::sleep(Duration::from_secs(1800));
     tokio::pin!(deadline);
 

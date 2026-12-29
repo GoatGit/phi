@@ -70,7 +70,17 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 60;
 const SIGNATURE_MAX_SKEW_MS = 5 * 60_000;
 const MAX_NONCES_PER_NODE = 256;
+const MAX_DO_DELETE_BATCH = 128;
 const MAX_PUSH_BODY_BYTES = 64 * 1024;
+
+async function deleteChunked(
+  storage: DurableObjectStorage,
+  keys: string[],
+): Promise<void> {
+  for (let i = 0; i < keys.length; i += MAX_DO_DELETE_BATCH) {
+    await storage.delete(keys.slice(i, i + MAX_DO_DELETE_BATCH));
+  }
+}
 const HEADER_NODE_ID = "X-PHI-Node-Id";
 const HEADER_TIMESTAMP = "X-PHI-Timestamp";
 const HEADER_NONCE = "X-PHI-Nonce";
@@ -346,16 +356,26 @@ export class PairingHub {
         if (typeof exp !== "number" || exp <= now) expired.push(k);
         else live.push([k, exp]);
       }
-      if (expired.length > 0) await this.state.storage.delete(expired);
+      if (expired.length > 0) await deleteChunked(this.state.storage, expired);
       if (live.length >= MAX_NONCES_PER_NODE) {
         live.sort((a, b) => a[1] - b[1]);
         const dropCount = live.length - MAX_NONCES_PER_NODE + 1;
-        await this.state.storage.delete(live.slice(0, dropCount).map(([k]) => k));
+        await deleteChunked(
+          this.state.storage,
+          live.slice(0, dropCount).map(([k]) => k),
+        );
       }
     }
+    const targetAlarm = now + SIGNATURE_MAX_SKEW_MS + 1_000;
     await this.state.storage.put(key, now + SIGNATURE_MAX_SKEW_MS);
     if (typeof this.state.storage.setAlarm === "function") {
-      await this.state.storage.setAlarm(now + SIGNATURE_MAX_SKEW_MS + 1_000).catch(() => {});
+      const existingAlarm =
+        typeof this.state.storage.getAlarm === "function"
+          ? await this.state.storage.getAlarm().catch(() => null)
+          : null;
+      if (existingAlarm === null || existingAlarm === undefined || existingAlarm > targetAlarm) {
+        await this.state.storage.setAlarm(targetAlarm).catch(() => {});
+      }
     }
     return true;
   }
@@ -363,16 +383,23 @@ export class PairingHub {
   async alarm(): Promise<void> {
     if (typeof this.state.storage.list !== "function") return;
     const now = Date.now();
-    const entries = await this.state.storage.list<number>({ prefix: "nonce:" });
+    const entries = await this.state.storage.list<number>({
+      prefix: "nonce:",
+      limit: 512,
+    });
     const expired: string[] = [];
     let nextExpiry = Number.POSITIVE_INFINITY;
     for (const [k, exp] of entries) {
       if (typeof exp !== "number" || exp <= now) expired.push(k);
       else if (exp < nextExpiry) nextExpiry = exp;
     }
-    if (expired.length > 0) await this.state.storage.delete(expired);
-    if (Number.isFinite(nextExpiry) && typeof this.state.storage.setAlarm === "function") {
-      await this.state.storage.setAlarm(nextExpiry + 1_000).catch(() => {});
+    if (expired.length > 0) await deleteChunked(this.state.storage, expired);
+    if (typeof this.state.storage.setAlarm === "function") {
+      if (entries.size >= 512) {
+        await this.state.storage.setAlarm(now + 1_000).catch(() => {});
+      } else if (Number.isFinite(nextExpiry)) {
+        await this.state.storage.setAlarm(nextExpiry + 1_000).catch(() => {});
+      }
     }
   }
 

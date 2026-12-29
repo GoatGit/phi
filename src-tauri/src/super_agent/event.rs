@@ -582,7 +582,11 @@ fn validate_github_api_base(raw: &str) -> Result<String, String> {
     if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
         return Err("insecure-github-api-url".into());
     }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err("invalid-github-api-url".into());
     }
     Ok(trimmed.to_string())

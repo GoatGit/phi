@@ -119,6 +119,14 @@ pub struct UsageReporter {
 }
 impl UsageReporter {
     pub fn report(&self, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
+        self.report_as(&self.active.app, usage, state)
+    }
+
+    pub fn report_fresh(&self, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
+        self.report_as("claude", usage, state)
+    }
+
+    fn report_as(&self, app: &str, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
         persist(
             &self.active.db,
             self.active.db.ledger_settle(
@@ -126,7 +134,7 @@ impl UsageReporter {
                 self.no,
                 state,
                 None,
-                Some(normalized(&self.active.app, usage)),
+                Some(normalized(app, usage)),
                 false, // The outer body observer records actual downstream commitment.
             ),
         )

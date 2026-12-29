@@ -619,7 +619,6 @@ impl RequestForwarder {
         half_open_guard: &mut HalfOpenPermitGuard,
     ) {
         if half_open_guard.active {
-            half_open_guard.release_now();
             if let Err(e) = self
                 .router
                 .record_result(provider_id, app_type, false, true, None)
@@ -629,6 +628,7 @@ impl RequestForwarder {
                     "[{app_type}] 记录 Provider 成功结果失败: provider_id={provider_id}, error={e}"
                 );
             }
+            half_open_guard.release_now();
             return;
         }
 
@@ -779,8 +779,8 @@ impl RequestForwarder {
         error: &ProxyError,
         last_error: String,
     ) {
-        half_open_guard.release_now();
         if !self.routing_state_enabled() {
+            half_open_guard.release_now();
             return;
         }
         let _ = self
@@ -793,6 +793,7 @@ impl RequestForwarder {
                 Some(error.to_string()),
             )
             .await;
+        half_open_guard.release_now();
         self.status.write().await.last_error = Some(last_error);
     }
 

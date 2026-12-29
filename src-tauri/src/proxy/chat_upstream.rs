@@ -219,9 +219,28 @@ async fn convert_stream(
 
     // Chat → Anthropic 一跳：在原始 Anthropic SSE 上挂采集器（即使客户端省略
     // stream_options.include_usage 也不丢用量），再转成 Chat SSE。
+    // 外部接入令牌的 proxy_request_logs 行由 ledger_observer::log_external_usage
+    // 统一写入，这里仅在省略 include_usage 时把原始 Anthropic 用量补报给账本。
     if upstream == Upstream::Anthropic {
-        let raw_usage_collector =
-            create_usage_collector(ctx, state, status.as_u16(), &CLAUDE_PARSER_CONFIG);
+        let raw_usage_collector = if super::ledger_observer::external_binding().is_some() {
+            if !include_usage {
+                super::ledger_observer::usage_reporter().map(|reporter| {
+                    crate::proxy::response_processor::SseUsageCollector::new(
+                        ctx.start_time,
+                        CLAUDE_PARSER_CONFIG.stream_event_filter,
+                        move |events, _| {
+                            if let Some(usage) = (CLAUDE_PARSER_CONFIG.stream_parser)(&events) {
+                                let _ = reporter.report_fresh(usage, "completed");
+                            }
+                        },
+                    )
+                })
+            } else {
+                None
+            }
+        } else {
+            create_usage_collector(ctx, state, status.as_u16(), &CLAUDE_PARSER_CONFIG)
+        };
         let tapped_raw = create_logged_passthrough_stream(
             raw,
             ctx.tag,

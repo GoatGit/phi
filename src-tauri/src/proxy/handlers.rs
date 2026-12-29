@@ -377,11 +377,12 @@ async fn read_request_body_limited(
     limit: usize,
 ) -> Result<axum::body::Bytes, ProxyError> {
     axum::body::to_bytes(body, limit).await.map_err(|err| {
-        let msg = err.to_string();
-        if msg.contains("length limit exceeded") {
+        let is_limit = std::error::Error::source(&err)
+            .is_some_and(|src| src.is::<http_body_util::LengthLimitError>());
+        if is_limit {
             ProxyError::RequestBodyTooLarge(limit)
         } else {
-            ProxyError::Internal(format!("Failed to read request body: {msg}"))
+            ProxyError::Internal(format!("Failed to read request body: {err}"))
         }
     })
 }

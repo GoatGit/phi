@@ -32,7 +32,12 @@ def private_file_open(path: Path, flags=os.O_RDONLY, mode=0o600):
     fd = os.open(str(path), flags | getattr(os, "O_NOFOLLOW", 0), mode)
     try:
         meta = os.fstat(fd)
-        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        if (
+            not stat.S_ISREG(meta.st_mode)
+            or meta.st_nlink != 1
+            or meta.st_uid != os.getuid()
+            or meta.st_mode & 0o077
+        ):
             raise ValueError("file must be private and owned by this account")
         return fd, meta
     except Exception:
@@ -147,8 +152,9 @@ def supervise(folder, lock):
                 state["status"] = "cancelled"
                 return
         out_fd, _ = private_file_open(
-            folder / "output", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600
+            folder / "output", os.O_WRONLY | os.O_CREAT, 0o600
         )
+        os.ftruncate(out_fd, 0)
         with os.fdopen(out_fd, "wb") as log:
             proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, start_new_session=True)
@@ -187,6 +193,19 @@ def supervise(folder, lock):
                     log.write(chunk)
                     written += len(chunk)
                 elif proc.poll() is not None:
+                    while True:
+                        tail = os.read(pipe_fd, 65536)
+                        if not tail:
+                            break
+                        remaining = MAX_LOG_BYTES - written
+                        if len(tail) > remaining:
+                            if remaining > 0:
+                                log.write(tail[:remaining])
+                                written += remaining
+                            state["status"] = "limit"
+                            break
+                        log.write(tail)
+                        written += len(tail)
                     break
             proc.stdout.close()
             state["exitCode"] = proc.wait()
