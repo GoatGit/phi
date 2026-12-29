@@ -427,7 +427,7 @@ export function RemoteBotChatView({
       if (botKeyRef.current !== keyAtStart) return;
       const list = await loadThreads();
       if (botKeyRef.current !== keyAtStart) return;
-      if (threadId === tid) {
+      if (getBotState(keyAtStart).threadId === tid) {
         if (list.length > 0) void loadThreadMessages(list[0].id);
         else {
           patchBotState(keyAtStart, () => ({
@@ -439,7 +439,9 @@ export function RemoteBotChatView({
         }
       }
     } catch (err) {
-      toast.error(formatRemotePeerError(err, "删除话题失败"));
+      if (botKeyRef.current === keyAtStart) {
+        toast.error(formatRemotePeerError(err, "删除话题失败"));
+      }
     }
   };
 
