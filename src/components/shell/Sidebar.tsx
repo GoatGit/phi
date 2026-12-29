@@ -710,25 +710,25 @@ function MainDirectory({
             ),
           )}
           {!collapsed && orderedEntities.length > BOTS_VISIBLE_CAP && (
-              <button
-                type="button"
-                onClick={() => setShowAllBots((v) => !v)}
-                className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-              >
-                <ChevronDown
-                  aria-hidden
-                  className={cn(
-                    "h-3 w-3 transition-transform",
-                    showAllBots && "rotate-180",
-                  )}
-                />
-                <span className="truncate">
-                  {showAllBots
-                    ? t("bots.showLess")
-                    : t("bots.showMore", { count: hiddenBotCount })}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowAllBots((v) => !v)}
+              className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn(
+                  "h-3 w-3 transition-transform",
+                  showAllBots && "rotate-180",
+                )}
+              />
+              <span className="truncate">
+                {showAllBots
+                  ? t("bots.showLess")
+                  : t("bots.showMore", { count: hiddenBotCount })}
+              </span>
+            </button>
+          )}
           {remoteBots.map((rb) => {
             const key = `bot:${rb.nodeId}:${rb.id}`;
             const machine = shortMachineName(rb.nodeName);

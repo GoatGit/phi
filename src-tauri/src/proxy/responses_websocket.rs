@@ -83,7 +83,7 @@ pub async fn handle(
             AppType::GrokBuild => "grokbuild",
             _ => "codex",
         };
-        if id.app != query_app && !(id.app == "codex" && !params.contains_key("app")) {
+        if (params.contains_key("app") || id.app != "codex") && id.app != query_app {
             return (
                 StatusCode::FORBIDDEN,
                 axum::Json(json!({

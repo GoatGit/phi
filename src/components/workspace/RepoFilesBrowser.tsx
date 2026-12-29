@@ -443,8 +443,9 @@ export function RepoFilesBrowser({
     const idx = openTabs.findIndex((item) => item.path === path);
     if (idx < 0) return;
     const fallback =
-      openTabs.filter((item) => item.path !== path)[Math.min(idx, openTabs.length - 2)]?.path ??
-      null;
+      openTabs.filter((item) => item.path !== path)[
+        Math.min(idx, openTabs.length - 2)
+      ]?.path ?? null;
     setOpenTabs((prev) => {
       return prev.filter((item) => item.path !== path);
     });

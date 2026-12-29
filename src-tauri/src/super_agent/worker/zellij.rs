@@ -204,7 +204,7 @@ impl ZellijWorkers {
     /// `action list-panes -a -j` 会**返回退出码 0**，把提示写到 stderr、把其它会话列表
     /// 写到 stdout！因此必须同时校验 stderr 不含会话缺失文案且 stdout 是合法 JSON。
     fn session_active_in(&self, session: &str) -> bool {
-        matches!(self.panes_in(session), Ok(_))
+        self.panes_in(session).is_ok()
     }
 
     fn panes_in(&self, session: &str) -> Result<Vec<PaneState>, String> {

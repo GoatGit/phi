@@ -2390,12 +2390,12 @@ fn enqueue_repair(
 pub(crate) fn repair_check(db: &crate::Database, r: &RepairRequest) -> Result<(), String> {
     let ctx = repair_context(db, &r.target)?;
     if !has_failed_checks(&ctx.run)
-        || !ctx
+        || ctx
             .run
             .evidence
             .as_ref()
             .and_then(|e| e.commands.get(r.check))
-            .is_some_and(|c| c.status == "fail")
+            .is_none_or(|c| c.status != "fail")
     {
         return Err("review-changed".into());
     }

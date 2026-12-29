@@ -769,9 +769,8 @@ export function BotChatPage({
   useEffect(() => {
     if (targetKind !== "bot") return;
     const onPrefill = (event: Event) => {
-      const detail = (
-        event as CustomEvent<{ botId: string; text: string }>
-      ).detail;
+      const detail = (event as CustomEvent<{ botId: string; text: string }>)
+        .detail;
       if (!detail || detail.botId !== targetId || !detail.text) return;
       if (!activeThreadId) return;
       const consumed = consumePendingBotDraft(targetId) ?? detail.text;
@@ -3261,14 +3260,18 @@ export function BotChatPage({
                   type="button"
                   onClick={() => {
                     const safeId =
-                      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                      typeof CSS !== "undefined" &&
+                      typeof CSS.escape === "function"
                         ? CSS.escape(pendingAwaitMsg.id)
                         : pendingAwaitMsg.id.replace(/["\\]/g, "\\$&");
                     const el = messageListRef.current?.querySelector(
                       `[data-message-id="${safeId}"]`,
                     );
                     if (el && typeof el.scrollIntoView === "function") {
-                      el.scrollIntoView({ behavior: "smooth", block: "center" });
+                      el.scrollIntoView({
+                        behavior: "smooth",
+                        block: "center",
+                      });
                     }
                   }}
                   aria-label="跳转到待确认问题"

@@ -386,6 +386,7 @@ impl Database {
         })
     }
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     tx: &Transaction<'_>,
     r: &RequestRecord,

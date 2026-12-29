@@ -139,7 +139,10 @@ function axisSpanCount(node: SplitNode, axis: "x" | "y"): number {
   if (node.axis === axis) {
     return axisSpanCount(node.first, axis) + axisSpanCount(node.second, axis);
   }
-  return Math.max(axisSpanCount(node.first, axis), axisSpanCount(node.second, axis));
+  return Math.max(
+    axisSpanCount(node.first, axis),
+    axisSpanCount(node.second, axis),
+  );
 }
 
 /**
