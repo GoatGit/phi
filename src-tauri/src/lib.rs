@@ -1,4 +1,4 @@
-mod access;
+pub mod access;
 mod antigravity_acp;
 mod antigravity_config;
 mod app_config;
@@ -31,7 +31,7 @@ pub mod hermes_config;
 mod init_status;
 pub mod issue_connectors;
 mod jsonc_document;
-mod ledger;
+pub mod ledger;
 mod lessons;
 mod lightweight;
 #[cfg(target_os = "linux")]
@@ -52,7 +52,7 @@ pub mod privacy;
 mod process_output;
 mod prompt;
 mod prompt_files;
-mod provider;
+pub mod provider;
 pub mod proxy;
 mod report_card;
 mod services;

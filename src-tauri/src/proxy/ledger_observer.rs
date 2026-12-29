@@ -464,9 +464,17 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
     if request.method() != http::Method::POST {
         return next.run(request).await;
     }
-    let Some(identity) = request.extensions().get::<Identity>() else {
+    let Some(identity) = request.extensions().get::<Identity>().cloned() else {
         return next.run(request).await;
     };
+    observe_turn(state, identity, || next.run(request)).await
+}
+
+pub(crate) async fn observe_turn<F, Fut>(state: ProxyState, identity: Identity, run: F) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
     if !try_recover_ledger(&state.db) {
         return storage_error().into_response();
     }
@@ -512,7 +520,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         status: None,
         streaming: false,
     };
-    let response = ACTIVE.scope(active.clone(), next.run(request)).await;
+    let response = ACTIVE.scope(active.clone(), run()).await;
     let streaming = response
         .headers()
         .get("content-type")

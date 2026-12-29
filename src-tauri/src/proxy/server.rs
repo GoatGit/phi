@@ -126,6 +126,8 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
     // `OnUpgrade`，升级提取器直接报 “Connection not upgradable”，连接会被降级成 400。
     // 普通 HTTP/1.1 请求不走升级路径，行为不变。
     let connection = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(std::time::Duration::from_secs(30))
         .preserve_header_case(true)
         .serve_connection(TokioIo::new(stream), service);
     if let Err(e) = connection.with_upgrades().await {

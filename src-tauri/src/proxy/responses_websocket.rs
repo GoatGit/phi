@@ -262,19 +262,6 @@ fn protocol_error(message: &str, error_type: &str) -> Value {
     })
 }
 
-async fn send_proxy_error(session: &mut WsSession, err: &super::ProxyError) -> Result<(), String> {
-    session
-        .send_json(&json!({
-            "type": "error",
-            "error": {
-                "type": "api_error",
-                "code": "proxy_error",
-                "message": err.to_string(),
-            }
-        }))
-        .await
-}
-
 struct WsSession {
     socket: WebSocket,
     headers: HeaderMap,
@@ -300,11 +287,12 @@ impl WsSession {
     }
 
     async fn next_message(&mut self) -> Result<Option<Message>, String> {
-        self.socket
-            .next()
-            .await
-            .transpose()
-            .map_err(|err| format!("读取 WebSocket 帧失败: {err}"))
+        match tokio::time::timeout(WS_IDLE_TIMEOUT, self.socket.next()).await {
+            Ok(item) => item
+                .transpose()
+                .map_err(|err| format!("读取 WebSocket 帧失败: {err}")),
+            Err(_) => Err("WebSocket 空闲超时".into()),
+        }
     }
 
     async fn send_json(&mut self, value: &Value) -> Result<(), String> {
@@ -358,22 +346,34 @@ impl WsSession {
         if let Some(identity) = self.identity.clone() {
             extensions.insert(identity);
         }
-        let result = responses_http_response(
-            state.clone(),
-            Method::POST,
-            self.uri.clone(),
-            headers,
-            extensions,
-            axum::body::Bytes::from(body),
-            app_type,
-            tag,
-            app_type_str,
-        )
-        .await;
-
-        let http_response = match result {
-            Ok(response) => response,
-            Err(err) => return send_proxy_error(self, &err).await,
+        let uri = self.uri.clone();
+        let identity_opt = self.identity.clone();
+        let state_inner = state.clone();
+        let call_inner = move || {
+            let state_gw = state_inner.clone();
+            super::gateway_observer::observe_turn(state_gw, move || async move {
+                match responses_http_response(
+                    state_inner,
+                    Method::POST,
+                    uri,
+                    headers,
+                    extensions,
+                    axum::body::Bytes::from(body),
+                    app_type,
+                    tag,
+                    app_type_str,
+                )
+                .await
+                {
+                    Ok(response) => response,
+                    Err(err) => err.into_response(),
+                }
+            })
+        };
+        let http_response = if let Some(identity) = identity_opt {
+            super::ledger_observer::observe_turn(state.clone(), identity, call_inner).await
+        } else {
+            call_inner().await
         };
         self.relay_http_response(http_response).await
     }
@@ -428,7 +428,12 @@ impl WsSession {
         let mut utf8_remainder: Vec<u8> = Vec::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|err| format!("读取上游 SSE 失败: {err}"))?;
-            super::sse::append_utf8_safe(&mut buffer, &mut utf8_remainder, &chunk);
+            append_sse_chunk_bounded(
+                &mut buffer,
+                &mut utf8_remainder,
+                &chunk,
+                super::hyper_client::MAX_RESPONSE_BODY_BYTES,
+            )?;
             while let Some(block) = super::sse::take_sse_block(&mut buffer) {
                 if let Some(event) = sse_block_event(&block) {
                     self.relay_event(event).await?;
@@ -442,6 +447,21 @@ impl WsSession {
         }
         Ok(())
     }
+}
+
+const WS_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn append_sse_chunk_bounded(
+    buffer: &mut String,
+    remainder: &mut Vec<u8>,
+    chunk: &[u8],
+    max_bytes: usize,
+) -> Result<(), String> {
+    if buffer.len().saturating_add(chunk.len()) > max_bytes {
+        return Err("上游 SSE 缓冲区超过大小上限".into());
+    }
+    super::sse::append_utf8_safe(buffer, remainder, chunk);
+    Ok(())
 }
 
 async fn read_body_bytes(body: Body) -> Result<Vec<u8>, String> {
@@ -545,5 +565,50 @@ mod tests {
             app_type_from_query(&HashMap::new()),
             AppType::Codex
         ));
+    }
+
+    #[test]
+    fn sse_buffer_rejects_unbounded_chunks_without_delimiter() {
+        let mut buf = String::new();
+        let mut rem = Vec::new();
+        append_sse_chunk_bounded(&mut buf, &mut rem, b"data: hello", 32).expect("within cap");
+        let err = append_sse_chunk_bounded(&mut buf, &mut rem, &[b'a'; 30], 32)
+            .expect_err("must reject overflow");
+        assert!(err.contains("上限"));
+    }
+
+    #[tokio::test]
+    async fn ws_turn_observer_enforces_group_acl_and_records_gateway_trace() {
+        use axum::response::IntoResponse;
+        let db = std::sync::Arc::new(crate::Database::memory().expect("mem db"));
+        let state = ProxyState::for_test(db.clone());
+        let identity = super::super::ingress::Identity {
+            app: "codex",
+            binding: Some(crate::access::Binding {
+                id: "b1".into(),
+                name: "Restricted".into(),
+                agent: "codex".into(),
+                tool: "external".into(),
+                project_id: None,
+                allowed_groups: vec!["allowed".into()],
+                enabled: true,
+            }),
+        };
+        let state_inner = state.clone();
+        let resp =
+            super::super::ledger_observer::observe_turn(state.clone(), identity, move || {
+                super::super::gateway_observer::observe_turn(state_inner, || async {
+                    assert!(super::super::ledger_observer::has_access_binding());
+                    assert!(
+                        super::super::ledger_observer::authorize_group(Some("private")).is_err()
+                    );
+                    assert!(
+                        super::super::ledger_observer::authorize_group(Some("allowed")).is_ok()
+                    );
+                    (StatusCode::OK, "ok").into_response()
+                })
+            })
+            .await;
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

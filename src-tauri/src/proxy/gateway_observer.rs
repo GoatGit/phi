@@ -105,6 +105,14 @@ impl Drop for PendingObservation {
 }
 
 pub async fn observe(State(state): State<ProxyState>, request: Request, next: Next) -> Response {
+    observe_turn(state, || next.run(request)).await
+}
+
+pub(crate) async fn observe_turn<F, Fut>(state: ProxyState, run: F) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
     let slot = Arc::new(Mutex::new(None));
     let started = std::time::Instant::now();
     let mut pending = PendingObservation {
@@ -113,7 +121,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         started,
         transferred: false,
     };
-    let response = SLOT.scope(slot.clone(), next.run(request)).await;
+    let response = SLOT.scope(slot.clone(), run()).await;
     pending.transferred = true;
     let trace = slot.lock().ok().and_then(|slot| slot.clone());
     let Some(trace) = trace else {
