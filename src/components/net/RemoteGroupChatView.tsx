@@ -539,6 +539,7 @@ export function RemoteGroupChatView({
       : null;
 
   const handleConfirmTask = async (res: TaskConfirmResult) => {
+    const keyAtStart = storeKey;
     setTaskSubmitting(true);
     try {
       const spec = await taskSpecsApi.create(
@@ -559,7 +560,11 @@ export function RemoteGroupChatView({
         },
         group.nodeId,
       );
-      setPendingTaskDraft(null);
+      if (groupKeyRef.current === keyAtStart) {
+        setPendingTaskDraft(null);
+        setDraft("");
+        setAttachments([]);
+      }
       if (res.triggerKind === "once") {
         toast.success(`已在 ${machineLabel} 创建群组任务并开始执行`);
         void taskSpecsApi.runNow(spec.id, group.nodeId).catch((e) => {
@@ -569,9 +574,13 @@ export function RemoteGroupChatView({
         toast.success(`已在 ${machineLabel} 启用群组任务规则`);
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      if (groupKeyRef.current === keyAtStart) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setTaskSubmitting(false);
+      if (groupKeyRef.current === keyAtStart) {
+        setTaskSubmitting(false);
+      }
     }
   };
 
@@ -586,8 +595,6 @@ export function RemoteGroupChatView({
           .filter(Boolean)
           .join("\n\n"),
       });
-      setDraft("");
-      setAttachments([]);
       return;
     }
     const text = [raw, formatAttachmentsForPrompt(attachments)]

@@ -259,6 +259,9 @@ export function RemoteWorkspaceView({
     diffLoadedKeyRef.current = null;
     activeStreamRef.current = null;
     setTasks(null);
+    setLoading(false);
+    setFilesLoading(false);
+    setDiffLoading(false);
     setLoadError(null);
     setExpandedTaskId(null);
     setExpandedBody("");
