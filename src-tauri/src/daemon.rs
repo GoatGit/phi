@@ -126,7 +126,7 @@ fn is_lock_live(lock_path: &Path) -> bool {
     }
     if let Some((pid, expected_start)) = parse_lock_meta(lock_path) {
         return process_start_time(pid)
-            .is_some_and(|actual| expected_start.is_some_and(|exp| exp == actual));
+            .is_some_and(|actual| expected_start.is_none_or(|exp| exp == actual));
     }
     fs::metadata(lock_path)
         .and_then(|m| m.modified())

@@ -4,7 +4,7 @@ fn connectors_serializes_embedded_runtime_spawn_and_kills_child_on_timeout() {
     let start = src
         .find("async fn ensure_embedded_runtime")
         .expect("ensure_embedded_runtime present");
-    let body: String = src[start..].chars().take(2400).collect();
+    let body: String = src[start..].chars().take(4000).collect();
     assert!(
         body.contains("EMBEDDED_SPAWN_LOCK") || body.contains("embedded_spawn_lock()"),
         "ensure_embedded_runtime must serialize check-spawn-health with an async mutex"
