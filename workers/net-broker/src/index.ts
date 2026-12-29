@@ -383,19 +383,28 @@ export class PairingHub {
   async alarm(): Promise<void> {
     if (typeof this.state.storage.list !== "function") return;
     const now = Date.now();
-    const entries = await this.state.storage.list<number>({
-      prefix: "nonce:",
-      limit: 512,
-    });
     const expired: string[] = [];
     let nextExpiry = Number.POSITIVE_INFINITY;
-    for (const [k, exp] of entries) {
-      if (typeof exp !== "number" || exp <= now) expired.push(k);
-      else if (exp < nextExpiry) nextExpiry = exp;
+    let startAfter: string | undefined;
+    let truncated = false;
+    for (let page = 0; page < 16; page += 1) {
+      const opts: DurableObjectListOptions = { prefix: "nonce:", limit: 512 };
+      if (startAfter) opts.startAfter = startAfter;
+      const entries = await this.state.storage.list<number>(opts);
+      if (entries.size === 0) break;
+      let lastKey: string | undefined;
+      for (const [k, exp] of entries) {
+        lastKey = k;
+        if (typeof exp !== "number" || exp <= now) expired.push(k);
+        else if (exp < nextExpiry) nextExpiry = exp;
+      }
+      if (entries.size < 512 || !lastKey) break;
+      startAfter = lastKey;
+      if (page === 15) truncated = true;
     }
     if (expired.length > 0) await deleteChunked(this.state.storage, expired);
     if (typeof this.state.storage.setAlarm === "function") {
-      if (entries.size >= 512) {
+      if (truncated && expired.length > 0) {
         await this.state.storage.setAlarm(now + 1_000).catch(() => {});
       } else if (Number.isFinite(nextExpiry)) {
         await this.state.storage.setAlarm(nextExpiry + 1_000).catch(() => {});

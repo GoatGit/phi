@@ -230,7 +230,21 @@ async fn convert_stream(
                         CLAUDE_PARSER_CONFIG.stream_event_filter,
                         move |events, _| {
                             if let Some(usage) = (CLAUDE_PARSER_CONFIG.stream_parser)(&events) {
-                                let _ = reporter.report_fresh(usage, "completed");
+                                let has_error = events.iter().any(|e| {
+                                    e.get("type").and_then(Value::as_str) == Some("error")
+                                        || e.get("error").is_some_and(|v| !v.is_null())
+                                });
+                                let has_stop = events.iter().any(|e| {
+                                    e.get("type").and_then(Value::as_str) == Some("message_stop")
+                                });
+                                let state = if has_error {
+                                    "failed"
+                                } else if has_stop {
+                                    "completed"
+                                } else {
+                                    "interrupted"
+                                };
+                                let _ = reporter.report_fresh(usage, state);
                             }
                         },
                     )

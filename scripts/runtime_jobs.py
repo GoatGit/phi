@@ -193,7 +193,7 @@ def supervise(folder, lock):
                     log.write(chunk)
                     written += len(chunk)
                 elif proc.poll() is not None:
-                    while True:
+                    while select.select([pipe_fd], [], [], 0)[0]:
                         tail = os.read(pipe_fd, 65536)
                         if not tail:
                             break
