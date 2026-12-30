@@ -475,10 +475,27 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
     let Some(identity) = request.extensions().get::<Identity>().cloned() else {
         return next.run(request).await;
     };
-    observe_turn(state, identity, || next.run(request)).await
+    let bot_id = request
+        .extensions()
+        .get::<crate::proxy::ingress::BotIdentity>()
+        .map(|bot| bot.0.clone());
+    observe_turn_with_bot(state, identity, bot_id, || next.run(request)).await
 }
 
 pub(crate) async fn observe_turn<F, Fut>(state: ProxyState, identity: Identity, run: F) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
+    observe_turn_with_bot(state, identity, None, run).await
+}
+
+pub(crate) async fn observe_turn_with_bot<F, Fut>(
+    state: ProxyState,
+    identity: Identity,
+    bot_id: Option<String>,
+    run: F,
+) -> Response
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Response>,
@@ -498,10 +515,8 @@ where
         };
         record
     } else {
-        let key = request
-            .extensions()
-            .get::<crate::proxy::ingress::BotIdentity>()
-            .map(|bot| format!("bot:{}", bot.0))
+        let key = bot_id
+            .map(|id| format!("bot:{id}"))
             .unwrap_or_else(|| format!("local:{}", identity.app));
         RequestRecord::new(identity.app, &key, None)
     };
