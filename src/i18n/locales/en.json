@@ -32,7 +32,6 @@
     "countHint": "Set a positive attempt limit. Each upstream attempt counts once. This pool ignores prices and dollar caps. Existing gateway budgets still apply.",
     "left": "attempts available",
     "free": "Available before dispatch",
-
     "title": "Shared budget and dispatch history",
     "loading": "Loading…",
     "retry": "Could not load. Retry",
@@ -7257,7 +7256,46 @@
       "dirty": "{{count}} dirty",
       "openTasks": "{{count}} open tasks"
     },
-    "searchThreads": "Search topics…"
+    "searchThreads": "Search topics…",
+    "quickChat": "Quick chat (no project)",
+    "localCmd": {
+      "confirmTitle": "Run local command and share output with Bot",
+      "hostLabel": "Host",
+      "cwdLabel": "Directory",
+      "remoteBlocked": "Remote sessions cannot silently fall back to local execution.",
+      "workspaceRequired": "Bind a local workspace before running commands.",
+      "runAndShare": "Run & share",
+      "untrustedEvidence": "Evidence only",
+      "refresh": "Refresh",
+      "stop": "Stop",
+      "logPath": "Log: {{path}}",
+      "truncatedWithLog": "Output truncated, full log: {{path}}",
+      "status": {
+        "running": "Running",
+        "done": "Done",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      }
+    },
+    "attention": {
+      "active": "Active",
+      "snoozed": "Snoozed",
+      "done": "Done",
+      "snooze1h": "Snooze 1h",
+      "unsnooze": "Unsnooze",
+      "markDone": "Mark as done",
+      "reopen": "Reopen",
+      "quickChatReadonly": "No project · read-only by default"
+    },
+    "attachments": {
+      "status": {
+        "missing": "Original missing",
+        "mismatch": "Content changed",
+        "deleted": "Deleted",
+        "expired": "Expired",
+        "error": "Verification failed"
+      }
+    }
   },
   "commandPalette": {
     "searching": "Searching messages…",

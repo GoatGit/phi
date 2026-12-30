@@ -1,7 +1,16 @@
+import { consumePendingBotDraft, PREFILL_BOT_DRAFT_EVENT } from "@/lib/sendToBot";
 import {
-  consumePendingBotDraft,
-  PREFILL_BOT_DRAFT_EVENT,
-} from "@/lib/sendToBot";
+  LocalCmdConfirmBar,
+  LocalCmdResultCard,
+  parseExplicitLocalCommand,
+} from "./LocalCmdPanel";
+import {
+  ThreadAttentionActions,
+  ThreadAttentionTabs,
+  classifyThreadAttention,
+  type ThreadAttentionFilter,
+} from "./ThreadAttentionControls";
+import { AttachmentSnapshotBadge } from "./AttachmentSnapshotBadge";
 import {
   useCallback,
   useEffect,
@@ -646,6 +655,10 @@ export function BotChatPage({
     [],
   );
   const [taskSubmitting, setTaskSubmitting] = useState(false);
+  const [threadFilter, setThreadFilter] =
+    useState<ThreadAttentionFilter>("active");
+  const [pendingLocalCmd, setPendingLocalCmd] = useState<string | null>(null);
+  const [runningLocalCmd, setRunningLocalCmd] = useState(false);
   const [distillState, setDistillState] = useState<{
     sourceText: string;
     draft: TaskDistillDraft;
@@ -1175,6 +1188,9 @@ export function BotChatPage({
     [threads, activeThreadId],
   );
   activeThreadIdRef.current = activeThread?.id ?? null;
+  useEffect(() => {
+    setPendingLocalCmd(null);
+  }, [activeThread?.id]);
   const activeInFlight = activeThread
     ? inFlightThreads.get(activeThread.id)
     : undefined;
@@ -1549,6 +1565,11 @@ export function BotChatPage({
 
       // 显式 /team <场景> 进入自动治理系统「建队蓝图」确认卡（L1 草案 -> L2 用户确认落库）
       if (!overrideText && !continueRelay) {
+        const localCmd = parseExplicitLocalCommand(rawInput);
+        if (localCmd) {
+          setPendingLocalCmd(localCmd);
+          return;
+        }
         const teamMatch = rawInput.match(/^\/team(?:\s+([\s\S]+))?$/i);
         if (teamMatch) {
           const scenario = (teamMatch[1] ?? "").trim();
@@ -2542,7 +2563,43 @@ export function BotChatPage({
             <MessageSquarePlus className="h-3.5 w-3.5" />
             <span>{t("bots.newThread")}</span>
           </DropdownMenuItem>
+          {!lockedWorkspaceRoot && (
+            <DropdownMenuItem
+              onSelect={() => {
+                void botsApi
+                  .createThread(targetKind, targetId, "", null)
+                  .then((created) => {
+                    setThreadFilter("active");
+                    setThreads((prev) => [created, ...prev]);
+                    setActiveThreadId(created.id);
+                    setMessages([]);
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  })
+                  .catch((err) => toast.error(String(err)));
+              }}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>{t("bots.quickChat")}</span>
+            </DropdownMenuItem>
+          )}
           {threads.length > 0 && <DropdownMenuSeparator />}
+          {threads.length > 0 && (
+            <ThreadAttentionTabs
+              value={threadFilter}
+              counts={{
+                active: threads.filter(
+                  (th) => classifyThreadAttention(th) === "active",
+                ).length,
+                snoozed: threads.filter(
+                  (th) => classifyThreadAttention(th) === "snoozed",
+                ).length,
+                done: threads.filter(
+                  (th) => classifyThreadAttention(th) === "done",
+                ).length,
+              }}
+              onChange={setThreadFilter}
+            />
+          )}
           {threads.length > 2 && activeThread && (
             <div
               className="flex items-center justify-end px-1.5 pb-1"
@@ -2593,11 +2650,12 @@ export function BotChatPage({
           )}
           {(() => {
             const q = threadQuery.trim().toLowerCase();
-            const filtered = q
-              ? threads.filter((th) =>
-                  (th.title || "").toLowerCase().includes(q),
-                )
-              : threads;
+            const filtered = threads.filter((th) => {
+              if (!q && classifyThreadAttention(th) !== threadFilter) {
+                return false;
+              }
+              return q ? (th.title || "").toLowerCase().includes(q) : true;
+            });
             const visible =
               q || showAllThreads || filtered.length <= 10
                 ? filtered
@@ -2687,6 +2745,33 @@ export function BotChatPage({
                         </span>
                       </div>
                     </DropdownMenuItem>
+                    <ThreadAttentionActions
+                      thread={th}
+                      onSnooze={(tid, until) => {
+                        void botsApi
+                          .setThreadSnooze(tid, until)
+                          .then((updated) => {
+                            setThreads((prev) =>
+                              prev.map((item) =>
+                                item.id === tid ? updated : item,
+                              ),
+                            );
+                          })
+                          .catch((err) => toast.error(String(err)));
+                      }}
+                      onToggleDone={(tid, done) => {
+                        void botsApi
+                          .setThreadDone(tid, done)
+                          .then((updated) => {
+                            setThreads((prev) =>
+                              prev.map((item) =>
+                                item.id === tid ? updated : item,
+                              ),
+                            );
+                          })
+                          .catch((err) => toast.error(String(err)));
+                      }}
+                    />
                     <button
                       type="button"
                       aria-label={t("bots.renameThread")}
@@ -3746,6 +3831,46 @@ export function BotChatPage({
             )}
 
           <div className="phi-composer flex flex-col rounded-[20px]">
+            {pendingLocalCmd && activeThread && (
+              <LocalCmdConfirmBar
+                command={pendingLocalCmd}
+                host="local"
+                workspaceRoot={
+                  lockedWorkspaceRoot ?? activeThread.workspaceRoot ?? null
+                }
+                isRemote={false}
+                running={runningLocalCmd}
+                onCancel={() => setPendingLocalCmd(null)}
+                onConfirm={() => {
+                  const cmd = pendingLocalCmd;
+                  const targetTid = activeThread.id;
+                  const ws =
+                    lockedWorkspaceRoot ?? activeThread.workspaceRoot ?? null;
+                  setRunningLocalCmd(true);
+                  void botsApi
+                    .runLocalCommand({
+                      threadId: targetTid,
+                      command: cmd,
+                      workspaceRoot: ws,
+                      isRemote: false,
+                    })
+                    .then(() => {
+                      if (activeThreadIdRef.current === targetTid) {
+                        setPendingLocalCmd(null);
+                        if (draftRef.current.trim() === `!${cmd}`) setDraft("");
+                      }
+                      return botsApi.listMessages(targetTid);
+                    })
+                    .then((fresh) => {
+                      if (fresh && activeThreadIdRef.current === targetTid) {
+                        setMessages(fresh);
+                      }
+                    })
+                    .catch((err) => toast.error(String(err)))
+                    .finally(() => setRunningLocalCmd(false));
+                }}
+              />
+            )}
             {slashMenuQuery !== null && (
               <div className="px-3 pt-2.5">
                 <SlashCommandMenu
@@ -4704,14 +4829,56 @@ function MessageBubble({
   }, []);
 
   if (message.senderKind === "user") {
+    const localCmdAtt = message.attachments.find(
+      (a): a is Extract<BotAttachment, { kind: "local-command" }> =>
+        a.kind === "local-command",
+    );
+    const snapshotRefs = message.attachments.filter(
+      (a): a is Extract<BotAttachment, { kind: "snapshot-ref" }> =>
+        a.kind === "snapshot-ref",
+    );
+    if (localCmdAtt) {
+      return (
+        <div data-tui-user-row className="flex justify-end">
+          <LocalCmdResultCard
+            initial={{
+              handleId: localCmdAtt.handleId,
+              command: localCmdAtt.command,
+              cwd: localCmdAtt.cwd,
+              host: localCmdAtt.host,
+              status: localCmdAtt.status,
+              pid: localCmdAtt.pid ?? null,
+              exitCode: localCmdAtt.exitCode ?? null,
+              durationMs: localCmdAtt.durationMs,
+              stdout: localCmdAtt.stdout,
+              stderr: localCmdAtt.stderr,
+              truncated: localCmdAtt.truncated,
+              logPath: localCmdAtt.logPath,
+            }}
+          />
+        </div>
+      );
+    }
     return (
       <div data-tui-user-row className="flex justify-end">
         <div
           data-message-body
           data-tui-user-msg
-          className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
+          className="max-w-[82%] space-y-1.5 whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
         >
-          {message.content}
+          <div>{message.content}</div>
+          {snapshotRefs.length > 0 && (
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {snapshotRefs.map((ref) => (
+                <AttachmentSnapshotBadge
+                  key={ref.attachmentId}
+                  attachmentId={ref.attachmentId}
+                  origName={ref.origName}
+                  sha256={ref.sha256}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );

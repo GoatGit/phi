@@ -32,7 +32,6 @@
     "countHint": "上限は 1 以上にしてください。試行ごとに 1 回消費します。金額制限は適用せず、既存のゲートウェイ予算は有効です。",
     "left": "回利用可能",
     "free": "実行前の残高",
-
     "title": "共有予算と実行履歴",
     "loading": "読み込み中…",
     "retry": "取得に失敗。再試行",
@@ -7257,7 +7256,46 @@
       "dirty": "{{count}} 件の変更",
       "openTasks": "未完了 {{count}} 件"
     },
-    "searchThreads": "トピックを検索…"
+    "searchThreads": "トピックを検索…",
+    "quickChat": "プロジェクトなしで即チャット",
+    "localCmd": {
+      "confirmTitle": "ローカルコマンドを実行して結果を Bot に共有",
+      "hostLabel": "ホスト",
+      "cwdLabel": "ディレクトリ",
+      "remoteBlocked": "リモートセッションはローカル実行へ自動フォールバックできません。",
+      "workspaceRequired": "コマンドを実行する前にローカルワークスペースを紐付けてください。",
+      "runAndShare": "実行して共有",
+      "untrustedEvidence": "証跡のみ",
+      "refresh": "更新",
+      "stop": "停止",
+      "logPath": "ログ: {{path}}",
+      "truncatedWithLog": "出力を切り詰めました。完全ログ: {{path}}",
+      "status": {
+        "running": "実行中",
+        "done": "完了",
+        "failed": "失敗",
+        "cancelled": "停止済み"
+      }
+    },
+    "attention": {
+      "active": "対応中",
+      "snoozed": "スヌーズ",
+      "done": "完了",
+      "snooze1h": "1時間スヌーズ",
+      "unsnooze": "スヌーズ解除",
+      "markDone": "完了にする",
+      "reopen": "再開",
+      "quickChatReadonly": "プロジェクトなし・既定で書き込み不可"
+    },
+    "attachments": {
+      "status": {
+        "missing": "原本なし",
+        "mismatch": "内容変更",
+        "deleted": "削除済み",
+        "expired": "期限切れ削除",
+        "error": "検証失敗"
+      }
+    }
   },
   "commandPalette": {
     "searching": "メッセージを検索中…",

@@ -104,6 +104,9 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             target_id TEXT NOT NULL,
             title TEXT NOT NULL DEFAULT '',
             workspace_root TEXT,
+            snoozed_until INTEGER,
+            done_at INTEGER,
+            snooze_notified_at INTEGER,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -488,7 +491,8 @@ impl Database {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare(
-                "SELECT id, target_kind, target_id, title, workspace_root, created_at, updated_at
+                "SELECT id, target_kind, target_id, title, workspace_root,
+                        snoozed_until, done_at, snooze_notified_at, created_at, updated_at
                  FROM bot_threads
                  WHERE target_kind = ?1 AND target_id = ?2
                  ORDER BY updated_at DESC",
@@ -504,8 +508,11 @@ impl Database {
                     target_id: row.get(2)?,
                     title: row.get(3)?,
                     workspace_root: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
+                    snoozed_until: row.get(5)?,
+                    done_at: row.get(6)?,
+                    snooze_notified_at: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
                 })
             })
             .map_err(db_err)?;
@@ -523,7 +530,8 @@ impl Database {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare(
-                "SELECT id, target_kind, target_id, title, workspace_root, created_at, updated_at
+                "SELECT id, target_kind, target_id, title, workspace_root,
+                        snoozed_until, done_at, snooze_notified_at, created_at, updated_at
                  FROM bot_threads
                  WHERE rtrim(rtrim(workspace_root, '/'), '\\') = ?1
                  ORDER BY updated_at DESC",
@@ -539,8 +547,11 @@ impl Database {
                     target_id: row.get(2)?,
                     title: row.get(3)?,
                     workspace_root: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
+                    snoozed_until: row.get(5)?,
+                    done_at: row.get(6)?,
+                    snooze_notified_at: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
                 })
             })
             .map_err(db_err)?;
@@ -550,7 +561,8 @@ impl Database {
     pub fn get_bot_thread(&self, thread_id: &str) -> Result<Option<BotThread>, AppError> {
         let conn = lock_conn!(self.conn);
         conn.query_row(
-            "SELECT id, target_kind, target_id, title, workspace_root, created_at, updated_at
+            "SELECT id, target_kind, target_id, title, workspace_root,
+                    snoozed_until, done_at, snooze_notified_at, created_at, updated_at
              FROM bot_threads
              WHERE id = ?1",
             params![thread_id],
@@ -563,8 +575,11 @@ impl Database {
                     target_id: row.get(2)?,
                     title: row.get(3)?,
                     workspace_root: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
+                    snoozed_until: row.get(5)?,
+                    done_at: row.get(6)?,
+                    snooze_notified_at: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
                 })
             },
         )
@@ -595,14 +610,18 @@ impl Database {
                 .take(MAX_TITLE_CHARS)
                 .collect(),
             workspace_root: normalize_workspace(workspace_root),
+            snoozed_until: None,
+            done_at: None,
+            snooze_notified_at: None,
             created_at: now,
             updated_at: now,
         };
         let conn = lock_conn!(self.conn);
         conn.execute(
             "INSERT INTO bot_threads (
-                id, target_kind, target_id, title, workspace_root, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                id, target_kind, target_id, title, workspace_root,
+                snoozed_until, done_at, snooze_notified_at, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6, ?7)",
             params![
                 thread.id,
                 thread.target_kind.as_str(),
@@ -615,6 +634,177 @@ impl Database {
         )
         .map_err(db_err)?;
         Ok(thread)
+    }
+
+    /// 设置/清除会话「稍后提醒」时间（Discussion #129）。
+    /// 注意：纯注意力管理元数据，绝不取消、中断或修改后台 Bot 执行状态。
+    pub fn set_bot_thread_snooze(
+        &self,
+        thread_id: &str,
+        snoozed_until: Option<i64>,
+    ) -> Result<BotThread, AppError> {
+        let now = now_ms();
+        let clean = snoozed_until.filter(|ts| *ts > 0);
+        {
+            let conn = lock_conn!(self.conn);
+            let updated = conn
+                .execute(
+                    "UPDATE bot_threads
+                     SET snoozed_until = ?1,
+                         done_at = CASE WHEN ?1 IS NOT NULL THEN NULL ELSE done_at END,
+                         snooze_notified_at = NULL,
+                         updated_at = ?2
+                     WHERE id = ?3",
+                    params![clean, now, thread_id.trim()],
+                )
+                .map_err(db_err)?;
+            if updated == 0 {
+                return Err(AppError::InvalidInput("thread-not-found".into()));
+            }
+        }
+        self.get_bot_thread(thread_id.trim())?
+            .ok_or_else(|| AppError::InvalidInput("thread-not-found".into()))
+    }
+
+    /// 设置/清除会话「标记完成」归档状态（Discussion #129）。
+    /// 注意：纯注意力管理元数据，绝不影响后台 Bot 运行。
+    pub fn set_bot_thread_done(&self, thread_id: &str, done: bool) -> Result<BotThread, AppError> {
+        let now = now_ms();
+        let done_at = if done { Some(now) } else { None };
+        {
+            let conn = lock_conn!(self.conn);
+            let updated = conn
+                .execute(
+                    "UPDATE bot_threads
+                     SET done_at = ?1,
+                         snoozed_until = CASE WHEN ?1 IS NOT NULL THEN NULL ELSE snoozed_until END,
+                         snooze_notified_at = CASE WHEN ?1 IS NOT NULL THEN NULL ELSE snooze_notified_at END,
+                         updated_at = ?2
+                     WHERE id = ?3",
+                    params![done_at, now, thread_id.trim()],
+                )
+                .map_err(db_err)?;
+            if updated == 0 {
+                return Err(AppError::InvalidInput("thread-not-found".into()));
+            }
+        }
+        self.get_bot_thread(thread_id.trim())?
+            .ok_or_else(|| AppError::InvalidInput("thread-not-found".into()))
+    }
+
+    /// 收到新的待审批/提问/失败事件时，立即将延后或已完成的会话浮回待处理视图。
+    pub fn resurface_bot_thread(&self, thread_id: &str) -> Result<bool, AppError> {
+        let conn = lock_conn!(self.conn);
+        let changed = conn
+            .execute(
+                "UPDATE bot_threads
+                 SET snoozed_until = NULL, done_at = NULL, snooze_notified_at = NULL
+                 WHERE id = ?1 AND (snoozed_until IS NOT NULL OR done_at IS NOT NULL)",
+                params![thread_id.trim()],
+            )
+            .map_err(db_err)?;
+        Ok(changed > 0)
+    }
+
+    /// 原子领取所有到期且尚未提醒的延后会话（按 `(thread_id, snoozed_until)` 跨重启去重）。
+    pub fn claim_due_snoozed_threads(&self, now_ms: i64) -> Result<Vec<BotThread>, AppError> {
+        let due_ids: Vec<(String, i64)> = {
+            let conn = lock_conn!(self.conn);
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, snoozed_until FROM bot_threads
+                     WHERE snoozed_until IS NOT NULL
+                       AND snoozed_until <= ?1
+                       AND (snooze_notified_at IS NULL OR snooze_notified_at != snoozed_until)",
+                )
+                .map_err(db_err)?;
+            let rows = stmt
+                .query_map(params![now_ms], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })
+                .map_err(db_err)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(db_err)?
+        };
+        let mut out = Vec::new();
+        for (id, due_at) in due_ids {
+            let claimed = {
+                let conn = lock_conn!(self.conn);
+                conn.execute(
+                    "UPDATE bot_threads
+                     SET snooze_notified_at = ?2, snoozed_until = NULL
+                     WHERE id = ?1
+                       AND snoozed_until = ?2
+                       AND (snooze_notified_at IS NULL OR snooze_notified_at != ?2)",
+                    params![id, due_at],
+                )
+                .map_err(db_err)?
+            };
+            if claimed > 0 {
+                if let Some(thr) = self.get_bot_thread(&id)? {
+                    out.push(thr);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 一键清理所有未绑定项目的临时速聊会话，并级联清理其关联附件快照（Discussion #129/#130）。
+    pub fn delete_quick_chat_threads(&self) -> Result<usize, AppError> {
+        let (deleted, snap_paths) = {
+            let mut conn = lock_conn!(self.conn);
+            let tx = conn.transaction().map_err(db_err)?;
+            let mut paths = Vec::new();
+            let has_snaps: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='bot_attachment_snapshots'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if has_snaps > 0 {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT snapshot_path FROM bot_attachment_snapshots
+                         WHERE thread_id IN (
+                            SELECT id FROM bot_threads WHERE workspace_root IS NULL OR trim(workspace_root) = ''
+                         )",
+                    )
+                    .map_err(db_err)?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .map_err(db_err)?;
+                for row in rows {
+                    paths.push(row.map_err(db_err)?);
+                }
+                drop(stmt);
+                tx.execute(
+                    "DELETE FROM bot_attachment_snapshots
+                     WHERE thread_id IN (
+                        SELECT id FROM bot_threads WHERE workspace_root IS NULL OR trim(workspace_root) = ''
+                     )",
+                    [],
+                )
+                .map_err(db_err)?;
+            }
+            tx.execute(
+                "DELETE FROM bot_messages
+                 WHERE thread_id IN (
+                    SELECT id FROM bot_threads WHERE workspace_root IS NULL OR trim(workspace_root) = ''
+                 )",
+                [],
+            )
+            .map_err(db_err)?;
+            let deleted = tx
+                .execute(
+                    "DELETE FROM bot_threads WHERE workspace_root IS NULL OR trim(workspace_root) = ''",
+                    [],
+                )
+                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+            (deleted, paths)
+        };
+        crate::bots::attachments::remove_snapshot_files_best_effort(&snap_paths);
+        Ok(deleted)
     }
 
     pub fn mount_bot_thread_workspace(
@@ -713,20 +903,51 @@ impl Database {
     }
 
     pub fn delete_bot_thread(&self, thread_id: &str) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
-        let tx = conn.unchecked_transaction().map_err(db_err)?;
-        tx.execute(
-            "DELETE FROM bot_messages WHERE thread_id = ?1",
-            params![thread_id],
-        )
-        .map_err(db_err)?;
-        tx.execute("DELETE FROM bot_threads WHERE id = ?1", params![thread_id])
+        let snap_paths = {
+            let conn = lock_conn!(self.conn);
+            let tx = conn.unchecked_transaction().map_err(db_err)?;
+            let mut paths = Vec::new();
+            let has_snaps: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='bot_attachment_snapshots'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            if has_snaps > 0 {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT snapshot_path FROM bot_attachment_snapshots WHERE thread_id = ?1",
+                    )
+                    .map_err(db_err)?;
+                let rows = stmt
+                    .query_map(params![thread_id], |r| r.get::<_, String>(0))
+                    .map_err(db_err)?;
+                for row in rows {
+                    paths.push(row.map_err(db_err)?);
+                }
+                drop(stmt);
+                tx.execute(
+                    "DELETE FROM bot_attachment_snapshots WHERE thread_id = ?1",
+                    params![thread_id],
+                )
+                .map_err(db_err)?;
+            }
+            tx.execute(
+                "DELETE FROM bot_messages WHERE thread_id = ?1",
+                params![thread_id],
+            )
             .map_err(db_err)?;
-        tx.commit().map_err(db_err)?;
+            tx.execute("DELETE FROM bot_threads WHERE id = ?1", params![thread_id])
+                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
+            paths
+        };
+        crate::bots::attachments::remove_snapshot_files_best_effort(&snap_paths);
         Ok(())
     }
 
-    /// 原子批量删除多个 Bot 话题及其消息（`I-004`）：
+    /// 原子批量删除多个 Bot 话题及其消息与附件快照（`I-004`）：
     /// 自动去重与忽略空白 ID，在单 SQLite 事务内执行，返回实际删除的话题数。
     pub fn delete_bot_threads(&self, thread_ids: &[String]) -> Result<usize, AppError> {
         let mut seen = std::collections::HashSet::new();
@@ -738,17 +959,48 @@ impl Database {
         if ids.is_empty() {
             return Ok(0);
         }
-        let mut conn = lock_conn!(self.conn);
-        let tx = conn.transaction().map_err(db_err)?;
-        let mut deleted = 0usize;
-        for id in ids {
-            tx.execute("DELETE FROM bot_messages WHERE thread_id = ?1", params![id])
-                .map_err(db_err)?;
-            deleted += tx
-                .execute("DELETE FROM bot_threads WHERE id = ?1", params![id])
-                .map_err(db_err)?;
-        }
-        tx.commit().map_err(db_err)?;
+        let (deleted, snap_paths) = {
+            let mut conn = lock_conn!(self.conn);
+            let tx = conn.transaction().map_err(db_err)?;
+            let has_snaps: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='bot_attachment_snapshots'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let mut paths = Vec::new();
+            let mut deleted = 0usize;
+            for id in ids {
+                if has_snaps > 0 {
+                    let mut stmt = tx
+                        .prepare(
+                            "SELECT snapshot_path FROM bot_attachment_snapshots WHERE thread_id = ?1",
+                        )
+                        .map_err(db_err)?;
+                    let rows = stmt
+                        .query_map(params![id], |r| r.get::<_, String>(0))
+                        .map_err(db_err)?;
+                    for row in rows {
+                        paths.push(row.map_err(db_err)?);
+                    }
+                    drop(stmt);
+                    tx.execute(
+                        "DELETE FROM bot_attachment_snapshots WHERE thread_id = ?1",
+                        params![id],
+                    )
+                    .map_err(db_err)?;
+                }
+                tx.execute("DELETE FROM bot_messages WHERE thread_id = ?1", params![id])
+                    .map_err(db_err)?;
+                deleted += tx
+                    .execute("DELETE FROM bot_threads WHERE id = ?1", params![id])
+                    .map_err(db_err)?;
+            }
+            tx.commit().map_err(db_err)?;
+            (deleted, paths)
+        };
+        crate::bots::attachments::remove_snapshot_files_best_effort(&snap_paths);
         Ok(deleted)
     }
 
@@ -872,7 +1124,34 @@ impl Database {
             .map_err(db_err)?;
         }
         self.touch_bot_thread(&msg.thread_id)?;
+        // 若产生了新的错误或待用户确认/审批消息，立即将延后/已完成的会话浮回待处理视图。
+        if matches!(
+            msg.status,
+            MessageStatus::Error | MessageStatus::AwaitingUser
+        ) {
+            if let Err(err) = self.resurface_bot_thread(&msg.thread_id) {
+                log::warn!("failed to resurface bot thread {}: {err}", msg.thread_id);
+            }
+        }
         Ok(msg)
+    }
+
+    /// 更新指定消息中的 `!命令` 附件快照（用于慢命令从 `running` 进入终态时回写数据库）。
+    pub fn update_local_cmd_message(
+        &self,
+        message_id: &str,
+        content: &str,
+        updated_att: BotAttachment,
+        duration_ms: i64,
+    ) -> Result<(), AppError> {
+        let attach_json = serde_json::to_string(&[updated_att]).map_err(db_err)?;
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "UPDATE bot_messages SET content = ?1, attachments_json = ?2, duration_ms = ?3 WHERE id = ?4",
+            params![content, attach_json, duration_ms, message_id],
+        )
+        .map_err(db_err)?;
+        Ok(())
     }
 
     pub fn select_arena_winner(
@@ -1408,6 +1687,60 @@ mod tests {
         assert_eq!(second[0].state, "failed");
         assert_eq!(second[0].attempts, 2);
         assert_eq!(second[0].detail.as_deref(), Some("boom"));
+        Ok(())
+    }
+
+    #[test]
+    fn snooze_and_done_resurface_on_actionable_event_and_dedup_wakeup() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let thr = db.create_bot_thread(ThreadTargetKind::Bot, "lead", Some("速聊".into()), None)?;
+        assert!(thr.workspace_root.is_none());
+
+        let due_at = 50_000i64;
+        let snoozed = db.set_bot_thread_snooze(&thr.id, Some(due_at))?;
+        assert_eq!(snoozed.snoozed_until, Some(due_at));
+        assert!(snoozed.done_at.is_none());
+
+        // 未到期前不会被领取
+        assert!(db.claim_due_snoozed_threads(49_999)?.is_empty());
+        // 到期后原子领取一次，再次调用不会重复提醒
+        let woken = db.claim_due_snoozed_threads(50_000)?;
+        assert_eq!(woken.len(), 1);
+        assert_eq!(woken[0].id, thr.id);
+        assert!(db.claim_due_snoozed_threads(60_000)?.is_empty());
+
+        // 设为明天提醒后，若发生报错/待审批消息，立即浮回待处理视图（不取消运行）
+        db.set_bot_thread_snooze(&thr.id, Some(999_999_999))?;
+        db.insert_bot_message(BotMessage {
+            id: String::new(),
+            thread_id: thr.id.clone(),
+            sender_kind: MessageSenderKind::Bot,
+            sender_bot_id: Some("lead".into()),
+            sender_name: "Lead".into(),
+            content: "需要审批".into(),
+            attachments: Vec::new(),
+            status: MessageStatus::AwaitingUser,
+            hop_index: 0,
+            duration_ms: None,
+            created_at: 0,
+        })?;
+        let resurfaced = db.get_bot_thread(&thr.id)?.expect("exists");
+        assert!(resurfaced.snoozed_until.is_none());
+        assert!(resurfaced.done_at.is_none());
+
+        // 标记完成后，绑定工作区仍保留历史消息与任务身份
+        db.set_bot_thread_done(&thr.id, true)?;
+        let mounted = db.mount_bot_thread_workspace(&thr.id, Some("/tmp/repo".into()))?;
+        assert_eq!(mounted.id, thr.id);
+        assert_eq!(mounted.workspace_root.as_deref(), Some("/tmp/repo"));
+        assert_eq!(db.list_bot_messages(&thr.id)?.len(), 1);
+
+        // 一键清理仅删除未绑定项目的临时会话，保留已绑定会话
+        let quick =
+            db.create_bot_thread(ThreadTargetKind::Bot, "lead", Some("临时".into()), None)?;
+        assert_eq!(db.delete_quick_chat_threads()?, 1);
+        assert!(db.get_bot_thread(&quick.id)?.is_none());
+        assert!(db.get_bot_thread(&thr.id)?.is_some());
         Ok(())
     }
 }

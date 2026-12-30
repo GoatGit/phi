@@ -2622,3 +2622,51 @@ pub fn task_plan_trigger_cycle(
     runtime::kick(&app);
     Ok(view)
 }
+
+#[tauri::command]
+pub fn router_question_reminders_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::super_agent::question_reminders::QuestionReminderState>, String> {
+    state
+        .db
+        .list_active_question_reminders()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn router_question_reminder_mark_read(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    question_id: String,
+    run_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .mark_question_reminder_read(&question_id, &run_id, store::now_ms())
+        .map_err(|e| e.to_string())?;
+    runtime::emit_router_updated(&app, "question-reminder-read");
+    Ok(())
+}
+
+#[tauri::command]
+pub fn router_question_reminder_retract(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    question_id: String,
+    run_id: String,
+    reason: Option<String>,
+) -> Result<bool, String> {
+    let retracted = state
+        .db
+        .retract_question_reminder(
+            &question_id,
+            &run_id,
+            reason.as_deref().unwrap_or("resolved"),
+            store::now_ms(),
+        )
+        .map_err(|e| e.to_string())?;
+    if retracted {
+        runtime::emit_router_updated(&app, "question-reminder-retract");
+    }
+    Ok(retracted)
+}

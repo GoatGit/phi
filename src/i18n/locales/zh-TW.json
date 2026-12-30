@@ -32,7 +32,6 @@
     "countHint": "請設定非零次數上限。每次上游嘗試使用一次，不按價格或金額限制，原閘道預算仍生效。",
     "left": "次可用",
     "free": "派發前可用",
-
     "title": "共用預算與排程記錄",
     "loading": "讀取中…",
     "retry": "讀取失敗，點選重試",
@@ -7257,7 +7256,46 @@
       "dirty": "{{count}} 處變更",
       "openTasks": "{{count}} 待辦"
     },
-    "searchThreads": "搜尋話題…"
+    "searchThreads": "搜尋話題…",
+    "quickChat": "無專案速聊",
+    "localCmd": {
+      "confirmTitle": "執行本機命令並回傳結果給 Bot",
+      "hostLabel": "主機",
+      "cwdLabel": "目錄",
+      "remoteBlocked": "遠端工作階段禁止靜默回退至本機執行，請先切換至本機工作區。",
+      "workspaceRequired": "目前未綁定本機工作區，請先掛載專案目錄後再執行命令。",
+      "runAndShare": "執行並傳送給 Bot",
+      "untrustedEvidence": "非授權證據",
+      "refresh": "重新整理輸出",
+      "stop": "終止",
+      "logPath": "日誌：{{path}}",
+      "truncatedWithLog": "輸出已截斷，完整日誌：{{path}}",
+      "status": {
+        "running": "執行中",
+        "done": "已完成",
+        "failed": "失敗",
+        "cancelled": "已終止"
+      }
+    },
+    "attention": {
+      "active": "待處理",
+      "snoozed": "延後",
+      "done": "已完成",
+      "snooze1h": "延後 1 小時提醒",
+      "unsnooze": "取消延後",
+      "markDone": "標記完成",
+      "reopen": "恢復為待處理",
+      "quickChatReadonly": "無專案 · 預設無本機寫入權限"
+    },
+    "attachments": {
+      "status": {
+        "missing": "原件缺失",
+        "mismatch": "內容已變更",
+        "deleted": "已刪除",
+        "expired": "已到期清理",
+        "error": "驗證失敗"
+      }
+    }
   },
   "commandPalette": {
     "searching": "正在搜尋訊息…",

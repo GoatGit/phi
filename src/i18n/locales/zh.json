@@ -32,7 +32,6 @@
     "countHint": "请设置非零次数上限。每次上游尝试占一次，不按价格或金额限额拦截，原网关预算仍生效。",
     "left": "次可用",
     "free": "派发前可用",
-
     "title": "共享预算与调度记录",
     "loading": "正在读取…",
     "retry": "读取失败，点击重试",
@@ -7257,7 +7256,46 @@
       "dirty": "{{count}} 处变更",
       "openTasks": "{{count}} 待办"
     },
-    "searchThreads": "搜索话题…"
+    "searchThreads": "搜索话题…",
+    "quickChat": "无项目速聊",
+    "localCmd": {
+      "confirmTitle": "运行本地命令并回传结果给 Bot",
+      "hostLabel": "主机",
+      "cwdLabel": "目录",
+      "remoteBlocked": "远端会话禁止静默回退到本机执行，请先切换到本地工作区。",
+      "workspaceRequired": "当前未绑定本地工作区，请先挂载项目目录后再执行命令。",
+      "runAndShare": "运行并发送给 Bot",
+      "untrustedEvidence": "非授权证据",
+      "refresh": "刷新输出",
+      "stop": "终止",
+      "logPath": "日志：{{path}}",
+      "truncatedWithLog": "输出已截断，完整日志：{{path}}",
+      "status": {
+        "running": "运行中",
+        "done": "已完成",
+        "failed": "失败",
+        "cancelled": "已终止"
+      }
+    },
+    "attention": {
+      "active": "待处理",
+      "snoozed": "延后",
+      "done": "已完成",
+      "snooze1h": "延后 1 小时提醒",
+      "unsnooze": "取消延后",
+      "markDone": "标记完成",
+      "reopen": "恢复为待处理",
+      "quickChatReadonly": "无项目 · 默认无本地写权限"
+    },
+    "attachments": {
+      "status": {
+        "missing": "原件缺失",
+        "mismatch": "内容已变更",
+        "deleted": "已删除",
+        "expired": "已到期清理",
+        "error": "校验失败"
+      }
+    }
   },
   "commandPalette": {
     "searching": "正在搜索消息…",

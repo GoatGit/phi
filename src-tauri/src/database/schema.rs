@@ -704,6 +704,13 @@ impl Database {
                         Self::migrate_v36_to_v37(conn)?;
                         Self::set_user_version(conn, 37)?;
                     }
+                    37 => {
+                        log::info!(
+                            "迁移数据库从 v37 到 v38（会话延后/完成列、附件原件快照表、提问去重提醒表）"
+                        );
+                        Self::migrate_v37_to_v38(conn)?;
+                        Self::set_user_version(conn, 38)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -804,6 +811,21 @@ impl Database {
     /// v36 -> v37 迁移：新增 Lead 任务编排表（支持单任务/并行/接力/群内门禁/循环周期）。
     fn migrate_v36_to_v37(conn: &Connection) -> Result<(), AppError> {
         crate::super_agent::task_plan::create_tables(conn)
+    }
+
+    /// v37 -> v38 迁移：
+    /// - `bot_threads` 补齐 `snoozed_until` / `done_at` / `snooze_notified_at` 注意力管理列；
+    /// - 新增 `bot_attachment_snapshots` 附件原件快照表（#130）；
+    /// - 新增 `router_question_reminders` Worker 已读未答去重提醒表（#128）。
+    fn migrate_v37_to_v38(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "bot_threads")? {
+            Self::add_column_if_missing(conn, "bot_threads", "snoozed_until", "INTEGER")?;
+            Self::add_column_if_missing(conn, "bot_threads", "done_at", "INTEGER")?;
+            Self::add_column_if_missing(conn, "bot_threads", "snooze_notified_at", "INTEGER")?;
+        }
+        crate::bots::attachments::create_tables(conn)?;
+        crate::super_agent::question_reminders::create_tables(conn)?;
+        Ok(())
     }
 
     /// v0 -> v1 迁移：补齐所有缺失列
@@ -4888,6 +4910,41 @@ mod tests {
         assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
         assert!(Database::table_exists(&conn, "task_plans")?);
         assert!(Database::table_exists(&conn, "task_plan_steps")?);
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v37_to_v38_adds_attention_columns_and_new_tables() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE bot_threads (
+                id TEXT PRIMARY KEY,
+                target_kind TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                workspace_root TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );
+             INSERT INTO bot_threads VALUES ('thr-1', 'bot', 'lead', 'keep', NULL, 10, 20);",
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Database::set_user_version(&conn, 37)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let row: (String, Option<i64>, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, snoozed_until, done_at, snooze_notified_at
+                 FROM bot_threads WHERE id = 'thr-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        assert_eq!(row, ("keep".to_string(), None, None, None));
+        assert!(Database::table_exists(&conn, "bot_attachment_snapshots")?);
+        assert!(Database::table_exists(&conn, "router_question_reminders")?);
         Ok(())
     }
 }
