@@ -7240,6 +7240,8 @@
     "composerEngineModelUpdated": "已將 {{bot}} 的 {{engine}} 模型切換為 {{model}}",
     "composerEngineFollowDefault": "跟隨引擎預設",
     "engineUnconfigured": "未設定",
+    "engineRouted": "已接路由：{{route}}",
+    "engineDirectLocal": "未接路由 · 本機直連",
     "executionNodeTitle": "執行節點：{{node}}",
     "thinkingArena": "正在與 {{count}} 位 Bot 並行競跑對比方案…",
     "thinkingRelay": "正在按自動接力鏈路協作（最多 {{hops}} 跳）…",

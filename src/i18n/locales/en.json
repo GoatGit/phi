@@ -7240,6 +7240,8 @@
     "composerEngineModelUpdated": "Switched {{bot}}'s {{engine}} model to {{model}}",
     "composerEngineFollowDefault": "Follow engine default",
     "engineUnconfigured": "Unconfigured",
+    "engineRouted": "Routed: {{route}}",
+    "engineDirectLocal": "Unrouted · local direct",
     "executionNodeTitle": "Executed on node: {{node}}",
     "thinkingArena": "Running Arena in parallel across {{count}} bots…",
     "thinkingRelay": "Running auto-relay chain (up to {{hops}} hops)…",

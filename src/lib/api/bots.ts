@@ -139,6 +139,8 @@ export interface EngineCatalogEntry {
   availableModels: string[];
   configured: boolean;
   nodeId: string;
+  isRouted?: boolean;
+  routeLabel?: string | null;
 }
 
 export interface BotDualMemory {

@@ -32,7 +32,7 @@ pub const CANONICAL_ENGINES: &[(&str, &str)] = &[
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("gemini", "Gemini CLI"),
-    ("antigravity", "Antigravity"),
+    ("antigravity", "Antigravity CLI"),
     ("opencode", "OpenCode"),
 ];
 
@@ -67,6 +67,10 @@ pub struct EngineCatalogEntry {
     pub available_models: Vec<String>,
     pub configured: bool,
     pub node_id: String,
+    #[serde(default)]
+    pub is_routed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_label: Option<String>,
 }
 
 fn default_host_display_name() -> String {
@@ -564,9 +568,14 @@ pub fn list_engine_catalog_in(
     let mut entries = Vec::with_capacity(CANONICAL_ENGINES.len());
     let gateway_catalog = db.gateway_catalog().ok();
     for (id, label) in CANONICAL_ENGINES {
+        let routed_group = gateway_catalog
+            .as_ref()
+            .and_then(|cat| crate::gateway::routing::app_routed_group(cat, id));
+        let is_routed = routed_group.is_some();
+        let route_label = routed_group.map(|g| g.name.clone());
         let routed_models = gateway_catalog
             .as_ref()
-            .filter(|cat| crate::gateway::routing::app_routed_group(cat, id).is_some())
+            .filter(|_| is_routed)
             .map(|cat| crate::gateway::routing::app_routed_models(cat, id))
             .filter(|list| !list.is_empty());
 
@@ -622,6 +631,8 @@ pub fn list_engine_catalog_in(
             available_models: models,
             configured,
             node_id: node.node_id.clone(),
+            is_routed,
+            route_label,
         });
     }
     Ok(entries)

@@ -54,6 +54,8 @@ export interface RemoteEngineEntry {
   availableModels: string[];
   configured: boolean;
   nodeId: string;
+  isRouted?: boolean;
+  routeLabel?: string | null;
 }
 
 export interface RemoteEngineCatalog {

@@ -316,11 +316,11 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
   },
   // Antigravity CLI 是 Gemini CLI 的继任者，图标用它与众不同的配色，避免与 Gemini 混淆。
   antigravity: {
-    label: "Antigravity",
+    label: "Antigravity CLI",
     icon: (
       <ProviderIcon
         icon="antigravity"
-        name="Antigravity"
+        name="Antigravity CLI"
         size={14}
         showFallback={false}
       />

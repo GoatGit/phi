@@ -4226,17 +4226,28 @@ export function BotChatPage({
                                 }}
                                 className="flex items-center justify-between gap-3 text-caption"
                               >
-                                <span className="flex items-center gap-1.5">
+                                <span className="flex min-w-0 items-center gap-1.5">
                                   <span
                                     aria-hidden
                                     className={cn(
-                                      "h-1.5 w-1.5 rounded-full",
+                                      "h-1.5 w-1.5 shrink-0 rounded-full",
                                       entry?.configured
                                         ? "bg-success-text"
                                         : "bg-control-off",
                                     )}
                                   />
-                                  <span>{opt.label}</span>
+                                  <span className="flex min-w-0 flex-col">
+                                    <span className="truncate">{opt.label}</span>
+                                    {entry?.configured && (
+                                      <span className="max-w-[160px] truncate text-[9.5px] leading-tight text-fg-3">
+                                        {entry.isRouted && entry.routeLabel
+                                          ? t("bots.engineRouted", {
+                                              route: entry.routeLabel,
+                                            })
+                                          : t("bots.engineDirectLocal")}
+                                      </span>
+                                    )}
+                                  </span>
                                 </span>
                                 <span className="flex min-w-0 items-center gap-1.5">
                                   <span className="max-w-[140px] truncate font-mono text-[10.5px] text-fg-3">

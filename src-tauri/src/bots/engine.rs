@@ -3211,6 +3211,9 @@ mod tests {
             .find(|e| e.id == "antigravity")
             .expect("antigravity entry");
         assert!(agy.configured);
+        assert!(agy.is_routed);
+        assert_eq!(agy.label, "Antigravity CLI");
+        assert_eq!(agy.route_label.as_deref(), Some("Antigravity Sub"));
         assert_eq!(agy.active_model.as_deref(), Some("gemini-2.5-pro"));
         assert_eq!(agy.available_models, vec!["gemini-2.5-pro".to_string()]);
     }

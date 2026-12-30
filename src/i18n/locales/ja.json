@@ -7240,6 +7240,8 @@
     "composerEngineModelUpdated": "{{bot}} の {{engine}} モデルを {{model}} に切り替えました",
     "composerEngineFollowDefault": "エンジンの既定に従う",
     "engineUnconfigured": "未設定",
+    "engineRouted": "ルート接続中: {{route}}",
+    "engineDirectLocal": "未接続 · ローカル直結",
     "executionNodeTitle": "実行ノード: {{node}}",
     "thinkingArena": "{{count}} 体の Bot で並列 Arena 実行中…",
     "thinkingRelay": "自動リレー実行中（最大 {{hops}} ホップ）…",

@@ -60,7 +60,7 @@ export const BOT_ENGINE_OPTIONS = [
   { id: "claude", label: "Claude Code" },
   { id: "codex", label: "Codex" },
   { id: "gemini", label: "Gemini CLI" },
-  { id: "antigravity", label: "Antigravity" },
+  { id: "antigravity", label: "Antigravity CLI" },
   { id: "opencode", label: "OpenCode" },
 ] as const;
 
