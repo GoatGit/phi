@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.8/">2.0.8</a><time datetime="2026-12-30">2026-12-30</time></h2>
+          <ul>
+            <li>Added Lead task orchestration plans with preflight checks, group approval gates, and recurring cycles, plus router assignee forwarding and canonical engine naming for assigned bots.</li>
+            <li>Improved gateway and billing accuracy: wrapped /v1/responses WebSocket turns in ledger/gateway observers, added explicit input_token_semantics to eliminate double cache subtraction and duplicate external usage rows, fixed phantom count_only holds, restricted failed hold release to provably unbilled reasons (keeping timeout/transport/5xx/unknown held), and fixed synchronous HalfOpenPermitGuard release.</li>
+            <li>Hardened auth, push broker, and mesh security: moved bot credentials to a dedicated CSPRNG HMAC key, normalized Push Broker nodeId to lowercase with fail-closed signatures, capped streaming bodies at 64 KiB with persistent nonce replay protection and paginated alarm cleanup, and added live inbound peer revocation.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.8/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.7/">2.0.7</a><time datetime="2026-12-27">2026-12-27</time></h2>
           <ul>
             <li>Hardened the local model gateway data plane: bounded request decompression (413), 400 on malformed JSON, fixed Anthropic-to-Chat double cache subtraction and truncated EOF handling, automatic ledger recovery after transient DB errors, Open-state cooldown protection, single-timestamp LeastUsed sorting, WebSocket namespace/body guards, and ignoring JSON &quot;error&quot;: null across 7 files.</li>

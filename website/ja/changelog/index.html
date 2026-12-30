@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.8/">2.0.8</a><time datetime="2026-12-30">2026-12-30</time></h2>
+          <ul>
+            <li>Lead タスク計画機能を追加し、事前点検・グループ承認ゲート・周期実行に対応。ルーターからサイドカーへの assignees 受け渡しと Bot エンジン名正規化も修正しました。</li>
+            <li>ゲートウェイと課金精度を改善：/v1/responses WebSocket を台帳・観測対象へ統合し、input_token_semantics の明示化で二重キャッシュ控除と重複記録を解消。count_only 仮押さえ残留、失敗時の解放対象限定（timeout/transport/5xx/不明は保持）、HalfOpenPermitGuard の同期解放を修正しました。</li>
+            <li>認証・プッシュ・メッシュ安全性を強化：Bot 認証に専用 CSPRNG HMAC 鍵を採用。Push Broker の nodeId 小文字化・署名 fail-closed・64 KiB 上限・nonce 永続化とページ分割掃除、接続中ピアの即時失効を実装しました。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.8/">すべての項目を見る →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.7/">2.0.7</a><time datetime="2026-12-27">2026-12-27</time></h2>
           <ul>
             <li>ローカルモデルゲートウェイを強化：リクエスト展開上限（413）、不正 JSON の 400 返却、Anthropic→Chat の二重キャッシュ控除と切断誤終了の修正、一時的 DB エラー後の台帳自動復旧、Open 状態の冷却延長防止、LeastUsed 単一時刻ソート、WebSocket 検証と上限、7 ファイルでの &quot;error&quot;: null 誤判定修正。</li>

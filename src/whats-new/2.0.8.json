@@ -1,0 +1,33 @@
+{
+  "version": "2.0.8",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增 Lead 任务编排计划，支持预检、群聊审批门禁与周期任务",
+      "zh-TW": "新增 Lead 任務編排計畫，支援預檢、群聊審批門禁與週期任務",
+      "en": "Added Lead task orchestration plans with preflight checks, group approvals, and cycles",
+      "ja": "事前点検・グループ承認ゲート・周期実行対応の Lead タスク計画機能を追加"
+    },
+    {
+      "type": "fix",
+      "zh": "修复调度池预占释放、重复计费、WebSocket 记账与 Bot 令牌隔离",
+      "zh-TW": "修復調度池預占釋放、重複計費、WebSocket 記帳與 Bot 權杖隔離",
+      "en": "Fixed pool hold release, duplicate billing, Responses WS ledger, and bot token signing",
+      "ja": "プール仮押さえ解放・二重課金・WS 台帳記録・Bot トークン分離を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "加固工作树归档与交付锁序、远端脚本防护、多端推送与实时撤权",
+      "zh-TW": "加固工作樹歸檔與交付鎖序、遠端腳本防護、多端推送與即時撤權",
+      "en": "Hardened worktree archive locking, remote script checks, push broker, and peer revoke",
+      "ja": "ワークツリー保護・ロック順序・遠隔スクリプト・プッシュ基盤・権限失効を強化"
+    },
+    {
+      "type": "fix",
+      "zh": "修复远端模型失败丢输入、移动端竞态、Zellij 退出码与分屏路由问题",
+      "zh-TW": "修復遠端模型失敗丟輸入、行動端競態、Zellij 退出碼與分割路由問題",
+      "en": "Fixed RemoteModel prompt loss, mobile races, Zellij exit detection, and routing UI",
+      "ja": "遠隔モデルの入力消失・モバイル競合・Zellij 終了判定・ルーティング表示を修正"
+    }
+  ]
+}
