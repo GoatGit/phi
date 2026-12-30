@@ -263,11 +263,7 @@ def respond(request):
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
         private_dir(folder)
-<<<<<<< HEAD
-        state = json.loads((folder / "state.json").read_text())
-=======
         state = read_private_json(folder / "state.json")
->>>>>>> 5fb6929c (fix(runtime,super-agent): harden runtime_jobs/flow symlink and cap checks, event slug/HTTPS/timeout/dedup, and GH_HOST strip)
         if state["job"] != request["job"]:
             raise ValueError("ID already used for a different job")
         if state["status"] in ACTIVE:
