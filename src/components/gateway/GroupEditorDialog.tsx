@@ -30,7 +30,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
-import { GATEWAY_APPS, protocolCompatibleWith } from "./useGatewayCatalog";
+import { GATEWAY_APPS, supplierCompatibleWith } from "./useGatewayCatalog";
 
 const strategies: GatewayStrategy[] = [
   "ordered",
@@ -89,7 +89,12 @@ export function inferGroupApps(
         (s) => s.id === member.supplierId,
       );
       return (
-        !!supplier && protocolCompatibleWith(app, supplier.endpoint.protocol)
+        !!supplier &&
+        supplierCompatibleWith(
+          app,
+          supplier.endpoint.protocol,
+          supplier.endpoint.baseUrl,
+        )
       );
     }),
   );

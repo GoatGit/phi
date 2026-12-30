@@ -429,7 +429,7 @@ pub fn validate(catalog: &Catalog) -> Result<(), AppError> {
                     if !s.models.contains(&m.model)
                         || g.app_ids
                             .iter()
-                            .any(|a| !compatible(a, &s.endpoint.protocol))
+                            .any(|a| !compatible_supplier(a, &s.endpoint))
                     {
                         return Err(invalid("gateway.invalidCandidate"));
                     }

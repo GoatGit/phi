@@ -279,7 +279,7 @@ fn normalize_group_apps(catalog: &mut Catalog) {
                                 .iter()
                                 .find(|candidate| &candidate.id == supplier)
                                 .is_some_and(|candidate| {
-                                    accept_protocol_for(id, &candidate.endpoint.protocol)
+                                    compatible_supplier(id, &candidate.endpoint)
                                 }),
                             _ => false,
                         })
@@ -446,6 +446,14 @@ fn valid_endpoint(endpoint: &Endpoint) -> bool {
 }
 fn compatible(app_id: &str, protocol: &str) -> bool {
     accept_protocol_for(app_id, protocol)
+}
+/// 订阅引擎自身支持 OpenAI Chat / Responses / Anthropic / Gemini 原生四协议，
+/// 因此除决策协议（typesafe）外，任何文本应用都可把订阅供应商放进路由组。
+fn compatible_supplier(app_id: &str, endpoint: &Endpoint) -> bool {
+    if subscriptions::subscription_id(&endpoint.base_url).is_some() && !typesafe::is_app(app_id) {
+        return true;
+    }
+    compatible(app_id, &endpoint.protocol)
 }
 fn secret_text(s: &str) -> bool {
     !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control)
@@ -1427,7 +1435,7 @@ impl Database {
                     .find(|s| s.id == c.supplier_id)
                     .ok_or_else(|| invalid("gateway.missingSupplier"))?;
                 if !s.models.contains(&c.model)
-                    || !compatible(&p.app_id, &s.endpoint.protocol)
+                    || !compatible_supplier(&p.app_id, &s.endpoint)
                     || !candidates.insert(&c.supplier_id)
                 {
                     return Err(invalid("gateway.invalidCandidate"));
@@ -1719,8 +1727,10 @@ impl Database {
                 serde_json::json!({}),
                 None,
             );
+            let is_subscription =
+                subscriptions::subscription_id(&supplier.endpoint.base_url).is_some();
             let (resolved_base, secret) =
-                match subscriptions::resolve(&supplier.endpoint.base_url, secret) {
+                match subscriptions::resolve_for_app(&supplier.endpoint.base_url, secret, app_id) {
                     Ok(value) => value,
                     Err(error) => {
                         log::warn!(
@@ -1732,7 +1742,11 @@ impl Database {
                     }
                 };
             let base = &resolved_base;
-            let protocol = &supplier.endpoint.protocol;
+            let protocol = if is_subscription && matches!(app_id, "gemini" | "antigravity") {
+                "gemini_native"
+            } else {
+                supplier.endpoint.protocol.as_str()
+            };
             let api_key_field: String = match (app_id, secret.auth_field.as_str()) {
                 ("claude" | "claude-desktop" | "codex" | "grokbuild", "ANTHROPIC_API_KEY") => {
                     "ANTHROPIC_API_KEY".to_string()
@@ -1748,7 +1762,7 @@ impl Database {
                 _ => "OPENAI_API_KEY".to_string(),
             };
             provider.meta = Some(ProviderMeta {
-                api_format: Some(protocol.clone()),
+                api_format: Some(protocol.to_string()),
                 api_key_field: Some(api_key_field.clone()),
                 ..Default::default()
             });
@@ -2734,6 +2748,71 @@ mod tests {
         db.save_gateway_catalog(loaded).unwrap();
         let saved = db.gateway_catalog().unwrap();
         assert!(saved.groups[0].app_ids.iter().any(|id| id == "pi"));
+    }
+
+    #[test]
+    fn antigravity_and_gemini_accept_subscription_suppliers_but_reject_plain_chat() {
+        let sub_endpoint = Endpoint {
+            protocol: "openai_chat".into(),
+            base_url: format!("{}antigravity", subscriptions::BASE),
+        };
+        let plain_chat = Endpoint {
+            protocol: "openai_chat".into(),
+            base_url: "https://api.deepseek.com/v1".into(),
+        };
+        assert!(compatible_supplier("antigravity", &sub_endpoint));
+        assert!(compatible_supplier("gemini", &sub_endpoint));
+        assert!(!compatible_supplier("typesafe", &sub_endpoint));
+        assert!(!compatible_supplier("antigravity", &plain_chat));
+        assert!(!compatible_supplier("gemini", &plain_chat));
+
+        let db = memory_db();
+        let mut sub_supplier = test_supplier("sub-agy");
+        sub_supplier.endpoint = sub_endpoint;
+        seed_secret(&db, "sub-agy", "managed-subscription", "OPENAI_API_KEY");
+        let mut catalog = catalog_with(vec![sub_supplier], vec![]);
+        catalog.groups.push(routing::RouteGroup {
+            id: "phi-subdirect.antigravity.sub-agy".into(),
+            name: "Antigravity".into(),
+            enabled: true,
+            app_ids: vec!["antigravity".into()],
+            strategy: routing::Strategy::Ordered,
+            members: vec![routing::GroupMember {
+                id: "phi-subdirect.antigravity.sub-agy.m1".into(),
+                supplier_id: Some("sub-agy".into()),
+                group_id: None,
+                model: "routed-model".into(),
+                enabled: true,
+                weight: 100,
+            }],
+            manual_member_id: None,
+            session_affinity: false,
+            affinity_ttl_seconds: 600,
+            failover: false,
+            max_attempts: 1,
+            streaming_first_byte_timeout: 60,
+            streaming_idle_timeout: 120,
+            non_streaming_timeout: 120,
+            classifier: None,
+            rules: vec![],
+        });
+        db.save_gateway_catalog(catalog)
+            .expect("subscription supplier should be allowed for antigravity");
+
+        let saved = db.gateway_catalog().unwrap();
+        let mut normalized = saved;
+        normalized.groups[0].id = "grp-sub-only".into();
+        normalized.groups[0].members[0].id = "grp-sub-only.m1".into();
+        normalize_group_apps(&mut normalized);
+        assert!(normalized.groups[0]
+            .app_ids
+            .iter()
+            .any(|id| id == "antigravity"));
+        assert!(normalized.groups[0].app_ids.iter().any(|id| id == "gemini"));
+        assert!(!normalized.groups[0]
+            .app_ids
+            .iter()
+            .any(|id| id == "typesafe"));
     }
 
     #[test]
