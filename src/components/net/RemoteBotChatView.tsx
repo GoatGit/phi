@@ -1286,7 +1286,18 @@ export function RemoteBotChatView({
                     engines.map((eng) => (
                       <DropdownMenuSub key={eng.id}>
                         <DropdownMenuSubTrigger className="text-[12px]">
-                          <span>{eng.label || botEngineLabel(eng.id)}</span>
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate">
+                              {eng.label || botEngineLabel(eng.id)}
+                            </span>
+                            {eng.configured && (
+                              <span className="max-w-[160px] truncate text-[9.5px] leading-tight text-fg-3">
+                                {eng.isRouted && eng.routeLabel
+                                  ? `已接路由：${eng.routeLabel}`
+                                  : "未接路由 · 远端直连"}
+                              </span>
+                            )}
+                          </span>
                         </DropdownMenuSubTrigger>
                         <DropdownMenuSubContent className="max-h-60 overflow-y-auto">
                           <DropdownMenuItem
