@@ -455,6 +455,36 @@ fn compatible_supplier(app_id: &str, endpoint: &Endpoint) -> bool {
     }
     compatible(app_id, &endpoint.protocol)
 }
+fn group_has_compatible_leaf(
+    catalog: &Catalog,
+    group_id: &str,
+    app_id: &str,
+    depth: usize,
+) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let Some(group) = catalog
+        .groups
+        .iter()
+        .find(|g| g.id == group_id && g.enabled)
+    else {
+        return false;
+    };
+    group.members.iter().filter(|m| m.enabled).any(|m| {
+        if let Some(sup_id) = m.supplier_id.as_deref() {
+            catalog
+                .suppliers
+                .iter()
+                .find(|s| s.id == sup_id)
+                .is_some_and(|s| compatible_supplier(app_id, &s.endpoint))
+        } else if let Some(child_id) = m.group_id.as_deref() {
+            group_has_compatible_leaf(catalog, child_id, app_id, depth + 1)
+        } else {
+            false
+        }
+    })
+}
 fn secret_text(s: &str) -> bool {
     !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control)
 }
@@ -1540,10 +1570,49 @@ impl Database {
         // 三方应用（`tool = external`）的请求以入口协议的协议身份参与选组，但轨迹要
         // 同时记下它自己的身份：`app_id` 始终是真正被借用的应用身份。
         let uses_external_key = crate::proxy::ledger_observer::has_access_binding();
-        let app_type = uses_external_key.then(|| app_id.to_string());
+        let mut app_type = uses_external_key.then(|| app_id.to_string());
         let catalog = self.gateway_catalog()?;
         let policy = if uses_external_key {
             routing::matched_unbound_policy(&catalog, app_id, model)?
+        } else if app_id == "pi" {
+            let bot_app = crate::proxy::ledger_observer::bot_id()
+                .and_then(|id| {
+                    self.router_settings()
+                        .ok()?
+                        .agents
+                        .into_iter()
+                        .find(|a| a.id == id)
+                        .map(|a| {
+                            a.app_id
+                                .trim()
+                                .parse::<AppType>()
+                                .map(|t| t.as_str().to_string())
+                                .unwrap_or_else(|_| a.app_id.trim().to_string())
+                        })
+                })
+                .filter(|id| !id.is_empty() && id != "pi");
+            if let Some(bot_app_id) = bot_app {
+                if let Some(group) = routing::app_routed_group(&catalog, &bot_app_id) {
+                    if !group_has_compatible_leaf(&catalog, &group.id, "pi", 0) {
+                        return Err(invalid("gateway.invalidCandidate"));
+                    }
+                    let mut policy = routing::group_policy(&catalog, &bot_app_id, &group.id, "")?;
+                    if let Some(conn) = routing::app_connection(&catalog, &bot_app_id) {
+                        policy.id = conn.id.clone();
+                    }
+                    policy.request_model =
+                        match routing::resolve_group_alias(&catalog, &bot_app_id, model) {
+                            Some((_, pinned)) => pinned,
+                            None => model.to_string(),
+                        };
+                    app_type = Some(bot_app_id);
+                    Some(policy)
+                } else {
+                    routing::matched_policy(&catalog, app_id, model)?
+                }
+            } else {
+                routing::matched_policy(&catalog, app_id, model)?
+            }
         } else {
             routing::matched_policy(&catalog, app_id, model)?
         };

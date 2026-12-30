@@ -874,9 +874,16 @@ fn is_model_routable_in_gateway(db: &Database, model: &str) -> bool {
             .any(|g| g.enabled && g.members.iter().any(|m| m.enabled && m.model == model))
 }
 
+fn routed_models_for_app(db: &Database, app_id: &str) -> Option<Vec<String>> {
+    let catalog = db.gateway_catalog().ok()?;
+    crate::gateway::routing::app_routed_group(&catalog, app_id)?;
+    let models = crate::gateway::routing::app_routed_models(&catalog, app_id);
+    (!models.is_empty()).then_some(models)
+}
+
 /// 严格按 Bot 所选底层引擎（`app_id`）解析当前生效模型（SSOT）：
 /// 忽略历史陈旧的 `bot.model` 字段，避免界面展示模型与实际执行模型分裂。
-/// 若引擎配置的是原生账号模型且未接入本地 `/pi/v1` 网关目录，则在存在全局路由默认模型时安全回退，避免网关 404。
+/// 若该引擎已在「路由」里配置了启用的路由组/订阅，则统一使用路由模型，绝不回落到本机直连模型。
 pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<String, String> {
     let episode_fallback = db
         .router_settings()
@@ -885,6 +892,24 @@ pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<Stri
         .filter(|m| !m.is_empty());
 
     if let Ok(engine_app) = bot.app_id.trim().parse::<crate::app_config::AppType>() {
+        if let Some(routed_models) = routed_models_for_app(db, engine_app.as_str()) {
+            if let Some(chat_model) = bot
+                .chat_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            {
+                if routed_models
+                    .iter()
+                    .any(|m| m.eq_ignore_ascii_case(chat_model))
+                    || chat_model.starts_with("group/")
+                        && is_model_routable_in_gateway(db, chat_model)
+                {
+                    return Ok(chat_model.to_string());
+                }
+            }
+            return Ok(routed_models[0].clone());
+        }
         let models = crate::bots::domain::engine_models_in_db(db, &engine_app);
         if let Some(chat_model) = bot
             .chat_model
@@ -1802,11 +1827,14 @@ pub(crate) async fn invoke_bot_chat_inner(
 ) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
     let is_antigravity = bot.app_id.trim().eq_ignore_ascii_case("antigravity");
-    let routable_in_gateway = app
+    let (app_routed, routable_in_gateway) = app
         .try_state::<crate::store::AppState>()
-        .map(|s| is_model_routable_in_gateway(&s.db, &model))
-        .unwrap_or(false);
-    if is_antigravity && !routable_in_gateway {
+        .map(|s| {
+            let routed = routed_models_for_app(&s.db, bot.app_id.trim()).is_some();
+            (routed, is_model_routable_in_gateway(&s.db, &model))
+        })
+        .unwrap_or((false, false));
+    if is_antigravity && !app_routed && !routable_in_gateway {
         let ctx = thread_id.map(|tid| (app, tid, bot));
         return invoke_antigravity_cli(
             &model,
@@ -3098,6 +3126,93 @@ mod tests {
         let db = Database::memory().expect("memory db");
         assert!(!is_model_routable_in_gateway(&db, "Gemini 4 Neon (High)"));
         assert!(!is_model_routable_in_gateway(&db, "group/default"));
+    }
+
+    #[test]
+    fn routed_antigravity_bot_prefers_route_group_over_native_agy_model() {
+        let db = Database::memory().expect("memory db");
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        // Create a subscription supplier (stored as openai_chat) and bind antigravity to it.
+        let catalog = db
+            .create_gateway_supplier(crate::gateway::SupplierUpsert {
+                name: Some("Antigravity Sub".into()),
+                endpoint: Some(crate::gateway::Endpoint {
+                    protocol: "openai_chat".into(),
+                    base_url: format!("{}antigravity", crate::gateway::subscriptions::BASE),
+                }),
+                models: Some(vec!["gemini-2.5-pro".into()]),
+                revision: Some(0),
+                api_key: Some("managed-subscription".into()),
+                auth_field: Some("OPENAI_API_KEY".into()),
+            })
+            .expect("create sub supplier");
+        let sup_id = catalog.suppliers[0].id.clone();
+        let group_id = format!("phi-subdirect.antigravity.{sup_id}");
+        let mut next = catalog;
+        next.groups.push(crate::gateway::routing::RouteGroup {
+            id: group_id.clone(),
+            name: "Antigravity Sub".into(),
+            enabled: true,
+            app_ids: vec!["antigravity".into()],
+            strategy: crate::gateway::routing::Strategy::Ordered,
+            members: vec![crate::gateway::routing::GroupMember {
+                id: format!("{group_id}.m1"),
+                supplier_id: Some(sup_id),
+                group_id: None,
+                model: "gemini-2.5-pro".into(),
+                enabled: true,
+                weight: 100,
+            }],
+            manual_member_id: None,
+            session_affinity: false,
+            affinity_ttl_seconds: 600,
+            failover: false,
+            max_attempts: 1,
+            streaming_first_byte_timeout: 60,
+            streaming_idle_timeout: 120,
+            non_streaming_timeout: 120,
+            classifier: None,
+            rules: vec![],
+        });
+        next.policies.push(crate::gateway::RoutePolicy {
+            id: crate::gateway::routing::connection_id("antigravity"),
+            name: "Antigravity".into(),
+            app_id: "antigravity".into(),
+            match_model: String::new(),
+            priority: 0,
+            enabled: true,
+            failover: true,
+            group_id: Some(group_id),
+            candidates: vec![],
+            request_model: String::new(),
+        });
+        db.save_gateway_catalog(next).expect("save routed catalog");
+
+        let bot = RouterAgent {
+            id: "lead".into(),
+            app_id: "antigravity".into(),
+            chat_model: Some("Gemini Neon (High)".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_bot_model_for_db(&db, &bot).expect("resolve routed model"),
+            "gemini-2.5-pro"
+        );
+        assert_eq!(
+            routed_models_for_app(&db, "antigravity"),
+            Some(vec!["gemini-2.5-pro".to_string()])
+        );
+
+        let entries =
+            crate::bots::domain::list_engine_catalog_in(tmp.path(), &db).expect("catalog");
+        let agy = entries
+            .into_iter()
+            .find(|e| e.id == "antigravity")
+            .expect("antigravity entry");
+        assert!(agy.configured);
+        assert_eq!(agy.active_model.as_deref(), Some("gemini-2.5-pro"));
+        assert_eq!(agy.available_models, vec!["gemini-2.5-pro".to_string()]);
     }
 
     #[test]

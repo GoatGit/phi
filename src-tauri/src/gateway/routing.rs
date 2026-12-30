@@ -645,6 +645,29 @@ pub fn app_connection<'a>(catalog: &'a Catalog, app_id: &str) -> Option<&'a Rout
         .find(|p| p.id == id && p.app_id == app_id)
 }
 
+/// 若该应用在「路由」页已接入并启用了某个路由组（含订阅直连组），返回该组。
+pub(crate) fn app_routed_group<'a>(catalog: &'a Catalog, app_id: &str) -> Option<&'a RouteGroup> {
+    let conn = app_connection(catalog, app_id)?;
+    if !conn.enabled {
+        return None;
+    }
+    let group_id = conn.group_id.as_deref()?;
+    catalog
+        .groups
+        .iter()
+        .find(|g| g.id == group_id && g.enabled && g.app_ids.iter().any(|a| a == app_id))
+}
+
+/// 返回该应用在「路由」页已接入路由组的全部启用模型（去重、保持成员顺序）。
+pub(crate) fn app_routed_models(catalog: &Catalog, app_id: &str) -> Vec<String> {
+    let Some(group) = app_routed_group(catalog, app_id) else {
+        return Vec::new();
+    };
+    let mut models = Vec::new();
+    collect_group_models(catalog, &group.id, &mut models, 0);
+    models
+}
+
 pub fn group_policy(
     catalog: &Catalog,
     app_id: &str,
@@ -722,7 +745,12 @@ pub fn published_models(catalog: &Catalog, app_id: &str) -> Vec<String> {
     models
 }
 
-fn collect_group_models(catalog: &Catalog, group_id: &str, models: &mut Vec<String>, depth: usize) {
+pub(crate) fn collect_group_models(
+    catalog: &Catalog,
+    group_id: &str,
+    models: &mut Vec<String>,
+    depth: usize,
+) {
     if depth > 8 {
         return;
     }

@@ -35,6 +35,7 @@ struct Active {
     app: String,
     app_handle: Option<tauri::AppHandle>,
     binding: Option<crate::access::Binding>,
+    bot_id: Option<String>,
     attempt: Mutex<Option<u64>>,
     /// 外部接入密钥的请求会额外写一条用量明细，供用量页按密钥统计。
     logging: bool,
@@ -161,6 +162,12 @@ pub fn current_attempt() -> Option<u64> {
 }
 pub fn request_id() -> Option<String> {
     ACTIVE.try_with(|active| active.id.clone()).ok()
+}
+pub(crate) fn bot_id() -> Option<String> {
+    ACTIVE
+        .try_with(|active| active.bot_id.clone())
+        .ok()
+        .flatten()
 }
 pub fn session_namespace() -> Option<String> {
     ACTIVE
@@ -516,6 +523,7 @@ where
         record
     } else {
         let key = bot_id
+            .as_deref()
             .map(|id| format!("bot:{id}"))
             .unwrap_or_else(|| format!("local:{}", identity.app));
         RequestRecord::new(identity.app, &key, None)
@@ -530,6 +538,7 @@ where
         app: identity.app.into(),
         app_handle: state.app_handle,
         binding: identity.binding.clone(),
+        bot_id,
         attempt: Mutex::new(None),
         logging,
         started: std::time::Instant::now(),
