@@ -4244,6 +4244,10 @@
     "configDetails": "設定の詳細",
     "configUrl": "設定ファイル URL",
     "configMergeError": "設定ファイルのマージに失敗しました",
+    "configRemoteConfirm": "このリンクはリモート設定ファイルを参照しています。内容を取得してプレビューする前に確認してください。",
+    "configFetchPreview": "取得してプレビュー",
+    "configFetching": "設定を取得中...",
+    "configRetryFetch": "再試行",
     "primaryEndpoint": "メイン",
     "mcp": {
       "title": "MCP サーバーを一括インポート",

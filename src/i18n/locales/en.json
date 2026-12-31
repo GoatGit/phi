@@ -4244,6 +4244,10 @@
     "configDetails": "Config Details",
     "configUrl": "Config File URL",
     "configMergeError": "Failed to merge configuration file",
+    "configRemoteConfirm": "This link references a remote configuration file. Confirm before fetching and previewing its content.",
+    "configFetchPreview": "Fetch and preview",
+    "configFetching": "Fetching config...",
+    "configRetryFetch": "Retry fetch",
     "primaryEndpoint": "Primary",
     "mcp": {
       "title": "Batch Import MCP Servers",
