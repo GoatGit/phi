@@ -4,7 +4,7 @@
 
 ## 开始使用 / Get started
 
-[五分钟体验视觉反馈](guides/workbench-first-run.md) · [工作台竞争力分析与投入路线图](design/workbench-competition-roadmap.md)
+[五分钟体验视觉反馈](guides/workbench-first-run.md) · [工作台竞争力分析与投入路线图](design/workbench-competition-roadmap.md) · [产品体验与可靠性审查（2026-12-30）](design/product-audit-2026-12-30.md)
 
 | 文档 / Guide | 简体中文 | English | 日本語 |
 | --- | --- | --- | --- |

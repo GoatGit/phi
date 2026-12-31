@@ -2,7 +2,7 @@
 
 This page lists known, expected limitations in the current PHI release. It does not replace the [security policy](../SECURITY.md) or issue tracking: report reproducible bugs through [GitHub Issues](https://github.com/GoatGit/phi/issues/new/choose), and security vulnerabilities through the [private channel](../SECURITY.md#reporting-a-vulnerability--报告漏洞).
 
-Applies to desktop `v2.0.7`, mobile `mobile-v0.1.4`, and the current release process. This page will be updated when a limitation is resolved.
+Applies to desktop `v2.0.8`, mobile `mobile-v0.1.4`, and the current release process. This page will be updated when a limitation is resolved.
 
 ## Installer signing
 
