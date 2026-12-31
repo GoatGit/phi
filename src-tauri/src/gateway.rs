@@ -1101,10 +1101,38 @@ impl Database {
         if !dropped.is_empty() {
             let mut catalog = read_catalog(&tx)?;
             catalog.suppliers.retain(|s| !dropped.contains(&s.id));
+            for g in &mut catalog.groups {
+                g.members.retain(|m| {
+                    !m.supplier_id
+                        .as_deref()
+                        .is_some_and(|sid| dropped.contains(sid))
+                });
+                if let Some(manual_id) = g.manual_member_id.as_deref() {
+                    if !g.members.iter().any(|m| m.id == manual_id) {
+                        g.manual_member_id = None;
+                    }
+                }
+                g.rules
+                    .retain(|r| g.members.iter().any(|m| m.id == r.member_id));
+                if g.classifier
+                    .as_ref()
+                    .is_some_and(|c| dropped.contains(&c.supplier_id))
+                {
+                    g.classifier = None;
+                    for r in &mut g.rules {
+                        r.enabled = false;
+                    }
+                }
+                if g.members.is_empty() || !g.members.iter().any(|m| m.enabled) {
+                    g.enabled = false;
+                }
+            }
             for p in &mut catalog.policies {
                 p.candidates.retain(|c| !dropped.contains(&c.supplier_id));
             }
-            catalog.policies.retain(|p| !p.candidates.is_empty());
+            catalog
+                .policies
+                .retain(|p| p.group_id.is_some() || !p.candidates.is_empty());
             catalog.revision += 1;
             let payload = serde_json::to_string(&catalog).map_err(db_error)?;
             tx.execute("INSERT INTO gateway_catalog(id,payload) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", [payload]).map_err(db_error)?;
@@ -3580,6 +3608,130 @@ mod tests {
                 body: None
             }),
             "request_rejected"
+        );
+    }
+
+    #[test]
+    fn dropping_legacy_supplier_preserves_group_policies_and_prunes_dangling_refs() {
+        let db = memory_db();
+        let good = test_supplier("sup-good");
+        let mut bad = test_supplier("sup-bad");
+        bad.credential = Some(CredentialRef {
+            app_id: "claude".into(),
+            provider_id: "missing-provider".into(),
+        });
+
+        let mut grp = routing::RouteGroup {
+            id: "grp-main".into(),
+            name: "Main Group".into(),
+            enabled: true,
+            app_ids: vec!["claude".into()],
+            strategy: routing::Strategy::Ordered,
+            members: vec![
+                routing::GroupMember {
+                    id: "m-good".into(),
+                    supplier_id: Some("sup-good".into()),
+                    model: "claude-sonnet-4-5".into(),
+                    group_id: None,
+                    enabled: true,
+                    weight: 1,
+                },
+                routing::GroupMember {
+                    id: "m-bad".into(),
+                    supplier_id: Some("sup-bad".into()),
+                    model: "claude-sonnet-4-5".into(),
+                    group_id: None,
+                    enabled: true,
+                    weight: 1,
+                },
+            ],
+            manual_member_id: Some("m-bad".into()),
+            session_affinity: false,
+            affinity_ttl_seconds: 1800,
+            failover: true,
+            max_attempts: 2,
+            streaming_first_byte_timeout: 30,
+            streaming_idle_timeout: 60,
+            non_streaming_timeout: 120,
+            classifier: Some(routing::Classifier {
+                supplier_id: "sup-bad".into(),
+                model: "claude-sonnet-4-5".into(),
+            }),
+            rules: vec![
+                routing::IntentRule {
+                    id: "r-good".into(),
+                    name: "Good".into(),
+                    description: "route to good".into(),
+                    member_id: "m-good".into(),
+                    enabled: true,
+                },
+                routing::IntentRule {
+                    id: "r-bad".into(),
+                    name: "Bad".into(),
+                    description: "route to bad".into(),
+                    member_id: "m-bad".into(),
+                    enabled: true,
+                },
+            ],
+        };
+        let conn_policy = RoutePolicy {
+            id: "connection/claude".into(),
+            name: "Claude Connection".into(),
+            app_id: "claude".into(),
+            match_model: String::new(),
+            request_model: String::new(),
+            priority: 1,
+            enabled: true,
+            failover: false,
+            group_id: Some("grp-main".into()),
+            candidates: Vec::new(),
+        };
+        let bad_direct_policy = test_policy("p-bad", "claude", "", 2, false, &["sup-bad"]);
+        let mut catalog = catalog_with(vec![good, bad], vec![conn_policy, bad_direct_policy]);
+        grp.id = "grp-main".into();
+        catalog.groups.push(grp);
+
+        seed_legacy_catalog(&db, &catalog);
+        seed_secret(&db, "sup-good", "sk-good", "ANTHROPIC_AUTH_TOKEN");
+
+        let healed = db.gateway_catalog().expect("healed catalog");
+        // Healthy supplier stays; unmigratable legacy supplier dropped.
+        assert_eq!(
+            healed
+                .suppliers
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["sup-good"]
+        );
+        // Group policy (connection/claude) MUST survive even though candidates is empty.
+        assert!(
+            healed.policies.iter().any(|p| p.id == "connection/claude" && p.group_id.as_deref() == Some("grp-main")),
+            "group policy connection/claude must be preserved when another legacy supplier is dropped"
+        );
+        assert!(
+            !healed.policies.iter().any(|p| p.id == "p-bad"),
+            "empty non-group policy must still be pruned"
+        );
+        // Dangling supplier references in group must be cleaned.
+        let g = healed
+            .groups
+            .iter()
+            .find(|g| g.id == "grp-main")
+            .expect("grp-main");
+        assert_eq!(
+            g.members.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["m-good"]
+        );
+        assert!(g.manual_member_id.is_none());
+        assert!(g.classifier.is_none());
+        assert_eq!(
+            g.rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["r-good"]
+        );
+        assert!(
+            !g.rules[0].enabled,
+            "rule must be disabled when classifier is dropped"
         );
     }
 }
