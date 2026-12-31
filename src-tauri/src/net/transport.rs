@@ -4231,77 +4231,81 @@ async fn handle_extended_op(
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
-            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
             let root = s("root");
             let task_id = s("taskId");
-            let mode = match s("mode") {
-                "squash" => crate::super_agent::review::DeliverMode::Squash,
-                "pr" => crate::super_agent::review::DeliverMode::Pr,
-                _ => crate::super_agent::review::DeliverMode::Merge,
-            };
-            let ws = match crate::tasks::commands::open_in(db, root) {
-                Ok(ws) => ws,
-                Err(e) => return Some(mesh_err(id, e)),
-            };
-            let detail = match crate::tasks::repository::read(&ws, task_id) {
-                Ok(d) => d,
-                Err(e) => return Some(mesh_err(id, e)),
-            };
-            let (Some(wt), Some(br)) = (
-                detail.task.worktree.as_deref(),
-                detail.task.branch.as_deref(),
-            ) else {
-                return Some(mesh_err(id, "no-worktree"));
-            };
-            let worktrees_root = match ws.root.join(".worktrees").canonicalize() {
-                Ok(p) => p,
-                Err(_) => return Some(mesh_err(id, "worktree-missing")),
-            };
-            let wt_canon = match std::path::Path::new(wt).canonicalize() {
-                Ok(p) => p,
-                Err(_) => return Some(mesh_err(id, "worktree-missing")),
-            };
-            if !wt_canon.starts_with(&worktrees_root) {
-                return Some(mesh_err(id, "worktree-outside-repo"));
-            }
-            if br.starts_with('-') || br.contains('\0') {
-                return Some(mesh_err(id, "invalid-branch"));
-            }
+            let mode_raw = s("mode");
             let msg = p
                 .get("commitMessage")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            let root_s = ws.root.to_string_lossy().into_owned();
-            let wt_s = wt_canon.to_string_lossy().into_owned();
-            let br_s = br.to_string();
-            let base_s = detail.task.base.clone();
-            let file_s = detail.task.file.clone();
-            let tid_s = detail.task.id.clone();
-            let title_s = detail.task.title.clone();
-            let body_s = detail.body.clone();
+            let prep = match prepare_remote_review_deliver(db, root, task_id, mode_raw) {
+                Ok(p) => p,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
+            let prep_keep_for_review = prep.keep_for_review;
             let res = tokio::task::spawn_blocking(move || {
-                crate::super_agent::review::deliver_worktree(
+                let res = crate::super_agent::review::deliver_worktree(
                     &crate::super_agent::review::DeliverInput {
-                        repo_root: &root_s,
-                        worktree: &wt_s,
-                        branch: &br_s,
-                        base: base_s.as_deref(),
-                        card_file: &file_s,
-                        task_id: &tid_s,
-                        title: &title_s,
-                        pr_body: &body_s,
-                        mode,
+                        repo_root: &prep.root_s,
+                        worktree: &prep.wt_s,
+                        branch: &prep.br_s,
+                        base: prep.base_s.as_deref(),
+                        card_file: &prep.file_s,
+                        task_id: &prep.tid_s,
+                        title: &prep.title_s,
+                        pr_body: &prep.body_s,
+                        mode: prep.mode,
                         commit_message: msg.as_deref(),
                     },
-                )
+                );
+                (res, prep.guard)
             })
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r);
-            Some(match res {
-                Ok(delivered) => mesh_ok(id, json!({ "result": delivered })),
-                Err(e) => mesh_err(id, e),
-            })
+            .await;
+            let (delivered, _guard) = match res {
+                Ok((Ok(d), g)) => (d, g),
+                Ok((Err(e), _)) => return Some(mesh_err(id, e)),
+                Err(e) => return Some(mesh_err(id, e.to_string())),
+            };
+            if let Ok(ws) = crate::tasks::commands::open_in(db, root) {
+                let summary = match (&delivered.pr_url, &delivered.target_branch, &delivered.commit) {
+                    (Some(url), _, _) => format!("已推送分支 `{}` 并创建 PR：{}", delivered.branch, url),
+                    (None, Some(target), Some(sha)) => {
+                        format!("已通过 {} 合入 `{}`（提交 {}）", delivered.mode, target, sha)
+                    }
+                    _ => format!("已交付分支 `{}`（{}）", delivered.branch, delivered.mode),
+                };
+                let line = format!("{} · {summary}", crate::tasks::document::timestamp());
+                let _ = crate::tasks::repository::append_section_notes(
+                    &ws,
+                    task_id,
+                    "交付记录",
+                    &[line],
+                    None,
+                );
+                if !prep_keep_for_review {
+                    if let Ok(fresh) = crate::tasks::repository::read(&ws, task_id) {
+                        if fresh.task.status != "Done" {
+                            let _ = crate::tasks::repository::set_status(
+                                &ws,
+                                task_id,
+                                "Done",
+                                &fresh.task.fingerprint,
+                            );
+                        }
+                    }
+                    let now = crate::super_agent::store::now_ms();
+                    let ws_root = ws.root.to_string_lossy().into_owned();
+                    let _ = db.set_router_state(
+                        &ws_root,
+                        task_id,
+                        crate::super_agent::model::RunState::Idle,
+                        Some(&summary),
+                        now,
+                    );
+                    let _ = db.release_router_lease(&ws_root, task_id);
+                }
+            }
+            Some(mesh_ok(id, json!({ "result": delivered })))
         }
 
         // ── P2: 远程文件编辑与受限搜索 ──────────────────────────────────
@@ -4995,6 +4999,79 @@ pub async fn ping_peer_with_options(
     }
 }
 
+struct PreparedRemoteDeliver {
+    mode: crate::super_agent::review::DeliverMode,
+    root_s: String,
+    wt_s: String,
+    br_s: String,
+    base_s: Option<String>,
+    file_s: String,
+    tid_s: String,
+    title_s: String,
+    body_s: String,
+    keep_for_review: bool,
+    guard: crate::super_agent::delivery_gate::DeliveryGuard,
+}
+
+fn parse_deliver_mode(raw: &str) -> Result<crate::super_agent::review::DeliverMode, String> {
+    match raw {
+        "merge" => Ok(crate::super_agent::review::DeliverMode::Merge),
+        "squash" => Ok(crate::super_agent::review::DeliverMode::Squash),
+        "pr" => Ok(crate::super_agent::review::DeliverMode::Pr),
+        _ => Err("invalid-mode".into()),
+    }
+}
+
+fn prepare_remote_review_deliver(
+    db: &crate::Database,
+    root: &str,
+    task_id: &str,
+    mode_raw: &str,
+) -> Result<PreparedRemoteDeliver, String> {
+    let mode = parse_deliver_mode(mode_raw)?;
+    let ws = crate::tasks::commands::open_in(db, root)?;
+    let guard = crate::super_agent::delivery_gate::DeliveryGuard::acquire(&ws.root)?;
+    let detail = crate::tasks::repository::read(&ws, task_id)?;
+    if detail.task.status == "Done" {
+        return Err("task-already-delivered".into());
+    }
+    let (Some(wt), Some(br)) = (
+        detail.task.worktree.as_deref(),
+        detail.task.branch.as_deref(),
+    ) else {
+        return Err("no-worktree".into());
+    };
+    let worktrees_root = ws
+        .root
+        .join(".worktrees")
+        .canonicalize()
+        .map_err(|_| "worktree-missing".to_string())?;
+    let wt_canon = std::path::Path::new(wt)
+        .canonicalize()
+        .map_err(|_| "worktree-missing".to_string())?;
+    if !wt_canon.starts_with(&worktrees_root) {
+        return Err("worktree-outside-repo".into());
+    }
+    if br.starts_with('-') || br.contains('\0') {
+        return Err("invalid-branch".into());
+    }
+    let keep_for_review = mode == crate::super_agent::review::DeliverMode::Pr
+        && crate::super_agent::delivery_gate::required(&ws.root)?;
+    Ok(PreparedRemoteDeliver {
+        mode,
+        root_s: ws.root.to_string_lossy().into_owned(),
+        wt_s: wt_canon.to_string_lossy().into_owned(),
+        br_s: br.to_string(),
+        base_s: detail.task.base,
+        file_s: detail.task.file,
+        tid_s: detail.task.id,
+        title_s: detail.task.title,
+        body_s: detail.body,
+        keep_for_review,
+        guard,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5579,5 +5656,38 @@ mod tests {
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
             1
         );
+    }
+
+    #[test]
+    fn remote_review_deliver_enforces_mode_done_and_delivery_guard() {
+        let db = crate::Database::memory().expect("db");
+        let tmp = tempfile::tempdir().expect("tmp");
+        let ws = crate::tasks::document::initialize(tmp.path(), "phi").expect("init");
+        let root = ws.root.to_string_lossy().into_owned();
+        db.add_task_workspace(&root).expect("register");
+        let created = crate::tasks::repository::create(
+            &ws,
+            &crate::tasks::model::NewTask {
+                title: "已交付任务".into(),
+                status: Some("Done".into()),
+                ..Default::default()
+            },
+        )
+        .expect("create");
+
+        // 1. 未知 mode 必须返回 invalid-mode
+        let bad_mode = prepare_remote_review_deliver(&db, &root, &created.task.id, "rebase");
+        assert_eq!(bad_mode.err().as_deref(), Some("invalid-mode"));
+
+        // 2. 同一仓库已有 DeliveryGuard 占用时必须立即返回 delivery-in-progress
+        let _held =
+            crate::super_agent::delivery_gate::DeliveryGuard::acquire(&ws.root).expect("guard");
+        let busy = prepare_remote_review_deliver(&db, &root, &created.task.id, "merge");
+        assert_eq!(busy.err().as_deref(), Some("delivery-in-progress"));
+        drop(_held);
+
+        // 3. 已 Done 卡片必须拒绝重复交付
+        let already = prepare_remote_review_deliver(&db, &root, &created.task.id, "squash");
+        assert_eq!(already.err().as_deref(), Some("task-already-delivered"));
     }
 }
