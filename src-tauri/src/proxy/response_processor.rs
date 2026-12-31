@@ -787,6 +787,121 @@ async fn log_usage_internal_with_semantics(
     }
 }
 
+const MAX_SSE_INSPECT_BUFFER_BYTES: usize = 2 * 1024 * 1024;
+
+fn find_sse_delimiter_end(data: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < data.len() {
+        if data[i] == b'\n' && i + 1 < data.len() && data[i + 1] == b'\n' {
+            return Some(i + 2);
+        }
+        if data[i] == b'\r'
+            && i + 3 < data.len()
+            && data[i + 1] == b'\n'
+            && data[i + 2] == b'\r'
+            && data[i + 3] == b'\n'
+        {
+            return Some(i + 4);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn inspect_sse_chunk(
+    buffer: &mut String,
+    utf8_remainder: &mut Vec<u8>,
+    dropping_oversize: &mut bool,
+    drop_tail: &mut Vec<u8>,
+    bytes: &[u8],
+    tag: &str,
+) -> Vec<String> {
+    let mut events = Vec::new();
+    let mut slice = bytes;
+
+    while !slice.is_empty() {
+        if *dropping_oversize {
+            let mut probe = Vec::with_capacity(drop_tail.len() + slice.len().min(4));
+            probe.extend_from_slice(drop_tail);
+            let prefix_len = slice.len().min(4);
+            probe.extend_from_slice(&slice[..prefix_len]);
+            let end = if let Some(idx) = find_sse_delimiter_end(&probe) {
+                if idx >= drop_tail.len() {
+                    Some(idx - drop_tail.len())
+                } else {
+                    Some(0)
+                }
+            } else {
+                find_sse_delimiter_end(slice)
+            };
+            if let Some(after) = end {
+                *dropping_oversize = false;
+                drop_tail.clear();
+                slice = &slice[after..];
+                continue;
+            }
+            drop_tail.clear();
+            let keep = slice.len().min(3);
+            drop_tail.extend_from_slice(&slice[slice.len() - keep..]);
+            return events;
+        }
+
+        if buffer
+            .len()
+            .saturating_add(utf8_remainder.len())
+            .saturating_add(slice.len())
+            <= MAX_SSE_INSPECT_BUFFER_BYTES
+        {
+            crate::proxy::sse::append_utf8_safe(buffer, utf8_remainder, slice);
+            while let Some(event_text) = take_sse_block(buffer) {
+                events.push(event_text);
+            }
+            return events;
+        }
+
+        // Try draining any complete block before dropping an oversize event.
+        if let Some(after) = find_sse_delimiter_end(slice) {
+            let head = &slice[..after];
+            if buffer
+                .len()
+                .saturating_add(utf8_remainder.len())
+                .saturating_add(head.len())
+                <= MAX_SSE_INSPECT_BUFFER_BYTES
+            {
+                crate::proxy::sse::append_utf8_safe(buffer, utf8_remainder, head);
+                while let Some(event_text) = take_sse_block(buffer) {
+                    events.push(event_text);
+                }
+                slice = &slice[after..];
+                continue;
+            }
+            buffer.clear();
+            utf8_remainder.clear();
+            drop_tail.clear();
+            log::warn!(
+                "[{tag}] SSE 观测缓冲超过 {} 字节上限，跳过当前超长事件",
+                MAX_SSE_INSPECT_BUFFER_BYTES
+            );
+            slice = &slice[after..];
+            continue;
+        }
+
+        buffer.clear();
+        utf8_remainder.clear();
+        drop_tail.clear();
+        let keep = slice.len().min(3);
+        drop_tail.extend_from_slice(&slice[slice.len() - keep..]);
+        *dropping_oversize = true;
+        log::warn!(
+            "[{tag}] SSE 观测缓冲超过 {} 字节上限，跳过当前超长事件",
+            MAX_SSE_INSPECT_BUFFER_BYTES
+        );
+        return events;
+    }
+
+    events
+}
+
 /// 创建带日志记录和超时控制的透传流
 pub(crate) fn create_logged_passthrough_stream(
     stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
@@ -799,6 +914,8 @@ pub(crate) fn create_logged_passthrough_stream(
         let _conn_guard = connection_guard;
         let mut buffer = String::new();
         let mut utf8_remainder: Vec<u8> = Vec::new();
+        let mut dropping_oversize = false;
+        let mut drop_tail: Vec<u8> = Vec::new();
         let mut collector = usage_collector;
         let mut finish_guard = collector.clone().map(SseUsageFinishGuard::new);
         let inspect_sse_events =
@@ -854,10 +971,16 @@ pub(crate) fn create_logged_passthrough_stream(
                     }
                     is_first_chunk = false;
                     if inspect_sse_events {
-                        crate::proxy::sse::append_utf8_safe(&mut buffer, &mut utf8_remainder, &bytes);
-
+                        let events = inspect_sse_chunk(
+                            &mut buffer,
+                            &mut utf8_remainder,
+                            &mut dropping_oversize,
+                            &mut drop_tail,
+                            &bytes,
+                            tag,
+                        );
                         // 尝试解析并记录完整的 SSE 事件
-                        while let Some(event_text) = take_sse_block(&mut buffer) {
+                        for event_text in events {
                             if !event_text.trim().is_empty() {
                                 let event_name = event_text
                                     .lines()
@@ -1525,5 +1648,37 @@ mod tests {
             .map_err(|e| AppError::Database(e.to_string()))?;
         assert_eq!(count, 1);
         Ok(())
+    }
+
+    #[test]
+    fn sse_inspect_buffer_is_bounded_and_recovers_after_delimiter() {
+        let mut buffer = String::new();
+        let mut rem = Vec::new();
+        let mut dropping = false;
+        let mut tail = Vec::new();
+        let chunk = vec![b'a'; 512 * 1024];
+
+        for _ in 0..8 {
+            let events = inspect_sse_chunk(&mut buffer, &mut rem, &mut dropping, &mut tail, &chunk, "test");
+            assert!(events.is_empty());
+            assert!(
+                buffer.len() <= MAX_SSE_INSPECT_BUFFER_BYTES,
+                "SSE inspect buffer exceeded limit: {} bytes",
+                buffer.len()
+            );
+        }
+
+        // Delimiter ends the oversize event and allows subsequent events to parse normally.
+        let events = inspect_sse_chunk(
+            &mut buffer,
+            &mut rem,
+            &mut dropping,
+            &mut tail,
+            b"\n\ndata: {\"ok\":true}\n\n",
+            "test",
+        );
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("{\"ok\":true}"));
+        assert!(!dropping);
     }
 }
