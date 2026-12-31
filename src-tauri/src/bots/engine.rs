@@ -1001,14 +1001,20 @@ fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String
     })
 }
 
-fn resolve_authorized_mcp_servers(
-    app: &tauri::AppHandle,
+pub(crate) fn enforce_remote_connector_policy(bot: &mut RouterAgent, allow_connectors: bool) {
+    if !allow_connectors {
+        bot.allowed_connector_ids = Some(Vec::new());
+    }
+}
+
+pub(crate) fn resolve_authorized_mcp_servers_from_db(
+    db: &Database,
     bot: &RouterAgent,
 ) -> Vec<serde_json::Value> {
-    let Some(state) = app.try_state::<crate::store::AppState>() else {
+    if matches!(bot.allowed_connector_ids.as_deref(), Some([])) {
         return Vec::new();
-    };
-    let Ok(all_servers) = state.db.get_all_mcp_servers() else {
+    }
+    let Ok(all_servers) = db.get_all_mcp_servers() else {
         return Vec::new();
     };
     let allow_filter: Option<std::collections::HashSet<String>> =
@@ -1082,6 +1088,16 @@ fn resolve_authorized_mcp_servers(
         out.push(entry);
     }
     out
+}
+
+fn resolve_authorized_mcp_servers(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+) -> Vec<serde_json::Value> {
+    let Some(state) = app.try_state::<crate::store::AppState>() else {
+        return Vec::new();
+    };
+    resolve_authorized_mcp_servers_from_db(&state.db, bot)
 }
 
 fn normalize_agy_model_name(raw: &str) -> String {
@@ -1892,6 +1908,7 @@ pub(crate) async fn invoke_bot_chat_inner(
 /// 同一个群组可在同一对话流中随时切换 `@点名`、同题竞跑或自动接力；
 /// `continue_relay == true` 时固定按 `GroupMode::Relay` 续跑。
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub async fn send_message(
     app: &tauri::AppHandle,
     db: &Database,
@@ -1902,7 +1919,7 @@ pub async fn send_message(
     max_hops_override: Option<u32>,
     contender_bot_ids: Option<&[String]>,
 ) -> Result<SendMessageResult, AppError> {
-    send_message_with_attachments(
+    send_message_with_attachments_impl(
         app,
         db,
         thread_id,
@@ -1912,6 +1929,34 @@ pub async fn send_message(
         max_hops_override,
         contender_bot_ids,
         &[],
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_message_for_remote(
+    app: &tauri::AppHandle,
+    db: &Database,
+    thread_id: &str,
+    content: Option<String>,
+    continue_relay: bool,
+    mode_override: Option<GroupMode>,
+    max_hops_override: Option<u32>,
+    contender_bot_ids: Option<&[String]>,
+    allow_connectors: bool,
+) -> Result<SendMessageResult, AppError> {
+    send_message_with_attachments_impl(
+        app,
+        db,
+        thread_id,
+        content,
+        continue_relay,
+        mode_override,
+        max_hops_override,
+        contender_bot_ids,
+        &[],
+        allow_connectors,
     )
     .await
 }
@@ -1927,6 +1972,34 @@ pub async fn send_message_with_attachments(
     max_hops_override: Option<u32>,
     contender_bot_ids: Option<&[String]>,
     attached_paths: &[String],
+) -> Result<SendMessageResult, AppError> {
+    send_message_with_attachments_impl(
+        app,
+        db,
+        thread_id,
+        content,
+        continue_relay,
+        mode_override,
+        max_hops_override,
+        contender_bot_ids,
+        attached_paths,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_message_with_attachments_impl(
+    app: &tauri::AppHandle,
+    db: &Database,
+    thread_id: &str,
+    content: Option<String>,
+    continue_relay: bool,
+    mode_override: Option<GroupMode>,
+    max_hops_override: Option<u32>,
+    contender_bot_ids: Option<&[String]>,
+    attached_paths: &[String],
+    allow_connectors: bool,
 ) -> Result<SendMessageResult, AppError> {
     let thread = db
         .get_bot_thread(thread_id)?
@@ -1961,7 +2034,12 @@ pub async fn send_message_with_attachments(
     .await
     .unwrap_or((None, None, None));
 
-    let settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
+    let mut settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
+    if !allow_connectors {
+        for agent in &mut settings.agents {
+            enforce_remote_connector_policy(agent, false);
+        }
+    }
     // 落库用户消息与改写标题前先校验目标存在性与 Arena 人数，避免失败后留下孤儿消息。
     if thread.target_kind == ThreadTargetKind::Group {
         let pre_group = db
