@@ -53,6 +53,7 @@ export default function LiveBrowser({
   const [changes, setChanges] = useState<ReturnType<typeof compareSamples>>();
   const [sample, setSample] = useState<BrowserSample>();
   const [width, setWidth] = useState(390);
+  const [includeStructure, setIncludeStructure] = useState(false);
   const [interactive, setInteractive] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -67,6 +68,7 @@ export default function LiveBrowser({
     };
   }, [session]);
   function clear() {
+    setIncludeStructure(false);
     setChanges(undefined);
     setSample(undefined);
     onChange?.("");
@@ -74,8 +76,12 @@ export default function LiveBrowser({
   }
   async function send(request: BrowserAction) {
     if (busy) return;
-    if (request.op === "start" || request.op === "close") clear();
-    else setError("");
+    if (request.op !== "recheck") clear();
+    else {
+      setIncludeStructure(false);
+      onChange?.("");
+      setError("");
+    }
     setLoading(true);
     try {
       const data = await browserAction(session, request);
@@ -107,9 +113,13 @@ export default function LiveBrowser({
         setChanges(undefined);
         setSample(data.sample);
         onChange?.(describeSample(data.sample, width));
-      } else setError(t("live.pickAgain"));
+      } else {
+        clear();
+        setError(t("live.pickAgain"));
+      }
     } catch {
       if (alive.current) {
+        clear();
         setError(t("live.failed"));
         if (request.op === "start" || request.op === "close") {
           setFrame(undefined);
@@ -125,7 +135,9 @@ export default function LiveBrowser({
   }
   return (
     <section className="space-y-3" aria-busy={loading}>
-      <p className="text-caption text-fg-2">{t("live.hint")}</p>
+      <p className="text-caption text-fg-2">
+        {t("live.hint")} {t("live.limits")}
+      </p>
       <form
         className="flex flex-wrap gap-2"
         onSubmit={(e) => {
@@ -191,6 +203,20 @@ export default function LiveBrowser({
             >
               {interactive ? t("live.click") : t("live.pick")}
             </Button>
+            {interactive &&
+              (["tab", "backTab", "escape", "testInput"] as const).map((op) => (
+                <Button
+                  key={op}
+                  size="compact"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void send({ op })}
+                >
+                  {op === "testInput"
+                    ? t("live.testInput")
+                    : { tab: "Tab", backTab: "Shift+Tab", escape: "Esc" }[op]}
+                </Button>
+              ))}
             {sample && (
               <Button
                 size="compact"
@@ -278,6 +304,26 @@ export default function LiveBrowser({
             )}
           </div>
         </div>
+      )}
+      {sample && !!sample.structure?.length && (
+        <label className="flex items-start gap-2 break-all text-caption text-fg-2">
+          <input
+            type="checkbox"
+            checked={includeStructure}
+            disabled={busy}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setIncludeStructure(checked);
+              onChange?.(
+                describeSample(sample, width) +
+                  (checked
+                    ? "\nchildren: " + sample.structure?.join(", ")
+                    : ""),
+              );
+            }}
+          />
+          {t("live.structure")} · {sample.structure.join(", ")}
+        </label>
       )}
       {sample && (
         <pre className="overflow-auto whitespace-pre-wrap break-words rounded-panel bg-subtle p-3 text-caption">

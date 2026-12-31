@@ -133,6 +133,10 @@ async function readSample(x, y, selector) {
       const style = getComputedStyle(element);
       return {
         path: path.join(" > "),
+        // Only standard layout tags. Never include attributes, values or text.
+        structure: Array.from(element.children).slice(0, 12).map((child) =>
+          /^(div|section|article|header|main|nav|footer|aside|ul|ol|li|form|label|input|textarea|button|a|span|img|p|h[1-6]|svg)$/.test(child.localName)
+            ? child.localName : "element"),
         rect: [rect.x, rect.y, rect.width, rect.height].map(Math.round),
         styles: [
           "display",
@@ -153,6 +157,8 @@ async function readSample(x, y, selector) {
   if (
     !sample ||
     !/^[a-z0-9:()> -]{1,2048}$/.test(sample.path) ||
+    !Array.isArray(sample.structure) || sample.structure.length > 12 ||
+    !sample.structure.every(tag => typeof tag === "string" && /^[a-z1-6]{1,10}$/.test(tag)) ||
     !Array.isArray(sample.rect) ||
     sample.rect.length !== 4 ||
     !sample.rect.every(Number.isSafeInteger) ||
@@ -181,7 +187,13 @@ async function action(input) {
     await page.setViewportSize({ width, height });
   else if (op === "up" || op === "down")
     await page.mouse.wheel(0, op === "up" ? -540 : 540);
-  else if (op === "capture") {
+  else if (op === "tab" || op === "backTab" || op === "escape")
+    await page.keyboard.press({tab: "Tab", backTab: "Shift+Tab", escape: "Escape"}[op]);
+  else if (op === "testInput") {
+    const field = page.locator('textarea:focus, input:focus:is([type="text"], [type="search"], :not([type]))');
+    if (await field.count() !== 1 || !(await field.isEditable())) throw Error("no-element");
+    await field.fill("PHI test", {timeout: 1500});
+  } else if (op === "capture") {
     /* Capture the current animation frame. */
   } else if (
     ["pick", "click"].includes(op) &&
