@@ -790,6 +790,43 @@ fn peer_can_terminal(db: &Database, remote_id: &str) -> bool {
         .is_some_and(|n| n.permissions.terminal)
 }
 
+fn build_remote_invoke_bot(
+    real_bot: Option<crate::super_agent::model::RouterAgent>,
+    requested_app_id: Option<String>,
+    requested_model: Option<String>,
+    system: &str,
+    allow_connectors: bool,
+) -> (crate::super_agent::model::RouterAgent, String, String) {
+    if let Some(mut b) = real_bot {
+        crate::bots::engine::enforce_remote_connector_policy(&mut b, allow_connectors);
+        let sys = if system.trim().is_empty() {
+            b.prompt.clone()
+        } else {
+            system.to_string()
+        };
+        if let Some(aid) = requested_app_id {
+            b.app_id = aid;
+        }
+        if let Some(m) = requested_model {
+            b.chat_model = Some(m);
+        }
+        let aid = b.app_id.clone();
+        (b, sys, aid)
+    } else {
+        let fallback_app_id = requested_app_id.unwrap_or_else(|| "antigravity".into());
+        let fallback = crate::super_agent::model::RouterAgent {
+            id: "remote-invoke".into(),
+            name: "Remote Bot".into(),
+            app_id: fallback_app_id.clone(),
+            chat_model: requested_model,
+            allowed_connector_ids: Some(Vec::new()),
+            allowed_skill_ids: Some(Vec::new()),
+            ..Default::default()
+        };
+        (fallback, system.to_string(), fallback_app_id)
+    }
+}
+
 fn peer_can_connectors(db: &Database, remote_id: &str) -> bool {
     list_trusted_nodes(db)
         .into_iter()
@@ -2180,7 +2217,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let outcome = if early_cancelled {
                 None
             } else {
-                let send_fut = crate::bots::engine::send_message(
+                let send_fut = crate::bots::engine::send_message_for_remote(
                     &app_handle,
                     db,
                     &thread_id,
@@ -2189,6 +2226,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     mode_override,
                     max_hops_override,
                     None,
+                    peer_can_connectors(db, remote_id),
                 );
                 if let Some(rx) = cancel_rx {
                     tokio::select! {
@@ -2339,31 +2377,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .and_then(|s| s.agents.into_iter().find(|a| a.id == bid))
             });
             let is_real_bot = real_bot.is_some();
-            let (probe_bot, effective_system, effective_app_id) = if let Some(mut b) = real_bot {
-                let sys = if system.trim().is_empty() {
-                    b.prompt.clone()
-                } else {
-                    system.to_string()
-                };
-                if let Some(aid) = requested_app_id {
-                    b.app_id = aid;
-                }
-                if let Some(m) = requested_model {
-                    b.chat_model = Some(m);
-                }
-                let aid = b.app_id.clone();
-                (b, sys, aid)
-            } else {
-                let fallback_app_id = requested_app_id.unwrap_or_else(|| "antigravity".into());
-                let fallback = crate::super_agent::model::RouterAgent {
-                    id: "remote-invoke".into(),
-                    name: "Remote Bot".into(),
-                    app_id: fallback_app_id.clone(),
-                    chat_model: requested_model,
-                    ..Default::default()
-                };
-                (fallback, system.to_string(), fallback_app_id)
-            };
+            let allow_connectors = peer_can_connectors(db, remote_id);
+            let (probe_bot, effective_system, effective_app_id) = build_remote_invoke_bot(
+                real_bot,
+                requested_app_id,
+                requested_model,
+                system,
+                allow_connectors,
+            );
 
             // 在幂等占位前校验 workspaceRoot，避免未授权探测或残留 inflight 占位
             let requested_bot_ws = if is_real_bot {
@@ -3699,12 +3720,13 @@ async fn handle_extended_op(
                 .and_then(|bid| settings.agent(bid))
                 .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
                 .or_else(|| settings.agents.first().cloned());
-            let Some(bot) = bot else {
+            let Some(mut bot) = bot else {
                 return Some(mesh_ok(
                     id,
                     json!({ "draft": crate::bots::bridge::fallback_distill_draft(content) }),
                 ));
             };
+            crate::bots::engine::enforce_remote_connector_policy(&mut bot, false);
             let clipped: String = content.chars().take(12_000).collect();
             let prompt =
                 format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
@@ -3799,12 +3821,13 @@ async fn handle_extended_op(
                 .and_then(|bid| settings.agent(bid))
                 .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
                 .or_else(|| settings.agents.first().cloned());
-            let Some(bot) = bot else {
+            let Some(mut bot) = bot else {
                 return Some(mesh_ok(
                     id,
                     json!({ "draft": crate::bots::bridge::fallback_distill_batch(content) }),
                 ));
             };
+            crate::bots::engine::enforce_remote_connector_policy(&mut bot, false);
             let clipped: String = content.chars().take(12_000).collect();
             let prompt = format!(
                 "请将以下方案拆解为 2～6 张带依赖关系的子任务卡（严格返回 JSON）：\n\n{clipped}"
@@ -5506,6 +5529,55 @@ mod tests {
         assert_eq!(
             resolve_relay_url(&db).as_deref(),
             Some("https://relay.example.com")
+        );
+    }
+
+    #[test]
+    fn remote_connector_policy_blocks_fallback_and_unpermitted_peers() {
+        let db = crate::Database::memory().expect("db");
+        db.save_mcp_server(&crate::app_config::McpServer {
+            id: "connector-github".into(),
+            name: "GitHub".into(),
+            server: json!({ "url": "https://mcp.example.com/github" }),
+            apps: crate::app_config::McpApps::default(),
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec!["connector".into()],
+        })
+        .expect("save mcp connector");
+
+        // 1. Fallback RouterAgent must NEVER expose connectors (even if allow_connectors=true)
+        let (fallback_bot, _, _) =
+            build_remote_invoke_bot(None, Some("claude".into()), None, "sys", true);
+        assert_eq!(fallback_bot.allowed_connector_ids, Some(Vec::new()));
+        assert_eq!(fallback_bot.allowed_skill_ids, Some(Vec::new()));
+        assert!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &fallback_bot)
+                .is_empty()
+        );
+
+        // 2. Real bot with allowed_connector_ids: None must be stripped when connectors=false
+        let real = crate::super_agent::model::RouterAgent {
+            id: "bot-real".into(),
+            name: "Real".into(),
+            app_id: "claude".into(),
+            allowed_connector_ids: None,
+            ..Default::default()
+        };
+        let (denied_bot, _, _) =
+            build_remote_invoke_bot(Some(real.clone()), None, None, "", false);
+        assert_eq!(denied_bot.allowed_connector_ids, Some(Vec::new()));
+        assert!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &denied_bot)
+                .is_empty()
+        );
+
+        // 3. Real bot keeps configured connectors when connectors=true
+        let (allowed_bot, _, _) = build_remote_invoke_bot(Some(real), None, None, "", true);
+        assert_eq!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
+            1
         );
     }
 }
