@@ -397,6 +397,7 @@
         "rate_limit": "觸發限流",
         "upstream_unavailable": "上游不可用",
         "request_rejected": "請求被拒",
+        "client_closed": "用戶端中斷",
         "timeout": "逾時",
         "circuit_open": "熔斷中",
         "configuration": "設定錯誤",

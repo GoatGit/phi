@@ -169,6 +169,7 @@ export function RoutingFilterBar({
                   "rate_limit",
                   "upstream_unavailable",
                   "request_rejected",
+                  "client_closed",
                   "timeout",
                   "circuit_open",
                   "configuration",
