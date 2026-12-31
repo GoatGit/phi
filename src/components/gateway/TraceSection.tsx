@@ -37,6 +37,7 @@ const KNOWN_OUTCOMES = new Set([
   "rate_limit",
   "upstream_unavailable",
   "request_rejected",
+  "client_closed",
   "timeout",
   "circuit_open",
   "configuration",

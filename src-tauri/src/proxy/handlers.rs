@@ -1207,12 +1207,10 @@ pub async fn handle_typesafe_systemone(
                 typesafe_trace_settle(
                     &trace,
                     event,
-                    match status.as_u16() {
-                        401 | 403 => "authentication",
-                        429 => "rate_limit",
-                        500..=599 => "upstream_unavailable",
-                        _ => "request_rejected",
-                    },
+                    crate::gateway::error_category(&ProxyError::UpstreamError {
+                        status: status.as_u16(),
+                        body: None,
+                    }),
                     started.elapsed().as_millis() as u64,
                 );
                 if let Err(settle) = super::ledger_observer::failed(

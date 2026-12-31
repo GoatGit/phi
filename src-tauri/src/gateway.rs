@@ -1938,12 +1938,13 @@ pub fn error_category(error: &crate::proxy::ProxyError) -> &'static str {
             status: 401 | 403, ..
         }
         | AuthError(_) => "authentication",
+        UpstreamError { status: 408, .. } | Timeout(_) | StreamIdleTimeout(_) => "timeout",
+        UpstreamError { status: 499, .. } => "client_closed",
         UpstreamError { status: 429, .. } => "rate_limit",
         UpstreamError {
             status: 500..=599, ..
         } => "upstream_unavailable",
         UpstreamError { .. } | InvalidRequest(_) => "request_rejected",
-        Timeout(_) | StreamIdleTimeout(_) => "timeout",
         AllProvidersCircuitOpen => "circuit_open",
         ConfigError(_) | NoAvailableProvider | NoProvidersConfigured => "configuration",
         _ => "transport",
@@ -3553,6 +3554,32 @@ mod tests {
         assert!(
             err.to_string().contains("invalidSupplier"),
             "unexpected: {err}"
+        );
+    }
+
+    #[test]
+    fn error_category_separates_408_timeout_and_499_client_closed() {
+        use crate::proxy::ProxyError::UpstreamError;
+        assert_eq!(
+            error_category(&UpstreamError {
+                status: 408,
+                body: None
+            }),
+            "timeout"
+        );
+        let c499 = error_category(&UpstreamError {
+            status: 499,
+            body: None,
+        });
+        assert_eq!(c499, "client_closed");
+        assert_ne!(c499, "request_rejected");
+        // 普通 400 仍保持 request_rejected
+        assert_eq!(
+            error_category(&UpstreamError {
+                status: 400,
+                body: None
+            }),
+            "request_rejected"
         );
     }
 }

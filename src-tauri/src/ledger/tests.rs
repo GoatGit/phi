@@ -437,3 +437,10 @@ fn budget_warnings_are_persisted_once_per_utc_window_and_reason() {
         1
     );
 }
+
+#[test]
+fn timeout_and_client_closed_do_not_zero_out_unbilled_holds() {
+    assert!(!is_unbilled_failure_reason(Some("timeout")));
+    assert!(!is_unbilled_failure_reason(Some("client_closed")));
+    assert!(is_unbilled_failure_reason(Some("request_rejected")));
+}

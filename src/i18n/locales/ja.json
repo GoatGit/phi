@@ -397,6 +397,7 @@
         "rate_limit": "レート制限",
         "upstream_unavailable": "上流利用不可",
         "request_rejected": "リクエスト拒否",
+        "client_closed": "クライアント切断",
         "timeout": "タイムアウト",
         "circuit_open": "サーキットオープン",
         "configuration": "設定エラー",

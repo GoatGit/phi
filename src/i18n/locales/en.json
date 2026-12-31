@@ -397,6 +397,7 @@
         "rate_limit": "Rate limited",
         "upstream_unavailable": "Upstream unavailable",
         "request_rejected": "Rejected",
+        "client_closed": "Client closed",
         "timeout": "Timeout",
         "circuit_open": "Circuit open",
         "configuration": "Config error",
