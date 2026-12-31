@@ -19,9 +19,11 @@ class RuntimeInstallTest(unittest.TestCase):
         self.config = self.home / ".config/phi/jobs.json"
         self.runtime = self.home / ".local/share/phi/runtime_jobs.py"
 
-    def install(self):
+    def install(self, upgrade=False, previous=None, rollback=False):
         source = (SCRIPTS / "runtime_install.py").read_text()
-        source += "\ninstall(" + repr((SCRIPTS / "runtime_jobs.py").read_bytes()) + ")\n"
+        if previous is not None:
+            source += "\nPREVIOUS_RUNTIME = hashlib.sha256(" + repr(previous) + ").hexdigest()"
+        source += "\ninstall(" + repr((SCRIPTS / "runtime_jobs.py").read_bytes()) + ", " + repr(upgrade) + ", " + repr(rollback) + ")\n"
         result = subprocess.run([sys.executable, "-I", "-"], env=dict(os.environ, HOME=str(self.home)),
                                 input=source, capture_output=True, timeout=10, text=True, check=True)
         return json.loads(result.stdout)
@@ -46,6 +48,20 @@ class RuntimeInstallTest(unittest.TestCase):
         self.assertEqual(self.install(), {"error": "runtime-conflict"})
         self.assertEqual(self.runtime.read_text(), "custom")
 
+    def test_upgrade_verifies_bundle_and_preserves_backup_and_config(self):
+        self.install()
+        self.config.write_text("{}")
+        self.runtime.write_bytes(b"custom")
+        self.assertEqual(self.install(upgrade=True), {"error": "runtime-conflict"})
+        self.assertEqual(self.runtime.read_bytes(), b"custom")
+        previous = b"old version"
+        self.runtime.write_bytes(previous)
+        self.assertTrue(self.install(upgrade=True, previous=previous)["installed"])
+        self.assertEqual(self.runtime.read_bytes(), (SCRIPTS / "runtime_jobs.py").read_bytes())
+        self.assertEqual(next(self.runtime.parent.glob("*.bak")).read_bytes(), previous)
+        self.assertEqual(self.config.read_text(), "{}")
+        self.assertFalse(self.install(upgrade=True)["installed"])
+
     def test_refuses_symlinked_install_path(self):
         target = self.home / "other"
         target.mkdir()
@@ -53,3 +69,24 @@ class RuntimeInstallTest(unittest.TestCase):
         self.assertEqual(self.install(), {"error": "unsafe-path"})
         self.assertEqual(list(target.iterdir()), [])
         self.assertFalse(self.config.exists())
+
+    def test_rollback_requires_both_known_versions(self):
+        old = b"print('previous')"
+        self.install()
+        self.config.write_text("{}")
+        self.runtime.write_bytes(old)
+        self.install(True, old)
+        backup = next(self.runtime.parent.glob("*.bak"))
+        new = self.runtime.read_bytes()
+        backup.write_bytes(b"changed")
+        self.assertIn("error", self.install(False, old, True))
+        self.assertEqual(self.runtime.read_bytes(), new)
+        backup.write_bytes(old)
+        self.runtime.write_bytes(b"custom")
+        self.assertIn("error", self.install(False, old, True))
+        self.assertEqual(self.runtime.read_bytes(), b"custom")
+        self.runtime.write_bytes(new)
+        self.assertTrue(self.install(False, old, True)["installed"])
+        self.assertEqual(self.runtime.read_bytes(), old)
+        self.assertEqual(self.config.read_text(), "{}")
+        self.assertFalse(self.install(False, old, True)["installed"])

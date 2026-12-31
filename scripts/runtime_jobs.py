@@ -155,7 +155,7 @@ def supervise(folder, lock):
             folder / "output", os.O_WRONLY | os.O_CREAT, 0o600
         )
         os.ftruncate(out_fd, 0)
-        with os.fdopen(out_fd, "wb") as log:
+        with os.fdopen(out_fd, "wb", buffering=0) as log:
             proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.monotonic() + limit
@@ -164,7 +164,7 @@ def supervise(folder, lock):
             state.update(status="running", startedAt=int(time.time()))
             save(folder, state)
             eof = False
-            while not eof:
+            while True:
                 cancel = (folder / "cancel").exists()
                 if cancel or time.monotonic() >= deadline:
                     state["status"] = "cancelled" if cancel else "limit"
@@ -173,12 +173,20 @@ def supervise(folder, lock):
                     except ProcessLookupError:
                         pass
                     break
-                ready, _, _ = select.select([pipe_fd], [], [], 0.1)
+                # EOF only closes the log channel. The job still owns its lease.
+                delay = min(0.1, max(0, deadline - time.monotonic()))
+                if eof:
+                    try:
+                        proc.wait(timeout=delay)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                ready, _, _ = select.select([pipe_fd], [], [], delay)
                 if ready:
                     chunk = os.read(pipe_fd, 65536)
                     if not chunk:
                         eof = True
-                        break
+                        continue
                     remaining = MAX_LOG_BYTES - written
                     if len(chunk) > remaining:
                         if remaining > 0:

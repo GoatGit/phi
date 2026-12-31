@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
+import time
 import signal
 import sqlite3
 import stat
@@ -302,6 +304,43 @@ def approved_project(name):
     return dict(repo=str(repo), base=base, sources=sources, check=check)
 
 
+def checker_result(proc, changed):
+    # Drain both streams even after reaching the in-memory limit. Never persist raw logs.
+    deadline = time.monotonic() + 60
+    sample = bytearray()
+    with proc.stdout, selectors.DefaultSelector() as poll:
+        poll.register(proc.stdout, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(proc.args, 60)
+            if not poll.select(min(remaining, 0.2)):
+                if proc.poll() is not None:
+                    break
+                continue
+            chunk = os.read(proc.stdout.fileno(), 16384)
+            if not chunk:
+                break
+            if len(sample) < 16384:
+                sample.extend(chunk[:16384 - len(sample)])
+        code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+    locations = []
+    if code:
+        for line in sample.decode("utf-8", "replace").splitlines():
+            match = re.match(r"^(?:\./)?([^:]+):([1-9][0-9]{0,5})(?::([1-9][0-9]{0,4}))?(?=:|$)", line)
+            if not match:
+                continue
+            name, row, column = match.groups()
+            if name not in changed or int(row) > changed[name].count("\n") + 1:
+                continue
+            location = f"{name}:{row}" + (f":{column}" if column else "")
+            if location not in locations:
+                locations.append(location)
+            if len(locations) == 4:
+                break
+    return code, locations
+
+
 def project_tree(edit, changed):
     # Only the detached worktree is disposable. Do not touch the user's index.
     repo, base = edit["repo"], edit["base"]
@@ -325,11 +364,13 @@ def project_tree(edit, changed):
             # A host-approved checker may read the tree, but cannot add files to the delivery.
             proc = subprocess.Popen(edit["check"], cwd=work, start_new_session=True,
                                     env={"HOME": scratch, "PATH": "/usr/bin:/bin", "LANG": "C"},
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL)
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT)
             primary_error = False
             try:
-                passed = proc.wait(timeout=60) == 0
+                code, edit["checkLocations"] = checker_result(proc, changed)
+                passed = code == 0
+                edit["checkExit"] = code
             except subprocess.TimeoutExpired:
                 primary_error = True
                 raise ValueError("project check timed out")
@@ -409,16 +450,32 @@ def edit_digest(edit):
 
 def account(state, counts):
     previous = state["usage"]
+    if counts is None:
+        state["unknownAttempts"] = state.get("unknownAttempts", 0) + 1
+    known = state.get("knownUsage") or previous
+    if counts:
+        known = {k: (known or {}).get(k, 0) + counts[k] for k in counts}
+    if known and (counts or known["total"]):
+        state["knownUsage"] = known
     state["usage"] = ({k: previous[k] + counts[k] for k in previous}
                       if previous and counts else None)
+
+
+def request_answer(state, messages):
+    try:
+        answer, counts = infer(state["model"], messages, state["supplier"])
+    except Exception:
+        account(state, None)
+        raise
+    account(state, counts)
+    return answer
 
 
 def generate_project(state):
     edit = state["edit"]
     messages = list(state["messages"])
     for attempt in range(1, 3):
-        response, counts = infer(state["model"], messages, state["supplier"])
-        account(state, counts)
+        response = request_answer(state, messages)
         tree, passed, diff = project_result(edit, response)
         if passed or not edit["repair"] or attempt == 2:
             edit.update(tree=tree, attempts=attempt)
@@ -426,8 +483,13 @@ def generate_project(state):
                                    passed=passed, applied=False, reverted=False,
                                    base=edit["base"], attempts=attempt)
             return diff
+        locations = edit.get("checkLocations") or []
+        hint = ("Checker locations: " + ", ".join(locations) + ". " if locations else
+                "No verified location. Compare the previous changes with the original source. ")
         messages.extend([dict(role="assistant", content=response),
-                         dict(role="user", content="The project check failed. Re-evaluate the task. "
+                         dict(role="user", content="The project check failed. Source validation passed. "
+                              f"The approved project checker exited with code {edit.get('checkExit', 'unknown')} "
+                              f"on attempt {attempt}. {hint}Do not repeat the same patch. "
                               "Return corrected complete changed files as one JSON object against the original.")])
 
 
@@ -436,15 +498,14 @@ def finish(folder, state):
         if "repo" in state.get("edit", {}):
             answer = generate_project(state)
         else:
-            answer, counts = infer(state["model"], state["messages"], state["supplier"])
-            account(state, counts)
+            answer = request_answer(state, state["messages"])
             if "edit" in state:
                 answer = review_candidate(state, answer)
         state["messages"].append(dict(role="assistant", content=answer))
         state["status"] = "succeeded"
     except Exception:
         # A provider may have accepted the request. Never resend it automatically.
-        state.update(status="failed", usage=None)
+        state["status"] = "failed"
     save(folder, state)
 
 
@@ -466,6 +527,8 @@ def snapshot(state, owner):
         status = "interrupted"
     return dict(review=state.get("review"), id=state["id"], turn=state["turn"], model=state["model"], status=status,
                 usage=state["usage"] if status == "succeeded" else None,
+                unknownAttempts=state.get("unknownAttempts"),
+                knownUsage=state.get("knownUsage") if status != "succeeded" or not state["usage"] else None,
                 answer=state["messages"][-1]["content"] if status == "succeeded" else None)
 
 

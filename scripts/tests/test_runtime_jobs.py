@@ -46,6 +46,29 @@ class RuntimeJobsTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail(result["status"])
 
+    def test_closed_output_does_not_disable_supervision(self):
+        source = ("import os,time;print('ready',flush=True);os.close(1);os.close(2);"
+                  "time.sleep(2);open('late','w').close()")
+        self.cfg.write_text(json.dumps({
+            job: dict(cwd=str(self.root), argv=[sys.executable, "-c", source], timeout=limit)
+            for job, limit in [("expired", 1), ("stopped", 10)]
+        }))
+        self.call("start", "stopped", "case")
+        for _ in range(40):
+            state = self.call("status", "stopped", "case")
+            if state["nextCursor"]:
+                break
+            time.sleep(0.02)
+        self.assertEqual(state["status"], "running")
+        self.assertEqual(state["nextCursor"], 6)
+        self.call("cancel", "stopped", "case")
+        self.wait("stopped", "cancelled")
+        self.call("start", "expired", "second")
+        time.sleep(1.3)
+        self.assertEqual(self.call("status", "expired", "second")["status"], "limit")
+        time.sleep(1.2)
+        self.assertFalse((self.root / "late").exists())
+
     def test_catalog_lists_only_names_and_does_not_run_jobs(self):
         self.assertEqual(self.call("catalog"), {"version": 1, "jobs": ["demo", "fail", "slow"]})
         self.assertFalse((self.root / "counter").exists())
