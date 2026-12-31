@@ -279,8 +279,9 @@ def approved_project(name):
             "core.fsmonitor=false",
             "config",
             "--local",
+            "--includes",
             "--get-regexp",
-            r"^(filter\.|diff\..*\.(textconv|command))",
+            r"^(filter\.|diff\.external$|diff\..*\.(textconv|command))",
         ],
         cwd=repo,
         env={
