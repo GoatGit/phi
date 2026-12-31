@@ -1067,13 +1067,13 @@ fn resolve_authorized_mcp_servers(
             .unwrap_or_default();
         // 内嵌 OpenConnector 的 Bearer Token 仅在内存注入给 sidecar，避免落盘泄漏到 SQLite 或外部 CLI 配置
         let is_embedded = srv.tags.iter().any(|t| t == "embedded");
-        if is_embedded
-            && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"))
-        {
-            if let Some(tok) = crate::connectors::embedded_runtime_token() {
-                headers
-                    .entry("Authorization".to_string())
-                    .or_insert_with(|| serde_json::Value::String(format!("Bearer {tok}")));
+        if is_embedded {
+            if let Some((port, tok)) = crate::connectors::embedded_runtime_credentials() {
+                if should_inject_embedded_token(url, port) {
+                    headers
+                        .entry("Authorization".to_string())
+                        .or_insert_with(|| serde_json::Value::String(format!("Bearer {tok}")));
+                }
             }
         }
         if !headers.is_empty() {
@@ -1082,6 +1082,21 @@ fn resolve_authorized_mcp_servers(
         out.push(entry);
     }
     out
+}
+
+/// 严格校验 URL 是否指向当前内嵌运行时 loopback `/mcp` 端点。
+fn should_inject_embedded_token(url: &str, expected_port: u16) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "http"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost"))
+        && parsed.port() == Some(expected_port)
+        && parsed.path() == "/mcp"
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
 }
 
 fn normalize_agy_model_name(raw: &str) -> String {
@@ -3321,5 +3336,42 @@ mod tests {
             true
         )
         .is_none());
+    }
+
+    #[test]
+    fn embedded_token_injection_rejects_spoofed_urls_and_wrong_port() {
+        let port = 18765;
+        assert!(should_inject_embedded_token(
+            "http://127.0.0.1:18765/mcp",
+            port
+        ));
+        assert!(should_inject_embedded_token(
+            "http://localhost:18765/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://127.0.0.1:18765@evil.example/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://localhost:18765.evil.example/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://user:pass@127.0.0.1:18765/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "https://127.0.0.1:18765/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://127.0.0.1:9999/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://127.0.0.1:18765/other",
+            port
+        ));
     }
 }
