@@ -1831,6 +1831,29 @@ pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(crate) async fn invoke_bot_chat_for_remote(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+    thread_id: Option<&str>,
+    workspace_root: Option<&str>,
+    allow_writes: bool,
+) -> Result<(String, i64, String), String> {
+    invoke_bot_chat_inner(
+        app,
+        bot,
+        system,
+        prompt,
+        thread_id,
+        workspace_root,
+        &[],
+        allow_writes,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn invoke_bot_chat_inner(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
@@ -1930,6 +1953,7 @@ pub async fn send_message(
         contender_bot_ids,
         &[],
         true,
+        true,
     )
     .await
 }
@@ -1945,6 +1969,7 @@ pub(crate) async fn send_message_for_remote(
     max_hops_override: Option<u32>,
     contender_bot_ids: Option<&[String]>,
     allow_connectors: bool,
+    allow_writes: bool,
 ) -> Result<SendMessageResult, AppError> {
     send_message_with_attachments_impl(
         app,
@@ -1957,6 +1982,7 @@ pub(crate) async fn send_message_for_remote(
         contender_bot_ids,
         &[],
         allow_connectors,
+        allow_writes,
     )
     .await
 }
@@ -1984,6 +2010,7 @@ pub async fn send_message_with_attachments(
         contender_bot_ids,
         attached_paths,
         true,
+        true,
     )
     .await
 }
@@ -2000,6 +2027,7 @@ async fn send_message_with_attachments_impl(
     contender_bot_ids: Option<&[String]>,
     attached_paths: &[String],
     allow_connectors: bool,
+    allow_writes: bool,
 ) -> Result<SendMessageResult, AppError> {
     let thread = db
         .get_bot_thread(thread_id)?
@@ -2175,7 +2203,7 @@ async fn send_message_with_attachments_impl(
                     Some(thread_id),
                     workspace_root,
                     attached_paths,
-                    true,
+                    allow_writes,
                 )
                 .await
                 {
@@ -2343,7 +2371,7 @@ async fn send_message_with_attachments_impl(
                                     thread_id_owned.as_deref(),
                                     ws_owned.as_deref(),
                                     &attached_owned,
-                                    true,
+                                    allow_writes,
                                 )
                                 .await;
                                 (idx, bot, res)
@@ -2455,7 +2483,7 @@ async fn send_message_with_attachments_impl(
                                     None,
                                     ws_owned.as_deref(),
                                     &attached_owned,
-                                    true,
+                                    allow_writes,
                                 )
                                 .await;
                                 (idx, bot, res)
@@ -2651,7 +2679,7 @@ async fn send_message_with_attachments_impl(
                                         Some(&thread_id_owned),
                                         ws_owned.as_deref(),
                                         &attached_owned,
-                                        true,
+                                        allow_writes,
                                     )
                                     .await
                                 }
