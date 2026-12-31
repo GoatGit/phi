@@ -4244,6 +4244,10 @@
     "configDetails": "設定詳情",
     "configUrl": "設定檔 URL",
     "configMergeError": "合併設定檔失敗",
+    "configRemoteConfirm": "此連結參照了遠端設定檔，確認後再擷取並預覽內容。",
+    "configFetchPreview": "擷取並預覽",
+    "configFetching": "正在擷取設定...",
+    "configRetryFetch": "重試擷取",
     "primaryEndpoint": "主",
     "mcp": {
       "title": "批次匯入 MCP Servers",
