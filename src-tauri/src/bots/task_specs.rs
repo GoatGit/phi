@@ -498,11 +498,18 @@ impl Database {
             .signal_filter
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let workspace_root = input
+        let workspace_root = match input
             .workspace_root
-            .map(|s| s.trim().to_string())
+            .as_deref()
+            .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(crate::tasks::commands::default_workspace_root_if_exists);
+        {
+            Some(raw) => Some(crate::bots::bridge::validate_registered_workspace(
+                self, raw,
+            )?),
+            None => crate::tasks::commands::default_workspace_root_if_exists()
+                .and_then(|def| crate::bots::bridge::validate_registered_workspace(self, &def).ok()),
+        };
         let thread_policy = match input.thread_policy.as_deref() {
             Some("new") => "new",
             Some("reuse") => "reuse",
@@ -530,15 +537,14 @@ impl Database {
                 } else {
                     None
                 };
-                if let Ok(detail) = crate::bots::bridge::promote_message_to_task(
+                let detail = crate::bots::bridge::promote_message_to_task(
                     self,
                     ws_root,
                     &final_title,
                     prompt,
                     assignee,
-                ) {
-                    board_task_id = Some(detail.task.id);
-                }
+                )?;
+                board_task_id = Some(detail.task.id);
             }
         }
 
@@ -1533,5 +1539,103 @@ mod tests {
         assert!(!db
             .claim_due_timer_spec(&spec, now)
             .expect("second claim must fail"));
+    }
+
+    #[test]
+    fn rejects_unregistered_workspace_for_task_spec_create() {
+        let db = Database::memory().expect("memory db");
+        let unregistered = tempfile::tempdir().expect("tempdir");
+        let unregistered_root = unregistered.path().to_string_lossy().into_owned();
+
+        for sync_to_board in [false, true] {
+            let err = db
+                .create_task_spec(CreateTaskSpecInput {
+                    title: "越权工作区".into(),
+                    prompt: "读取文件".into(),
+                    trigger_kind: TriggerKind::Timer,
+                    pattern: ExecutionPattern::Solo,
+                    target_kind: ThreadTargetKind::Bot,
+                    target_id: "bot-lead".into(),
+                    participant_bot_ids: vec![],
+                    workspace_root: Some(unregistered_root.clone()),
+                    board_task_id: None,
+                    max_hops: None,
+                    thread_policy: None,
+                    missed_policy: None,
+                    sync_to_board: Some(sync_to_board),
+                    schedule_expr: Some("every 1h".into()),
+                    signal_source: None,
+                    signal_filter: None,
+                })
+                .expect_err("unregistered workspace must be rejected");
+            assert!(
+                err.to_string().contains("workspace-not-registered"),
+                "unexpected error for sync_to_board={sync_to_board}: {err}"
+            );
+        }
+
+        assert!(db
+            .list_task_specs(None, None)
+            .expect("list specs")
+            .is_empty());
+    }
+
+    #[test]
+    fn propagates_board_promotion_error_and_allows_registered_workspace() {
+        let db = Database::memory().expect("memory db");
+        let registered = tempfile::tempdir().expect("tempdir");
+        let canon_root = std::fs::canonicalize(registered.path())
+            .expect("canon")
+            .to_string_lossy()
+            .into_owned();
+        db.add_task_workspace(&canon_root).expect("register ws");
+
+        let ok_spec = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "合法工作区".into(),
+                prompt: "巡检任务".into(),
+                trigger_kind: TriggerKind::Timer,
+                pattern: ExecutionPattern::Solo,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: Some(registered.path().to_string_lossy().into_owned()),
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(false),
+                schedule_expr: Some("every 1h".into()),
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect("registered workspace should succeed");
+        assert_eq!(ok_spec.workspace_root.as_deref(), Some(canon_root.as_str()));
+
+        // Regular file at backlog/ makes promote_message_to_task fail.
+        std::fs::write(registered.path().join("backlog"), "not a directory")
+            .expect("write blocker file");
+        let err = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "看板同步失败".into(),
+                prompt: "建卡".into(),
+                trigger_kind: TriggerKind::Once,
+                pattern: ExecutionPattern::Solo,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: Some(canon_root),
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(true),
+                schedule_expr: None,
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect_err("board promotion failure must not be swallowed");
+        assert!(!err.to_string().is_empty());
+        assert_eq!(db.list_task_specs(None, None).expect("list specs").len(), 1);
     }
 }
