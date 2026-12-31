@@ -1,3 +1,4 @@
+import { forceParsing } from "@codemirror/language";
 import { afterEach, describe, expect, it } from "vitest";
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState } from "@codemirror/state";
@@ -22,6 +23,8 @@ async function highlightedSpans(path: string, doc: string, dark: boolean) {
     }),
     parent,
   });
+  // 首帧只分配有限的解析时间，繁忙时第二行可能仍在等待解析。
+  expect(forceParsing(view, doc.length, 1000)).toBe(true);
   // 语法高亮会给 token 包上带 class 的 span
   return parent.querySelectorAll(".cm-line span[class]").length;
 }

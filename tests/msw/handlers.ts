@@ -65,6 +65,15 @@ export const defaultRouterSettings = {
 };
 
 export const handlers = [
+  http.post(`${TAURI_ENDPOINT}/task_inbox`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/list_plugins`, () =>
+    success({ root: "", plugins: [], errors: [] }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/net_nodes_list`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/list_tool_installations`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_tool_versions`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/take_pending_deeplinks`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/set_window_theme`, () => success(null)),
   http.get(MODELS_DEV_API_URL, () => success({})),
   http.post(`${TAURI_ENDPOINT}/get_migration_result`, () => success(false)),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>

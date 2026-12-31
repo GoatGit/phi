@@ -53,7 +53,10 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
         ? { models: ["gpt-5.3-codex"], overridable: true }
         : { models: ["claude-sonnet-4-5"], overridable: true },
     );
-    const onSave = vi.fn(async (bot: RouterAgent) => ({ ...bot, id: "saved-1" }));
+    const onSave = vi.fn(async (bot: RouterAgent) => ({
+      ...bot,
+      id: "saved-1",
+    }));
     const onOpenChange = vi.fn();
 
     const legacyBot: RouterAgent = {
@@ -89,7 +92,9 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     expect(screen.queryByLabelText(/模型覆盖/)).toBeNull();
     expect(screen.queryByLabelText(/能力边界/)).toBeNull();
 
-    const promptBox = screen.getByLabelText("角色提示词") as HTMLTextAreaElement;
+    const promptBox = screen.getByLabelText(
+      "角色提示词",
+    ) as HTMLTextAreaElement;
     expect(promptBox.value).toContain("调研网上信息");
     expect(promptBox.value).toContain("不臆造未核实事实");
 
@@ -142,6 +147,16 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     };
     vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
     vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    vi.spyOn(botsApi, "engineCatalog").mockResolvedValue([
+      {
+        id: "gemini",
+        label: "Gemini CLI",
+        activeModel: null,
+        availableModels: [],
+        configured: true,
+        nodeId: "local",
+      },
+    ]);
     vi.spyOn(superAgentApi, "agentModels").mockImplementation(async (appId) =>
       appId === "gemini"
         ? { models: ["gemini-2.5-pro"], overridable: true }
@@ -168,13 +183,28 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     expect(trigger.textContent).toContain("Codex");
 
     await userEvent.click(trigger);
+    expect(
+      await screen.findByRole("menuitem", { name: "Claude Code" }),
+    ).toHaveAttribute("aria-disabled", "true");
     const geminiItem = await screen.findByRole("menuitem", {
       name: "Gemini CLI",
     });
+    onUpdateBotEngine.mockRejectedValueOnce(new Error("save failed"));
     await userEvent.click(geminiItem);
+    await waitFor(() => expect(onUpdateBotEngine).toHaveBeenCalledTimes(1));
+    expect(trigger.textContent).toContain("Codex");
+    await userEvent.click(trigger);
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Gemini CLI" }),
+    );
+    expect(onUpdateBotEngine).toHaveBeenCalledTimes(2);
 
     await waitFor(() => {
-      expect(onUpdateBotEngine).toHaveBeenCalledWith(bot, "gemini", null);
+      expect(onUpdateBotEngine).toHaveBeenCalledWith(
+        { ...bot, reasoningEffort: null },
+        "gemini",
+        null,
+      );
     });
     expect(trigger.textContent).toContain("Gemini CLI");
   });
@@ -263,7 +293,7 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
 
     await waitFor(() => {
       expect(onUpdateBotEngine).toHaveBeenCalledWith(
-        bot,
+        { ...bot, reasoningEffort: null },
         "claude",
         "claude-sonnet-4-6",
       );
@@ -322,6 +352,16 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     };
     vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
     vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    vi.spyOn(botsApi, "engineCatalog").mockResolvedValue([
+      {
+        id: "codex",
+        label: "Codex",
+        activeModel: null,
+        availableModels: [],
+        configured: true,
+        nodeId: "local",
+      },
+    ]);
     vi.spyOn(superAgentApi, "agentModels").mockResolvedValue({
       models: ["gpt-5.3-codex"],
       overridable: true,
@@ -354,7 +394,11 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.click(codexItem);
 
     await waitFor(() => {
-      expect(onUpdateBotEngine).toHaveBeenCalledWith(leadBot, "codex", null);
+      expect(onUpdateBotEngine).toHaveBeenCalledWith(
+        { ...leadBot, reasoningEffort: null },
+        "codex",
+        null,
+      );
     });
     expect(trigger.textContent).toContain("Codex");
   });
@@ -526,7 +570,9 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.click(legalBtn);
 
     const nameInput = screen.getByLabelText("名称") as HTMLInputElement;
-    const promptBox = screen.getByLabelText("角色提示词") as HTMLTextAreaElement;
+    const promptBox = screen.getByLabelText(
+      "角色提示词",
+    ) as HTMLTextAreaElement;
     expect(nameInput.value).toBe("法务顾问");
     expect(promptBox.value).toContain("开源软件许可证");
     expect(promptBox.value).not.toContain("【角色定位】");
