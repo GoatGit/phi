@@ -44,6 +44,7 @@ import {
 import { VoiceWaveformBar } from "./VoiceWaveformBar";
 
 export interface ChatTarget {
+  wakeThreadId?: string;
   kind: "bot" | "group";
   id: string;
   name: string;
@@ -143,6 +144,8 @@ export function ChatTab({
   selectedTarget,
   onSelectTarget,
   onTargetsLoaded,
+  wakeEventId,
+  onWakeResolved,
   newChatToken,
 }: {
   node: TrustedNode;
@@ -150,14 +153,13 @@ export function ChatTab({
   selectedTarget?: ChatTarget | null;
   onSelectTarget?: (target: ChatTarget) => void;
   onTargetsLoaded?: (bots: RemoteBot[], groups: RemoteGroup[]) => void;
+  wakeEventId?: string;
+  onWakeResolved?: () => void;
   newChatToken?: number;
 }) {
   const cacheKey = `chat-targets:${node.nodeId}`;
   const [bots, setBots] = useState<RemoteBot[]>(
     () => readMobileCache<{ bots: RemoteBot[] }>(cacheKey)?.bots ?? [],
-  );
-  const [groups, setGroups] = useState<RemoteGroup[]>(
-    () => readMobileCache<{ groups: RemoteGroup[] }>(cacheKey)?.groups ?? [],
   );
   const wsListCacheKey = `workspaces:${node.nodeId}`;
   const [workspaces, setWorkspaces] = useState<RemoteWorkspace[]>(
@@ -184,7 +186,7 @@ export function ChatTab({
   const draftDirtyRef = useRef<{ key: string; value: string } | null>(null);
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
   const draftCacheKey = selected
-    ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}`
+    ? `phi-mobile:draft:${node.nodeId}:${selected.kind}:${selected.id}` + (selected.wakeThreadId ? ":thread:" + selected.wakeThreadId : "")
     : null;
 
   // I-065：切换目标时恢复草稿；用 React state 标记已提交的目标 key，
@@ -385,6 +387,7 @@ export function ChatTab({
   useEffect(() => {
     if (newChatToken === undefined || newChatToken === lastNewChatTokenRef.current) return;
     lastNewChatTokenRef.current = newChatToken;
+    wakeHandled.current = true;
     threadSeqRef.current++;
     resetActiveRun();
     isNearBottomRef.current = true;
@@ -399,22 +402,27 @@ export function ChatTab({
     textareaRef.current?.focus();
   }, [newChatToken, resetActiveRun]);
 
+  const targetsSeq = useRef(0);
+  const wakeHandled = useRef(false);
+  const onResolved = useRef(onWakeResolved);
+  onResolved.current = onWakeResolved;
   const loadTargets = useCallback(async () => {
+    const seq = ++targetsSeq.current;
     setLoading(true);
     setError(null);
     try {
       const [bRes, gRes, wRes] = await Promise.all([
-        mobileApi.remoteBots(node.nodeId),
+        mobileApi.remoteBots(node.nodeId, wakeEventId),
         mobileApi.remoteGroups(node.nodeId),
         mobileApi.remoteWorkspaces(node.nodeId).catch((e) => {
           setError(formatMobileError(e));
           return null;
         }),
       ]);
+      if (seq !== targetsSeq.current) return;
       const nextBots = bRes.bots ?? [];
       const nextGroups = gRes.groups ?? [];
       setBots(nextBots);
-      setGroups(nextGroups);
       if (wRes) {
         const nextWs = wRes.workspaces ?? [];
         setWorkspaces(nextWs);
@@ -437,6 +445,20 @@ export function ChatTab({
       onTargetsLoaded?.(nextBots, nextGroups);
       onConnected?.();
       if (!targetKeyRef.current) {
+        if (wakeEventId) {
+          const focus = bRes.focus;
+          const bot = focus?.kind === "bot" && nextBots.find((item) => item.id === focus.id);
+          const group = focus?.kind === "group" && nextGroups.find((item) => item.id === focus.id);
+          if (!focus?.threadId || (!bot && !group)) {
+            setError("未找到通知对应的对话。请重试，或手动选择对话。");
+          } else if (bot) {
+            setSelected({ kind: "bot", id: bot.id, name: bot.name, appId: bot.appId, wakeThreadId: focus.threadId });
+          } else if (group) {
+            setSelected({ kind: "group", id: group.id, name: group.name, mode: group.mode,
+              maxHops: group.maxHops, memberBotIds: group.memberBotIds, wakeThreadId: focus.threadId });
+          }
+          return;
+        }
         if (nextBots[0]) {
           setSelected({ kind: "bot", id: nextBots[0].id, name: nextBots[0].name, appId: nextBots[0].appId });
         } else if (nextGroups[0]) {
@@ -455,10 +477,11 @@ export function ChatTab({
     } finally {
       setLoading(false);
     }
-  }, [node.nodeId, cacheKey, wsListCacheKey, onConnected, onTargetsLoaded, setSelected]);
+  }, [node.nodeId, cacheKey, wsListCacheKey, onConnected, onTargetsLoaded, setSelected, wakeEventId]);
 
   useEffect(() => {
     void loadTargets();
+    return () => { ++targetsSeq.current; };
   }, [loadTargets]);
 
   useEffect(() => {
@@ -491,20 +514,32 @@ export function ChatTab({
       try {
         const tRes = await mobileApi.remoteThreads(node.nodeId, target.kind, target.id);
         if (seq !== threadSeqRef.current) return;
-        const first = tRes.threads?.[0];
+        const first = target.wakeThreadId
+          ? tRes.threads?.find((thread) => thread.id === target.wakeThreadId)
+          : tRes.threads?.[0];
+        if (!first && target.wakeThreadId) {
+          setError("通知对应的话题已不可用，请重试或选择其他对话。");
+          return;
+        }
         if (!first) {
           setThreadId(null);
           setMessages([]);
           return;
         }
-        setThreadId(first.id);
+
         const cachedOverride = readMobileCache<string>(targetWsKey);
-        if (first.workspaceRoot && cachedOverride === null) {
+        if (target.wakeThreadId) setSelectedWs(first.workspaceRoot ?? "");
+        else if (first.workspaceRoot && cachedOverride === null) {
           setSelectedWs(first.workspaceRoot);
         }
         const mRes = await mobileApi.remoteMessages(node.nodeId, first.id);
         if (seq !== threadSeqRef.current) return;
+        setThreadId(first.id);
         setMessages(mRes.messages ?? []);
+        if (target.wakeThreadId) {
+          wakeHandled.current = true;
+          onResolved.current?.();
+        }
       } catch (e) {
         if (seq === threadSeqRef.current) setError(formatMobileError(e));
       }
@@ -514,8 +549,9 @@ export function ChatTab({
 
   useEffect(() => {
     if (selected) void loadThread(selected);
+    return () => { ++threadSeqRef.current; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedKey, loadThread]);
+  }, [selectedKey, selected?.wakeThreadId, loadThread]);
 
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -674,7 +710,7 @@ export function ChatTab({
     continueRelay = false,
     onAccepted?: () => void,
   ): Promise<boolean> => {
-    if (!selected || sending) return false;
+    if (!selected || sending || (selected.wakeThreadId && !wakeHandled.current)) return false;
     const bodyText = (overrideText ?? draft).trim();
     if (!bodyText && attachments.length === 0 && !continueRelay) return false;
     onAccepted?.();

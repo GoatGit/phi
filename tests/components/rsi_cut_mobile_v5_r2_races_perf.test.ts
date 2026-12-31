@@ -38,7 +38,7 @@ describe("RSI Cut V5-R2: cross-context race safety, smart scroll & markdown memo
     expect(tasks).toMatch(/setTasks\(\[\]\);[\s\S]{0,60}setSpecs\(\[\]\);/);
     expect(tasks).toMatch(/const \[loading,\s*setLoading\]/);
     expect(tasks).toMatch(/disabled=\{loading\s*\|\|\s*wsLoading\}/);
-    expect(tasks).toMatch(/aria-label="新建任务标题"/);
+    expect(tasks).toMatch(/aria-label=\{label\("新建任务标题"\)\}/);
     expect(tasks).toMatch(/role="alert"/);
     expect(tasks).toMatch(/busyIds/);
 

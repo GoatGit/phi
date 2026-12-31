@@ -59,7 +59,9 @@ describe("RSI Cut R3: mobile DTO alignment, error formatting, cancel requestId &
     expect(app).toContain("const effectiveTab");
     expect(app).toContain('effectiveTab === "chat"');
     expect(app).toContain('effectiveTab === "devices"');
-    expect(app).toContain("<ChatTab key={activeNode.nodeId}");
+    expect(app).toContain(
+      "<ChatTab key={JSON.stringify([activeNode.nodeId, wakeAttempt])}",
+    );
     expect(app).toMatch(
       /<TasksTab\s+key=\{activeNode\.nodeId \+ ":" \+ \(taskWake\?\.id \?\? ""\)\}/,
     );

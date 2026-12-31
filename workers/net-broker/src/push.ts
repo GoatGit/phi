@@ -88,6 +88,7 @@ export async function deliverNative(
   env: ProviderEnv,
   platform: "ios" | "android",
   device: string,
+  wakeId: string,
 ) {
   const ios = platform === "ios";
   if (!configured(env, ios)) return "push_provider_not_configured";
@@ -118,11 +119,12 @@ export async function deliverNative(
         "apns-collapse-id": "phi-wake",
       });
     const body = ios
-      ? { aps: { alert: notification } }
+      ? { aps: { alert: notification }, wakeId }
       : {
           message: {
             token: device,
             notification,
+            data: { wakeId },
             android: {
               priority: "high",
               ttl: "0s",

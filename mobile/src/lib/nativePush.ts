@@ -24,7 +24,7 @@ export async function requestPushToken(prompt = true): Promise<string> {
 }
 
 // 通知只触发拉取。发送者和跳转目标都来自受信设备的收件箱。
-export function listenForWake(refresh: () => void): () => void {
+export function listenForWake(refresh: (tappedId?: string) => void): () => void {
   const listeners: PluginListener[] = [];
   let active = true;
   function dispose() {
@@ -35,8 +35,12 @@ export function listenForWake(refresh: () => void): () => void {
   }
   async function start() {
     for (const event of ["notificationReceived", "notificationTapped"]) {
-      const listener = await addPluginListener(plugin, event, () => {
-        if (active) refresh();
+      const listener = await addPluginListener<{ data?: { wakeId?: unknown } }>(plugin, event, (payload) => {
+        if (!active) return;
+        const id = payload?.data?.wakeId;
+        if (event === "notificationTapped" && typeof id === "string" &&
+          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) refresh(id);
+        else refresh();
       });
       listeners.push(listener);
       if (!active) return dispose();

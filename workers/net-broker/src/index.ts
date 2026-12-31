@@ -759,7 +759,7 @@ export default {
       if (!data.hasToken || !data.token || !data.tokenPlatform) {
         reason = "no_registered_push_token";
       } else if (data.scoped && configured(env, data.tokenPlatform === "ios")) {
-        reason = await deliverNative(env, data.tokenPlatform, data.token);
+        reason = await deliverNative(env, data.tokenPlatform, data.token, data.event.id);
         delivered = reason === null;
       } else if (!env.PUSH_WEBHOOK_URL) {
         reason = "push_provider_not_configured";

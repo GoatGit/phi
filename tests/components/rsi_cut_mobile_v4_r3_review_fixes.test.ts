@@ -90,9 +90,9 @@ describe("RSI Cut V4-R3: Tier 4 review blockers & strict icon assertions", () =>
     expect(chipBtn).toMatch(/min-width:\s*2\dpx/);
     expect(chipBtn).toMatch(/min-height:\s*2\dpx/);
 
-    expect(tasks).toMatch(/className="pm-icon-btn"[\s\S]{0,120}aria-label="刷新任务"/);
+    expect(tasks).toMatch(/className="pm-icon-btn"[\s\S]{0,120}aria-label=\{label\("刷新任务"\)\}/);
     expect(review).toMatch(/className="pm-icon-btn"[\s\S]{0,120}aria-label="刷新变更"/);
-    expect(tasks).toMatch(/className="pm-icon-btn pm-icon-btn-primary"[\s\S]{0,140}aria-label=\{`立即运行/);
+    expect(tasks).toMatch(/className="pm-icon-btn pm-icon-btn-primary"[\s\S]{0,140}aria-label=\{label\("立即运行 %",spec.title\)\}/);
   });
 
   it("verifies non-empty strict icon sizes across all mobile screens", () => {

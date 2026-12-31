@@ -1,3 +1,4 @@
+import { label } from "./lib/labels";
 import { listenForWake, requestPushToken } from "./lib/nativePush";
 import { mergeWakeInbox, wakeRoutes, permittedWakeEvents } from "./lib/wakeInbox";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,7 +30,7 @@ import {
   type WakeEvent,
 } from "./lib/api";
 import { ChatTab, type ChatTarget } from "./components/ChatTab";
-import { TasksTab } from "./components/TasksTab";
+import { TasksTab, type TaskDraft } from "./components/TasksTab";
 import { ReviewTab } from "./components/ReviewTab";
 import { TerminalTab } from "./components/TerminalTab";
 import { DevicesTab } from "./components/DevicesTab";
@@ -61,11 +62,11 @@ function readThemeMode(): ThemeMode {
 }
 
 const PAGE_TITLES: Record<TabId, string> = {
-  chat: "对话",
-  tasks: "任务",
+  chat: label("对话"),
+  tasks: label("任务"),
   review: "审阅",
   terminal: "终端",
-  devices: "设备",
+  devices: label("设备"),
 };
 
 export function App() {
@@ -153,6 +154,16 @@ export function App() {
     setTheme((t) => (t === "system" ? "light" : t === "light" ? "dark" : "system"));
 
   const mountedRef = useRef(true);
+  const [tappedId, setTappedId] = useState("");
+  const [chatWake, setChatWake] = useState<WakeEvent | null>(null);
+  const taskDrafts = useRef(new Map<string, TaskDraft>());
+  useEffect(() => {
+    for (const key of taskDrafts.current.keys()) {
+      const [nodeId] = JSON.parse(key);
+      if (!nodes.some((n) => n.nodeId === nodeId && n.permissions.tasks)) taskDrafts.current.delete(key);
+    }
+  }, [nodes]);
+  const [wakeAttempt, setWakeAttempt] = useState(0);
   const [taskWake, setTaskWake] = useState<WakeEvent | null>(null);
   const [wakeInbox, setWakeInbox] = useState<WakeEvent[]>([]);
   const wakeTarget = useRef({ localId: "", trusted: [] as string[], devices: [] as typeof nodes });
@@ -226,7 +237,10 @@ export function App() {
         .finally(() => { pollWakeInFlightRef.current = false; });
     };
 
-    const stopListening = canReceivePush ? listenForWake(() => void pollWake()) : undefined;
+    const stopListening = canReceivePush ? listenForWake((id) => {
+      if (id) setTappedId(id);
+      void pollWake();
+    }) : undefined;
     if (canReceivePush) void pollWake();
     const onVisibility = () => {
       if (document.visibilityState !== "visible" || visibilityInFlightRef.current) return;
@@ -267,14 +281,20 @@ export function App() {
   }, [refresh, canReceivePush]);
 
   const activeNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
-  const wake = prefs.pushEnabled ? permittedWakeEvents(wakeInbox, nodes)[0] : undefined;
+  const notices = prefs.pushEnabled ? permittedWakeEvents(wakeInbox, nodes) : [];
+  const matches = notices.filter((event) => event.id === tappedId);
+  const wake = tappedId ? (matches.length === 1 ? matches[0] : undefined) : notices[0];
   const sender = nodes.find((n) => n.nodeId === wake?.fromNodeId);
-  const dismissWake = () => setWakeInbox((old) => old.filter((item) => item.id !== wake?.id));
+  const dismissNotice = useCallback((notice: WakeEvent) => {
+    setTappedId((id) => id === notice.id ? "" : id);
+    setWakeInbox((old) => old.filter((item) => item.id !== notice.id || item.fromNodeId !== notice.fromNodeId));
+  }, []);
   const effectiveTab: TabId = activeNode ? tab : "devices";
 
   // 切换 PC 时清空旧目标列表（ChatTab 加载后会回传最新列表）
   const handleSelectNode = (nodeId: string) => {
     if (nodeId !== selectedNodeId) {
+      setChatWake(null);
       setBots([]);
       setGroups([]);
       setSelectedTarget(null);
@@ -290,6 +310,7 @@ export function App() {
 
   const handleOpenTab = (next: TabId) => {
     setTaskWake(null);
+    setChatWake(null);
     setTab(next);
     setDrawerOpen(false);
   };
@@ -395,7 +416,7 @@ export function App() {
               onClick={() => handleOpenTab("chat")}
             >
               <MessageSquare size={22} strokeWidth={1.9} />
-              <span>对话</span>
+              <span>{label("对话")}</span>
             </button>
             <button
               type="button"
@@ -403,7 +424,7 @@ export function App() {
               onClick={() => handleOpenTab("tasks")}
             >
               <SquareKanban size={22} strokeWidth={1.9} />
-              <span>任务</span>
+              <span>{label("任务")}</span>
             </button>
             <button
               type="button"
@@ -427,7 +448,7 @@ export function App() {
               onClick={() => handleOpenTab("devices")}
             >
               <Laptop size={22} strokeWidth={1.9} />
-              <span>设备</span>
+              <span>{label("设备")}</span>
             </button>
           </nav>
 
@@ -587,17 +608,27 @@ export function App() {
           )}
         </header>
 
+        {prefs.pushEnabled && tappedId && !wake && (
+          <section className="pm-wake" role="status">
+            <span>尚未匹配到这条通知，可能已过期或权限已变更。</span>
+            <button type="button" onClick={() => setTappedId("")}>查看其他通知</button>
+          </section>
+        )}
         {wake && sender && wake.targetNodeId === status?.nodeId && (
           <section className="pm-wake" role="status">
             <button type="button" className="pm-truncate" onClick={() => {
               handleSelectNode(sender.nodeId);
               handleOpenTab(wakeRoutes[wake.kind].tab);
+              setWakeAttempt((n) => n + 1);
               if (wakeRoutes[wake.kind].tab === "tasks") setTaskWake(wake);
-              dismissWake();
+              else {
+                setSelectedTarget(null);
+                setChatWake(wake);
+              }
             }}>
               {wakeRoutes[wake.kind].text} · {sender.displayName}
             </button>
-            <button type="button" onClick={dismissWake}>忽略</button>
+            <button type="button" onClick={() => dismissNotice(wake)}>忽略</button>
           </section>
         )}
         <main className={`pm-body ${effectiveTab === "chat" ? "pm-body-chat" : ""}`}>
@@ -619,10 +650,16 @@ export function App() {
               onPrefsSaved={setPrefs}
             />
           ) : effectiveTab === "chat" ? (
-            <ChatTab key={activeNode.nodeId} node={activeNode} onConnected={markConnected} selectedTarget={selectedTarget} onSelectTarget={setSelectedTarget} onTargetsLoaded={handleTargetsLoaded} newChatToken={newChatToken} />
+            <ChatTab key={JSON.stringify([activeNode.nodeId, wakeAttempt])} node={activeNode} onConnected={markConnected}
+              wakeEventId={chatWake?.fromNodeId === activeNode.nodeId ? chatWake.id : undefined}
+              onWakeResolved={() => { if (chatWake) dismissNotice(chatWake); }}
+              selectedTarget={selectedTarget} onSelectTarget={setSelectedTarget} onTargetsLoaded={handleTargetsLoaded} newChatToken={newChatToken} />
           ) : effectiveTab === "tasks" ? (
             <TasksTab
               key={activeNode.nodeId + ":" + (taskWake?.id ?? "")}
+              draftStore={taskDrafts.current}
+              wakeAttempt={wakeAttempt}
+              onWakeResolved={() => { if (taskWake) dismissNotice(taskWake); }}
               wakeEventId={taskWake?.fromNodeId === activeNode.nodeId ? taskWake.id : undefined}
               node={activeNode}
               onConnected={markConnected}

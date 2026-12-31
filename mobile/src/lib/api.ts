@@ -175,8 +175,8 @@ export const mobileApi = {
     invoke<PingResult>("mobile_ping_node", { nodeId }),
   reconnectAll: () => invoke<PingResult[]>("mobile_reconnect_all"),
 
-  remoteBots: (nodeId: string) =>
-    invoke<{ bots?: RemoteBot[] }>("mobile_remote_bots", { nodeId }),
+  remoteBots: (nodeId: string, wakeEventId?: string) =>
+    invoke<{ bots?: RemoteBot[]; focus?: { kind: "bot" | "group"; id: string; threadId: string } | null }>("mobile_remote_bots", { nodeId, wakeEventId }),
   remoteGroups: (nodeId: string) =>
     invoke<{ groups?: RemoteGroup[] }>("mobile_remote_groups", { nodeId }),
   remoteSkills: (nodeId: string) =>

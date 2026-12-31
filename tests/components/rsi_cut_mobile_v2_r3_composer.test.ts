@@ -36,6 +36,8 @@ describe("RSI Cut V2-R3: desktop-parity composer, workspace selector & safe Mark
 
   it("wires onConnected into ChatTab in App.tsx", () => {
     const app = read("mobile/src/App.tsx");
-    expect(app).toMatch(/<ChatTab[^>]*key=\{activeNode\.nodeId\}[^>]*node=\{activeNode\}[^>]*onConnected=\{markConnected\}/);
+    expect(app).toMatch(
+      /<ChatTab[^>]*key=\{JSON\.stringify\(\[activeNode\.nodeId, wakeAttempt\]\)\}[^>]*node=\{activeNode\}[^>]*onConnected=\{markConnected\}/,
+    );
   });
 });

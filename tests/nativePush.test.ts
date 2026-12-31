@@ -45,9 +45,12 @@ it("收到通知和冷启动点击都只触发拉取，卸载后不再响应", a
   for (const [, , cb] of addPluginListener.mock.calls)
     cb({ target: "untrusted" });
   expect(refresh.mock.calls).toEqual([[], []]);
+  const wakeId = "005b5c53-0677-48c8-9759-4c26436b0304";
+  for (const [, , cb] of addPluginListener.mock.calls) cb({ data: { wakeId } });
+  expect(refresh.mock.calls).toEqual([[], [], [], [wakeId]]);
   stop();
   addPluginListener.mock.calls[0][2]({});
-  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(refresh).toHaveBeenCalledTimes(4);
   expect(unregister).toHaveBeenCalledTimes(2);
 });
 it("页面提前关闭时清理尚在注册的监听", async () => {

@@ -71,8 +71,11 @@ test("APNs and FCM receive generic alerts without task or peer data", async (t) 
       return Response.json({ access_token: "test-only", expires_in: 3600 });
     return new Response(null, { status: 200 });
   });
-  assert.equal(await deliverNative(env, "ios", "0".repeat(64)), null);
-  assert.equal(await deliverNative(env, "android", "fake-fcm"), null);
+  const wakeId = crypto.randomUUID();
+  assert.equal(await deliverNative(env, "ios", "0".repeat(64), wakeId), null);
+  assert.equal(await deliverNative(env, "android", "fake-fcm", wakeId), null);
+  assert.equal(JSON.parse(calls[0].options.body).wakeId, wakeId);
+  assert.deepEqual(JSON.parse(calls[2].options.body).message.data, { wakeId });
   assert.equal(calls.length, 3);
   assert.match(calls[0].url, /^https:\/\/api\.sandbox\.push\.apple\.com\//);
   assert.equal(calls[0].options.headers["apns-topic"], "dev.usephi.mobile");

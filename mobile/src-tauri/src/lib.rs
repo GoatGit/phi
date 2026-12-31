@@ -326,9 +326,15 @@ async fn mobile_reconnect_all(state: State<'_, MobileState>) -> Result<Vec<PingR
 async fn mobile_remote_bots(
     state: State<'_, MobileState>,
     node_id: String,
+    wake_event_id: Option<String>,
 ) -> Result<Value, String> {
     state
-        .call_pc(&node_id, ops::BOT_LIST, json!({}), CALL_TIMEOUT_FAST)
+        .call_pc(
+            &node_id,
+            ops::BOT_LIST,
+            json!({"wakeEventId":wake_event_id}),
+            CALL_TIMEOUT_FAST,
+        )
         .await
 }
 

@@ -9,12 +9,16 @@ describe("R12: mobile draft isolation, voice autoStop/functional update, status 
   it("ChatTab guards localStorage draft writes until the matching draft key has loaded", () => {
     const src = read("mobile/src/components/ChatTab.tsx");
     expect(src).toContain("setLoadedDraftKey(draftCacheKey)");
-    expect(src).toContain("if (!draftCacheKey || loadedDraftKey !== draftCacheKey) return;");
+    expect(src).toContain(
+      "if (!draftCacheKey || loadedDraftKey !== draftCacheKey) return;",
+    );
   });
 
-  it("TasksTab uses functional setFlashText update, passes autoStop callback to voice.start, and normalizes status in OptionSheet", () => {
+  it("TasksTab uses scoped draft update, passes autoStop callback to voice.start, and normalizes status in OptionSheet", () => {
     const src = read("mobile/src/components/TasksTab.tsx");
-    expect(src).toContain("setFlashText((prev)");
+    expect(src).toContain(
+      "updateDraft({ flash: merged, original: undefined })",
+    );
     expect(src).toContain(".start((audio)");
     expect(src).toContain("normalizeTaskStatus(statusTask.status)");
   });
