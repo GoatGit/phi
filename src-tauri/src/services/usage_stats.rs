@@ -3784,8 +3784,9 @@ mod tests {
                 )?;
             }
             conn.execute(
-                "UPDATE proxy_request_logs SET input_token_semantics = ?1",
-                [INPUT_TOKEN_SEMANTICS_TOTAL],
+                "UPDATE proxy_request_logs SET input_token_semantics =
+                 CASE WHEN app_type = 'claude' THEN ?1 ELSE ?2 END",
+                [INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL],
             )?;
         }
         assert_eq!(db.backfill_missing_usage_costs()?, 0);
