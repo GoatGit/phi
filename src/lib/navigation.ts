@@ -298,9 +298,9 @@ export function appPageBelongsTo(page: AppPage, app: AppId): boolean {
 
 export function readStoredView(): View {
   try {
-    return parseView(localStorage.getItem(VIEW_STORAGE_KEY)) ?? "providers";
+    return parseView(localStorage.getItem(VIEW_STORAGE_KEY)) ?? "inbox";
   } catch {
-    return "providers";
+    return "inbox";
   }
 }
 
@@ -308,7 +308,7 @@ export function storeView(view: View) {
   try {
     localStorage.setItem(VIEW_STORAGE_KEY, view);
   } catch {
-    // 存不了就算了：下次启动回到供应商页
+    // 存不了就算了：下次启动回到收件箱
   }
 }
 

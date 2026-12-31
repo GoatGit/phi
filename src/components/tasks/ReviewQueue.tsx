@@ -37,6 +37,20 @@ import {
   stepInputHistoryUp,
 } from "@/lib/inputHistory";
 
+function reviewVersion({ updatedAt, fingerprint, unsentNotes }: ReviewItem) {
+  return { updatedAt, fingerprint, unsentNotes };
+}
+
+function needsConfirmation(item: ReviewItem) {
+  return (
+    Boolean(item.prNumber) ||
+    item.state === "failed" ||
+    item.evidence?.commands.some((c) => c.status === "fail") ||
+    item.unsentNotes > 0 ||
+    Boolean(item.branch && item.files > 0)
+  );
+}
+
 /**
  * 审阅队列（R-RV-5）。
  *
@@ -60,13 +74,16 @@ export function ReviewQueue({
   refreshKey: number;
 }) {
   const { t } = useTranslation();
+  const [receipts, setReceipts] = useState<[string, string, string][]>([]);
   const [items, setItems] = useState<ReviewItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [notes, setNotes] = useState<ReviewNote[]>([]);
   const [working, setWorking] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
-  const [confirmBatchAccept, setConfirmBatchAccept] = useState(false);
+  const [pendingAccept, setPendingAccept] = useState<ReviewItem | null>(null);
+  const [batchSnapshot, setBatchSnapshot] = useState<ReviewItem[] | null>(null);
+  const confirmBatchAccept = batchSnapshot !== null;
   const [draftLoading, setDraftLoading] = useState(false);
   const [draftCommit, setDraftCommit] = useState("");
   const commitHistoryRef = useRef(createInputHistory());
@@ -87,8 +104,12 @@ export function ReviewQueue({
   const load = useCallback(async () => {
     const seq = ++queueSeqRef.current;
     try {
-      const queue = await superAgentApi.reviewQueue();
+      const [queue, pending] = await Promise.all([
+        superAgentApi.reviewQueue(),
+        superAgentApi.pendingDeliveries(),
+      ]);
       if (!mountedRef.current || seq !== queueSeqRef.current) return;
+      setReceipts(pending);
       setItems(queue);
       setError(null);
     } catch (reason: unknown) {
@@ -116,6 +137,7 @@ export function ReviewQueue({
         (item) =>
           item.state === "done" &&
           !item.evidence?.commands.some((c) => c.status === "fail") &&
+          !item.prNumber &&
           !item.branch &&
           item.files === 0 &&
           item.unsentNotes === 0,
@@ -156,7 +178,7 @@ export function ReviewQueue({
     current,
     working,
     busy,
-    confirmBatchAccept,
+    confirmBatchAccept: confirmBatchAccept || Boolean(pendingAccept),
     onOpenTask,
     run: async () => {},
   });
@@ -223,40 +245,26 @@ export function ReviewQueue({
         !isBusy
       ) {
         e.preventDefault();
-        const hasFailedEvidence =
-          cur.evidence?.commands.some((c) => c.status === "fail") ?? false;
-        if (
-          key === "a" &&
-          (cur.state === "failed" ||
-            hasFailedEvidence ||
-            cur.unsentNotes > 0 ||
-            (cur.branch && cur.files > 0))
-        ) {
-          toast.warning(
-            cur.state === "failed" || hasFailedEvidence
-              ? "存在失败记录，请先退回（r）或开卡（o）确认，不支持单键通过"
-              : cur.unsentNotes > 0
-                ? "仍有未发送审阅批注，请先开卡（o）确认"
-                : "该任务含未合并分支，请点击交付按钮或开卡（o）确认",
-          );
+        if (key === "a" && needsConfirmation(cur)) {
+          toast.warning(t("tasks.review.keyGuard"));
           return;
         }
         const action = key === "a" ? "accept" : key === "r" ? "reject" : "park";
-        const label =
-          action === "accept"
-            ? "已通过"
-            : action === "reject"
-              ? "已退回重排"
-              : "已挂起";
+        const label = t(`tasks.review.${action}Done`);
         void runFn(async () => {
-          await superAgentApi.resolveReview(cur.root, cur.taskId, action);
+          await superAgentApi.resolveReview(
+            cur.root,
+            cur.taskId,
+            action,
+            reviewVersion(cur),
+          );
           setSelected(null);
         }, `${label}：${cur.taskId}`);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [t]);
 
   // 选中项的批注与竞技场：仅在切换卡片 (root, taskId) 时重置草稿与重拉，后台刷新不破坏未保存草稿。
   useEffect(() => {
@@ -329,7 +337,10 @@ export function ReviewQueue({
       await reloadItem();
       if (mountedRef.current) toast.success(done);
     } catch (reason: unknown) {
-      if (mountedRef.current) toast.error(String(reason));
+      if (mountedRef.current) {
+        toast.error(String(reason));
+        if (String(reason).includes("审阅内容已变化")) await load();
+      }
     } finally {
       workingRef.current = false;
       if (mountedRef.current) setWorking(false);
@@ -340,7 +351,7 @@ export function ReviewQueue({
     current,
     working,
     busy,
-    confirmBatchAccept,
+    confirmBatchAccept: confirmBatchAccept || Boolean(pendingAccept),
     onOpenTask,
     run,
   };
@@ -441,14 +452,17 @@ export function ReviewQueue({
       if (!mountedRef.current) return;
       if (currentKeyRef.current === requestKey) {
         setDraftOpen(false);
-        setSelected(null);
+        setSelected(mode === "pr" ? requestKey : null);
       }
       await load();
       if (mountedRef.current) {
         toast.success(t("tasks.review.deliverDone", { summary }));
       }
     } catch (reason: unknown) {
-      if (mountedRef.current) toast.error(String(reason));
+      if (mountedRef.current && String(reason).includes("writeback-pending")) {
+        toast.error(t("prChecks.local"));
+        await load();
+      } else if (mountedRef.current) toast.error(String(reason));
     } finally {
       if (mountedRef.current) setWorking(false);
     }
@@ -479,6 +493,35 @@ export function ReviewQueue({
       </div>
     );
   }
+  const retries = receipts
+    .filter(([root]) => !activeRoot || activeRoot === root)
+    .map(([root, id, summary]) => (
+      <div
+        key={JSON.stringify([root, id])}
+        className="space-y-2 rounded-control border border-border p-3 text-caption break-words"
+        role="status"
+      >
+        <b>
+          {id} · {t("prChecks.local")}
+        </b>
+        <p>{root}</p>
+        <p>{summary}</p>
+        <Button
+          disabled={working || busy}
+          size="compact"
+          onClick={() =>
+            void run(
+              () => superAgentApi.retryWriteback(root, id),
+              t("prChecks.restored"),
+            )
+          }
+        >
+          {t("prChecks.retryLocal")}
+        </Button>
+      </div>
+    ));
+  if (visible.length === 0 && retries.length)
+    return <div className="overflow-auto p-3">{retries}</div>;
   if (visible.length === 0) {
     return (
       <div className="p-6 text-caption text-fg-3">
@@ -493,13 +536,26 @@ export function ReviewQueue({
     ? Math.max(notes.filter((note) => !note.sent).length, current.unsentNotes)
     : 0;
 
+  const accept = (item: ReviewItem) =>
+    run(
+      () =>
+        superAgentApi.resolveReview(
+          item.root,
+          item.taskId,
+          "accept",
+          reviewVersion(item),
+        ),
+      t("tasks.review.acceptDone"),
+    );
+
   const handleBatchAccept = async () => {
-    setConfirmBatchAccept(false);
-    if (safeAcceptItems.length === 0) return;
+    setBatchSnapshot(null);
+    if (!batchSnapshot?.length) return;
     setWorking(true);
     try {
       const res = await superAgentApi.batchAction(
-        safeAcceptItems.map((item) => ({
+        batchSnapshot.map((item) => ({
+          expected: reviewVersion(item),
           root: item.root,
           taskId: item.taskId,
         })),
@@ -509,17 +565,23 @@ export function ReviewQueue({
       await load();
       if (res.failed.length > 0) {
         toast.warning(
-          `已通过 ${res.okCount} 项，失败 ${res.failed.length} 项（${res.failed
-            .slice(0, 3)
-            .map((f) => f.taskId)
-            .join(", ")}）`,
-        );
-      } else if (skippedAcceptCount > 0) {
-        toast.success(
-          `已通过 ${res.okCount} 项安全完成任务，跳过 ${skippedAcceptCount} 项需人工审阅`,
+          t("prChecks.accepted", { n: res.okCount }) +
+            " · " +
+            t("prChecks.failCount", { n: res.failed.length }) +
+            " (" +
+            res.failed
+              .slice(0, 3)
+              .map((f) => f.taskId)
+              .join(", ") +
+            ")",
         );
       } else {
-        toast.success(`已通过 ${res.okCount} 项`);
+        toast.success(
+          t("prChecks.accepted", { n: res.okCount }) +
+            (skippedAcceptCount
+              ? " · " + t("prChecks.skipped", { n: skippedAcceptCount })
+              : ""),
+        );
       }
     } catch (err) {
       toast.error(humanizeError(err));
@@ -531,6 +593,7 @@ export function ReviewQueue({
   return (
     <div className="flex min-h-0 flex-1 gap-3 px-1">
       <div className="flex w-[300px] shrink-0 flex-col gap-2 overflow-y-auto">
+        {retries}
         <div className="flex items-center justify-between gap-2">
           <span className="text-caption text-fg-3">
             {t("tasks.review.count", { count: visible.length })}
@@ -541,15 +604,15 @@ export function ReviewQueue({
                 variant="ghost"
                 size="compact"
                 disabled={working || busy}
-                onClick={() => setConfirmBatchAccept(true)}
+                onClick={() => setBatchSnapshot(safeAcceptItems)}
                 title={
                   skippedAcceptCount > 0
-                    ? `将跳过 ${skippedAcceptCount} 项含改动/待确认/失败任务`
+                    ? t("prChecks.skip", { n: skippedAcceptCount })
                     : undefined
                 }
               >
                 <Check data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                批量过安全项（{safeAcceptItems.length}）
+                {t("prChecks.batch", { n: safeAcceptItems.length })}
               </Button>
             )}
             <Button
@@ -594,6 +657,7 @@ export function ReviewQueue({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="m-0 min-w-0 flex-1 truncate text-body text-fg-1">
+                      {item.prNumber ? `PR #${item.prNumber} · ` : ""}
                       {item.title}
                     </p>
                     <span
@@ -620,7 +684,7 @@ export function ReviewQueue({
                       )}
                     >
                       {item.state === "failed"
-                        ? "失败"
+                        ? t("prChecks.failure")
                         : item.state === "needs-you"
                           ? t("tasks.review.needYou")
                           : t("tasks.review.done")}
@@ -690,7 +754,7 @@ export function ReviewQueue({
                   </span>
                 </div>
                 <span className="hidden shrink-0 font-mono text-[10px] text-fg-3 md:inline">
-                  j/k 切项 · a 通过 · r 退回 · p 挂起 · o 开卡
+                  {t("prChecks.keys")}
                 </span>
               </div>
             );
@@ -728,17 +792,11 @@ export function ReviewQueue({
               <Button
                 size="compact"
                 disabled={working || busy}
-                onClick={() =>
-                  void run(
-                    () =>
-                      superAgentApi.resolveReview(
-                        current.root,
-                        current.taskId,
-                        "accept",
-                      ),
-                    t("tasks.review.acceptDone"),
-                  )
-                }
+                onClick={() => {
+                  if (needsConfirmation(current) || unsent)
+                    setPendingAccept(current);
+                  else void accept(current);
+                }}
               >
                 <Check data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
                 {t("tasks.review.accept")}
@@ -790,7 +848,9 @@ export function ReviewQueue({
                       className="h-3.5 w-3.5"
                       strokeWidth={1.5}
                     />
-                    {t("tasks.review.deliverPr")}
+                    {current.prNumber
+                      ? t("prChecks.update", { number: current.prNumber })
+                      : t("tasks.review.deliverPr")}
                   </Button>
                 </>
               ) : null}
@@ -805,6 +865,7 @@ export function ReviewQueue({
                         current.root,
                         current.taskId,
                         "reject",
+                        reviewVersion(current),
                       ),
                     t("tasks.review.rejectDone"),
                   )
@@ -823,6 +884,7 @@ export function ReviewQueue({
                         current.root,
                         current.taskId,
                         "park",
+                        reviewVersion(current),
                       ),
                     t("tasks.review.parkDone"),
                   )
@@ -947,7 +1009,7 @@ export function ReviewQueue({
                       }
                     }
                   }}
-                  title="支持 ↑/↓（或 Alt+↑/↓）回溯历史提交说明"
+                  title={t("prChecks.history")}
                   className="w-full rounded-[6px] border border-border bg-canvas px-2 py-1.5 font-mono text-caption text-fg-1"
                 />
               </div>
@@ -1003,7 +1065,9 @@ export function ReviewQueue({
                   disabled={working || busy}
                   onClick={() => void deliver("pr", true)}
                 >
-                  {t("tasks.review.deliverDraftPr")}
+                  {current.prNumber
+                    ? t("prChecks.update", { number: current.prNumber })
+                    : t("tasks.review.deliverDraftPr")}
                 </Button>
               </div>
             </section>
@@ -1032,11 +1096,13 @@ export function ReviewQueue({
             </h3>
             {current.repairHead && current.sessionId && (
               <PrFindings
+                prNumber={current.prNumber}
                 key={JSON.stringify([
                   current.root,
                   current.taskId,
                   current.updatedAt,
                   current.repairHead,
+                  current.prNumber,
                   current.sessionId,
                 ])}
                 target={{
@@ -1235,33 +1301,55 @@ export function ReviewQueue({
         </div>
       ) : null}
       <ConfirmDialog
+        isOpen={Boolean(pendingAccept)}
+        title={t("tasks.review.riskTitle", { id: pendingAccept?.taskId })}
+        message={t("tasks.review.riskBody")}
+        confirmText={t("tasks.review.accept")}
+        onCancel={() => setPendingAccept(null)}
+        onConfirm={() => {
+          setPendingAccept(null);
+          if (
+            pendingAccept &&
+            !busy &&
+            !working &&
+            pendingAccept.root === current?.root &&
+            pendingAccept.taskId === current.taskId
+          )
+            void accept(pendingAccept);
+        }}
+      />
+      <ConfirmDialog
         isOpen={confirmBatchAccept}
-        title="批量通过安全完成项？"
+        title={t("prChecks.title")}
         message={
-          skippedAcceptCount > 0
-            ? `将通过 ${safeAcceptItems.length} 项无分支、无改动、无未发批注的已完成任务，并自动跳过 ${skippedAcceptCount} 项需人工审阅/含改动/失败任务。`
-            : `将通过 ${safeAcceptItems.length} 项无分支、无改动、无未发批注的已完成任务。`
+          t("prChecks.description", { n: batchSnapshot?.length ?? 0 }) +
+          (skippedAcceptCount
+            ? " " + t("prChecks.skip", { n: skippedAcceptCount })
+            : "")
         }
-        confirmText="确认批量通过"
-        cancelText="取消"
+        confirmText={t("prChecks.confirm")}
+        cancelText={t("common.cancel")}
         onConfirm={() => void handleBatchAccept()}
-        onCancel={() => setConfirmBatchAccept(false)}
+        onCancel={() => setBatchSnapshot(null)}
       />
     </div>
   );
 }
 
 function PrFindings({
+  prNumber,
   target,
   disabled,
   run,
 }: {
+  prNumber?: number | null;
   target: RepairTarget;
   disabled: boolean;
   run: (action: () => Promise<unknown>, done: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [report, setReport] = useState<PrReport | null>(null);
+  const [contexts, setContexts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const aliveRef = useRef(true);
@@ -1286,17 +1374,92 @@ function PrFindings({
     console.warn("[PrFindings] unexpected error", { error: code });
     return t("prChecks.failed");
   }
-  async function inspect() {
+  // Remember read-only monitoring for this tab. Automatic repair always needs a fresh opt-in.
+  const monitorKey = prNumber
+    ? JSON.stringify([
+        "phi.watchPr",
+        target.root,
+        target.taskId,
+        prNumber,
+        target.head,
+      ])
+    : null;
+  const [watch, changeWatch] = useState(() => {
+    try {
+      return Boolean(monitorKey && sessionStorage.getItem(monitorKey) === "1");
+    } catch {
+      return false;
+    }
+  });
+  const setWatch = (enabled: boolean) => {
+    changeWatch(enabled);
+    if (!monitorKey) return;
+    try {
+      if (enabled) sessionStorage.setItem(monitorKey, "1");
+      else sessionStorage.removeItem(monitorKey);
+    } catch {
+      /* Current view only. */
+    }
+  };
+  const [auto, setAuto] = useState(false);
+  const autoRef = useRef(false);
+  const inspectRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!watch || disabled || loading) return;
+    const timer = window.setInterval(
+      () => {
+        if (document.visibilityState === "visible") inspectRef.current();
+      },
+      report ? 60000 : 1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [watch, disabled, loading, report]);
+  inspectRef.current = () => void inspect(true);
+  async function inspect(background = false) {
     const seq = ++inspectSeqRef.current;
     setLoading(true);
-    setReport(null);
+    if (!background) setReport(null);
     setError("");
     try {
       const next = await superAgentApi.prFindings(target);
-      if (aliveRef.current && seq === inspectSeqRef.current) setReport(next);
+      if (!aliveRef.current || seq !== inspectSeqRef.current) return;
+      if (prNumber && next.number !== prNumber)
+        throw new Error("review-changed");
+      setReport(next);
+      if (next.state !== "OPEN" || (report && next.number !== report.number)) {
+        setWatch(false);
+        setAuto(false);
+        autoRef.current = false;
+        return;
+      }
+      const fix = next.findings.find((f) => !f.thread && !f.blocked);
+      if (
+        background &&
+        document.visibilityState === "visible" &&
+        autoRef.current &&
+        fix &&
+        !next.pending &&
+        next.number === report?.number
+      ) {
+        autoRef.current = false;
+        setAuto(false);
+        setWatch(false);
+        await run(async () => {
+          await superAgentApi.repairPr(target, {
+            number: next.number,
+            id: fix.id,
+          });
+          if (aliveRef.current) setReport(null);
+        }, t("firstSteps.queued"));
+      }
     } catch (e) {
-      if (aliveRef.current && seq === inspectSeqRef.current)
+      if (aliveRef.current && seq === inspectSeqRef.current) {
+        setWatch(false);
+        autoRef.current = false;
+        setAuto(false);
+        setReport(null);
         setError(explain(e));
+      }
     } finally {
       if (aliveRef.current && seq === inspectSeqRef.current) setLoading(false);
     }
@@ -1310,6 +1473,7 @@ function PrFindings({
         disabled={disabled || loading}
         onClick={() => void inspect()}
       >
+        {prNumber ? `PR #${prNumber} · ` : ""}
         {t(loading ? "prChecks.loading" : "prChecks.inspect")}
       </Button>
       <div aria-live="polite">
@@ -1319,34 +1483,107 @@ function PrFindings({
             <p className="font-mono text-fg-3">
               PR #{report.number} · {target.head.slice(0, 8)}
             </p>
-            {report.findings.length === 0 && <p>{t("prChecks.empty")}</p>}
+            {report.state === "MERGED" || report.state === "CLOSED" ? (
+              <p>
+                {t(
+                  report.state === "MERGED"
+                    ? "prChecks.merged"
+                    : "prChecks.closed",
+                )}
+              </p>
+            ) : (
+              <>
+                <label className="flex items-center gap-2 py-1">
+                  <input
+                    type="checkbox"
+                    disabled={disabled || loading}
+                    checked={watch}
+                    onChange={(e) => {
+                      setWatch(e.target.checked);
+                      autoRef.current = false;
+                      setAuto(false);
+                    }}
+                  />
+                  {t("prChecks.watch")}
+                </label>
+                {watch && (
+                  <label className="flex items-center gap-2 py-1">
+                    <input
+                      type="checkbox"
+                      disabled={disabled || loading}
+                      checked={auto}
+                      onChange={(e) => {
+                        autoRef.current = e.target.checked;
+                        setAuto(e.target.checked);
+                      }}
+                    />
+                    {t("prChecks.auto")}
+                  </label>
+                )}
+                {report.pending > 0 ? (
+                  <p>{t("prChecks.pending", { count: report.pending })}</p>
+                ) : (
+                  report.findings.length === 0 && <p>{t("prChecks.empty")}</p>
+                )}
+              </>
+            )}
             {report.findings.map((f) => (
-              <div key={f.id} className="flex items-center gap-2 py-1">
+              <div
+                key={f.id}
+                className="flex flex-wrap items-center gap-2 py-1"
+              >
                 <span className="min-w-0 flex-1 break-all">
-                  {t(f.thread ? "prChecks.thread" : "prChecks.check")} ·{" "}
-                  <bdi>{f.label}</bdi>
+                  {t(
+                    f.blocked
+                      ? "prChecks.blocked"
+                      : f.thread
+                        ? "prChecks.thread"
+                        : "prChecks.check",
+                  )}{" "}
+                  · <bdi>{f.label}</bdi>
                 </span>
-                <Button
-                  type="button"
-                  size="compact"
-                  variant="outline"
-                  disabled={disabled || loading}
-                  onClick={() =>
-                    void run(async () => {
-                      try {
-                        await superAgentApi.repairPr(target, {
-                          number: report.number,
-                          id: f.id,
-                        });
-                        if (aliveRef.current) setReport(null);
-                      } catch (e) {
-                        throw explain(e);
+                {!f.blocked && (
+                  <>
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="outline"
+                      disabled={disabled || loading}
+                      onClick={() =>
+                        void run(async () => {
+                          try {
+                            autoRef.current = false;
+                            setAuto(false);
+                            setWatch(false);
+                            await superAgentApi.repairPr(target, {
+                              number: report.number,
+                              id: f.id,
+                              ...(contexts[f.id]?.trim()
+                                ? { context: contexts[f.id].trim() }
+                                : {}),
+                            });
+                            if (aliveRef.current) setReport(null);
+                          } catch (e) {
+                            throw explain(e);
+                          }
+                        }, t("firstSteps.queued"))
                       }
-                    }, t("firstSteps.queued"))
-                  }
-                >
-                  {t("firstSteps.repair")}
-                </Button>
+                    >
+                      {t("firstSteps.repair")}
+                    </Button>
+                    <input
+                      className="h-8 w-full rounded-control border border-border bg-surface px-2"
+                      aria-label={t("prChecks.context") + " · " + f.label}
+                      placeholder={t("prChecks.context")}
+                      disabled={loading || disabled}
+                      maxLength={400}
+                      value={contexts[f.id] ?? ""}
+                      onChange={(e) =>
+                        setContexts({ ...contexts, [f.id]: e.target.value })
+                      }
+                    />
+                  </>
+                )}
               </div>
             ))}
           </>

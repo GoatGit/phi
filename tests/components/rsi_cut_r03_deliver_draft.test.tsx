@@ -16,6 +16,7 @@ const queue: ReviewItem[] = [
     detail: null,
     agentName: "Codex",
     sessionId: "s9",
+    fingerprint: "review-v1",
     updatedAt: 99,
     durationMs: 12_000,
     exitCode: 0,
@@ -37,7 +38,8 @@ const queue: ReviewItem[] = [
 const draftFixture: DeliveryDraft = {
   commitMessage: "fix(task-9): 修复工作树清理竞态\n\nFiles: 1 (+14 / -2)",
   prTitle: "fix(task-9): 修复工作树清理竞态",
-  prBody: "## Summary\n- Task: `TASK-9`\n\n## Changes\n- `src/worktree.rs` (+14 / -2)",
+  prBody:
+    "## Summary\n- Task: `TASK-9`\n\n## Changes\n- `src/worktree.rs` (+14 / -2)",
   inferredType: "fix",
   filesChanged: 1,
   added: 14,
@@ -46,6 +48,8 @@ const draftFixture: DeliveryDraft = {
 
 const api = vi.hoisted(() => ({
   reviewQueue: vi.fn(),
+  pendingDeliveries: vi.fn(async (): Promise<[string, string, string][]> => []),
+  retryWriteback: vi.fn(),
   reviewNotes: vi.fn(),
   sendReview: vi.fn(),
   deliverReview: vi.fn(),
@@ -96,7 +100,9 @@ describe("Round 3 Adversarial Cut: Delivery auto-draft editor in ReviewQueue", (
       />,
     );
 
-    const draftBtn = await screen.findByRole("button", { name: /起草交付文案/ });
+    const draftBtn = await screen.findByRole("button", {
+      name: /起草交付文案/,
+    });
     await userEvent.click(draftBtn);
 
     await waitFor(() =>

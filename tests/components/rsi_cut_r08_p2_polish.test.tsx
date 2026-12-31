@@ -21,6 +21,7 @@ const items: ReviewItem[] = [
     detail: null,
     agentName: "Claude",
     sessionId: "sa",
+    fingerprint: "review-v1",
     updatedAt: 10,
     durationMs: 5_000,
     exitCode: 0,
@@ -43,6 +44,7 @@ const items: ReviewItem[] = [
     detail: null,
     agentName: "Codex",
     sessionId: "sb",
+    fingerprint: "review-v1",
     updatedAt: 20,
     durationMs: 6_000,
     exitCode: 0,
@@ -60,6 +62,8 @@ const items: ReviewItem[] = [
 
 const api = vi.hoisted(() => ({
   reviewQueue: vi.fn(),
+  pendingDeliveries: vi.fn(async (): Promise<[string, string, string][]> => []),
+  retryWriteback: vi.fn(),
   reviewNotes: vi.fn(),
   sendReview: vi.fn(),
   deliverReview: vi.fn(),
@@ -130,9 +134,7 @@ describe("Round 8 P2 Polish Cuts", () => {
     // Switch A -> B -> A and trigger 2nd click on Card A
     await userEvent.click(screen.getByRole("button", { name: /任务 B/ }));
     await userEvent.click(screen.getByRole("button", { name: /任务 A/ }));
-    await userEvent.click(
-      screen.getByRole("button", { name: /起草交付文案/ }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: /起草交付文案/ }));
 
     // Resolve newer 2nd request first, then older 1st request
     resolveSecondA({

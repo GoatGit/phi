@@ -5,6 +5,12 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import type { SessionMeta } from "@/types";
+import {
+  getSessionKey,
+  isSessionAppId,
+  sortSessionsByTime,
+} from "@/components/sessions/utils";
 import { useTranslation } from "react-i18next";
 import {
   Blocks,
@@ -18,6 +24,7 @@ import {
   Route,
   Search,
   Settings,
+  Sparkles,
   ToolCase,
   Users,
 } from "@/components/icons/phiIconSet";
@@ -47,10 +54,19 @@ interface CommandPaletteProps {
   bots: RouterAgent[];
   groups: BotGroup[];
   workspaces: TaskWorkspace[];
+  destinations?: Array<{
+    id: string;
+    title: string;
+    detail: string;
+    run: () => void;
+  }>;
+  loadHistory?: () => Promise<SessionMeta[]>;
+  onOpenHistory?: (key: string) => void;
   onSelectBot: (botId: string) => void;
   onSelectGroup: (groupId: string) => void;
   onSelectMessageHit?: (hit: BotMessageSearchHit) => void;
   onSelectWorkspace: (root: string) => void;
+  onOpenGuide?: () => void;
   onCreateBot: () => void;
   onCreateGroup: () => void;
   onAddWorkspace: () => void;
@@ -68,6 +84,7 @@ interface PaletteEntry {
   avatarKey?: string;
   isGitRepo?: boolean;
   actionIcon?:
+    | "guide"
     | "goldenFinger"
     | "newBot"
     | "newGroup"
@@ -85,10 +102,14 @@ export function CommandPalette({
   bots,
   groups,
   workspaces,
+  destinations,
+  loadHistory,
+  onOpenHistory,
   onSelectBot,
   onSelectGroup,
   onSelectMessageHit,
   onSelectWorkspace,
+  onOpenGuide,
   onCreateBot,
   onCreateGroup,
   onAddWorkspace,
@@ -142,6 +163,35 @@ export function CommandPalette({
     };
   }, [open, query, hasMessageSearch, retry]);
 
+  const [history, setHistory] = useState<SessionMeta[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  const searchHistory = open && query.trim().length >= 2;
+  useEffect(() => {
+    setHistory([]);
+    setHistoryError(false);
+    if (!searchHistory || !loadHistory) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void loadHistory()
+        .then((items) => {
+          if (alive)
+            setHistory(
+              sortSessionsByTime(
+                items.filter(
+                  (s) => s.sourcePath && isSessionAppId(s.providerId),
+                ),
+              ),
+            );
+        })
+        .catch(() => {
+          if (alive) setHistoryError(true);
+        });
+    }, 220);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [loadHistory, searchHistory, retry]);
   const allEntries = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
 
@@ -159,6 +209,17 @@ export function CommandPalette({
       });
     }
 
+    for (const item of destinations ?? []) {
+      items.push({
+        id: item.id,
+        title: item.title,
+        subtitle: item.detail,
+        searchText: (item.title + " " + item.detail).toLowerCase(),
+        section: "workspaces",
+        kind: "workspace",
+        onExecute: item.run,
+      });
+    }
     for (const grp of groups) {
       items.push({
         id: `grp:${grp.id}`,
@@ -196,7 +257,7 @@ export function CommandPalette({
     }> = [
       {
         id: "act:golden-finger",
-        title: "金手指：选中内容 / 语音 / 剪贴板一键转任务",
+        title: t("commandPalette.distill"),
         subtitle: isMac() ? "⌘⇧T" : "Ctrl+Shift+T",
         extraSearch: "golden finger distill task 提炼为任务 闪念 金手指",
         icon: "goldenFinger",
@@ -222,14 +283,14 @@ export function CommandPalette({
       },
       {
         id: "act:inbox",
-        title: "收件箱（失败 / 待我确认优先）",
+        title: t("commandPalette.attention"),
         extraSearch: "inbox attention failed needs-you 异常 收件箱 审批",
         icon: "routing",
         run: () => onSelectPage("inbox"),
       },
       {
         id: "act:governance",
-        title: "治理中心（Company Brain · 六大管理职能）",
+        title: t("commandPalette.govern"),
         extraSearch:
           "governance company brain scorecard digest rsi finops 治理 日报 记分卡 记忆",
         icon: "routing",
@@ -250,7 +311,7 @@ export function CommandPalette({
       },
       {
         id: "act:devices",
-        title: "多端中心（P2P 直连设备与手机）",
+        title: t("commandPalette.peers"),
         extraSearch: "devices hub mesh p2p mobile phone 多端 设备 手机 直连",
         icon: "routing",
         run: () => onSelectPage("devices"),
@@ -274,6 +335,15 @@ export function CommandPalette({
         run: () => onSelectPage("settings"),
       },
     ];
+
+    if (onOpenGuide)
+      actions.push({
+        id: "act:guide",
+        title: t("featureGuide.title"),
+        extraSearch: "guide tour help 功能引导 新手 教程 指南 幫助 引導 ガイド",
+        icon: "guide",
+        run: onOpenGuide,
+      });
 
     // 深层入口仅搜索时展示，保持默认列表简短。
     if (query.trim()) {
@@ -319,12 +389,14 @@ export function CommandPalette({
     return items;
   }, [
     query,
+    destinations,
     workspaces,
     groups,
     bots,
     onSelectWorkspace,
     onSelectGroup,
     onSelectBot,
+    onOpenGuide,
     onCreateBot,
     onCreateGroup,
     onAddWorkspace,
@@ -342,19 +414,55 @@ export function CommandPalette({
             .filter(Boolean)
             .every((tok) => entry.searchText.includes(tok)),
         );
+    if (searchHistory && onOpenHistory) {
+      const tokens = q.split(/\s+/);
+      let count = 0;
+      for (const session of history) {
+        const title = session.title?.trim() || session.sessionId;
+        const subtitle = [
+          t("commandPalette.history"),
+          session.providerId,
+          session.projectDir,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const searchText = (title + " " + subtitle).toLowerCase();
+        if (!tokens.every((token) => searchText.includes(token))) continue;
+        const key = getSessionKey(session);
+        base.push({
+          id: "history:" + key,
+          section: "messages",
+          kind: "message",
+          title,
+          subtitle,
+          searchText,
+          onExecute: () => onOpenHistory(key),
+        });
+        if (++count >= 12) break;
+      }
+    }
     if (!onSelectMessageHit || messageHits.length === 0) return base;
     const msgEntries: PaletteEntry[] = messageHits.map((hit) => ({
       id: `msg:${hit.messageId}`,
       section: "messages",
       kind: "message",
-      title: hit.threadTitle || hit.senderName || "对话消息",
-      subtitle: hit.snippet,
+      title: hit.threadTitle || hit.senderName || t("commandPalette.message"),
+      subtitle: t("commandPalette.topic") + " · " + hit.snippet,
       searchText:
         `${hit.threadTitle} ${hit.senderName} ${hit.snippet}`.toLowerCase(),
       onExecute: () => onSelectMessageHit(hit),
     }));
     return [...base, ...msgEntries];
-  }, [allEntries, query, messageHits, onSelectMessageHit]);
+  }, [
+    allEntries,
+    query,
+    messageHits,
+    onSelectMessageHit,
+    t,
+    history,
+    searchHistory,
+    onOpenHistory,
+  ]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -436,6 +544,8 @@ export function CommandPalette({
       );
     }
     switch (entry.actionIcon) {
+      case "guide":
+        return <Sparkles className="h-4 w-4 shrink-0 text-action" />;
       case "goldenFinger":
         return <GoldenFinger className="h-4 w-4 shrink-0 text-action" />;
       case "newBot":
@@ -569,6 +679,15 @@ export function CommandPalette({
             })
           )}
         </div>
+        {historyError && (
+          <button
+            type="button"
+            className="p-2 text-caption text-warning-text"
+            onClick={() => setRetry((n) => n + 1)}
+          >
+            {t("commandPalette.historyRetry")}
+          </button>
+        )}
         {searchState !== "idle" && (
           <div
             role="status"

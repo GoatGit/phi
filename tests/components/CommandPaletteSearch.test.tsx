@@ -15,13 +15,41 @@ afterEach(() => {
 });
 
 function setup() {
+  const reader = vi.fn();
+  const load = vi.fn(async () => [
+    {
+      providerId: "codex",
+      title: "Saved alpha",
+      sessionId: "a",
+      sourcePath: "/demo/a",
+      projectDir: "/demo",
+    },
+  ]);
   const page = vi.fn();
+  const guide = vi.fn();
+  const go = vi.fn();
   const select = vi.fn();
   render(
     <CommandPalette
       open
+      loadHistory={load}
+      onOpenHistory={reader}
       bots={[]}
       groups={[]}
+      destinations={[
+        {
+          id: "remote:sam",
+          title: "Test Project",
+          detail: "remote · desk-01",
+          run: go,
+        },
+        {
+          id: "remote:other",
+          title: "Test Project",
+          detail: "remote · desk-02",
+          run: () => go("second"),
+        },
+      ]}
       workspaces={[]}
       onOpenChange={vi.fn()}
       onSelectBot={vi.fn()}
@@ -31,13 +59,14 @@ function setup() {
       onCreateBot={vi.fn()}
       onCreateGroup={vi.fn()}
       onAddWorkspace={vi.fn()}
+      onOpenGuide={guide}
       onSelectPage={page}
     />,
   );
   const input = screen.getByRole("combobox");
   const search = (value: string) =>
     fireEvent.change(input, { target: { value } });
-  return { select, input, search, page };
+  return { select, input, search, page, guide, go, reader, load };
 }
 
 it("换词后立即回车不会打开之前的消息", async () => {
@@ -86,4 +115,33 @@ it.each([
   search(term);
   fireEvent.keyDown(input, { key: "Enter" });
   expect(page).toHaveBeenCalledWith(destination);
+});
+
+it("从命令面板重新打开功能引导", () => {
+  const { guide, search, input } = setup();
+  search("功能引导");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(guide).toHaveBeenCalledOnce();
+});
+
+it("matches project and host in the same command", () => {
+  const { search, input, go } = setup();
+  search("desk-01 project");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(go).toHaveBeenCalledOnce();
+});
+
+it("opens the matching host when project names collide", () => {
+  const { search, input, go } = setup();
+  search("project desk-02");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(go).toHaveBeenCalledWith("second");
+});
+it("loads saved CLI sessions only on demand and opens the exact transcript", async () => {
+  vi.spyOn(botsApi, "searchMessages").mockResolvedValue([]);
+  const { search, reader, load } = setup();
+  expect(load).not.toHaveBeenCalled();
+  search("alpha codex demo");
+  fireEvent.click(await screen.findByText("Saved alpha"));
+  expect(reader).toHaveBeenCalledWith("codex:a:/demo/a");
 });

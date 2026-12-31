@@ -1,3 +1,4 @@
+import { taskCreated } from "@/lib/firstDiff";
 import { invoke } from "@tauri-apps/api/core";
 import type { RouterTaskRun } from "@/lib/api/superAgent";
 
@@ -241,8 +242,11 @@ export const tasksApi = {
   inbox: () => invoke<InboxTaskItem[]>("task_inbox"),
   detail: (root: string, taskId: string) =>
     invoke<TaskDetail>("task_detail", { root, taskId }),
-  create: (root: string, input: NewTaskInput) =>
-    invoke<TaskDetail>("task_create", { root, input }),
+  create: async (root: string, input: NewTaskInput) => {
+    const detail = await invoke<TaskDetail>("task_create", { root, input });
+    if (detail?.task?.id) taskCreated(root, detail.task.id);
+    return detail;
+  },
   setStatus: (
     root: string,
     taskId: string,

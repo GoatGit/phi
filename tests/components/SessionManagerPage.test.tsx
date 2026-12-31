@@ -292,7 +292,7 @@ describe("SessionManagerPage", () => {
         hermes: false,
         pi: false,
         mcode: false,
-    zcode: false,
+        zcode: false,
       },
     });
     renderPage("codex");
@@ -336,6 +336,18 @@ describe("SessionManagerPage", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
     expect(await screen.findByText("Alpha Session")).toBeInTheDocument();
+  });
+
+  it("opens the exact saved session from a palette request", async () => {
+    const consumed = vi.fn();
+    renderPage("claude", {
+      readerRequest: "codex:codex-session-1:/mock/codex/session-1.jsonl",
+      onReaderHandled: consumed,
+    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Alpha Session" }),
+    ).toBeInTheDocument();
+    expect(consumed).toHaveBeenCalledTimes(1);
   });
 
   it("drills into a session, merges tool calls and steps between sessions", async () => {

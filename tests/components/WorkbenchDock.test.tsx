@@ -442,6 +442,17 @@ it("keeps an uncertain model turn locked until an explicit status query", async 
   await screen.findByText(zh.jobs.unknownUsage);
   expect(screen.getByLabelText(zh.jobs.modelPrompt)).toHaveValue("");
   expect(call.mock.calls.map(([, r]) => r.action)).toEqual(["send", "status"]);
+  const previous = call.mock.calls[0][1].id;
+  fireEvent.click(screen.getByText(zh.jobs.newSession));
+  fireEvent.change(await screen.findByLabelText(zh.jobs.recentSessions), {
+    target: { value: previous },
+  });
+  fireEvent.click(screen.getByText(zh.jobs.modelCheck));
+  await screen.findByText("found");
+  expect(call.mock.calls.at(-1)?.[1]).toEqual({
+    action: "status",
+    id: previous,
+  });
 });
 
 it("requires a separate approval bound to the checked remote change", async () => {
@@ -566,4 +577,22 @@ it("opts into one repair and publishes only the approved project branch", async 
     digest,
   });
   expect(screen.queryByText(zh.jobs.undoChange)).toBeNull();
+});
+
+it.each([
+  "ssh-auth",
+  "ssh-host-key",
+  "ssh-runtime",
+  "ssh-host",
+  "ssh-python",
+] as const)("offers a specific recovery step for %s", async (code) => {
+  const call = vi.spyOn(api, "remoteJob").mockRejectedValue(code);
+  localStorage.setItem(
+    "phi.job.v1:repo",
+    JSON.stringify({ alias: "lab", job: "check", id: "case" }),
+  );
+  render(<RemoteJobs root="repo" />);
+  fireEvent.click(screen.getByText(zh.jobs.resume));
+  expect(await screen.findByRole("alert")).toHaveTextContent(zh.jobs[code]);
+  expect(call).toHaveBeenCalledTimes(1);
 });

@@ -27,6 +27,19 @@ export default function RemoteModel({
   });
   const [models, setModels] = useState<string[]>();
   const [targets, setTargets] = useState<string[]>([]);
+  const historyKey = key + ".history";
+  const [history, setHistory] = useState<string[]>(() => {
+    try {
+      const values = JSON.parse(localStorage.getItem(historyKey) ?? "[]");
+      return Array.isArray(values)
+        ? values
+            .filter((x) => typeof x === "string" && /^[a-f0-9]{32}$/.test(x))
+            .slice(0, 20)
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [projects, setProjects] = useState<string[]>([]);
   const [repair, setRepair] = useState(false);
   const [target, setTarget] = useState("");
@@ -57,9 +70,14 @@ export default function RemoteModel({
   const tooLong = new TextEncoder().encode(prompt).length > 8192;
   function remember(value: string) {
     setId(value);
+    const recent = Array.from(
+      new Set([value, id, ...history].filter(Boolean)),
+    ).slice(0, 20);
+    setHistory(recent);
     try {
       if (value) localStorage.setItem(key, value);
       else localStorage.removeItem(key);
+      localStorage.setItem(historyKey, JSON.stringify(recent));
     } catch {
       /* Optional. */
     }
@@ -134,7 +152,10 @@ export default function RemoteModel({
         setPrompt("");
       }
     } catch (error) {
-      console.warn("[RemoteModel] action failed", { action, error: String(error) });
+      console.warn("[RemoteModel] action failed", {
+        action,
+        error: String(error),
+      });
       if (mounted.current) {
         setFailed(true);
         setWriteFailed(
@@ -164,6 +185,29 @@ export default function RemoteModel({
       </summary>
       <div className="mt-3 space-y-3">
         <p className="text-fg-2">{t("jobs.modelHint", { host: alias })}</p>
+        {!id && history.length > 0 && (
+          <select
+            className="block h-9 w-full rounded-control border border-border bg-surface px-2"
+            value=""
+            aria-label={t("jobs.recentSessions")}
+            disabled={busy || Boolean(prompt)}
+            onChange={(e) => {
+              remember(e.target.value);
+              setModel("");
+              setTarget("");
+              setFailed(false);
+            }}
+          >
+            <option value="" disabled>
+              {t("jobs.recentSessions")}
+            </option>
+            {history.map((session) => (
+              <option key={session} value={session}>
+                {session}
+              </option>
+            ))}
+          </select>
+        )}
         {!id && !models?.length && (
           <Button
             size="compact"
@@ -354,6 +398,16 @@ export default function RemoteModel({
                     : t("jobs.unknownUsage")
                   : t("jobs.modelStopped")}
             </p>
+            {result.unknownAttempts && (
+              <p className="text-fg-2">
+                {t("jobs.unknownAttempts", { count: result.unknownAttempts })}
+              </p>
+            )}
+            {result.knownUsage && !result.usage && (
+              <p className="text-fg-2">
+                {t("jobs.knownUsage", { ...result.knownUsage })}
+              </p>
+            )}
           </div>
         )}
         {failed && (

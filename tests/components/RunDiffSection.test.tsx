@@ -171,3 +171,62 @@ describe("RunDiffSection — 这次运行改了什么", () => {
     );
   });
 });
+
+it("同编号跨项目切换不沿用补丁和未提交批注", async () => {
+  const user = userEvent.setup();
+  runDiff.mockResolvedValue(diff());
+  const show = (root: string) => (
+    <RunDiffSection
+      root={root}
+      taskId="SHARED"
+      fingerprint="f"
+      onAddNote={vi.fn()}
+    />
+  );
+  const view = render(show("/a"));
+  await user.click(
+    await screen.findByRole("button", { name: zh.tasks.diff.show }),
+  );
+  reviewFile.mockResolvedValue({
+    path: "src/a.ts",
+    startLine: 1,
+    totalLines: 1,
+    lines: ["private line"],
+    truncated: false,
+    binary: false,
+  });
+  await user.click(await screen.findByRole("button", { name: "src/a.ts" }));
+  await user.click(await screen.findByText("private line"));
+  await user.type(await screen.findByRole("textbox"), "private");
+  view.rerender(show("/b"));
+  await screen.findByText("src/a.ts");
+  expect(screen.queryByDisplayValue("private")).toBeNull();
+  expect(screen.queryByText("new")).toBeNull();
+});
+
+it("首次展开实际补丁后冻结耗时，跨项目同名卡不共享", async () => {
+  const { taskCreated, firstDiffSeconds } = await import("@/lib/firstDiff");
+  const user = userEvent.setup();
+  runDiff.mockResolvedValue(diff());
+  const now = vi.spyOn(performance, "now");
+  try {
+    now.mockReturnValue(1000);
+    taskCreated("/a", "new");
+    render(<RunDiffSection root="/a" taskId="new" fingerprint="f" />);
+    const toggle = await screen.findByRole("button", {
+      name: zh.tasks.diff.show,
+    });
+    now.mockReturnValue(6000);
+    await user.click(toggle);
+    expect(
+      await screen.findByText(zh.featureGuide.firstDiff.replace("{{n}}", "5")),
+    ).toBeTruthy();
+    now.mockReturnValue(10000);
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(firstDiffSeconds("/a", "new")).toBe(5);
+    expect(firstDiffSeconds("/b", "new")).toBeUndefined();
+  } finally {
+    now.mockRestore();
+  }
+});

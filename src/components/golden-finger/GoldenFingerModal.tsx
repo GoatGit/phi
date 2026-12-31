@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+import { taskCreated } from "@/lib/firstDiff";
 import {
   createContext,
   useCallback,
@@ -130,19 +132,24 @@ function normalizeEntityOriginTag(
   return /^(github|linear|jira|sentry):\S+$/.test(trimmed) ? trimmed : null;
 }
 
-function formatLinkedStatus(raw: string): string {
+function formatLinkedStatus(
+  raw: string,
+  t: import("i18next").TFunction,
+): string {
   const lower = raw.trim().toLowerCase();
   if (
     lower.includes("progress") ||
     lower.includes("doing") ||
     lower === "running"
   ) {
-    return "执行中";
+    return t("quickTask.running");
   }
-  if (lower.includes("review")) return "待审阅";
-  if (lower.includes("done") || lower.includes("complete")) return "已完成";
-  if (lower.includes("block") || lower.includes("hold")) return "待确认";
-  return "已排入";
+  if (lower.includes("review")) return t("quickTask.review");
+  if (lower.includes("done") || lower.includes("complete"))
+    return t("quickTask.done");
+  if (lower.includes("block") || lower.includes("hold"))
+    return t("quickTask.waiting");
+  return t("quickTask.queued");
 }
 
 function pickPreferredBotId(
@@ -427,6 +434,7 @@ export function GoldenFingerModal({
   onOpenWorkspaceBoard?: (root: string, nodeId?: string | null) => void;
   onWorkspacesChanged?: () => void;
 }) {
+  const { t } = useTranslation();
   const isFlashMode = !envelope || !envelope.rawContent.trim();
 
   const workspaceOptions = useMemo<WorkspaceOption[]>(() => {
@@ -435,7 +443,7 @@ export function GoldenFingerModal({
       nodeId: null,
       nodeName: null,
       root: ws.root,
-      label: `本机 · ${ws.name || baseNameOfPath(ws.root)}`,
+      label: `${t("quickTask.local")} · ${ws.name || baseNameOfPath(ws.root)}`,
       autoRegister: false,
     }));
     for (const rws of remoteWorkspaces) {
@@ -459,7 +467,7 @@ export function GoldenFingerModal({
           nodeId: null,
           nodeName: null,
           root: envelope.workspaceRoot,
-          label: `本机 · ${baseNameOfPath(envelope.workspaceRoot)}（确认时自动挂载）`,
+          label: `${t("quickTask.local")} · ${baseNameOfPath(envelope.workspaceRoot)} (${t("quickTask.mount")})`,
           autoRegister: true,
         });
       }
@@ -470,6 +478,7 @@ export function GoldenFingerModal({
     envelope?.workspaceRoot,
     localWorkspaces,
     remoteWorkspaces,
+    t,
   ]);
 
   const [selectedWsKey, setSelectedWsKey] = useState<string>("");
@@ -589,7 +598,7 @@ export function GoldenFingerModal({
       } catch (err) {
         if (seq !== distillSeqRef.current) return;
         reportFrontendError("GoldenFingerModal.runDistill", err);
-        toast.info("智能浓缩超时，已保留基础草稿供直接编辑确认");
+        toast.info(t("quickTask.timeout"));
       } finally {
         if (seq === distillSeqRef.current) {
           setDistilling(false);
@@ -806,25 +815,25 @@ export function GoldenFingerModal({
     try {
       const clip = (await readClipboardText()).trim();
       if (!clip) {
-        toast.info("系统剪贴板当前没有可用文本");
+        toast.info(t("quickTask.emptyClip"));
         return;
       }
       setFlashInput(clip);
       // 闪念极简态下不提前写入隐藏的 title，防止用户清空/改写输入后仍提交旧剪贴板标题
       if (hasStructuredDraft && !title.trim()) {
-        setTitle(deriveQuickTitle(clip, "剪贴板任务"));
+        setTitle(deriveQuickTitle(clip, t("quickTask.clipboardTitle")));
       }
       // 闪念粘贴文本可能来自外部不可信源，不预填进裸 goal，确保提交时走 <untrusted_external> 完整落盘
     } catch (err) {
       reportFrontendError("GoldenFingerModal.pasteClipboard", err);
-      toast.error("读取剪贴板失败，请直接使用快捷键粘贴");
+      toast.error(t("quickTask.pasteError"));
     }
   };
 
   const handleFlashDistill = () => {
     const raw = flashInput.trim();
     if (!raw) {
-      toast.info("请先输入想法、粘贴报错或使用语音口述");
+      toast.info(t("quickTask.needIdea"));
       return;
     }
     dirtyFieldsRef.current.clear();
@@ -839,7 +848,9 @@ export function GoldenFingerModal({
       workspaceRoot: selectedWs?.root ?? null,
       nodeId: selectedWs?.nodeId ?? null,
     };
-    setTitle((prev) => prev.trim() || deriveQuickTitle(raw, "闪念任务"));
+    setTitle(
+      (prev) => prev.trim() || deriveQuickTitle(raw, t("quickTask.quickTitle")),
+    );
     void runDistill(
       flashEnv,
       selectedWs?.nodeId ?? null,
@@ -876,7 +887,7 @@ export function GoldenFingerModal({
       const seq = ++batchSeqRef.current;
       const sourceText = buildEnvelopeDistillInput(targetEnvelope, extraNote);
       if (!sourceText.trim()) {
-        toast.info("请先输入方案内容后再拆分为多卡");
+        toast.info(t("quickTask.needPlan"));
         return;
       }
       setBatchLoading(true);
@@ -902,7 +913,7 @@ export function GoldenFingerModal({
       } catch (err) {
         if (seq !== batchSeqRef.current) return;
         reportFrontendError("GoldenFingerModal.runBatchDistill", err);
-        toast.error("批量拆卡未成功，请重试或改用单卡模式");
+        toast.error(t("quickTask.splitError"));
       } finally {
         if (seq === batchSeqRef.current) {
           setBatchLoading(false);
@@ -932,7 +943,7 @@ export function GoldenFingerModal({
         }
       : envelope;
     if (!activeEnv.rawContent.trim()) {
-      toast.info("请先输入或粘贴长方案，再点击拆多卡");
+      toast.info(t("quickTask.pastePlan"));
       setBatchMode(false);
       return;
     }
@@ -1032,6 +1043,9 @@ export function GoldenFingerModal({
       });
 
       const startedCount = res.items.filter((r) => r.autoStarted).length;
+      if (!selectedWs.nodeId)
+        for (const row of res.items)
+          taskCreated(targetWorkspaceRoot, row.detail.task.id);
       const startFailures = res.items.filter((r) => r.startError);
       if (typeof window !== "undefined") {
         window.dispatchEvent(
@@ -1052,37 +1066,46 @@ export function GoldenFingerModal({
 
       const actionOpt = onOpenWorkspaceBoard
         ? {
-            label: "查看看板",
+            label: t("quickTask.board"),
             onClick: () =>
               onOpenWorkspaceBoard(targetWorkspaceRoot, selectedWs.nodeId),
           }
         : undefined;
       if (startFailures.length > 0) {
         toast.warning(
-          `已创建 ${res.items.length} 张任务卡，但 ${startFailures.length} 张自动启动未成功：${taskErrorMessage(
-            startFailures[0].startError || "",
-            (k) => k,
-          )}`,
+          t("quickTask.batchFailed", {
+            n: res.items.length,
+            failed: startFailures.length,
+            error: taskErrorMessage(startFailures[0].startError || "", t),
+          }),
           { action: actionOpt },
         );
       } else {
         toast.success(
           startedCount > 0
-            ? `已批量创建 ${res.items.length} 张任务卡，其中 ${startedCount} 张已在独立工作树启动`
-            : `已批量创建 ${res.items.length} 张任务卡（${batchDepMode === "serial" ? "已按依赖关系落盘" : "并行就绪"}）`,
+            ? t("quickTask.batchStarted", {
+                n: res.items.length,
+                started: startedCount,
+              })
+            : t(
+                batchDepMode === "serial"
+                  ? "quickTask.batchSerial"
+                  : "quickTask.batchParallel",
+                { n: res.items.length },
+              ),
           { action: actionOpt },
         );
       }
     } catch (err) {
       reportFrontendError("GoldenFingerModal.submitBatch", err);
       const msg = selectedWs.nodeId
-        ? formatRemotePeerError(err, "批量创建远端任务失败")
+        ? formatRemotePeerError(err, t("quickTask.remoteBatchError"))
         : taskErrorMessage(
             (err instanceof Error ? err.message : String(err)).replace(
               /^(无效输入|配置错误):\s*/,
               "",
             ),
-            (k) => k,
+            t,
           );
       setSubmitError(msg);
     } finally {
@@ -1167,6 +1190,7 @@ export function GoldenFingerModal({
       const taskId = result.detail.task.id;
       const wsRoot = targetWorkspaceRoot;
       const wsNodeId = selectedWs.nodeId;
+      if (!wsNodeId) taskCreated(wsRoot, taskId);
       if (typeof window !== "undefined") {
         window.dispatchEvent(
           new CustomEvent<GoldenFingerPromotedDetail>(
@@ -1185,43 +1209,48 @@ export function GoldenFingerModal({
       onOpenChange(false);
       const actionOpt = onOpenWorkspaceBoard
         ? {
-            label: "查看看板",
+            label: t("quickTask.board"),
             onClick: () => onOpenWorkspaceBoard(wsRoot, wsNodeId),
           }
         : undefined;
 
       if (result.heldForQuestions) {
-        toast.success(`已创建 ${taskId}，待你确认待决问题后启动`, {
+        toast.success(t("quickTask.held", { value: taskId }), {
           action: actionOpt,
         });
       } else if (result.autoStarted) {
         toast.success(
           activeEnvelope.gitOrigin?.baseBranch
-            ? `${taskId} 已检出分支 ${activeEnvelope.gitOrigin.baseBranch} 并在后台工作树执行`
-            : `${taskId} 已在独立工作树启动后台执行`,
+            ? t("quickTask.branchStarted", {
+                id: taskId,
+                branch: activeEnvelope.gitOrigin.baseBranch,
+              })
+            : t("quickTask.started", { value: taskId }),
           { action: actionOpt },
         );
       } else if (result.startError) {
         toast.warning(
-          `${taskId} 已创建，但自动启动未成功：${taskErrorMessage(
-            result.startError,
-            (k) => k,
-          )}`,
+          t("quickTask.startFailed", {
+            id: taskId,
+            error: taskErrorMessage(result.startError, t),
+          }),
           { action: actionOpt },
         );
       } else {
-        toast.success(`已创建任务卡 ${taskId}`, { action: actionOpt });
+        toast.success(t("quickTask.created", { value: taskId }), {
+          action: actionOpt,
+        });
       }
     } catch (err) {
       reportFrontendError("GoldenFingerModal.submit", err);
       const msg = selectedWs.nodeId
-        ? formatRemotePeerError(err, "创建远端任务失败")
+        ? formatRemotePeerError(err, t("quickTask.remoteError"))
         : taskErrorMessage(
             (err instanceof Error ? err.message : String(err)).replace(
               /^(无效输入|配置错误):\s*/,
               "",
             ),
-            (k) => k,
+            t,
           );
       setSubmitError(msg);
     } finally {
@@ -1272,16 +1301,18 @@ export function GoldenFingerModal({
                 <GoldenFinger className="h-3.5 w-3.5" />
               </span>
               <DialogTitle className="truncate text-[14px] font-semibold text-fg-1">
-                金手指
+                {t("quickTask.name")}
               </DialogTitle>
               <span className="rounded border border-action bg-action-soft px-1.5 py-0.5 text-[10.5px] font-medium text-action">
-                {meta.badge}
+                {t(`quickTask.origin.${envelope.sourceKind}.badge`, {
+                  defaultValue: meta.badge,
+                })}
               </span>
               {linkedTask && (
                 <span className="inline-flex items-center gap-0.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-2">
                   <Check className="h-2.5 w-2.5 text-action" />
-                  已关联 {linkedTask.id} ·{" "}
-                  {formatLinkedStatus(linkedTask.status)}
+                  {t("quickTask.linked")} {linkedTask.id} ·{" "}
+                  {formatLinkedStatus(linkedTask.status, t)}
                 </span>
               )}
             </div>
@@ -1290,7 +1321,7 @@ export function GoldenFingerModal({
                 {shortcutLabel}
               </kbd>
               <DialogClose
-                aria-label="关闭"
+                aria-label={t("quickTask.close")}
                 disabled={submitting}
                 className="inline-flex h-6 w-6 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-surface hover:text-fg-1 disabled:opacity-50"
               >
@@ -1299,7 +1330,9 @@ export function GoldenFingerModal({
             </div>
           </div>
           <DialogDescription className="mt-1 text-[11.5px] text-fg-3">
-            {meta.hint}
+            {t(`quickTask.origin.${envelope.sourceKind}.hint`, {
+              defaultValue: meta.hint,
+            })}
           </DialogDescription>
 
           {/* 现场吸附条：来源锚点 + 分支检出提示 + 目标工作区切换 */}
@@ -1309,18 +1342,20 @@ export function GoldenFingerModal({
                 className="truncate font-mono text-[11px] text-fg-2"
                 title={
                   envelope.sourceLabel === meta.badge
-                    ? "剪贴板 · 语音 · 键盘直达"
+                    ? t("quickTask.source")
                     : envelope.sourceLabel
                 }
               >
                 {envelope.sourceLabel === meta.badge
-                  ? "剪贴板 · 语音 · 键盘直达"
+                  ? t("quickTask.source")
                   : envelope.sourceLabel}
               </span>
               {envelope.gitOrigin?.baseBranch && (
                 <span
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-subtle px-1.5 py-0 text-[10.5px] font-mono text-fg-2"
-                  title={`自动检出分支 ${envelope.gitOrigin.baseBranch}`}
+                  title={t("quickTask.branch", {
+                    value: envelope.gitOrigin.baseBranch,
+                  })}
                 >
                   <GitBranch className="h-2.5 w-2.5 text-action" />
                   {envelope.gitOrigin.baseBranch}
@@ -1336,7 +1371,7 @@ export function GoldenFingerModal({
               )}
               {workspaceOptions.length > 0 ? (
                 <select
-                  aria-label="目标工作区"
+                  aria-label={t("quickTask.workspace")}
                   value={selectedWs?.key ?? ""}
                   disabled={submitting}
                   onChange={(e) => setSelectedWsKey(e.target.value)}
@@ -1350,7 +1385,7 @@ export function GoldenFingerModal({
                 </select>
               ) : (
                 <span className="text-[11px] text-danger-text">
-                  请先在左侧栏添加工作区
+                  {t("quickTask.addWorkspace")}
                 </span>
               )}
             </div>
@@ -1363,7 +1398,7 @@ export function GoldenFingerModal({
             <div className="space-y-1.5">
               <Textarea
                 ref={flashTextareaRef}
-                aria-label="闪念或现场内容"
+                aria-label={t("quickTask.input")}
                 value={flashInput}
                 disabled={submitting}
                 onChange={(e) => {
@@ -1374,7 +1409,7 @@ export function GoldenFingerModal({
                   }
                 }}
                 rows={3}
-                placeholder="输入待办想法、粘贴报错堆栈，或点下方麦克风直接语音口述…"
+                placeholder={t("quickTask.placeholder")}
                 className="min-h-[82px] resize-y text-[12.5px] leading-relaxed"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1387,7 +1422,7 @@ export function GoldenFingerModal({
                     onClick={() => void handlePasteClipboard()}
                   >
                     <Copy className="me-1 h-3 w-3" />
-                    粘贴剪贴板
+                    {t("quickTask.paste")}
                   </Button>
                   <VoiceInputButton
                     disabled={submitting}
@@ -1413,15 +1448,15 @@ export function GoldenFingerModal({
                   ) : (
                     <GoldenFinger className="me-1 h-3 w-3" />
                   )}
-                  AI 提炼结构
+                  {t("quickTask.distill")}
                 </Button>
               </div>
               {!showDraftCard && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
                   <label className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-3">
-                    <span>负责</span>
+                    <span>{t("quickTask.owner")}</span>
                     <select
-                      aria-label="负责 Bot"
+                      aria-label={t("quickTask.bot")}
                       value={assigneeBotId}
                       disabled={submitting}
                       onChange={(e) => setAssigneeBotId(e.target.value)}
@@ -1434,7 +1469,9 @@ export function GoldenFingerModal({
                     >
                       {availableBots.map((b) => (
                         <option key={b.id} value={b.id}>
-                          {b.disabled ? `${b.name}（已停用派发）` : b.name}
+                          {b.disabled
+                            ? `${b.name} (${t("quickTask.disabled")})`
+                            : b.name}
                         </option>
                       ))}
                     </select>
@@ -1445,7 +1482,7 @@ export function GoldenFingerModal({
                     onClick={() => toggleBatchMode(true)}
                     className="rounded-control border border-border bg-subtle px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:border-border-strong hover:text-fg-1 disabled:opacity-45"
                   >
-                    1→N 拆多卡
+                    {t("quickTask.split")}
                   </button>
                 </div>
               )}
@@ -1455,11 +1492,11 @@ export function GoldenFingerModal({
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5">
                 <Input
-                  aria-label="补充指令"
+                  aria-label={t("quickTask.note")}
                   value={userNote}
                   disabled={submitting}
                   onChange={(e) => setUserNote(e.target.value)}
-                  placeholder="补充一句要求（可选，如：顺手补上回归单测）…"
+                  placeholder={t("quickTask.noteExample")}
                   className="h-7 flex-1 text-[12px]"
                 />
                 <VoiceInputButton
@@ -1487,7 +1524,7 @@ export function GoldenFingerModal({
                         userNote,
                       );
                     }}
-                    title="结合补充要求重新浓缩任务结构"
+                    title={t("quickTask.retryHint")}
                   >
                     <RefreshCw
                       className={cn(
@@ -1495,7 +1532,7 @@ export function GoldenFingerModal({
                         distilling && "animate-spin",
                       )}
                     />
-                    重提炼
+                    {t("quickTask.retry")}
                   </Button>
                 )}
               </div>
@@ -1513,8 +1550,10 @@ export function GoldenFingerModal({
                 />
                 <span>
                   {showRawPreview
-                    ? "收起捕获原文"
-                    : `查看已捕获现场原文（${envelope.rawContent.length} 字）`}
+                    ? t("quickTask.hide")
+                    : t("quickTask.original", {
+                        value: envelope.rawContent.length,
+                      })}
                 </span>
               </button>
               {showRawPreview && (
@@ -1531,7 +1570,7 @@ export function GoldenFingerModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="tablist"
-                  aria-label="拆卡模式"
+                  aria-label={t("quickTask.mode")}
                   className="inline-flex rounded-control border border-border bg-surface p-0.5"
                 >
                   <button
@@ -1547,7 +1586,7 @@ export function GoldenFingerModal({
                         : "text-fg-3 hover:text-fg-1",
                     )}
                   >
-                    单卡
+                    {t("quickTask.single")}
                   </button>
                   <button
                     type="button"
@@ -1562,7 +1601,7 @@ export function GoldenFingerModal({
                         : "text-fg-3 hover:text-fg-1",
                     )}
                   >
-                    1→N 拆多卡
+                    {t("quickTask.split")}
                   </button>
                 </div>
 
@@ -1579,7 +1618,7 @@ export function GoldenFingerModal({
                             : "text-fg-3 hover:text-fg-1",
                         )}
                       >
-                        串行依赖
+                        {t("quickTask.serial")}
                       </button>
                       <button
                         type="button"
@@ -1591,7 +1630,7 @@ export function GoldenFingerModal({
                             : "text-fg-3 hover:text-fg-1",
                         )}
                       >
-                        并行工作树
+                        {t("quickTask.parallel")}
                       </button>
                     </div>
                     <button
@@ -1614,7 +1653,7 @@ export function GoldenFingerModal({
                       }}
                       className="rounded border border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-fg-2 hover:text-fg-1"
                     >
-                      重拆
+                      {t("quickTask.resplit")}
                     </button>
                   </div>
                 )}
@@ -1625,11 +1664,11 @@ export function GoldenFingerModal({
                   {batchLoading ? (
                     <div className="flex items-center gap-2 py-4 text-[12px] text-fg-2">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
-                      <span>正在将方案拆解为带依赖关系的子任务卡…</span>
+                      <span>{t("quickTask.splitting")}</span>
                     </div>
                   ) : batchItems.length === 0 ? (
                     <div className="py-4 text-center text-[11.5px] text-fg-3">
-                      暂无拆解结果，请点右上角「重拆」
+                      {t("quickTask.empty")}
                     </div>
                   ) : (
                     batchItems.map((it, idx) => (
@@ -1643,7 +1682,7 @@ export function GoldenFingerModal({
                         <input
                           type="checkbox"
                           checked={it.enabled}
-                          aria-label={`启用子任务 ${idx + 1}`}
+                          aria-label={t("quickTask.enable", { value: idx + 1 })}
                           onChange={(e) => {
                             const checked = e.target.checked;
                             setBatchItems((prev) =>
@@ -1661,7 +1700,9 @@ export function GoldenFingerModal({
                         </span>
                         <Input
                           value={it.title}
-                          aria-label={`子任务 ${idx + 1} 标题`}
+                          aria-label={t("quickTask.subTitle", {
+                            value: idx + 1,
+                          })}
                           disabled={submitting}
                           onChange={(e) => {
                             const nextTitle = e.target.value;
@@ -1676,7 +1717,7 @@ export function GoldenFingerModal({
                           className="h-7 min-w-[160px] flex-1 border-transparent bg-subtle text-[12px] focus:border-border-strong"
                         />
                         <select
-                          aria-label={`子任务 ${idx + 1} 负责 Bot`}
+                          aria-label={t("quickTask.subBot", { value: idx + 1 })}
                           value={it.assigneeBotId || assigneeBotId}
                           disabled={submitting}
                           onChange={(e) => {
@@ -1693,7 +1734,9 @@ export function GoldenFingerModal({
                         >
                           {availableBots.map((b) => (
                             <option key={b.id} value={b.id}>
-                              {b.disabled ? `${b.name}（已停用派发）` : b.name}
+                              {b.disabled
+                                ? `${b.name} (${t("quickTask.disabled")})`
+                                : b.name}
                             </option>
                           ))}
                         </select>
@@ -1719,12 +1762,16 @@ export function GoldenFingerModal({
                             !it.enabled ||
                             validDepNums.length === 0;
                           const label = !it.enabled
-                            ? "已跳过"
+                            ? t("quickTask.skip")
                             : batchDepMode === "parallel"
-                              ? "并行 worktree"
+                              ? t("quickTask.parallelTree")
                               : validDepNums.length === 0
-                                ? "首发执行"
-                                : `依赖 ${validDepNums.map((n) => `#${n}`).join(",")}`;
+                                ? t("quickTask.first")
+                                : t("quickTask.depends", {
+                                    value: validDepNums
+                                      .map((n) => `#${n}`)
+                                      .join(","),
+                                  });
                           return (
                             <span
                               className={cn(
@@ -1750,7 +1797,7 @@ export function GoldenFingerModal({
                         onChange={(e) => setAutoStartPref(e.target.checked)}
                         className="rounded border-border"
                       />
-                      <span>创建后立即启动无依赖根节点工作树</span>
+                      <span>{t("quickTask.startRoots")}</span>
                     </label>
                   </div>
                 </div>
@@ -1760,7 +1807,7 @@ export function GoldenFingerModal({
                     <div className="flex items-center justify-between gap-2 py-1 text-[12px] text-fg-2">
                       <span className="inline-flex items-center gap-2">
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-action" />
-                        正在浓缩目标、范围与验收标准…
+                        {t("quickTask.busy")}
                       </span>
                       <button
                         type="button"
@@ -1770,7 +1817,7 @@ export function GoldenFingerModal({
                         }}
                         className="text-[11px] text-fg-3 underline hover:text-fg-1"
                       >
-                        跳过等待直接编辑
+                        {t("quickTask.editNow")}
                       </button>
                     </div>
                   ) : null}
@@ -1778,7 +1825,7 @@ export function GoldenFingerModal({
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
                       ref={titleInputRef}
-                      aria-label="任务标题"
+                      aria-label={t("quickTask.title")}
                       value={title}
                       disabled={submitting}
                       onChange={(e) => {
@@ -1787,15 +1834,15 @@ export function GoldenFingerModal({
                       }}
                       placeholder={
                         isFlashMode
-                          ? "任务标题（留空则自动取输入首行）"
-                          : "任务标题"
+                          ? t("quickTask.titleHelp")
+                          : t("quickTask.title")
                       }
                       className="h-8 min-w-[220px] flex-1 bg-surface text-[13px] font-medium"
                     />
                     <label className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-fg-3">
-                      <span>负责</span>
+                      <span>{t("quickTask.owner")}</span>
                       <select
-                        aria-label="负责 Bot"
+                        aria-label={t("quickTask.bot")}
                         value={assigneeBotId}
                         disabled={submitting}
                         onChange={(e) => setAssigneeBotId(e.target.value)}
@@ -1808,7 +1855,9 @@ export function GoldenFingerModal({
                       >
                         {availableBots.map((b) => (
                           <option key={b.id} value={b.id}>
-                            {b.disabled ? `${b.name}（已停用派发）` : b.name}
+                            {b.disabled
+                              ? `${b.name} (${t("quickTask.disabled")})`
+                              : b.name}
                           </option>
                         ))}
                       </select>
@@ -1832,8 +1881,12 @@ export function GoldenFingerModal({
                           )}
                         >
                           {hasUnanswered
-                            ? `待确认 ${unansweredQuestions.length}/${questions.length} 项（答完即自动启动工作树）`
-                            : `已全部回答（${answeredDecisions.length} 项），可直接创建并执行`}
+                            ? t("quickTask.unanswered", {
+                                value: `${unansweredQuestions.length}/${questions.length}`,
+                              })
+                            : t("quickTask.answered", {
+                                value: answeredDecisions.length,
+                              })}
                         </span>
                       </div>
                       {questions.map((q, idx) => (
@@ -1847,8 +1900,10 @@ export function GoldenFingerModal({
                           <input
                             value={answers[idx] ?? ""}
                             disabled={submitting}
-                            placeholder="输入你的决定…"
-                            aria-label={`回答问题 ${idx + 1}`}
+                            placeholder={t("quickTask.decision")}
+                            aria-label={t("quickTask.answer", {
+                              value: idx + 1,
+                            })}
                             onChange={(e) => {
                               const val = e.target.value;
                               setAnswers((prev) => {
@@ -1879,14 +1934,18 @@ export function GoldenFingerModal({
                       />
                       <span>
                         {editingDetails
-                          ? "收起细节"
+                          ? t("quickTask.hideDetails")
                           : [
-                              "编辑细节",
+                              t("quickTask.editDetails"),
                               scope.trim()
-                                ? `范围 ${scope.trim().slice(0, 28)}`
+                                ? t("quickTask.scopeSummary", {
+                                    value: scope.trim().slice(0, 28),
+                                  })
                                 : "",
                               acceptance.length > 0
-                                ? `${acceptance.length} 条验收`
+                                ? t("quickTask.checks", {
+                                    value: acceptance.length,
+                                  })
                                 : "",
                             ]
                               .filter(Boolean)
@@ -1902,16 +1961,18 @@ export function GoldenFingerModal({
                         onChange={(e) => setAutoStartPref(e.target.checked)}
                         className="rounded border-border"
                       />
-                      <span>创建后立即在独立工作树执行</span>
+                      <span>{t("quickTask.start")}</span>
                     </label>
                   </div>
 
                   {editingDetails && (
                     <div className="space-y-2 border-t border-border pt-2.5 text-[12px]">
                       <div className="space-y-1">
-                        <span className="text-[11px] text-fg-3">目标</span>
+                        <span className="text-[11px] text-fg-3">
+                          {t("quickTask.goal")}
+                        </span>
                         <Textarea
-                          aria-label="任务目标"
+                          aria-label={t("quickTask.taskGoal")}
                           value={goal}
                           disabled={submitting}
                           onChange={(e) => {
@@ -1925,41 +1986,43 @@ export function GoldenFingerModal({
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <div className="space-y-1">
                           <span className="text-[11px] text-fg-3">
-                            范围（文件 / 模块）
+                            {t("quickTask.scope")}
                           </span>
                           <Input
-                            aria-label="任务范围"
+                            aria-label={t("quickTask.taskScope")}
                             value={scope}
                             disabled={submitting}
                             onChange={(e) => {
                               dirtyFieldsRef.current.add("scope");
                               setScope(e.target.value);
                             }}
-                            placeholder="如 src/App.tsx:L12-L38"
+                            placeholder={t("quickTask.example")}
                             className="h-7 bg-surface text-[11.5px]"
                           />
                         </div>
                         <div className="space-y-1">
-                          <span className="text-[11px] text-fg-3">非目标</span>
+                          <span className="text-[11px] text-fg-3">
+                            {t("quickTask.exclude")}
+                          </span>
                           <Input
-                            aria-label="任务非目标"
+                            aria-label={t("quickTask.taskExclude")}
                             value={nonGoals}
                             disabled={submitting}
                             onChange={(e) => {
                               dirtyFieldsRef.current.add("nonGoals");
                               setNonGoals(e.target.value);
                             }}
-                            placeholder="可选"
+                            placeholder={t("quickTask.optional")}
                             className="h-7 bg-surface text-[11.5px]"
                           />
                         </div>
                       </div>
                       <div className="space-y-1">
                         <span className="text-[11px] text-fg-3">
-                          验收标准（每行一条）
+                          {t("quickTask.criteriaHelp")}
                         </span>
                         <Textarea
-                          aria-label="验收标准"
+                          aria-label={t("quickTask.criteria")}
                           value={acceptanceText}
                           disabled={submitting}
                           onChange={(e) => {
@@ -1984,27 +2047,30 @@ export function GoldenFingerModal({
               role="alert"
               className="rounded-control border border-danger-text bg-danger-soft px-3 py-2 text-[12px] leading-snug text-danger-text"
             >
-              {submitError}（你的输入已完整保留，调整后可继续提交）
+              {submitError}
+              {t("quickTask.kept")}
             </div>
           </div>
         )}
 
         <DialogFooter className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-subtle px-4 py-2.5">
-          <span className="min-w-0 truncate text-[11px] text-fg-3">
+          <span className="min-w-0 break-words text-[11px] text-fg-3">
             {!selectedWs
-              ? "尚未选择工作区"
+              ? t("quickTask.noWorkspace")
               : !autoStartPref
-                ? "仅写入工作区看板，不自动启动进程"
+                ? t("quickTask.saveOnly")
                 : !batchMode && hasUnanswered
-                  ? "含未答问题，创建后先暂缓等你确认"
+                  ? t("quickTask.hold")
                   : envelope.gitOrigin?.baseBranch
-                    ? `将检出 ${envelope.gitOrigin.baseBranch} 独立工作树后台执行`
+                    ? t("quickTask.runBranch", {
+                        value: envelope.gitOrigin.baseBranch,
+                      })
                     : selectedWs.nodeId
-                      ? `将在远端 ${selectedWs.nodeName} 独立工作树后台执行`
-                      : "将在本机独立工作树 (.worktrees/) 后台执行"}
+                      ? t("quickTask.runRemote", { value: selectedWs.nodeName })
+                      : t("quickTask.localRun")}
           </span>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {!batchMode && hasUnanswered && autoStartPref && (
               <Button
                 type="button"
@@ -2013,7 +2079,7 @@ export function GoldenFingerModal({
                 disabled={!canSubmit || distilling}
                 onClick={() => void handleSubmit(true)}
               >
-                跳过问题直接执行
+                {t("quickTask.skipRun")}
               </Button>
             )}
             <Button
@@ -2023,7 +2089,7 @@ export function GoldenFingerModal({
               disabled={submitting}
               onClick={() => onOpenChange(false)}
             >
-              取消
+              {t("quickTask.cancel")}
             </Button>
             <Button
               type="button"
@@ -2038,10 +2104,10 @@ export function GoldenFingerModal({
                 <Check className="me-1 h-3 w-3" />
               )}
               {batchMode
-                ? `批量创建 ${enabledBatchItems.length} 张卡`
+                ? t("quickTask.batch", { value: enabledBatchItems.length })
                 : !autoStartPref || hasUnanswered
-                  ? "创建任务卡"
-                  : "创建并执行"}
+                  ? t("quickTask.create")
+                  : t("quickTask.run")}
               <kbd className="ms-1.5 font-mono text-[10px] opacity-80">
                 {submitShortcut}
               </kbd>

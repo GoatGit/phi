@@ -6,10 +6,10 @@ const read = (rel: string) =>
   fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
 
 describe("R14: Tier 4 P1 blocking fixes", () => {
-  it("TasksTab computes merged flash text synchronously using flashTextRef before autoSubmit", () => {
+  it("TasksTab computes merged flash text synchronously using the scoped draft before autoSubmit", () => {
     const src = read("mobile/src/components/TasksTab.tsx");
-    expect(src).toContain("flashTextRef");
-    expect(src).toContain("const base = flashTextRef.current.trim()");
+    expect(src).toContain("controller.signal.aborted || !text");
+    expect(src).toContain('const base = (drafts.get(draftKey)?.flash ?? "").trim()');
   });
 
   it("ChatTab gates draft persistence on committed React state loadedDraftKey", () => {

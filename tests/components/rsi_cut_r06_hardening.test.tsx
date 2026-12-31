@@ -22,6 +22,7 @@ const twoItems: ReviewItem[] = [
     detail: null,
     agentName: "Claude",
     sessionId: "sa",
+    fingerprint: "review-v1",
     updatedAt: 10,
     durationMs: 5_000,
     exitCode: 0,
@@ -44,6 +45,7 @@ const twoItems: ReviewItem[] = [
     detail: null,
     agentName: "Codex",
     sessionId: "sb",
+    fingerprint: "review-v1",
     updatedAt: 20,
     durationMs: 6_000,
     exitCode: 0,
@@ -61,6 +63,8 @@ const twoItems: ReviewItem[] = [
 
 const api = vi.hoisted(() => ({
   reviewQueue: vi.fn(),
+  pendingDeliveries: vi.fn(async (): Promise<[string, string, string][]> => []),
+  retryWriteback: vi.fn(),
   reviewNotes: vi.fn(),
   sendReview: vi.fn(),
   deliverReview: vi.fn(),
@@ -115,7 +119,9 @@ describe("Round 6 Tier 4 Hardening Cuts", () => {
       />,
     );
 
-    const draftBtn = await screen.findByRole("button", { name: /起草交付文案/ });
+    const draftBtn = await screen.findByRole("button", {
+      name: /起草交付文案/,
+    });
     await userEvent.click(draftBtn);
 
     // Switch to Card B before Card A's draft resolves
@@ -186,10 +192,7 @@ describe("Round 6 Tier 4 Hardening Cuts", () => {
     expect(unchanged).toBe(state);
 
     // Inactive tree root s3 actually closed -> s3 tree collapses, s1 tree preserved
-    const pruned = pruneWorkspaceSplitState(
-      state,
-      new Set(["s1", "s2", "s4"]),
-    );
+    const pruned = pruneWorkspaceSplitState(state, new Set(["s1", "s2", "s4"]));
     expect(pruned.trees.s1).toBeTruthy();
     expect(pruned.trees.s3).toBeUndefined();
     expect(pruned.trees.s4).toBeUndefined();

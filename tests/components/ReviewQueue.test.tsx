@@ -1,4 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +22,7 @@ const queue: ReviewItem[] = [
     detail: "要跑起来得先在 CI 上装 ffmpeg",
     agentName: "文档写手",
     sessionId: "s1",
+    fingerprint: "review-v1",
     updatedAt: 20,
     durationMs: 61_000,
     exitCode: 0,
@@ -52,6 +59,8 @@ const notes: ReviewNote[] = [
 // `vi.mock` 的工厂会被提到文件最前面，所以这份替身也得跟着提前建。
 const api = vi.hoisted(() => ({
   reviewQueue: vi.fn(),
+  pendingDeliveries: vi.fn(async (): Promise<[string, string, string][]> => []),
+  retryWriteback: vi.fn(),
   reviewNotes: vi.fn(),
   repairCheck: vi.fn(),
   prFindings: vi.fn(),
@@ -275,4 +284,122 @@ describe("ReviewQueue", () => {
       expect(api.reviewQueue.mock.calls.length).toBeGreaterThan(1),
     );
   });
+});
+
+it("restores pending local writes even when the queue is empty", async () => {
+  api.reviewQueue.mockResolvedValue([]);
+  api.pendingDeliveries.mockResolvedValueOnce([
+    ["/repo", "TASK-1", "main (123)"],
+    ["/other", "TASK-2", "hidden"],
+  ]);
+  render(
+    <ReviewQueue
+      activeRoot="/repo"
+      busy={false}
+      onOpenTask={vi.fn()}
+      refreshKey={0}
+    />,
+  );
+  const retry = await screen.findByRole("button", {
+    name: zh.prChecks.retryLocal,
+  });
+  expect(screen.queryByText("hidden")).toBeNull();
+  await userEvent.click(retry);
+  expect(api.retryWriteback).toHaveBeenCalledWith("/repo", "TASK-1");
+  await waitFor(() =>
+    expect(screen.queryByText(zh.prChecks.retryLocal)).toBeNull(),
+  );
+});
+
+it("waits for CI, never repairs skipped checks and disarms after one repair", async () => {
+  const head = "a".repeat(40);
+  api.reviewQueue.mockResolvedValue([{ ...queue[0], repairHead: head }]);
+  api.repairPr.mockClear();
+  const report = {
+    number: 34,
+    state: "OPEN",
+    pending: 1,
+    findings: [
+      { id: "skip", thread: false, blocked: true, label: "SKIPPED" },
+      { id: "fail", thread: false, blocked: false, label: "unit" },
+    ],
+  };
+  api.prFindings
+    .mockResolvedValueOnce(report)
+    .mockResolvedValueOnce(report)
+    .mockResolvedValue({ ...report, pending: 0 });
+  render(
+    <ReviewQueue
+      activeRoot="/repo"
+      busy={false}
+      onOpenTask={vi.fn()}
+      refreshKey={0}
+    />,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: zh.prChecks.inspect }),
+  );
+  const watch = await screen.findByLabelText(zh.prChecks.watch);
+  expect(screen.getAllByText(zh.firstSteps.repair)).toHaveLength(1);
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(watch);
+    fireEvent.click(screen.getByLabelText(zh.prChecks.auto));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(api.repairPr).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(api.repairPr).toHaveBeenCalledWith(
+      expect.objectContaining({ head }),
+      { number: 34, id: "fail" },
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120000);
+    });
+    expect(api.repairPr).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("restores monitoring only for the submitted PR and never restores automatic repair", async () => {
+  const head = "b".repeat(40);
+  const entry = { ...queue[0], prNumber: 51, repairHead: head };
+  api.reviewQueue.mockResolvedValue([entry]);
+  api.prFindings.mockResolvedValue({
+    number: 51,
+    state: "OPEN",
+    pending: 1,
+    findings: [],
+  });
+  api.repairPr.mockClear();
+  const show = () =>
+    render(
+      <ReviewQueue
+        activeRoot="/repo"
+        busy={false}
+        onOpenTask={vi.fn()}
+        refreshKey={0}
+      />,
+    );
+  const view = show();
+  await userEvent.click(
+    await screen.findByRole("button", {
+      name: "PR #51 · " + zh.prChecks.inspect,
+    }),
+  );
+  await userEvent.click(await screen.findByLabelText(zh.prChecks.watch));
+  await userEvent.click(screen.getByLabelText(zh.prChecks.auto));
+  view.unmount();
+  const next = show();
+  expect(
+    await screen.findByLabelText(zh.prChecks.auto, {}, { timeout: 3000 }),
+  ).not.toBeChecked();
+  expect(screen.getByLabelText(zh.prChecks.watch)).toBeChecked();
+  expect(api.repairPr).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByLabelText(zh.prChecks.watch));
+  next.unmount();
 });

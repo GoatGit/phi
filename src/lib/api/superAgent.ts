@@ -268,9 +268,24 @@ export interface RepairTarget {
 }
 export interface PrReport {
   number: number;
-  findings: Array<{ id: string; label: string; thread: boolean }>;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  pending: number;
+  findings: Array<{
+    id: string;
+    label: string;
+    thread: boolean;
+    blocked: boolean;
+  }>;
 }
+export type ReviewVersion = {
+  updatedAt: number;
+  fingerprint: string;
+  unsentNotes: number;
+};
+
 export interface ReviewItem {
+  prNumber?: number | null;
+  fingerprint: string;
   repairHead?: string | null;
   root: string;
   taskId: string;
@@ -672,7 +687,7 @@ export const superAgentApi = {
     invoke<void>("router_force_end_task", { root, taskId }),
   /** 批量调度动作（百人并发减负）：返回成功数与逐项失败清单。 */
   batchAction: (
-    items: Array<{ root: string; taskId: string }>,
+    items: Array<{ root: string; taskId: string; expected?: ReviewVersion }>,
     action: "pause" | "requeue" | "accept" | "assign",
     agentId?: string | null,
   ) =>
@@ -689,8 +704,10 @@ export const superAgentApi = {
     invoke<void>("router_repair_check", { request }),
   prFindings: (target: RepairTarget) =>
     invoke<PrReport>("router_pr_findings", { target }),
-  repairPr: (target: RepairTarget, selection: { id: string; number: number }) =>
-    invoke<void>("router_repair_pr", { target, selection }),
+  repairPr: (
+    target: RepairTarget,
+    selection: { id: string; number: number; context?: string },
+  ) => invoke<void>("router_repair_pr", { target, selection }),
   reviewQueue: () => invoke<ReviewItem[]>("router_review_queue"),
   reviewNotes: (root: string, taskId: string) =>
     invoke<ReviewNote[]>("router_review_notes", { root, taskId }),
@@ -719,7 +736,9 @@ export const superAgentApi = {
     root: string,
     taskId: string,
     action: "accept" | "reject" | "park",
-  ) => invoke<void>("router_review_resolve", { root, taskId, action }),
+    expected: ReviewVersion,
+  ) =>
+    invoke<void>("router_review_resolve", { root, taskId, action, expected }),
   /** 基于 RunDiff、卡片目标与验收标准自动起草提交说明与 PR 描述。 */
   draftDelivery: (root: string, taskId: string) =>
     invoke<DeliveryDraft>("router_review_draft_delivery", { root, taskId }),
@@ -736,6 +755,11 @@ export const superAgentApi = {
   arenaPick: (root: string, taskId: string, winnerId: string) =>
     invoke<ArenaPickResult>("router_arena_pick", { root, taskId, winnerId }),
   /** 在审阅队列里直接交付分支：本地合入 / 压缩合入 / 推送并建 PR（G3）。 */
+  practiceProject: () => invoke<string>("router_practice_project"),
+  pendingDeliveries: () =>
+    invoke<[string, string, string][]>("router_review_pending"),
+  retryWriteback: (root: string, taskId: string) =>
+    invoke<void>("router_review_writeback", { root, taskId }),
   deliverReview: (
     root: string,
     taskId: string,

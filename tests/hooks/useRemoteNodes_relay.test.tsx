@@ -11,17 +11,26 @@ vi.mock("@/lib/api/net", () => ({
     listNodes: (...args: unknown[]) => listNodesMock(...args),
     allRemoteBots: (...args: unknown[]) => allRemoteBotsMock(...args),
     allRemoteGroups: (...args: unknown[]) => allRemoteGroupsMock(...args),
-    allRemoteWorkspaces: (...args: unknown[]) => allRemoteWorkspacesMock(...args),
+    allRemoteWorkspaces: (...args: unknown[]) =>
+      allRemoteWorkspacesMock(...args),
   },
 }));
 
 describe("useRemoteNodes relay throttling", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    listNodesMock.mockReset().mockResolvedValue([{ nodeId: "n1", platform: "macos" }]);
-    allRemoteBotsMock.mockReset().mockResolvedValue([{ nodeId: "n1", ok: true, bots: [] }]);
-    allRemoteGroupsMock.mockReset().mockResolvedValue([{ nodeId: "n1", ok: true, groups: [] }]);
-    allRemoteWorkspacesMock.mockReset().mockResolvedValue([{ nodeId: "n1", ok: true, workspaces: [] }]);
+    listNodesMock
+      .mockReset()
+      .mockResolvedValue([{ nodeId: "n1", platform: "macos" }]);
+    allRemoteBotsMock
+      .mockReset()
+      .mockResolvedValue([{ nodeId: "n1", ok: true, bots: [] }]);
+    allRemoteGroupsMock
+      .mockReset()
+      .mockResolvedValue([{ nodeId: "n1", ok: true, groups: [] }]);
+    allRemoteWorkspacesMock
+      .mockReset()
+      .mockResolvedValue([{ nodeId: "n1", ok: true, workspaces: [] }]);
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
       get: () => "visible",
@@ -73,4 +82,40 @@ describe("useRemoteNodes relay throttling", () => {
     });
     expect(listNodesMock).toHaveBeenCalledTimes(3);
   });
+});
+
+it("keeps unavailable projects separate, discards revoked nodes and rejects foreign workspace IDs", async () => {
+  const { useRemoteNodes } = await import("@/hooks/useRemoteNodes");
+  const ws = {
+    nodeId: "a",
+    root: "/project",
+    name: "Project",
+    nodeName: "desk-a",
+  };
+  listNodesMock.mockResolvedValue([
+    { nodeId: "a", permissions: { tasks: true } },
+  ]);
+  allRemoteBotsMock.mockResolvedValue([]);
+  allRemoteGroupsMock.mockResolvedValue([]);
+  allRemoteWorkspacesMock.mockResolvedValue([
+    { ok: true, nodeId: "a", workspaces: [ws, { ...ws, nodeId: "x" }] },
+  ]);
+  const { result } = renderHook(() => useRemoteNodes());
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(result.current.workspaces).toEqual([ws]);
+  allRemoteWorkspacesMock.mockRejectedValue(Error("offline"));
+  await act(async () => {
+    result.current.refresh();
+  });
+  expect(result.current.workspaces).toEqual([]);
+  expect(result.current.unavailableWorkspaces).toEqual([ws]);
+  listNodesMock.mockResolvedValue([
+    { nodeId: "a", permissions: { tasks: false } },
+  ]);
+  await act(async () => {
+    result.current.refresh();
+  });
+  expect(result.current.unavailableWorkspaces).toEqual([]);
 });

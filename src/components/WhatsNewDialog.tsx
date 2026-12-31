@@ -159,7 +159,9 @@ export function WhatsNewDialog({
  * 就把这之间有内容的版本弹给用户看，关掉后记下当前版本。
  * 排在欢迎弹窗和「界面改版了」后面，那两个确认时会顺手记下当前版本，不会接着弹。
  */
-export function WhatsNewNotice() {
+export function WhatsNewNotice({
+  onReadyChange,
+}: { onReadyChange?: (ready: boolean) => void } = {}) {
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
   const newLayoutPending = useNewLayoutNoticePending(settings);
@@ -219,6 +221,15 @@ export function WhatsNewNotice() {
     stampedRef.current = true;
     void acknowledge();
   }, [due, entries.length, acknowledge]);
+
+  const ready =
+    settings?.firstRunNoticeConfirmed === true &&
+    newLayoutPending === false &&
+    !!currentVersion &&
+    (closed || (!due && !shown));
+  useEffect(() => {
+    onReadyChange?.(ready);
+  }, [onReadyChange, ready]);
 
   if (!shown) return null;
 

@@ -25,6 +25,10 @@ vi.mock("@/lib/api/superAgent", async (origin) => {
       runDiff: vi.fn(),
       reviewFile: vi.fn(),
       reviewQueue: vi.fn(),
+      pendingDeliveries: vi.fn(
+        async (): Promise<[string, string, string][]> => [],
+      ),
+      retryWriteback: vi.fn(),
       reviewNotes: vi.fn(),
       addReviewNote: vi.fn(),
       updateReviewNote: vi.fn(),
@@ -81,7 +85,9 @@ describe("Super RSI Boutique R01: ReviewQueue & RunDiffSection reliability cuts"
     runDiff.mockImplementation((_root, taskId) => {
       if (taskId === "t1") {
         return Promise.resolve(
-          makeDiff([{ path: "src/alpha.ts", added: 3, deleted: 0, untracked: false }]),
+          makeDiff([
+            { path: "src/alpha.ts", added: 3, deleted: 0, untracked: false },
+          ]),
         );
       }
       return t2Diff.promise;
@@ -98,7 +104,9 @@ describe("Super RSI Boutique R01: ReviewQueue & RunDiffSection reliability cuts"
 
     await act(async () => {
       t2Diff.resolve(
-        makeDiff([{ path: "src/beta.ts", added: 5, deleted: 1, untracked: false }]),
+        makeDiff([
+          { path: "src/beta.ts", added: 5, deleted: 1, untracked: false },
+        ]),
       );
     });
     expect(await screen.findByText("src/beta.ts")).toBeTruthy();
@@ -147,7 +155,9 @@ describe("Super RSI Boutique R01: ReviewQueue & RunDiffSection reliability cuts"
         refreshKey={0}
       />,
     );
-    const retryBtn = await screen.findByRole("button", { name: zh.common.retry });
+    const retryBtn = await screen.findByRole("button", {
+      name: zh.common.retry,
+    });
     expect(retryBtn).toBeTruthy();
 
     await user.click(retryBtn);
@@ -186,11 +196,15 @@ describe("Super RSI Boutique R01: ReviewQueue & RunDiffSection reliability cuts"
       />,
     );
 
-    await user.click(await screen.findByRole("button", { name: zh.tasks.review.noteEdit }));
+    await user.click(
+      await screen.findByRole("button", { name: zh.tasks.review.noteEdit }),
+    );
     const textarea = screen.getByDisplayValue("原始批注");
     await user.clear(textarea);
     await user.type(textarea, "未保存修改");
-    await user.click(screen.getByRole("button", { name: zh.tasks.review.noteSave }));
+    await user.click(
+      screen.getByRole("button", { name: zh.tasks.review.noteSave }),
+    );
 
     await waitFor(() => {
       expect(onEditNote).toHaveBeenCalledWith("n1", "未保存修改");

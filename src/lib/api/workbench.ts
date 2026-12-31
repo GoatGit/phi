@@ -4,8 +4,10 @@ export type BrowserAction =
   | { op: "start"; address: string; width: number }
   | { op: "resize"; width: number }
   | { op: "click" | "pick"; x: number; y: number }
+  | { op: "tab" | "backTab" | "escape" | "testInput" }
   | { op: "close" | "capture" | "recheck" | "up" | "down" | "reload" };
 export interface BrowserSample {
+  structure?: string[];
   path: string;
   rect: [number, number, number, number];
   styles: string[];
@@ -68,8 +70,16 @@ export interface RuntimeInstallResult {
   installed: boolean;
   configured: boolean;
 }
-export const installRemoteRuntime = (alias: string) =>
-  invoke<RuntimeInstallResult>("remote_job_install", { alias });
+export const installRemoteRuntime = (
+  alias: string,
+  upgrade = false,
+  rollback = false,
+) =>
+  invoke<RuntimeInstallResult>("remote_job_install", {
+    alias,
+    upgrade,
+    ...(rollback ? { rollback } : {}),
+  });
 
 export interface FlowReply {
   version: 1;
@@ -107,6 +117,8 @@ export interface RemoteModelResult {
   turn: number;
   status: "running" | "succeeded" | "failed" | "interrupted";
   answer: string | null;
+  unknownAttempts?: number | null;
+  knownUsage?: { input: number; output: number; total: number } | null;
   usage: { input: number; output: number; total: number } | null;
 }
 export const remoteModelCatalog = (alias: string) =>

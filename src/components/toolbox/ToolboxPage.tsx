@@ -13,6 +13,8 @@ import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { PageTabs } from "@/components/ui/page-tabs";
 
 export interface ToolboxPageProps {
+  readerRequest?: string | null;
+  onReaderHandled?: () => void;
   /** 当前页签（由视图 `toolbox:<tab>` 决定，切页签就是换视图） */
   tab: ToolboxTab;
   /** 切页签：走宿主的导航，操作进行中会先拦住并确认未保存内容 */
@@ -45,6 +47,8 @@ export function ToolboxPage({
   tab,
   onSelectTab,
   onBack,
+  readerRequest,
+  onReaderHandled,
   sessionApp,
   fromApp,
   onOpenTerminalSettings,
@@ -109,6 +113,8 @@ export function ToolboxPage({
       )}
       {tab === "sessions" && (
         <SessionManagerPage
+          readerRequest={readerRequest}
+          onReaderHandled={onReaderHandled}
           key={sessionApp}
           tabs={tabs}
           appId={sessionApp}

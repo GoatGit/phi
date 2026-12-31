@@ -144,6 +144,7 @@ import {
 } from "@/lib/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import { GoldenFingerProvider } from "@/components/golden-finger/GoldenFingerModal";
 import {
   formatSendToBotDraft,
@@ -196,6 +197,7 @@ import UsageScriptModal from "@/components/UsageScriptModal";
 import { PROMPT_APP_IDS } from "@/lib/query/prompts";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { FeatureGuide } from "@/components/shell/FeatureGuide";
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -336,6 +338,18 @@ function App() {
   const [editingBot, setEditingBot] = useState<RouterAgent | null>(null);
   const [groupEditorOpen, setGroupEditorOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
+  const [guideRequest, setGuideRequest] = useState(0);
+  const [guideReady, setGuideReady] = useState(false);
+  const [readerRequest, setReaderRequest] = useState<string | null>(null);
+  const loadHistory = useCallback(
+    () =>
+      queryClient.fetchQuery({
+        queryKey: ["sessions"],
+        queryFn: () => sessionsApi.list(),
+        staleTime: 30000,
+      }),
+    [queryClient],
+  );
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tuiHelpOpen, setTuiHelpOpen] = useState(false);
   const [inboxSummary, setInboxSummary] = useState<{
@@ -1194,13 +1208,13 @@ function App() {
     setCurrentView("routingOverview");
   };
 
-  const openPage = (page: GlobalPage | "settings") => {
+  const openPage = (page: GlobalPage | "settings", opened?: () => void) => {
     if (page === "settings") {
       openSettings("general");
       return;
     }
     if (managementBusyRef.current) return;
-    if (confirmLeave(() => openPage(page))) return;
+    if (confirmLeave(() => openPage(page, opened))) return;
     closeProviderPanels();
     setSelectedRemote(null);
     setActiveRoutingApp(null);
@@ -1216,6 +1230,7 @@ function App() {
       );
     }
     setCurrentView(page);
+    opened?.();
   };
   useTrayAppPageSeen(currentView === "providers" ? activeApp : null);
 
@@ -2404,6 +2419,8 @@ function App() {
           tab={toolboxTab}
           onSelectTab={(next) => openPage(toolboxView(next))}
           onBack={drillInReturn ? exitDrillIn : undefined}
+          readerRequest={readerRequest}
+          onReaderHandled={() => setReaderRequest(null)}
           sessionApp={sharedFeatureApp}
           fromApp={activeApp}
           onOpenTerminalSettings={() => openSettings("general")}
@@ -2698,7 +2715,7 @@ function App() {
     const renderCommandCenterHeader = (active: "inbox" | "governance") => (
       <span
         role="tablist"
-        aria-label="指挥中心"
+        aria-label={t("taskStart.center")}
         className="inline-flex items-center gap-1 rounded-control bg-subtle p-0.5"
       >
         <button
@@ -2712,7 +2729,7 @@ function App() {
               : "inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12.5px] font-normal text-fg-3 transition-colors hover:text-fg-1"
           }
         >
-          <span>收件箱</span>
+          <span>{t("taskStart.inbox", { defaultValue: "收件箱" })}</span>
           {inboxSummary.attention > 0 && (
             <span
               className={
@@ -2736,7 +2753,7 @@ function App() {
               : "inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12.5px] font-normal text-fg-3 transition-colors hover:text-fg-1"
           }
         >
-          <span>治理中心</span>
+          <span>{t("commandPalette.govern")}</span>
         </button>
       </span>
     );
@@ -2751,6 +2768,22 @@ function App() {
       case "inbox":
         return (
           <TaskInboxPage
+            onCreateTask={
+              workspaceStore.loading
+                ? undefined
+                : () => {
+                    if (managementBusyRef.current) return;
+                    if (!workspaceStore.workspaces.length)
+                      void handleAddWorkspaceFromSidebar();
+                    else
+                      dispatchGoldenFinger({
+                        sourceKind: "flash",
+                        rawContent: "",
+                      });
+                  }
+            }
+            hasProjects={workspaceStore.workspaces.length > 0}
+            onOpenGuide={() => setGuideRequest((n) => n + 1)}
             recent={recentWorkspaces(workspaceStore.workspaces).map(
               ({ root, tab }) => {
                 const ws = workspaceStore.workspaces.find(
@@ -3282,6 +3315,92 @@ function App() {
         />
 
         <CommandPalette
+          loadHistory={loadHistory}
+          onOpenHistory={(key) =>
+            openPage(toolboxView("sessions"), () => setReaderRequest(key))
+          }
+          destinations={
+            commandPaletteOpen
+              ? [
+                  ...remoteNodes.workspaces.map((workspace) => ({
+                    id: JSON.stringify([
+                      "remote",
+                      workspace.nodeId,
+                      workspace.root,
+                    ]),
+                    title: workspace.name || workspace.root,
+                    detail:
+                      t("commandPalette.remote") +
+                      " · " +
+                      workspace.nodeName +
+                      " · " +
+                      workspace.root,
+                    run: () => {
+                      if (managementBusyRef.current) return;
+                      const show = () =>
+                        setSelectedRemote({ kind: "workspace", workspace });
+                      if (!confirmLeave(show)) show();
+                    },
+                  })),
+                  ...remoteNodes.unavailableWorkspaces.map((workspace) => ({
+                    id: JSON.stringify([
+                      "unavailable",
+                      workspace.nodeId,
+                      workspace.root,
+                    ]),
+                    title: workspace.name || workspace.root,
+                    detail: [
+                      t("commandPalette.retryHost"),
+                      workspace.nodeName,
+                      workspace.root,
+                    ].join(" · "),
+                    run: () => remoteNodes.refresh(),
+                  })),
+                  ...Array.from(
+                    new Set(terminals.sessions.map((session) => session.appId)),
+                  ).flatMap((appId) =>
+                    terminals
+                      .tabSessions(appId)
+                      .filter(
+                        (session) =>
+                          session.phase === "running" ||
+                          session.phase === "exited" ||
+                          session.phase === "failed",
+                      )
+                      .map((session) => ({
+                        id: "terminal:" + session.id,
+                        title: session.title,
+                        detail:
+                          t(
+                            session.phase === "running"
+                              ? "commandPalette.runningCli"
+                              : "commandPalette.viewOutput",
+                          ) +
+                          " · " +
+                          appId +
+                          " · " +
+                          session.launchCwd,
+                        run: () => {
+                          if (managementBusyRef.current) return;
+                          const show = () => {
+                            void terminals
+                              .openSession(appId, session.id)
+                              .then((opened) => {
+                                if (opened) selectApp(appId);
+                                else toast.error(t("commandPalette.closed"));
+                              })
+                              .catch(() =>
+                                toast.error(t("commandPalette.closed")),
+                              );
+                          };
+                          if (!confirmLeave(show)) show();
+                        },
+                      })),
+                  ),
+                ]
+              : undefined
+          }
+          onOpenGuide={() => setGuideRequest((n) => n + 1)}
           open={commandPaletteOpen}
           onOpenChange={setCommandPaletteOpen}
           bots={botsStore.bots}
@@ -3317,8 +3436,25 @@ function App() {
         />
 
         <DeepLinkImportDialog />
-        <FirstRunNoticeDialog />
-        <WhatsNewNotice />
+        <FirstRunNoticeDialog onOpenTool={(tool) => selectApp(tool)} />
+        <WhatsNewNotice onReadyChange={setGuideReady} />
+        <FeatureGuide
+          key={guideRequest}
+          manual={guideRequest > 0}
+          ready={guideReady}
+          onTry={(destination, opened) => {
+            if (managementBusyRef.current) return;
+            if (destination === "bot") {
+              setEditingBot(null);
+              setBotEditorOpen(true);
+              opened();
+            } else
+              openPage(destination, () => {
+                setDrillInReturn(null);
+                opened();
+              });
+          }}
+        />
       </GoldenFingerProvider>
     </WindowControlsContext.Provider>
   );

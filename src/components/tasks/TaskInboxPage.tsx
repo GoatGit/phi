@@ -115,6 +115,9 @@ function itemKey(item: UnifiedInboxItem): string {
  * 点击任意任务原地打开同一个精简版 `TaskDetailSheet`，支持直接远程启停/暂停/指派/审批。
  */
 export function TaskInboxPage({
+  onCreateTask,
+  hasProjects,
+  onOpenGuide,
   recent = [],
   remoteNodes = [],
   onOpenWorkspace,
@@ -122,6 +125,9 @@ export function TaskInboxPage({
   onInboxChanged,
   headerTitle,
 }: {
+  onCreateTask?: () => void;
+  hasProjects?: boolean;
+  onOpenGuide?: () => void;
   remoteNodes?: Array<{ nodeId: string; displayName: string }>;
   recent?: { root: string; name: string; tab: WorkspaceTab }[];
   onOpenWorkspace: (root: string, tab?: WorkspaceTab) => void;
@@ -273,6 +279,7 @@ export function TaskInboxPage({
       if (!document.hidden) void load(true);
     });
     return () => {
+      loadSeqRef.current += 1;
       window.clearInterval(timer);
       unsub();
     };
@@ -389,6 +396,15 @@ export function TaskInboxPage({
         targets.map((it) => ({
           root: it.root,
           taskId: it.task.id,
+          ...(action === "accept" && it.run
+            ? {
+                expected: {
+                  updatedAt: it.run.updatedAt,
+                  fingerprint: it.task.fingerprint,
+                  unsentNotes: 0,
+                },
+              }
+            : {}),
         })),
         action,
         agentId,
@@ -429,7 +445,21 @@ export function TaskInboxPage({
     setBatchBusy(true);
     try {
       const res = await superAgentApi.batchAction(
-        [{ root: item.root, taskId: item.task.id }],
+        [
+          {
+            root: item.root,
+            taskId: item.task.id,
+            ...(action === "accept" && item.run
+              ? {
+                  expected: {
+                    updatedAt: item.run.updatedAt,
+                    fingerprint: item.task.fingerprint,
+                    unsentNotes: 0,
+                  },
+                }
+              : {}),
+          },
+        ],
         action,
       );
       if (res.failed.length > 0) {
@@ -545,12 +575,12 @@ export function TaskInboxPage({
             size="compact"
             disabled={refreshing}
             onClick={() => void load(true)}
-            aria-label="刷新"
+            aria-label={t("taskStart.refresh")}
           >
             <RefreshCw
               className={cn("h-3.5 w-3.5", refreshing && "animate-spin")}
             />
-            <span>刷新</span>
+            <span>{t("taskStart.refresh")}</span>
           </Button>
         }
       />
@@ -583,12 +613,17 @@ export function TaskInboxPage({
             </nav>
           )}
           <div className="flex flex-wrap items-center gap-2">
+            {onCreateTask && (
+              <Button size="compact" onClick={onCreateTask}>
+                {t(hasProjects ? "taskStart.create" : "taskStart.choose")}
+              </Button>
+            )}
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索任务 ID / 标题 / 失败原因 / 工作区…"
-              aria-label="搜索收件箱任务"
+              placeholder={t("taskStart.search")}
+              aria-label={t("taskStart.searchLabel")}
               className="h-8 min-w-[220px] flex-1 rounded-control border border-border bg-surface px-2.5 text-[12px] text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
             />
             {selectedLocalItems.length > 0 && (
@@ -692,7 +727,25 @@ export function TaskInboxPage({
             </div>
           ) : filtered.length === 0 ? (
             <div className="py-16 text-center text-caption text-fg-3">
-              当前没有需要处理的任务
+              {items.length > 0 ? (
+                t("taskStart.noResults")
+              ) : (
+                <div className="mx-auto max-w-sm space-y-3">
+                  <p className="text-sm font-medium text-fg-1">
+                    {t("taskStart.empty")}
+                  </p>
+                  <p className="leading-5 text-fg-2">{t("firstSteps.path")}</p>
+                  {onOpenGuide && (
+                    <Button
+                      variant="outline"
+                      size="compact"
+                      onClick={onOpenGuide}
+                    >
+                      {t("featureGuide.title")}
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -700,11 +753,14 @@ export function TaskInboxPage({
                 const list = grouped[bucketKey];
                 if (list.length === 0) return null;
                 const meta = BUCKET_META[bucketKey];
+                const bucketLabel = t(`taskStart.${bucketKey}`, {
+                  defaultValue: meta.label,
+                });
                 const isOpen = openBuckets[bucketKey];
                 return (
                   <section
                     key={bucketKey}
-                    aria-label={meta.label}
+                    aria-label={bucketLabel}
                     className="rounded-panel border border-border bg-surface"
                   >
                     <button
@@ -722,7 +778,7 @@ export function TaskInboxPage({
                           aria-hidden
                           className={cn("size-2 rounded-full", meta.dotClass)}
                         />
-                        <span>{meta.label}</span>
+                        <span>{bucketLabel}</span>
                         <span className="tabular-nums text-[11.5px] font-normal text-fg-3">
                           {list.length}
                         </span>

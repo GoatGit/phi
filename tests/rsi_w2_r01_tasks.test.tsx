@@ -42,6 +42,7 @@ describe("RSI W2 R01: TaskBoardPage & ReviewQueue stale async guards", () => {
     let aNotesCalls = 0;
 
     invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "router_review_pending") return Promise.resolve([]);
       if (cmd === "router_review_queue") {
         return Promise.resolve([
           {

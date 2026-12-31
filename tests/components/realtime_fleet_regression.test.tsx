@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 const invokeMock = vi.fn();
 const listeners = new Map<string, (ev: { payload: unknown }) => void>();
@@ -48,6 +54,7 @@ describe("ReviewQueue real-time listener, TL;DR card & keyboard triage", () => {
   it("renders TL;DR card, navigates with j/k, blocks 'a' on failed, accepts clean with 'a'", async () => {
     const { ReviewQueue } = await import("@/components/tasks/ReviewQueue");
     invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "router_review_pending") return Promise.resolve([]);
       if (cmd === "router_review_queue") {
         return Promise.resolve([
           {
@@ -96,7 +103,12 @@ describe("ReviewQueue real-time listener, TL;DR card & keyboard triage", () => {
     });
 
     render(
-      <ReviewQueue activeRoot={null} busy={false} onOpenTask={() => {}} refreshKey={1} />,
+      <ReviewQueue
+        activeRoot={null}
+        busy={false}
+        onOpenTask={() => {}}
+        refreshKey={1}
+      />,
     );
     expect(await screen.findByTestId("review-tldr-card")).toBeTruthy();
 
@@ -104,7 +116,8 @@ describe("ReviewQueue real-time listener, TL;DR card & keyboard triage", () => {
     fireEvent.keyDown(window, { key: "a" });
     expect(toastWarning).toHaveBeenCalled();
     expect(
-      invokeMock.mock.calls.filter((c) => c[0] === "router_review_resolve").length,
+      invokeMock.mock.calls.filter((c) => c[0] === "router_review_resolve")
+        .length,
     ).toBe(0);
 
     // Move to second clean item with 'j' and accept with 'a'
@@ -132,6 +145,28 @@ describe("TaskInboxPage inline quick actions & real-time refresh", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     listeners.clear();
+  });
+
+  it("does not surface a late inbox failure after leaving the page", async () => {
+    const { TaskInboxPage } = await import("@/components/tasks/TaskInboxPage");
+    const { toast } = await import("sonner");
+    vi.mocked(toast.error).mockClear();
+    let reject!: (reason: Error) => void;
+    const request = new Promise((_, fail) => {
+      reject = fail;
+    });
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "task_inbox" ? request : Promise.resolve({}),
+    );
+    const view = render(<TaskInboxPage onOpenWorkspace={() => {}} />);
+    expect(invokeMock.mock.calls.some(([cmd]) => cmd === "task_inbox")).toBe(
+      true,
+    );
+    view.unmount();
+    await act(async () => {
+      reject(new Error("late failure"));
+    });
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("allows one-click retry on failed row without opening drawer and listens to router:updated", async () => {
@@ -215,8 +250,20 @@ describe("Sidebar Fleet Pulse strip (F-065)", () => {
             },
           ]}
           workspaceBadges={{
-            "/a": { running: 2, review: 0, failed: 1, needsYou: 3, terminals: 0 },
-            "/b": { running: 4, review: 1, failed: 2, needsYou: 0, terminals: 0 },
+            "/a": {
+              running: 2,
+              review: 0,
+              failed: 1,
+              needsYou: 3,
+              terminals: 0,
+            },
+            "/b": {
+              running: 4,
+              review: 1,
+              failed: 2,
+              needsYou: 0,
+              terminals: 0,
+            },
           }}
           inboxAttentionCount={6}
           inboxBreakdown={{ failed: 3, needsYou: 3, running: 6 }}
@@ -233,7 +280,9 @@ describe("Sidebar Fleet Pulse strip (F-065)", () => {
     const centerBtn = await screen.findByTestId("sidebar-inbox-button");
     expect(centerBtn.textContent).toContain("指挥中心");
     expect(centerBtn.textContent).toContain("6");
-    expect(centerBtn.getAttribute("title")).toBe("失败 3 · 待处理 3 · 运行中 6");
+    expect(centerBtn.getAttribute("title")).toBe(
+      "失败 3 · 待处理 3 · 运行中 6",
+    );
     fireEvent.click(centerBtn);
     expect(onSelectPage).toHaveBeenCalledWith("inbox");
   });

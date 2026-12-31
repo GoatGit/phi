@@ -135,6 +135,8 @@ const linkButton =
   "h-[22px] rounded-[4px] px-0.5 text-caption text-fg-1 underline decoration-border-strong underline-offset-[3px] hover:decoration-fg-2";
 
 interface SessionManagerPageProps {
+  readerRequest?: string | null;
+  onReaderHandled?: () => void;
   appId: string;
   /** 侧栏上当前的应用（从 Claude Desktop 进来时要提示一句） */
   fromApp?: AppId;
@@ -158,6 +160,8 @@ export function SessionManagerPage({
   onBack,
   tabs,
   workspaceRoot,
+  readerRequest,
+  onReaderHandled,
 }: SessionManagerPageProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -310,6 +314,23 @@ export function SessionManagerPage({
         (session) => getSessionKey(session) === readerKey,
       )
     : -1;
+
+  useEffect(() => {
+    if (!readerRequest || isLoading || workspaceRoot) return;
+    const match = sessions.find(
+      (session) => getSessionKey(session) === readerRequest,
+    );
+    if (match && isSessionAppId(match.providerId)) {
+      setQuery("");
+      setSelectionMode(false);
+      setSelectedKeys(new Set());
+      setAppFilter(match.providerId);
+      setReaderKey(readerRequest);
+    } else {
+      toast.error(t("commandPalette.historyMissing"));
+    }
+    onReaderHandled?.();
+  }, [readerRequest, isLoading, workspaceRoot, sessions, onReaderHandled, t]);
 
   // 阅读中的会话被删掉（或刷新后消失）就回到列表
   useEffect(() => {

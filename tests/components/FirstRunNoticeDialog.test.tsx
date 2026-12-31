@@ -46,6 +46,22 @@ describe("FirstRunNoticeDialog", () => {
     mocks.save.mockReset().mockResolvedValue(true);
   });
 
+  it("keeps the notice open on a write failure and allows a retry", async () => {
+    mocks.save
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce(undefined);
+    renderDialog();
+    const confirm = screen.getByRole("button", {
+      name: "firstRunNotice.confirm",
+    });
+    fireEvent.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "firstRunNotice.saveFailed",
+    );
+    fireEvent.click(confirm);
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
   it("shows the two things PHI did on a fresh install", async () => {
     renderDialog();
     expect(await screen.findByText("firstRunNotice.title")).toBeInTheDocument();
@@ -80,9 +96,12 @@ describe("FirstRunNoticeDialog", () => {
     renderDialog();
     fireEvent.click(await screen.findByText("firstSteps.scan"));
     const button = await screen.findByText("firstSteps.checkLogin");
+    expect(screen.getByText("firstSteps.manual")).toBeTruthy();
+    expect(screen.getByText("firstSteps.unchecked")).toBeTruthy();
     expect(mocks.login).not.toHaveBeenCalled();
     fireEvent.click(button);
     expect(await screen.findByText("firstSteps.signedIn")).toBeTruthy();
+    expect(screen.getByText("firstSteps.notTested")).toBeTruthy();
     expect(mocks.login).toHaveBeenCalledTimes(1);
     expect(mocks.login).toHaveBeenCalledWith("codex");
     expect(mocks.save).not.toHaveBeenCalled();

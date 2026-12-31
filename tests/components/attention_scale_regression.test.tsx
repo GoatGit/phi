@@ -1,3 +1,4 @@
+import zh from "@/i18n/locales/zh.json";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { assessReviewDecision } from "@/lib/decisionCard";
@@ -15,8 +16,13 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
 }));
 
-const tMock = (k: string, opts?: Record<string, unknown>) =>
-  opts?.count !== undefined ? `${k}:${opts.count}` : k;
+const tMock = (k: string, opts?: Record<string, unknown>) => {
+  if (k.startsWith("prChecks.")) {
+    const key = k.slice("prChecks.".length) as keyof typeof zh.prChecks;
+    return zh.prChecks[key].replace("{{n}}", String(opts?.n));
+  }
+  return opts?.count !== undefined ? `${k}:${opts.count}` : k;
+};
 const i18nMock = { t: tMock };
 vi.mock("react-i18next", () => ({
   useTranslation: () => i18nMock,
@@ -139,11 +145,14 @@ describe("ReviewQueue failed label & safe batch accept", () => {
   it("renders failed state accurately and only batch-accepts clean done items", async () => {
     const { ReviewQueue } = await import("@/components/tasks/ReviewQueue");
     invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "router_review_pending") return Promise.resolve([]);
       if (cmd === "router_review_queue") {
         return Promise.resolve([
           {
             root: "/repo",
             taskId: "T-1",
+            updatedAt: 1,
+            fingerprint: "v1",
             title: "干净已完成1",
             state: "done",
             files: 0,
@@ -162,6 +171,8 @@ describe("ReviewQueue failed label & safe batch accept", () => {
           {
             root: "/repo",
             taskId: "T-2",
+            updatedAt: 2,
+            fingerprint: "v2",
             title: "干净已完成2",
             state: "done",
             files: 0,
@@ -223,8 +234,16 @@ describe("ReviewQueue failed label & safe batch accept", () => {
       expect(calls.length).toBe(1);
       expect(calls[0][1].action).toBe("accept");
       expect(calls[0][1].items).toEqual([
-        { root: "/repo", taskId: "T-1" },
-        { root: "/repo", taskId: "T-2" },
+        {
+          root: "/repo",
+          taskId: "T-1",
+          expected: { fingerprint: "v1", updatedAt: 1, unsentNotes: 0 },
+        },
+        {
+          root: "/repo",
+          taskId: "T-2",
+          expected: { fingerprint: "v2", updatedAt: 2, unsentNotes: 0 },
+        },
       ]);
     });
   });

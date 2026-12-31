@@ -19,6 +19,13 @@ const running = (result?: JobReply) =>
   result?.status === "running" || result?.status === "starting";
 const maxHistory = 12;
 const retryDelays = [2000, 4000, 8000];
+const specificFailures = new Set([
+  "ssh-host",
+  "ssh-host-key",
+  "ssh-auth",
+  "ssh-python",
+  "ssh-runtime",
+]);
 const retryable = new Set([
   "ssh-failed",
   "ssh-timeout",
@@ -62,9 +69,17 @@ function ProjectJobs({ root }: { root: string }) {
         id: crypto.randomUUID(),
       },
   );
+  const [rollback, setRollback] = useState(false);
   const [installHost, setInstallHost] = useState("");
   const [setup, setSetup] = useState<
-    "ready" | "existing" | "conflict" | "installError" | "unsafe" | null
+    | "ready"
+    | "existing"
+    | "conflict"
+    | "installError"
+    | "unsafe"
+    | "rolledBack"
+    | "rollbackFailed"
+    | null
   >(null);
   function saveHistory(items: JobIdentity[]) {
     setHistory(items);
@@ -79,7 +94,9 @@ function ProjectJobs({ root }: { root: string }) {
   const [choices, setChoices] = useState<string[]>();
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
+  const [older, setOlder] = useState<{ start: number; text: string }>();
+  const [omitted, setOmitted] = useState(0);
   const [log, setLog] = useState("");
   const [retry, setRetry] = useState(0);
   const [poll, setPoll] = useState(false);
@@ -96,8 +113,10 @@ function ProjectJobs({ root }: { root: string }) {
     setCatalogFailed(false);
     setTarget(next);
     setResult(undefined);
-    setError(false);
+    setError("");
     setLog("");
+    setOmitted(0);
+    setOlder(undefined);
     setRetry(0);
     setPoll(false);
     decoder.current = new TextDecoder();
@@ -105,15 +124,22 @@ function ProjectJobs({ root }: { root: string }) {
   async function install() {
     if (!installHost || installHost !== target.alias || busy || poll) return;
     const host = installHost;
+    const upgrade = setup === "conflict";
     const id = ++generation.current;
     setBusy(true);
     setSetup(null);
     setCatalogFailed(false);
-    setError(false);
+    setError("");
     try {
-      const reply = await installRemoteRuntime(host);
+      const reply = rollback
+        ? await installRemoteRuntime(host, false, true)
+        : upgrade
+          ? await installRemoteRuntime(host, true)
+          : await installRemoteRuntime(host);
       if (id !== generation.current) return;
-      setSetup(reply.configured ? "ready" : "existing");
+      setSetup(
+        rollback ? "rolledBack" : reply.configured ? "ready" : "existing",
+      );
       try {
         const jobs = await remoteJobCatalog(host);
         if (id !== generation.current) return;
@@ -127,11 +153,13 @@ function ProjectJobs({ root }: { root: string }) {
     } catch (error) {
       if (id === generation.current)
         setSetup(
-          error === "runtime-conflict"
-            ? "conflict"
-            : error === "unsafe-path"
-              ? "unsafe"
-              : "installError",
+          rollback
+            ? "rollbackFailed"
+            : error === "runtime-conflict"
+              ? "conflict"
+              : error === "unsafe-path"
+                ? "unsafe"
+                : "installError",
         );
     } finally {
       if (id === generation.current) {
@@ -145,15 +173,41 @@ function ProjectJobs({ root }: { root: string }) {
     const id = ++generation.current;
     setBusy(true);
     setCatalogFailed(false);
-    setError(false);
+    setError("");
     try {
       const jobs = await remoteJobCatalog(target.alias);
       if (id === generation.current) setChoices(jobs);
-    } catch {
+    } catch (reason) {
       if (id === generation.current) {
+        if (specificFailures.has(String(reason))) setError(String(reason));
         setChoices(undefined);
         setCatalogFailed(true);
       }
+    } finally {
+      if (id === generation.current) setBusy(false);
+    }
+  }
+  async function readEarlier() {
+    if (busy || poll || !result) return;
+    const end =
+      older?.start ?? result.nextCursor - new TextEncoder().encode(log).length;
+    if (end <= 0) return;
+    const start = Math.max(0, end - 32768);
+    const id = generation.current;
+    setBusy(true);
+    setError("");
+    try {
+      const page = await remoteJob(target, "status", start);
+      if (id !== generation.current) return;
+      const bytes = Uint8Array.from(atob(page.outputBase64), (c) =>
+        c.charCodeAt(0),
+      );
+      setOlder({
+        start,
+        text: new TextDecoder().decode(bytes.subarray(0, end - start)),
+      });
+    } catch (reason) {
+      if (id === generation.current) setError(String(reason) || "unknown");
     } finally {
       if (id === generation.current) setBusy(false);
     }
@@ -162,7 +216,7 @@ function ProjectJobs({ root }: { root: string }) {
     if (busy || !valid) return;
     const id = ++generation.current;
     setBusy(true);
-    setError(false);
+    setError("");
     const remember = () =>
       saveHistory(
         [target, ...history.filter((item) => !sameRun(item, target))].slice(
@@ -188,7 +242,12 @@ function ProjectJobs({ root }: { root: string }) {
       });
       setRetry(0);
       setResult(reply);
-      setLog((prev) => (prev + text).slice(-maxChars));
+      const combined = log + text;
+      let skip = Math.max(0, combined.length - maxChars);
+      if (skip > 0 && /[\uDC00-\uDFFF]/.test(combined[skip])) skip++;
+      if (skip) setOmitted((n) => n + skip);
+      setLog(combined.slice(skip));
+      setOlder(undefined);
       setPoll(reply.more || running(reply));
     } catch (reason) {
       if (id !== generation.current) return;
@@ -202,7 +261,7 @@ function ProjectJobs({ root }: { root: string }) {
         setPoll(true);
       } else {
         setRetry(0);
-        setError(true);
+        setError(String(reason) || "unknown");
         setPoll(false);
       }
     } finally {
@@ -312,15 +371,34 @@ function ProjectJobs({ root }: { root: string }) {
       )}
       <ConfirmDialog
         isOpen={!!installHost}
-        title={t("jobs.install")}
-        message={t("jobs.installDetails", { host: installHost })}
-        confirmText={t("jobs.confirmInstall")}
+        title={t(
+          rollback
+            ? "jobs.rollback"
+            : setup === "conflict"
+              ? "jobs.upgrade"
+              : "jobs.install",
+        )}
+        message={t(
+          rollback
+            ? "jobs.rollbackDetails"
+            : setup === "conflict"
+              ? "jobs.upgradeDetails"
+              : "jobs.installDetails",
+          { host: installHost },
+        )}
+        confirmText={t(
+          rollback
+            ? "jobs.rollback"
+            : setup === "conflict"
+              ? "jobs.upgrade"
+              : "jobs.confirmInstall",
+        )}
         variant="info"
         pending={busy && !!installHost}
         onCancel={() => setInstallHost("")}
         onConfirm={() => void install()}
       />
-      {catalogFailed && (
+      {catalogFailed && !specificFailures.has(error) && (
         <p role="alert" className="text-danger-text">
           {t("jobs.catalogError")}
         </p>
@@ -365,9 +443,23 @@ function ProjectJobs({ root }: { root: string }) {
           size="compact"
           variant="ghost"
           disabled={busy || poll || !jobName.test(target.alias)}
-          onClick={() => setInstallHost(target.alias)}
+          onClick={() => {
+            setRollback(false);
+            setInstallHost(target.alias);
+          }}
         >
-          {t("jobs.install")}
+          {t(setup === "conflict" ? "jobs.upgrade" : "jobs.install")}
+        </Button>
+        <Button
+          size="compact"
+          variant="ghost"
+          disabled={busy || poll || pending || !jobName.test(target.alias)}
+          onClick={() => {
+            setRollback(true);
+            setInstallHost(target.alias);
+          }}
+        >
+          {t("jobs.rollback")}
         </Button>
         {pending && (
           <Button
@@ -382,7 +474,16 @@ function ProjectJobs({ root }: { root: string }) {
       </div>
       {error && (
         <p role="alert" className="text-danger-text">
-          {t("jobs.failedHint")}
+          {specificFailures.has(error)
+            ? t(`jobs.${error}`)
+            : t("jobs.failedHint")}
+          {error === "ssh-unavailable"
+            ? t("jobs.noClient")
+            : error === "ssh-timeout"
+              ? t("jobs.hostTimeout")
+              : error === "ssh-failed"
+                ? t("jobs.checkHost")
+                : null}
         </p>
       )}
       <p role="status" className="text-caption text-fg-2">
@@ -422,9 +523,35 @@ function ProjectJobs({ root }: { root: string }) {
           alias={target.alias}
         />
       )}
+      {omitted > 0 && (
+        <p role="status" className="text-caption text-fg-2">
+          {t("jobs.omitted", { count: omitted })}
+        </p>
+      )}
+      {omitted > 0 && !poll && (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={busy || older?.start === 0}
+            onClick={() => void readEarlier()}
+          >
+            {t("jobs.earlier")}
+          </Button>
+          {older && (
+            <Button
+              size="compact"
+              variant="ghost"
+              onClick={() => setOlder(undefined)}
+            >
+              {t("jobs.latest")}
+            </Button>
+          )}
+        </div>
+      )}
       {log && (
         <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-all rounded-control bg-subtle p-3 text-xs">
-          {log}
+          {older?.text ?? log}
         </pre>
       )}
     </section>

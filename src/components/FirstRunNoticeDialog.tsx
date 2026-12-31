@@ -40,7 +40,12 @@ function NoticePoint({
 }
 
 /** 首次运行欢迎提示：仅当后端启动阶段保留 firstRunNoticeConfirmed 为空时弹出。 */
-export function FirstRunNoticeDialog() {
+type DetectedTool = "claude" | "codex" | "gemini";
+export function FirstRunNoticeDialog({
+  onOpenTool,
+}: {
+  onOpenTool?: (tool: DetectedTool) => void;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [scan, setScan] = useState<"idle" | "loading" | "failed" | "ready">(
@@ -129,8 +134,14 @@ export function FirstRunNoticeDialog() {
   // 所以前端这里只需要判空即可——与其他既有确认标记的模式一致。
   const isOpen = settings != null && settings.firstRunNoticeConfirmed !== true;
 
-  const handleAcknowledge = async () => {
-    if (!settings) return;
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const handleAcknowledge = async (tool?: DetectedTool) => {
+    if (!settings || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveFailed(false);
     try {
       // 新装用户看的就是新界面、新版本，「界面改版了」弹窗和更新摘要一并记成已看过
       const version = await getVersion().catch(() => undefined);
@@ -141,8 +152,13 @@ export function FirstRunNoticeDialog() {
         whatsNewSeenVersion: markSeen(settings.whatsNewSeenVersion, version),
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      if (tool) onOpenTool?.(tool);
     } catch (error) {
       console.error("Failed to save firstRunNoticeConfirmed:", error);
+      if (mountedRef.current) setSaveFailed(true);
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -193,7 +209,7 @@ export function FirstRunNoticeDialog() {
               <>
                 {tools.map((tool) => (
                   <div
-                    className="flex items-center justify-between gap-2 border-b border-border py-1.5 last:border-0"
+                    className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-1.5 last:border-0"
                     key={tool.name}
                   >
                     <strong className="text-fg-1">
@@ -203,9 +219,11 @@ export function FirstRunNoticeDialog() {
                           ? "Codex"
                           : "Gemini"}
                     </strong>
-                    {login[tool.name] && (
+                    {tool.version && !tool.installed_but_broken && (
                       <span className="ml-auto rounded-panel bg-subtle px-1.5 py-0.5">
-                        {t(`firstSteps.${login[tool.name]}`)}
+                        {t(
+                          `firstSteps.${login[tool.name] ?? (tool.name === "gemini" ? "manual" : "unchecked")}`,
+                        )}
                       </span>
                     )}
                     <span className="min-w-0 break-all text-right">
@@ -213,8 +231,32 @@ export function FirstRunNoticeDialog() {
                         ? t("firstSteps.broken")
                         : tool.version || t("firstSteps.absent")}
                     </span>
+                    {onOpenTool &&
+                      ["claude", "codex", "gemini"].includes(tool.name) && (
+                        <Button
+                          type="button"
+                          size="compact"
+                          variant="outline"
+                          disabled={saving || checking}
+                          onClick={() =>
+                            void handleAcknowledge(tool.name as DetectedTool)
+                          }
+                        >
+                          {t(
+                            !tool.version || tool.installed_but_broken
+                              ? "firstSteps.setupTool"
+                              : login[tool.name] === "signedIn"
+                                ? "firstSteps.openTool"
+                                : "firstSteps.verifyTool",
+                            { tool: tool.name },
+                          )}
+                        </Button>
+                      )}
                   </div>
                 ))}
+                {Object.values(login).includes("signedIn") && (
+                  <p>{t("firstSteps.notTested")}</p>
+                )}
                 {supported.length > 0 && (
                   <Button
                     type="button"
@@ -242,8 +284,13 @@ export function FirstRunNoticeDialog() {
             )}
           </div>
         </div>
+        {saveFailed && (
+          <p role="alert" className="text-caption text-danger-text">
+            {t("firstRunNotice.saveFailed")}
+          </p>
+        )}
         <DialogFooter>
-          <Button onClick={handleAcknowledge}>
+          <Button disabled={saving} onClick={() => void handleAcknowledge()}>
             {t("firstRunNotice.confirm")}
           </Button>
         </DialogFooter>

@@ -255,7 +255,7 @@ describe("App integration with MSW", () => {
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
     skillsPanelMocks.initialViews = [];
-    localStorage.removeItem("phi-last-view");
+    localStorage.setItem("phi-last-view", "providers");
     localStorage.removeItem("phi-last-app");
     if (typeof window.matchMedia !== "function") {
       Object.defineProperty(window, "matchMedia", {
@@ -362,6 +362,14 @@ describe("App integration with MSW", () => {
         hidden: true,
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens the inbox for a fresh profile without a saved page", async () => {
+    localStorage.removeItem("phi-last-view");
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() => expect(localStorage.getItem("phi-last-view")).toBe("inbox"));
+    expect(await screen.findByRole("tab", { selected: true, hidden: true, name: /收件箱/ })).toBeVisible();
   });
 
   it("keeps one sidebar entry for the merged routing page", async () => {

@@ -1,3 +1,5 @@
+import i18n from "i18next";
+import zh from "@/i18n/locales/zh.json";
 import {
   act,
   fireEvent,
@@ -33,6 +35,7 @@ const BASE_BOTS = [
 
 describe("GoldenFinger RSI Round 2 adversarial cuts", () => {
   beforeEach(() => {
+    i18n.addResourceBundle("zh", "translation", { quickTask: zh.quickTask });
     invokeMock.mockReset();
     vi.mocked(toast.info).mockReset();
     vi.mocked(toast.error).mockReset();
@@ -72,9 +75,7 @@ describe("GoldenFinger RSI Round 2 adversarial cuts", () => {
     const textarea = await screen.findByLabelText("闪念或现场内容");
 
     fireEvent.click(screen.getByRole("button", { name: /粘贴剪贴板/ }));
-    await waitFor(() =>
-      expect(textarea).toHaveValue("旧剪贴板标题\n旧内容"),
-    );
+    await waitFor(() => expect(textarea).toHaveValue("旧剪贴板标题\n旧内容"));
 
     fireEvent.change(textarea, { target: { value: "   " } });
     const submitBtn = screen.getByRole("button", { name: /创建并执行/ });

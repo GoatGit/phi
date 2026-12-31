@@ -1,3 +1,4 @@
+import { firstDiffSeconds } from "@/lib/firstDiff";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -38,7 +39,13 @@ const FILE_VIEW_PAGE_SIZE = 200;
  * 批注是**可选**的：不传 `onAddNote` 就是纯阅读（卡片抽屉里平时就是这个样子）。
  * 审阅队列才把它变成可批注的——那里本来就是「看改动、给反馈」的地方。
  */
-export function RunDiffSection({
+export function RunDiffSection(props: Parameters<typeof TaskDiff>[0]) {
+  return (
+    <TaskDiff key={JSON.stringify([props.root, props.taskId])} {...props} />
+  );
+}
+
+function TaskDiff({
   root,
   taskId,
   fingerprint,
@@ -60,6 +67,7 @@ export function RunDiffSection({
   const { t } = useTranslation();
   const [diff, setDiff] = useState<RunDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [seconds, setSeconds] = useState<number>();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<DiffLineTarget | null>(null);
   const [draft, setDraft] = useState("");
@@ -339,7 +347,11 @@ export function RunDiffSection({
               variant="ghost"
               size="compact"
               aria-expanded={open}
-              onClick={() => setOpen((value) => !value)}
+              onClick={() => {
+                if (!open && root && diff.patch.trim())
+                  setSeconds(firstDiffSeconds(root, taskId));
+                setOpen(!open);
+              }}
             >
               {open ? (
                 <ChevronDown
@@ -365,6 +377,11 @@ export function RunDiffSection({
 
           {open ? (
             <>
+              {seconds !== undefined && diff.patch.trim() && (
+                <p className="m-0 text-caption text-fg-2">
+                  {t("featureGuide.firstDiff", { n: seconds })}
+                </p>
+              )}
               <SessionDiff
                 text={diff.patch}
                 className={cn("max-h-[420px]")}

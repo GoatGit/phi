@@ -15,6 +15,7 @@ export interface RemoteNodesSnapshot {
   bots: RemoteBotItem[];
   groups: RemoteGroupItem[];
   workspaces: RemoteWorkspaceItem[];
+  unavailableWorkspaces: RemoteWorkspaceItem[];
   onlineNodeIds: string[];
   hasPairedNodes: boolean;
   loading: boolean;
@@ -30,6 +31,10 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
   const [bots, setBots] = useState<RemoteBotItem[]>([]);
   const [groups, setGroups] = useState<RemoteGroupItem[]>([]);
   const [workspaces, setWorkspaces] = useState<RemoteWorkspaceItem[]>([]);
+  const lastProjects = useRef<RemoteWorkspaceItem[]>([]);
+  const [unavailableWorkspaces, setUnavailableWorkspaces] = useState<
+    RemoteWorkspaceItem[]
+  >([]);
   const [onlineNodeIds, setOnlineNodeIds] = useState<string[]>([]);
   const [hasPairedNodes, setHasPairedNodes] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -49,6 +54,8 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
       const nodes = await netApi.listNodes();
       if (seq !== seqRef.current) return;
       if (!nodes || nodes.length === 0) {
+        lastProjects.current = [];
+        setUnavailableWorkspaces([]);
         setHasPairedNodes(false);
         setOnlineNodeIds([]);
         setBots([]);
@@ -58,6 +65,13 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
         return;
       }
       setHasPairedNodes(true);
+      const allowed = new Set(
+        nodes.filter((n) => n.permissions?.tasks).map((n) => n.nodeId),
+      );
+      const permitted = (w: RemoteWorkspaceItem) => allowed.has(w.nodeId);
+      lastProjects.current = lastProjects.current.filter(permitted);
+      setWorkspaces((prev) => prev.filter(permitted));
+      setUnavailableWorkspaces((prev) => prev.filter(permitted));
       const [botRes, grpRes, wsRes] = await Promise.allSettled([
         netApi.allRemoteBots(),
         netApi.allRemoteGroups(),
@@ -76,11 +90,21 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
         okLists.forEach((g) => online.add(g.nodeId));
         setGroups(okLists.flatMap((g) => g.groups));
       }
-      if (wsRes.status === "fulfilled") {
-        const okLists = wsRes.value.filter((g) => g.ok);
-        okLists.forEach((g) => online.add(g.nodeId));
-        setWorkspaces(okLists.flatMap((g) => g.workspaces));
-      }
+      const successful =
+        wsRes.status === "fulfilled"
+          ? wsRes.value.filter((g) => g.ok && allowed.has(g.nodeId))
+          : [];
+      const refreshed = new Set(successful.map((g) => g.nodeId));
+      refreshed.forEach((id) => online.add(id));
+      const reachable = successful.flatMap((g) =>
+        g.workspaces.filter((w) => w.nodeId === g.nodeId),
+      );
+      const unavailable = lastProjects.current.filter(
+        (w) => !refreshed.has(w.nodeId),
+      );
+      lastProjects.current = [...reachable, ...unavailable];
+      setWorkspaces(reachable);
+      setUnavailableWorkspaces(unavailable);
 
       setOnlineNodeIds(Array.from(online));
       if (
@@ -104,7 +128,12 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
         backoffRef.current = 10_000;
       }
     } catch {
-      // ignore in non-Tauri test environments
+      if (seq === seqRef.current) {
+        lastProjects.current = [];
+        setUnavailableWorkspaces([]);
+        setWorkspaces([]);
+        setOnlineNodeIds([]);
+      }
     } finally {
       if (seq === seqRef.current) {
         inFlightRef.current = false;
@@ -159,6 +188,7 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
     bots,
     groups,
     workspaces,
+    unavailableWorkspaces,
     onlineNodeIds,
     hasPairedNodes,
     loading,

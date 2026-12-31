@@ -1,3 +1,5 @@
+import i18n from "i18next";
+import zh from "@/i18n/locales/zh.json";
 import {
   act,
   fireEvent,
@@ -57,6 +59,7 @@ const BASE_BOTS = [
 
 describe("GoldenFingerModal universal task distillation & execution", () => {
   beforeEach(() => {
+    i18n.addResourceBundle("zh", "translation", { quickTask: zh.quickTask });
     invokeMock.mockReset();
   });
 
@@ -668,3 +671,37 @@ describe("GoldenFingerModal universal task distillation & execution", () => {
     expect(batchInputs[0].items[1].dependsOnKeys).toEqual(["step-1"]);
   });
 });
+
+it.each(["en", "ja", "zh-TW"])(
+  "renders localized quick capture controls in %s",
+  async (lang) => {
+    const { default: locale } = await import(
+      `../../src/i18n/locales/${lang}.json`
+    );
+    i18n.addResourceBundle(lang, "translation", {
+      quickTask: locale.quickTask,
+    });
+    await i18n.changeLanguage(lang);
+    try {
+      render(
+        <GoldenFingerProvider
+          localWorkspaces={BASE_WORKSPACES}
+          localBots={BASE_BOTS}
+          activeWorkspaceRoot="/ws/phi"
+        >
+          <div />
+        </GoldenFingerProvider>,
+      );
+      fireEvent.keyDown(window, { key: "T", metaKey: true, shiftKey: true });
+      expect(
+        await screen.findByText(locale.quickTask.origin.flash.badge),
+      ).toBeVisible();
+      expect(screen.getByLabelText(locale.quickTask.input)).toBeVisible();
+      expect(screen.getByText(locale.quickTask.run)).toBeVisible();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh");
+      });
+    }
+  },
+);

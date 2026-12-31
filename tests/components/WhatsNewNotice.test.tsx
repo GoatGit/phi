@@ -54,13 +54,13 @@ const entry = (version: string, ...texts: string[]): WhatsNewEntry => ({
   })),
 });
 
-function renderNotice() {
+function renderNotice(onReadyChange?: (ready: boolean) => void) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <WhatsNewNotice />
+      <WhatsNewNotice onReadyChange={onReadyChange} />
     </QueryClientProvider>,
   );
 }
@@ -94,7 +94,8 @@ describe("WhatsNewNotice", () => {
   });
 
   it("lists every version since the last one seen and records the current version", async () => {
-    renderNotice();
+    const ready = vi.fn();
+    renderNotice(ready);
     expect(await screen.findByText("whatsNew.updatedTo")).toBeInTheDocument();
     expect(screen.getByText("whatsNew.since")).toBeInTheDocument();
     expect(screen.getByText("v4.0.4")).toBeInTheDocument();
@@ -104,7 +105,9 @@ describe("WhatsNewNotice", () => {
     expect(screen.queryByText("v4.0.3")).not.toBeInTheDocument();
     expect(screen.queryByText("v4.1.0")).not.toBeInTheDocument();
 
+    expect(ready).not.toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByRole("button", { name: "whatsNew.confirm" }));
+    await waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
     await waitFor(() => expect(title()).not.toBeInTheDocument());
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({ whatsNewSeenVersion: "4.0.4" }),
