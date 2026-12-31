@@ -2698,10 +2698,19 @@ pub async fn send_message_with_attachments(
                 .and_then(|aid| db.router_settings().ok().and_then(|s| s.agent(aid)))
                 .is_some_and(|a| !a.can_escalate_to_user);
         if awaiting_user && !final_bot_restricted {
-            crate::super_agent::runtime::emit_wake_debounced(
+            crate::super_agent::runtime::emit_wake_for_target(
                 app,
-                db,
                 crate::net::protocol::WakeEventKind::AwaitUser,
+                Some(crate::net::wake::WakeTarget::Chat(thread.id.clone())),
+            );
+        } else if !awaiting_user
+            && thread.target_kind == ThreadTargetKind::Group
+            && !replies.is_empty()
+        {
+            crate::super_agent::runtime::emit_wake_for_target(
+                app,
+                crate::net::protocol::WakeEventKind::GroupReply,
+                Some(crate::net::wake::WakeTarget::Chat(thread.id.clone())),
             );
         }
     }

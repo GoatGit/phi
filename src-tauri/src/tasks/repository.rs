@@ -416,6 +416,11 @@ pub fn create(workspace: &Workspace, input: &NewTask) -> Result<TaskDetail, Stri
     read(workspace, &id)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FAIL_NEXT_TASK_RENAME: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
 pub(crate) fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     let parent = path.parent().ok_or_else(|| "invalid-path".to_string())?;
     let temp = parent.join(format!(".phi-task-{}.tmp", uuid::Uuid::new_v4()));
@@ -423,6 +428,11 @@ pub(crate) fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
         let _ = fs::remove_file(&temp);
         e.to_string()
     })?;
+    #[cfg(test)]
+    if FAIL_NEXT_TASK_RENAME.with(|f| f.replace(false)) {
+        let _ = fs::remove_file(&temp);
+        return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).to_string());
+    }
     if let Err(error) = fs::rename(&temp, path) {
         let _ = fs::remove_file(&temp);
         return Err(error.to_string());
@@ -816,16 +826,27 @@ pub fn set_status(
     status: &str,
     expected_fingerprint: &str,
 ) -> Result<TaskDetail, String> {
-    if !workspace.config.statuses.iter().any(|item| item == status) {
-        return Err("unknown-status".into());
-    }
     let path = find_file(workspace, id)?;
     let raw = read_to_string(&path)?;
     if fingerprint(&raw) != expected_fingerprint {
         return Err(STALE.into());
     }
-    let doc = Document::parse(&raw).ok_or_else(|| "invalid-task-file".to_string())?;
-    let task = to_task(workspace, &path, &raw)?;
+    let next = with_task_status(workspace, &path, &raw, status)?;
+    write_atomic(&path, &next)?;
+    read(workspace, id)
+}
+
+fn with_task_status(
+    workspace: &Workspace,
+    path: &Path,
+    raw: &str,
+    status: &str,
+) -> Result<String, String> {
+    if !workspace.config.statuses.iter().any(|item| item == status) {
+        return Err("unknown-status".into());
+    }
+    let doc = Document::parse(raw).ok_or_else(|| "invalid-task-file".to_string())?;
+    let task = to_task(workspace, path, raw)?;
     // 讨论卡离开待办＝讨论结束，同一张卡转成执行卡；来源与轮次保留为出处。
     // 这是类型转换，不是在讨论卡上再叠一个状态：转换后输入框自然消失。
     let doc = if task.kind == KIND_DISCUSSION
@@ -848,8 +869,7 @@ pub fn set_status(
     let next = Document::parse(&with_status)
         .ok_or_else(|| "invalid-task-file".to_string())?
         .with_field("updated_date", FieldValue::Scalar(&document::timestamp()));
-    write_atomic(&path, &next)?;
-    read(workspace, id)
+    Ok(next)
 }
 
 /// 改排期。只重写 `recurrence` / `schedule` 两行。
@@ -1093,6 +1113,18 @@ pub fn append_section_notes(
     lines: &[String],
     expected_fingerprint: Option<&str>,
 ) -> Result<TaskDetail, String> {
+    append_notes_and_status(workspace, id, heading, lines, expected_fingerprint, None)
+}
+
+// Delivery must publish the note and the completed status in the same rename.
+pub(crate) fn append_notes_and_status(
+    workspace: &Workspace,
+    id: &str,
+    heading: &str,
+    lines: &[String],
+    expected_fingerprint: Option<&str>,
+    status: Option<&str>,
+) -> Result<TaskDetail, String> {
     let heading = heading.trim().trim_start_matches('#').trim();
     if heading.is_empty() {
         return Err("invalid-heading".into());
@@ -1166,6 +1198,12 @@ pub fn append_section_notes(
     next.push_str(&next_body);
     if !next.ends_with('\n') {
         next.push('\n');
+    }
+    if let Some(status) = status {
+        next = with_task_status(workspace, &file, &next, status)?;
+    }
+    if read_to_string(&file)? != raw {
+        return Err(STALE.into());
     }
     write_atomic(&file, &next)?;
     read(workspace, id)

@@ -133,14 +133,30 @@ pub struct InstallResult {
 
 /// Only the two bundled files may supply code. No user-provided script or path.
 #[tauri::command]
-pub async fn remote_job_install(alias: String) -> Result<InstallResult, String> {
+pub async fn remote_job_install(
+    alias: String,
+    upgrade: Option<bool>,
+    rollback: Option<bool>,
+) -> Result<InstallResult, String> {
     if !valid(&alias) {
         return Err("invalid-host".into());
     }
     let source = include_bytes!("../../../scripts/runtime_jobs.py");
     let installer = include_str!("../../../scripts/runtime_install.py");
     let encoded = base64::engine::general_purpose::STANDARD.encode(source);
-    let payload = format!("{installer}\nimport base64\ninstall(base64.b64decode('{encoded}'))\n");
+    let rollback = if rollback.unwrap_or(false) {
+        "True"
+    } else {
+        "False"
+    };
+    let upgrade = if upgrade.unwrap_or(false) {
+        "True"
+    } else {
+        "False"
+    };
+    let payload = format!(
+        "{installer}\nimport base64\ninstall(base64.b64decode('{encoded}'), upgrade={upgrade}, rollback={rollback})\n"
+    );
     let raw = exchange(&alias, "python3 -I -", payload.into_bytes()).await?;
     let reply: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| "invalid-install-response")?;
@@ -308,6 +324,10 @@ pub struct CloudResult {
     turn: u8,
     status: String,
     usage: Option<TokenUsage>,
+    #[serde(rename = "knownUsage")]
+    known_usage: Option<TokenUsage>,
+    #[serde(rename = "unknownAttempts")]
+    unknown_attempts: Option<u8>,
     answer: Option<String>,
 }
 
@@ -435,7 +455,9 @@ fn decode_cloud(data: &[u8], request: &CloudRequest) -> Result<CloudReply, Strin
                 } else {
                     r.answer.is_none() && r.usage.is_none()
                 })
-                && r.usage.as_ref().is_none_or(|u| {
+                && r.unknown_attempts
+                    .is_none_or(|n| (1..=16).contains(&n) && r.usage.is_none())
+                && r.usage.iter().chain(r.known_usage.iter()).all(|u| {
                     u.total <= 16_000_000_000 && u.input.checked_add(u.output) == Some(u.total)
                 })
         }
@@ -505,6 +527,36 @@ pub async fn remote_model(alias: String, request: CloudRequest) -> Result<CloudR
     decode_cloud(&raw, &request)
 }
 
+// Expose only stable codes. SSH diagnostics may contain local paths or account names.
+fn ssh_failure(stderr: &[u8]) -> &'static str {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if text.contains("host key verification failed")
+        || text.contains("remote host identification has changed")
+    {
+        "ssh-host-key"
+    } else if text.contains("could not resolve hostname")
+        || text.contains("connection refused")
+        || text.contains("no route to host")
+    {
+        "ssh-host"
+    } else if text.contains("connection timed out") {
+        "ssh-timeout"
+    } else if text.contains("runtime_jobs.py")
+        && (text.contains("no such file") || text.contains("can't open file"))
+    {
+        "ssh-runtime"
+    } else if text.contains("python3: command not found")
+        || text.contains("python3: not found")
+        || text.contains("command not found: python3")
+    {
+        "ssh-python"
+    } else if text.contains("permission denied (") || text.contains("authentication failed") {
+        "ssh-auth"
+    } else {
+        "ssh-failed"
+    }
+}
+
 async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Result<Vec<u8>, String> {
     let _slot = SLOTS.try_acquire().map_err(|_| "busy")?;
     let mut cmd = Command::new("ssh");
@@ -522,7 +574,7 @@ async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Resul
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null())
+    .stderr(Stdio::piped())
     .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
@@ -530,6 +582,20 @@ async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Resul
         let mut child = cmd.spawn().map_err(|_| "ssh-unavailable")?;
         let mut input = child.stdin.take().ok_or("ssh-unavailable")?;
         let output = child.stdout.take().ok_or("ssh-unavailable")?;
+        let mut stderr = child.stderr.take().ok_or("ssh-unavailable")?;
+        let mut diagnostics = Vec::new();
+        let drain = async {
+            let mut chunk = [0u8; 2048];
+            loop {
+                let n = stderr.read(&mut chunk).await.map_err(|_| "ssh-read")?;
+                if n == 0 {
+                    break;
+                }
+                let keep = n.min(8192usize.saturating_sub(diagnostics.len()));
+                diagnostics.extend_from_slice(&chunk[..keep]);
+            }
+            Ok::<(), String>(())
+        };
         let mut data = Vec::new();
         let write_fut = async {
             input.write_all(&payload).await.map_err(|_| "ssh-write")?;
@@ -544,10 +610,16 @@ async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Resul
                 .map_err(|_| "ssh-read")?;
             Ok::<(), String>(())
         };
-        tokio::try_join!(write_fut, read_fut)?;
-        if data.len() >= 131_072 || !child.wait().await.map_err(|_| "ssh-failed")?.success() {
+        let (written, read, drained) = tokio::join!(write_fut, read_fut, drain);
+        read?;
+        drained?;
+        if data.len() >= 131_072 {
             return Err("ssh-failed".into());
         }
+        if !child.wait().await.map_err(|_| "ssh-failed")?.success() {
+            return Err(ssh_failure(&diagnostics).into());
+        }
+        written?;
         Ok(data)
     })
     .await
@@ -557,6 +629,22 @@ async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ssh_classification_never_forwards_raw_text() {
+        for (text, code) in [
+            ("alice@private: Permission denied (publickey).", "ssh-auth"),
+            ("Host key verification failed.", "ssh-host-key"),
+            ("Could not resolve hostname private", "ssh-host"),
+            (
+                "python3: can't open file '/home/user/runtime_jobs.py': No such file",
+                "ssh-runtime",
+            ),
+            ("zsh: command not found: python3", "ssh-python"),
+            ("Permission denied: /private/job", "ssh-failed"),
+        ] {
+            assert_eq!(ssh_failure(text.as_bytes()), code)
+        }
+    }
     #[test]
     fn project_delivery_binds_the_branch_and_approval() {
         let digest = "b".repeat(64);
@@ -731,9 +819,9 @@ mod tests {
     #[ignore = "requires PHI_QA_SSH_HOST and explicit host installation permission"]
     async fn ssh_installed_runtime_smoke() {
         let host = std::env::var("PHI_QA_SSH_HOST").expect("explicitly authorized host");
-        let setup = remote_job_install(host.clone()).await.unwrap();
+        let setup = remote_job_install(host.clone(), None, None).await.unwrap();
         println!("setup {setup:?}");
-        let repeat = remote_job_install(host.clone()).await.unwrap();
+        let repeat = remote_job_install(host.clone(), None, None).await.unwrap();
         assert!(!repeat.installed && !repeat.configured);
         let catalog = remote_job_catalog(host.clone()).await.unwrap();
         assert!(catalog.contains(&"self-check".to_string()));

@@ -14,7 +14,7 @@
 
 use std::io::Read;
 use std::path::{Component, Path};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -581,6 +581,13 @@ pub fn read_worktree_file(
 
 /// 交付一棵工作树的成果（G3）：本地 Merge / Squash 或 Push + 创建 GitHub PR。
 pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, String> {
+    deliver_tracked_worktree(input, None)
+}
+
+pub(super) fn deliver_tracked_worktree(
+    input: &DeliverInput<'_>,
+    expected_pr: Option<u64>,
+) -> Result<DeliverResult, String> {
     let tree_dir = Path::new(input.worktree);
     if !tree_dir.is_dir() {
         return Err("no-worktree".into());
@@ -596,6 +603,15 @@ pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, Strin
     validate_safe_branch_name(branch)?;
     if current_branch(tree_dir)? != branch {
         return Err("worktree-branch-changed".into());
+    }
+    if let (DeliverMode::Pr, Some(number)) = (input.mode, expected_pr) {
+        if lookup_pr(tree_dir, branch, None)?
+            .as_deref()
+            .and_then(pr_number)
+            != Some(number)
+        {
+            return Err("review-changed".into());
+        }
     }
     let message = input
         .commit_message
@@ -673,7 +689,14 @@ pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, Strin
             {
                 log::warn!("delivery pushed but upstream tracking was not set");
             }
-            let pr_url = create_or_find_pr(tree_dir, branch, input.title, input.pr_body)?;
+            let pr_url = create_or_find_pr(
+                tree_dir,
+                branch,
+                &branch_commit,
+                expected_pr,
+                input.title,
+                input.pr_body,
+            )?;
             Ok(DeliverResult {
                 mode: input.mode.as_str().into(),
                 branch: branch.into(),
@@ -863,16 +886,124 @@ fn squash_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<Stri
     head_sha(repo_dir)
 }
 
+pub(super) fn pr_number(raw: &str) -> Option<u64> {
+    let url = url::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let mut segments = url.path_segments()?.rev();
+    let number = segments.next()?.parse::<u64>().ok()?;
+    (number > 0 && segments.next()? == "pull").then_some(number)
+}
+
+fn existing_pr_url(
+    data: &[u8],
+    branch: &str,
+    commit: Option<&str>,
+) -> Result<Option<String>, String> {
+    let candidates: Vec<serde_json::Value> =
+        serde_json::from_slice(data).map_err(|_| "review-incomplete")?;
+    let row = match candidates.as_slice() {
+        [] => return Ok(None),
+        [row] => row,
+        _ => return Err("review-ambiguous-pr".into()),
+    };
+    if row["state"] != "OPEN"
+        || row["headRefName"] != branch
+        || commit.is_some_and(|sha| row["headRefOid"] != sha)
+        || row["isCrossRepository"] != false
+    {
+        return Err("review-changed".into());
+    }
+    let url = row["url"]
+        .as_str()
+        .filter(|url| pr_number(url).is_some())
+        .ok_or("review-incomplete")?;
+    Ok(Some(url.into()))
+}
+
+#[test]
+fn only_reuse_the_matching_open_pr() {
+    let mut row = serde_json::json!({"url":"https://example.org/o/r/pull/42","state":"OPEN","headRefName":"task","headRefOid":"abc","isCrossRepository":false});
+    let lookup = |r: &serde_json::Value| {
+        existing_pr_url(&serde_json::to_vec(&[r]).unwrap(), "task", Some("abc"))
+    };
+    assert_eq!(
+        lookup(&row).unwrap().as_deref(),
+        Some("https://example.org/o/r/pull/42")
+    );
+    assert!(existing_pr_url(b"[]", "task", Some("abc"))
+        .unwrap()
+        .is_none());
+    for (key, value) in [
+        ("state", serde_json::json!("CLOSED")),
+        ("headRefOid", serde_json::json!("other")),
+        ("isCrossRepository", serde_json::json!(true)),
+    ] {
+        let old = row[key].take();
+        row[key] = value;
+        assert!(lookup(&row).is_err());
+        row[key] = old;
+    }
+}
+
+fn lookup_pr(
+    tree_dir: &Path,
+    branch: &str,
+    commit: Option<&str>,
+) -> Result<Option<String>, String> {
+    let mut list = Command::new("gh");
+    list.current_dir(tree_dir)
+        .env_remove("GH_REPO")
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .args([
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "open",
+            "--limit",
+            "2",
+            "--json",
+            "url,state,headRefName,headRefOid,isCrossRepository",
+        ]);
+    let out = crate::super_agent::worktree::run_bounded(list, "gh", 20)?;
+    if !out.status.success() {
+        return Err("review-query-failed".into());
+    }
+    existing_pr_url(&out.stdout, branch, commit)
+}
+
 fn create_or_find_pr(
     tree_dir: &Path,
     branch: &str,
+    commit: &str,
+    expected_pr: Option<u64>,
     title: &str,
     body: &str,
 ) -> Result<String, String> {
     validate_safe_branch_name(branch)?;
+    let lookup = || lookup_pr(tree_dir, branch, Some(commit));
+    if let Some(number) = expected_pr {
+        return lookup()?
+            .filter(|url| pr_number(url) == Some(number))
+            .ok_or_else(|| "review-changed".into());
+    }
+    if let Some(url) = lookup()? {
+        return Ok(url);
+    }
     let mut create_cmd = Command::new("gh");
     create_cmd
         .current_dir(tree_dir)
+        .env_remove("GH_REPO")
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -883,33 +1014,17 @@ fn create_or_find_pr(
     let create = crate::super_agent::worktree::run_bounded(create_cmd, "gh", 30)
         .map_err(|error| format!("gh-unavailable:{error}"))?;
     if create.status.success() {
-        let url = String::from_utf8_lossy(&create.stdout)
+        if let Some(url) = String::from_utf8_lossy(&create.stdout)
             .lines()
             .rev()
-            .find(|line| line.trim().starts_with("http"))
-            .map(|line| line.trim().to_string())
-            .unwrap_or_else(|| String::from_utf8_lossy(&create.stdout).trim().to_string());
-        return Ok(url);
-    }
-    // 幂等兜底：同分支已存在 PR 时查回已有链接。
-    let mut view_cmd = Command::new("gh");
-    view_cmd
-        .current_dir(tree_dir)
-        .env("GH_PROMPT_DISABLED", "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .args(["pr", "view", branch, "--json", "url"]);
-    if let Ok(view) = crate::super_agent::worktree::run_bounded(view_cmd, "gh", 20) {
-        if view.status.success() {
-            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&view.stdout) {
-                if let Some(url) = value.get("url").and_then(serde_json::Value::as_str) {
-                    if !url.trim().is_empty() {
-                        return Ok(url.trim().to_string());
-                    }
-                }
-            }
+            .map(str::trim)
+            .find(|s| pr_number(s).is_some())
+        {
+            return Ok(url.into());
         }
+    }
+    if let Some(url) = lookup()? {
+        return Ok(url);
     }
     Err(format!("pr-create-failed:{}", first_line(&create.stderr)))
 }

@@ -13,6 +13,27 @@ impl Database {
         format!("common_config_{app_type}_cleared")
     }
 
+    pub(crate) fn pending_delivery_records(&self) -> Result<Vec<String>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare("SELECT value FROM settings WHERE key GLOB 'phi.delivery.pending.*'")
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))
+    }
+    pub(crate) fn clear_delivery_record(&self, key: &str) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "DELETE FROM settings WHERE key=?1 AND (key GLOB 'phi.delivery.pending.*' OR key GLOB 'phi.delivery.pr.*')",
+            params![key],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
     /// 获取设置值
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);

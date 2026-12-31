@@ -376,7 +376,14 @@ pub(crate) async fn notify_origin_threads(
     };
     for (payload, wake) in events {
         if let Some((kind, root, task_id)) = wake {
-            emit_wake_for_task(app, kind, Some((root, task_id)));
+            let target = if matches!(kind, crate::net::protocol::WakeEventKind::AwaitUser) {
+                payload["threadId"]
+                    .as_str()
+                    .map(|id| crate::net::wake::WakeTarget::Chat(id.to_string()))
+            } else {
+                Some(crate::net::wake::WakeTarget::Task((root, task_id)))
+            };
+            emit_wake_for_target(app, kind, target);
         }
         let _ = app.emit("bot:thread-updated", payload);
     }
@@ -388,13 +395,13 @@ pub(crate) fn emit_wake_debounced(
     _db: &crate::Database,
     kind: crate::net::protocol::WakeEventKind,
 ) {
-    emit_wake_for_task(app, kind, None);
+    emit_wake_for_target(app, kind, None);
 }
 
-fn emit_wake_for_task(
+pub(crate) fn emit_wake_for_target(
     app: &tauri::AppHandle,
     kind: crate::net::protocol::WakeEventKind,
-    task: Option<(String, String)>,
+    task: Option<crate::net::wake::WakeTarget>,
 ) {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};

@@ -21,7 +21,7 @@ pub fn emit_mobile_wake_async(
     from_node_id: String,
     origin: Option<String>,
     kind: WakeEventKind,
-    task: Option<TaskRef>,
+    target: Option<WakeTarget>,
 ) {
     let targets: Vec<String> = list_trusted_nodes(db)
         .into_iter()
@@ -49,7 +49,7 @@ pub fn emit_mobile_wake_async(
             )
             .await
             {
-                if let Some(target) = task.as_ref() {
+                if let Some(target) = target.as_ref() {
                     remember(target_id, event, target.clone());
                 }
             }
@@ -63,15 +63,21 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 type TaskRef = (String, String);
+#[derive(Clone)]
+pub enum WakeTarget {
+    Task(TaskRef),
+    Chat(String),
+}
+
 struct WakeLink {
     peer: String,
     event: String,
-    task: TaskRef,
+    target: WakeTarget,
     created: Instant,
 }
 static LINKS: LazyLock<Mutex<VecDeque<WakeLink>>> = LazyLock::new(Default::default);
 
-fn remember(peer: String, event: String, task: TaskRef) {
+fn remember(peer: String, event: String, target: WakeTarget) {
     let mut links = LINKS.lock().unwrap_or_else(|e| e.into_inner());
     if links.len() >= 512 {
         links.pop_front();
@@ -79,12 +85,12 @@ fn remember(peer: String, event: String, task: TaskRef) {
     links.push_back(WakeLink {
         peer,
         event,
-        task,
+        target,
         created: Instant::now(),
     });
 }
 
-pub(super) fn task_for(peer: &str, event: &str, roots: &[String]) -> Option<TaskRef> {
+fn lookup(peer: &str, event: &str) -> Option<WakeTarget> {
     let links = LINKS.lock().unwrap_or_else(|e| e.into_inner());
     links
         .iter()
@@ -93,9 +99,22 @@ pub(super) fn task_for(peer: &str, event: &str, roots: &[String]) -> Option<Task
             link.peer == peer
                 && link.event == event
                 && link.created.elapsed() < Duration::from_secs(86400)
-                && roots.contains(&link.task.0)
         })
-        .map(|link| link.task.clone())
+        .map(|link| link.target.clone())
+}
+
+pub(super) fn task_for(peer: &str, event: &str, roots: &[String]) -> Option<TaskRef> {
+    match lookup(peer, event)? {
+        WakeTarget::Task(task) if roots.contains(&task.0) => Some(task),
+        _ => None,
+    }
+}
+
+pub(super) fn thread_for(peer: &str, event: &str) -> Option<String> {
+    match lookup(peer, event)? {
+        WakeTarget::Chat(thread) => Some(thread),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -106,8 +125,17 @@ mod tests {
         remember(
             "phone".into(),
             "notice".into(),
-            ("root".into(), "TASK".into()),
+            WakeTarget::Task(("root".into(), "TASK".into())),
         );
+        remember(
+            "phone".into(),
+            "chat".into(),
+            WakeTarget::Chat("thread".into()),
+        );
+        assert_eq!(thread_for("phone", "chat").as_deref(), Some("thread"));
+        assert!(thread_for("other", "chat").is_none());
+        assert!(thread_for("phone", "notice").is_none());
+        assert!(task_for("phone", "chat", &[]).is_none());
         let roots = ["root".to_string()];
         assert_eq!(
             task_for("phone", "notice", &roots),

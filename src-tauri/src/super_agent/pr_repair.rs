@@ -2,13 +2,13 @@
 use serde::Serialize;
 use serde_json::Value;
 
-const QUERY: &str = r#"query($owner:String!,$name:String!,$head:String!){
+const QUERY: &str = r#"query($owner:String!,$name:String!,$head:String!,$reviews:String,$checks:String){
  repository(owner:$owner,name:$name){
   pullRequests(states:[OPEN],headRefName:$head,first:2){nodes{
-   number headRefOid isCrossRepository
-   reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved isOutdated path line}}
-   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){
-    pageInfo{hasNextPage} nodes{__typename ... on CheckRun{id name status conclusion} ... on StatusContext{id context state}}
+   number state headRefOid isCrossRepository
+   reviewThreads(first:100,after:$reviews){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line}}
+   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$checks){
+    pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{id name status conclusion} ... on StatusContext{id context state}}
    }}}}}
   }}
  }
@@ -20,17 +20,25 @@ pub struct Finding {
     pub id: String,
     pub label: String,
     pub thread: bool,
+    pub blocked: bool,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub number: u64,
+    pub state: String,
+    pub pending: usize,
     pub findings: Vec<Finding>,
 }
 
 pub(super) fn inspect(root: &str, branch: &str, head: &str) -> Result<Report, String> {
-    let pr = super::delivery_gate::query_pr(std::path::Path::new(root), branch, None, QUERY)?;
+    let query =
+        |q: &str| super::delivery_gate::query_pr(std::path::Path::new(root), branch, None, q);
+    let pr=match query(QUERY){
+        Err(e) if e=="review-open-pr-required"=>query(&QUERY.replace("states:[OPEN],headRefName:$head,first:2","states:[MERGED,CLOSED],headRefName:$head,first:1,orderBy:{field:UPDATED_AT,direction:DESC}"))?,
+        other=>other?,
+    };
     parse(&pr, head).map_err(str::to_owned)
 }
 
@@ -61,6 +69,19 @@ fn parse(pr: &Value, head: &str) -> Result<Report, &'static str> {
         .as_u64()
         .filter(|n| *n > 0)
         .ok_or("review-incomplete")?;
+    let state = pr["state"].as_str().ok_or("review-incomplete")?.to_owned();
+    if matches!(state.as_str(), "CLOSED" | "MERGED") {
+        return Ok(Report {
+            number,
+            state,
+            pending: 0,
+            findings: vec![],
+        });
+    }
+    if state != "OPEN" {
+        return Err("review-incomplete");
+    }
+    let mut pending = 0;
     let mut findings = Vec::new();
     let mut add = |row: &Value, thread: bool, label: String| -> Result<(), &'static str> {
         let id = row["id"]
@@ -75,6 +96,17 @@ fn parse(pr: &Value, head: &str) -> Result<Report, &'static str> {
         findings.push(Finding {
             id: id.into(),
             thread,
+            blocked: matches!(
+                row["conclusion"].as_str(),
+                Some(
+                    "CANCELLED"
+                        | "SKIPPED"
+                        | "NEUTRAL"
+                        | "STALE"
+                        | "ACTION_REQUIRED"
+                        | "STARTUP_FAILURE"
+                )
+            ),
             label: label
                 .chars()
                 .filter(|c| !is_unsafe_label_char(*c))
@@ -91,7 +123,16 @@ fn parse(pr: &Value, head: &str) -> Result<Report, &'static str> {
                     if row["status"] == "COMPLETED"
                         && matches!(
                             row["conclusion"].as_str(),
-                            Some("FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED")
+                            Some(
+                                "FAILURE"
+                                    | "TIMED_OUT"
+                                    | "STARTUP_FAILURE"
+                                    | "ACTION_REQUIRED"
+                                    | "CANCELLED"
+                                    | "SKIPPED"
+                                    | "NEUTRAL"
+                                    | "STALE"
+                            )
                         ) =>
                 {
                     "name"
@@ -101,13 +142,40 @@ fn parse(pr: &Value, head: &str) -> Result<Report, &'static str> {
                 {
                     "context"
                 }
-                Some("CheckRun" | "StatusContext") => continue,
+                Some("CheckRun")
+                    if row["conclusion"] == "SUCCESS" && row["status"] == "COMPLETED" =>
+                {
+                    continue
+                }
+                Some("StatusContext") if row["state"] == "SUCCESS" => continue,
+                Some("CheckRun")
+                    if matches!(
+                        row["status"].as_str(),
+                        Some("QUEUED" | "IN_PROGRESS" | "WAITING" | "PENDING" | "REQUESTED")
+                    ) =>
+                {
+                    pending += 1;
+                    continue;
+                }
+                Some("StatusContext") if row["state"] == "PENDING" => {
+                    pending += 1;
+                    continue;
+                }
                 _ => return Err("review-incomplete"),
             };
             add(
                 row,
                 false,
-                row[key].as_str().ok_or("review-incomplete")?.into(),
+                match row["conclusion"].as_str() {
+                    Some(
+                        status @ ("ACTION_REQUIRED" | "STARTUP_FAILURE" | "CANCELLED" | "SKIPPED"
+                        | "NEUTRAL" | "STALE"),
+                    ) => format!(
+                        "{status} · {}",
+                        row[key].as_str().ok_or("review-incomplete")?
+                    ),
+                    _ => row[key].as_str().ok_or("review-incomplete")?.into(),
+                },
             )?;
         }
     }
@@ -120,7 +188,12 @@ fn parse(pr: &Value, head: &str) -> Result<Report, &'static str> {
             add(row, true, label)?;
         }
     }
-    Ok(Report { number, findings })
+    Ok(Report {
+        number,
+        findings,
+        pending,
+        state,
+    })
 }
 
 #[cfg(test)]
@@ -129,7 +202,7 @@ mod tests {
     use serde_json::json;
     #[test]
     fn only_current_actionable_items() {
-        let mut pr = json!({"number":3,"headRefOid":"abc","isCrossRepository":false,
+        let mut pr = json!({"state":"OPEN","number":3,"headRefOid":"abc","isCrossRepository":false,
  "reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[
  {"id":"T","path":"a.rs","line":5,"isResolved":false,"isOutdated":false},
  {"id":"old","isOutdated":true,"isResolved":false},{"id":"done","isResolved":true,"isOutdated":false}]},
@@ -146,7 +219,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["C", "S", "T"]
         );
+        assert_eq!(report.pending, 1);
+        for state in ["MERGED", "CLOSED"] {
+            let mut closed = pr.clone();
+            closed["state"] = json!(state);
+            let done = parse(&closed, "abc").unwrap();
+            assert_eq!(done.state, state);
+            assert!(done.findings.is_empty());
+        }
         assert_eq!(report.findings[2].label, "a.rs:5");
+        for conclusion in ["CANCELLED", "SKIPPED", "NEUTRAL"] {
+            pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]
+                ["conclusion"] = json!(conclusion);
+            assert!(parse(&pr, "abc").unwrap().findings[0].blocked);
+            assert!(parse(&pr, "abc").unwrap().findings[0]
+                .label
+                .starts_with(conclusion));
+        }
         assert!(parse(&pr, "other").is_err());
         pr["isCrossRepository"] = json!(true);
         assert!(parse(&pr, "abc").is_err());
@@ -158,7 +247,7 @@ mod tests {
     #[test]
     fn strips_bidi_and_line_separator_chars_from_labels() {
         let pr = json!({
-            "number": 4,
+            "number": 4, "state":"OPEN",
             "headRefOid": "abc",
             "isCrossRepository": false,
             "reviewThreads": {

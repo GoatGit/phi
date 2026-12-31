@@ -1096,6 +1096,8 @@ pub struct ReviewNote {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewItem {
+    pub pr_number: Option<u64>,
+    pub fingerprint: String,
     pub repair_head: Option<String>,
     pub root: String,
     pub task_id: String,

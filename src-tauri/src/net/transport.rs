@@ -850,7 +850,7 @@ async fn handle_connection(
                 let _ = send.finish();
                 return;
             }
-            let resp = dispatch_rpc(&remote_owned, req, db_inner.as_ref()).await;
+            let resp = dispatch_rpc(&remote_owned, req, &db_inner).await;
             let _ = write_frame(&mut send, &resp).await;
             let _ = send.finish();
             drain_recv_eof(&mut recv).await;
@@ -1400,7 +1400,7 @@ async fn handle_terminal_pty(
     .await;
 }
 
-async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshResponse {
+async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Arc<Database>) -> MeshResponse {
     match req.op.as_str() {
         ops::NODE_HELLO | ops::NODE_PING => {
             if !is_trusted(db, remote_id) {
@@ -1474,10 +1474,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     })
                 })
                 .collect();
+            let focus = req.payload.get("wakeEventId").and_then(Value::as_str)
+                .and_then(|event| super::wake::thread_for(remote_id, event))
+                .and_then(|id| db.get_bot_thread(&id).ok().flatten())
+                .map(|thread| json!({"threadId":thread.id,"kind":thread.target_kind.as_str(),"id":thread.target_id}));
             MeshResponse {
                 id: req.id,
                 ok: true,
-                payload: json!({ "bots": bots }),
+                payload: json!({ "bots": bots, "focus": focus }),
                 error: None,
             }
         }
@@ -3437,7 +3441,7 @@ fn mesh_err(id: String, err: impl Into<String>) -> MeshResponse {
 
 /// P0–P2 扩展 RPC 统一分发：严格复用本机权限校验、工作区白名单与路径沙盒。
 async fn handle_extended_op(
-    db: &Database,
+    db: &Arc<Database>,
     remote_id: &str,
     op: &str,
     req: &MeshRequest,
@@ -4208,68 +4212,33 @@ async fn handle_extended_op(
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
-            let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
-            let root = s("root");
-            let task_id = s("taskId");
             let mode = match s("mode") {
+                "merge" => crate::super_agent::review::DeliverMode::Merge,
                 "squash" => crate::super_agent::review::DeliverMode::Squash,
                 "pr" => crate::super_agent::review::DeliverMode::Pr,
-                _ => crate::super_agent::review::DeliverMode::Merge,
+                _ => return Some(mesh_err(id, "invalid-delivery-mode")),
             };
-            let ws = match crate::tasks::commands::open_in(db, root) {
-                Ok(ws) => ws,
-                Err(e) => return Some(mesh_err(id, e)),
-            };
-            let detail = match crate::tasks::repository::read(&ws, task_id) {
-                Ok(d) => d,
-                Err(e) => return Some(mesh_err(id, e)),
-            };
-            let (Some(wt), Some(br)) = (
-                detail.task.worktree.as_deref(),
-                detail.task.branch.as_deref(),
-            ) else {
-                return Some(mesh_err(id, "no-worktree"));
-            };
-            let worktrees_root = match ws.root.join(".worktrees").canonicalize() {
-                Ok(p) => p,
-                Err(_) => return Some(mesh_err(id, "worktree-missing")),
-            };
-            let wt_canon = match std::path::Path::new(wt).canonicalize() {
-                Ok(p) => p,
-                Err(_) => return Some(mesh_err(id, "worktree-missing")),
-            };
-            if !wt_canon.starts_with(&worktrees_root) {
-                return Some(mesh_err(id, "worktree-outside-repo"));
-            }
-            if br.starts_with('-') || br.contains('\0') {
-                return Some(mesh_err(id, "invalid-branch"));
-            }
+            let root = s("root").to_owned();
+            let task_id = s("taskId").to_owned();
             let msg = p
                 .get("commitMessage")
                 .and_then(Value::as_str)
-                .map(str::to_string);
-            let root_s = ws.root.to_string_lossy().into_owned();
-            let wt_s = wt_canon.to_string_lossy().into_owned();
-            let br_s = br.to_string();
-            let base_s = detail.task.base.clone();
-            let file_s = detail.task.file.clone();
-            let tid_s = detail.task.id.clone();
-            let title_s = detail.task.title.clone();
-            let body_s = detail.body.clone();
+                .map(str::to_owned);
+            let db = db.clone();
+            let peer = remote_id.to_owned();
             let res = tokio::task::spawn_blocking(move || {
-                crate::super_agent::review::deliver_worktree(
-                    &crate::super_agent::review::DeliverInput {
-                        repo_root: &root_s,
-                        worktree: &wt_s,
-                        branch: &br_s,
-                        base: base_s.as_deref(),
-                        card_file: &file_s,
-                        task_id: &tid_s,
-                        title: &title_s,
-                        pr_body: &body_s,
-                        mode,
-                        commit_message: msg.as_deref(),
-                    },
+                if !peer_can_tasks(&db, &peer) {
+                    return Err("permission-denied:tasks".into());
+                }
+                crate::super_agent::commands::deliver_review(
+                    &db,
+                    &root,
+                    &task_id,
+                    mode,
+                    msg.as_deref(),
+                    Some(false),
+                    None,
+                    None,
                 )
             })
             .await
@@ -4977,8 +4946,20 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn delivery_denies_untrusted_peers_before_opening_a_workspace() {
+        let db = Arc::new(Database::memory().unwrap());
+        let req = MeshRequest {
+            id: "delivery-test".into(),
+            op: "review.deliver".into(),
+            payload: json!({"root":"not-registered","taskId":"TASK-1","mode":"merge"}),
+        };
+        let response = dispatch_rpc("untrusted-peer", req, &db).await;
+        assert_eq!(response.error.as_deref(), Some("permission-denied:tasks"));
+    }
+
+    #[tokio::test]
     async fn engine_list_denies_peer_without_chat_permission() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         let req = MeshRequest {
             id: "r1".into(),
             op: "engine.list".into(),
@@ -4991,7 +4972,7 @@ mod tests {
 
     #[tokio::test]
     async fn bot_invoke_denies_peer_without_chat_permission() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         let req = MeshRequest {
             id: "r2".into(),
             op: "bot.invoke".into(),
@@ -5004,7 +4985,7 @@ mod tests {
 
     #[tokio::test]
     async fn workspace_and_task_rpcs_deny_peer_without_tasks_permission() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         for op in ["workspace.list", "task.list", "task.create"] {
             let req = MeshRequest {
                 id: format!("r-{op}"),
@@ -5019,7 +5000,7 @@ mod tests {
 
     #[tokio::test]
     async fn connector_and_terminal_rpcs_deny_by_default() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         let conn_resp = dispatch_rpc(
             "untrusted-peer",
             MeshRequest {
@@ -5055,7 +5036,7 @@ mod tests {
 
     #[tokio::test]
     async fn group_rpcs_deny_peer_without_chat_permission() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         for op in ["group.list", "group.send"] {
             let resp = dispatch_rpc(
                 "untrusted-peer",
@@ -5084,7 +5065,7 @@ mod tests {
 
     #[tokio::test]
     async fn node_ping_denies_untrusted_peer() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         let resp = dispatch_rpc(
             "revoked-peer",
             MeshRequest {
@@ -5101,7 +5082,7 @@ mod tests {
 
     #[tokio::test]
     async fn task_update_status_denies_peer_without_tasks_permission() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         let resp = dispatch_rpc(
             "untrusted-peer",
             MeshRequest {
@@ -5229,7 +5210,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_task_thread_fs_and_diff_rpcs_enforce_permissions() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         for op in ["task.read", "task.delete", "fs.list", "fs.read", "git.diff"] {
             let resp = dispatch_rpc(
                 "untrusted-peer",
@@ -5290,7 +5271,7 @@ mod tests {
 
     #[tokio::test]
     async fn f039_bot_memory_save_denies_global_scope() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         let peer_id = "trusted-chat-peer-1";
         crate::net::trust::upsert_trusted_node(
             &db,
@@ -5336,7 +5317,7 @@ mod tests {
 
     #[test]
     fn resolve_requested_workspace_accepts_plain_registered_dir_and_rejects_unregistered() {
-        let db = Database::memory().expect("mem db");
+        let db = Arc::new(Database::memory().expect("mem db"));
         let peer_id = "trusted-tasks-peer";
         crate::net::trust::upsert_trusted_node(
             &db,
