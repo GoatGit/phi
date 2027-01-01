@@ -163,6 +163,7 @@ pub(crate) fn read_memory(root: &str, agent_id: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn write_persona(root: &str, agent_id: &str, text: &str) -> Result<(), String> {
     let path = checked_file(root, agent_id, PERSONA)?;
     write_file(&path, text)
