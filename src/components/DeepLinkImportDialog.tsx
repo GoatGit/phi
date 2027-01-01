@@ -169,8 +169,9 @@ export function DeepLinkImportDialog() {
   }, [processIncomingRequest, t]);
 
   const isImportBlocked = configStatus !== "ready";
-  const needsRemoteConfigAction =
-    Boolean(request && !request.config && request.configUrl?.trim());
+  const needsRemoteConfigAction = Boolean(
+    request && !request.config && request.configUrl?.trim(),
+  );
 
   const handleImport = async () => {
     if (!request || isImportBlocked) return;

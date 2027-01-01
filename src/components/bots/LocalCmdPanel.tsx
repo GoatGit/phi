@@ -108,11 +108,7 @@ export function LocalCmdConfirmBar({
   );
 }
 
-export function LocalCmdResultCard({
-  initial,
-}: {
-  initial: LocalCmdResult;
-}) {
+export function LocalCmdResultCard({ initial }: { initial: LocalCmdResult }) {
   const { t } = useTranslation();
   const [state, setState] = useState<LocalCmdResult>(initial);
   const [busy, setBusy] = useState(false);
