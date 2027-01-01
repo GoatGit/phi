@@ -6,7 +6,7 @@
   "description": "自动调度的 episode 侧车：跑在 phi 自带的 node 运行时里，与 Rust 侧用 stdio 上的行分隔 JSON 说话。",
   "scripts": {
     "build": "node ../scripts/build-sidecar.mjs",
-    "test": "node --test test/"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@mariozechner/pi-agent-core": "0.73.1",
@@ -15,5 +15,8 @@
   },
   "devDependencies": {
     "esbuild": "^0.27.2"
+  },
+  "overrides": {
+    "basic-ftp": "^6.2.4"
   }
 }

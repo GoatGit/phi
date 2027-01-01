@@ -14,22 +14,28 @@
 
 pub(crate) mod agents;
 pub mod arena;
+pub mod autogov;
 pub(crate) mod commands;
 pub(crate) mod control;
+mod delivery_gate;
 pub(crate) mod discussion;
 pub(crate) mod episode;
 pub(crate) mod event;
+pub mod governance;
 pub(crate) mod judge;
 pub(crate) mod memory;
 pub mod model;
+mod pr_repair;
 pub(crate) mod prefilter;
 pub(crate) mod proposals;
+pub mod question_reminders;
 pub mod review;
 pub(crate) mod runtime;
 pub(crate) mod sidecar;
 pub(crate) mod snapshot;
 pub(crate) mod store;
 pub(crate) mod studio;
+pub mod task_plan;
 pub(crate) mod tick;
 pub(crate) mod worker;
 pub mod worktree;
@@ -39,5 +45,6 @@ mod tests;
 
 /// 建表入口：由 `database::schema` 在初始化与迁移时调用。
 pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), crate::error::AppError> {
-    store::create_tables(conn)
+    store::create_tables(conn)?;
+    question_reminders::create_tables(conn)
 }

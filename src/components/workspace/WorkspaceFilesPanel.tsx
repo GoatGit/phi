@@ -15,8 +15,8 @@ import {
   Calendar,
   ChevronRight,
   FolderOpen,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+} from "@/components/icons/phiIconSet";
+import type { LucideIcon } from "@/components/icons/phiIconSet";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { workspaceApi } from "@/lib/api/workspace";
 import WorkspaceFileEditor from "./WorkspaceFileEditor";

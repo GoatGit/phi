@@ -67,6 +67,21 @@ pub async fn copy_text_to_clipboard(text: String) -> Result<bool, String> {
     .map_err(|e| format!("剪贴板任务执行失败: {e}"))?
 }
 
+#[tauri::command]
+pub async fn read_text_from_clipboard() -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| format!("访问系统剪贴板失败: {e}"))?;
+        match clipboard.get_text() {
+            Ok(text) => Ok(text),
+            Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+            Err(e) => Err(format!("读取系统剪贴板失败: {e}")),
+        }
+    })
+    .await
+    .map_err(|e| format!("剪贴板任务执行失败: {e}"))?
+}
+
 /// 检查更新
 #[tauri::command]
 pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
@@ -81,15 +96,20 @@ pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-/// 判断是否为便携版（绿色版）运行
-#[tauri::command]
-pub async fn is_portable_mode() -> Result<bool, String> {
+/// 判断当前可执行文件是否处于便携版（绿色版）目录
+pub(crate) fn is_portable_binary() -> Result<bool, String> {
     let exe_path = std::env::current_exe().map_err(|e| format!("获取可执行路径失败: {e}"))?;
     if let Some(dir) = exe_path.parent() {
         Ok(dir.join("portable.ini").is_file())
     } else {
         Ok(false)
     }
+}
+
+/// 判断是否为便携版（绿色版）运行
+#[tauri::command]
+pub async fn is_portable_mode() -> Result<bool, String> {
+    is_portable_binary()
 }
 
 /// 获取应用启动阶段的初始化错误（若有）。
@@ -128,7 +148,7 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 16] = [
+const VALID_TOOLS: [&str; 29] = [
     "claude",
     "codex",
     "gemini",
@@ -146,6 +166,19 @@ const VALID_TOOLS: [&str; 16] = [
     "kimi",
     "atomcode",
     "omo",
+    "cursor-agent",
+    "cline",
+    "copilot",
+    "kiro-cli",
+    "goose",
+    "aider",
+    "qoder",
+    "codebuddy",
+    "qwen",
+    "deepseek",
+    "kilocode",
+    "amp",
+    "auggie",
     // Antigravity CLI 的二进制名是 `agy`（不是应用 id `antigravity`）：这一列的值
     // 直接当命令名用（`agy --version` / `agy update`），所以只能填二进制名。
     "agy",
@@ -539,6 +572,19 @@ fn tool_display_name(tool: &str) -> &'static str {
         "kimi" => "Kimi Code",
         "atomcode" => "AtomCode",
         "omo" => "OmO",
+        "cursor-agent" => "Cursor CLI",
+        "cline" => "Cline",
+        "copilot" => "GitHub Copilot CLI",
+        "kiro-cli" => "Kiro CLI",
+        "goose" => "Goose",
+        "aider" => "Aider",
+        "qoder" => "Qoder CLI",
+        "codebuddy" => "WorkBuddy / CodeBuddy",
+        "qwen" => "Qwen Code",
+        "deepseek" => "DeepSeek Harness",
+        "kilocode" => "Kilocode",
+        "amp" => "Amp",
+        "auggie" => "Auggie",
         "agy" => "Antigravity CLI",
         _ => "Unknown",
     }
@@ -576,6 +622,14 @@ const HERMES_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 const HERMES_UPDATE_UNIX: &str =
     "hermes update || bash -c 'tmp=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const CURSOR_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://cursor.com/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const KIRO_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://cli.kiro.dev/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const GOOSE_INSTALL_UNIX: &str =
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+const AIDER_INSTALL_UNIX: &str =
+    "bash -c 'if command -v uv >/dev/null 2>&1; then uv tool install --force aider-chat; elif command -v pipx >/dev/null 2>&1; then pipx install --force aider-chat; else python3 -m pip install -U aider-install && aider-install; fi'";
 
 #[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
@@ -763,6 +817,13 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
         "kimi" => Some("npm i -g @moonshot-ai/kimi-code@latest"),
         "atomcode" => Some("npm i -g @atomgit.com/atomcode@latest"),
         "omo" => Some("npm i -g omo-ai@latest"),
+        "cline" => Some("npm i -g cline@latest"),
+        "copilot" => Some("npm i -g @github/copilot@latest"),
+        "codebuddy" => Some("npm i -g @tencent-ai/codebuddy-code@latest"),
+        "qwen" => Some("npm i -g @qwen-code/qwen-code@latest"),
+        "kilocode" => Some("npm i -g @kilocode/cli@latest"),
+        "amp" => Some("npm i -g @sourcegraph/amp@latest"),
+        "auggie" => Some("npm i -g @augmentcode/auggie@latest"),
         _ => None,
     }
 }
@@ -867,6 +928,16 @@ fn tool_action_shell_command_for_shell(
             }
             .to_string(),
         );
+    }
+
+    if matches!(shell, LifecycleCommandShell::Posix) {
+        match tool {
+            "cursor-agent" => return Some(CURSOR_INSTALL_UNIX.to_string()),
+            "kiro-cli" => return Some(KIRO_INSTALL_UNIX.to_string()),
+            "goose" => return Some(GOOSE_INSTALL_UNIX.to_string()),
+            "aider" => return Some(AIDER_INSTALL_UNIX.to_string()),
+            _ => {}
+        }
     }
 
     // Antigravity CLI：没有 npm 包，上游也没有可丢名执行的安装脚本
@@ -1168,6 +1239,15 @@ async fn get_single_tool_version_impl(
             fetch_npm_latest_for_tool(&client, "@atomgit.com/atomcode", tool, local).await
         }
         "omo" => fetch_npm_latest_for_tool(&client, "omo-ai", tool, local).await,
+        "cline" => fetch_npm_latest_for_tool(&client, "cline", tool, local).await,
+        "copilot" => fetch_npm_latest_for_tool(&client, "@github/copilot", tool, local).await,
+        "codebuddy" => {
+            fetch_npm_latest_for_tool(&client, "@tencent-ai/codebuddy-code", tool, local).await
+        }
+        "qwen" => fetch_npm_latest_for_tool(&client, "@qwen-code/qwen-code", tool, local).await,
+        "kilocode" => fetch_npm_latest_for_tool(&client, "@kilocode/cli", tool, local).await,
+        "amp" => fetch_npm_latest_for_tool(&client, "@sourcegraph/amp", tool, local).await,
+        "auggie" => fetch_npm_latest_for_tool(&client, "@augmentcode/auggie", tool, local).await,
         "agy" => fetch_antigravity_latest_version(&client, local).await,
         _ => None,
     };
@@ -3058,6 +3138,13 @@ fn npm_package_for(tool: &str) -> Option<&'static str> {
         "kimi" => Some("@moonshot-ai/kimi-code"),
         "atomcode" => Some("@atomgit.com/atomcode"),
         "omo" => Some("omo-ai"),
+        "cline" => Some("cline"),
+        "copilot" => Some("@github/copilot"),
+        "codebuddy" => Some("@tencent-ai/codebuddy-code"),
+        "qwen" => Some("@qwen-code/qwen-code"),
+        "kilocode" => Some("@kilocode/cli"),
+        "amp" => Some("@sourcegraph/amp"),
+        "auggie" => Some("@augmentcode/auggie"),
         _ => None,
     }
 }
@@ -4400,6 +4487,10 @@ fn posix_install_command_for(tool: &str) -> String {
         "opencode" => installer_with_npm_fallback(OPENCODE_INSTALL_UNIX, tool),
         "mcode" => installer_with_npm_fallback(MCODE_INSTALL_UNIX, tool),
         "hermes" => HERMES_INSTALL_UNIX.to_string(),
+        "cursor-agent" => CURSOR_INSTALL_UNIX.to_string(),
+        "kiro-cli" => KIRO_INSTALL_UNIX.to_string(),
+        "goose" => GOOSE_INSTALL_UNIX.to_string(),
+        "aider" => AIDER_INSTALL_UNIX.to_string(),
         _ => static_fallback_command_for(tool, ToolLifecycleAction::Install),
     }
 }
@@ -4671,17 +4762,61 @@ fn resolve_launch_cwd(cwd: Option<String>) -> Result<Option<PathBuf>, String> {
 
 /// 创建临时配置文件并启动 claude 终端
 /// 使用 --settings 参数传入提供商特定的 API 配置
+#[cfg_attr(windows, allow(dead_code))]
+fn build_posix_trap_command(paths: &[&str]) -> String {
+    let args = paths
+        .iter()
+        .map(|p| shell_single_quote(p))
+        .collect::<Vec<_>>()
+        .join(" ");
+    shell_single_quote(&format!("rm -f -- {args}"))
+}
+
+fn sanitize_temp_label(raw: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(48)
+        .collect();
+    if clean.is_empty() {
+        "item".to_string()
+    } else {
+        clean
+    }
+}
+
+fn build_private_temp_path(prefix: &str, label: &str, ext: &str) -> std::path::PathBuf {
+    let safe = sanitize_temp_label(label);
+    let nonce = uuid::Uuid::new_v4().simple();
+    std::env::temp_dir().join(format!("{prefix}_{safe}_{nonce}.{ext}"))
+}
+
+fn write_private_temp_file(
+    path: &std::path::Path,
+    content: &str,
+    _unix_mode: u32,
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(_unix_mode);
+    }
+    let mut file = opts
+        .open(path)
+        .map_err(|e| format!("创建临时文件失败: {e}"))?;
+    file.write_all(content.as_bytes())
+        .map_err(|e| format!("写入临时文件失败: {e}"))
+}
+
 fn launch_terminal_with_env(
     env_vars: Vec<(String, String)>,
     provider_id: &str,
     cwd: Option<&Path>,
 ) -> Result<(), String> {
-    let temp_dir = std::env::temp_dir();
-    let config_file = temp_dir.join(format!(
-        "claude_{}_{}.json",
-        provider_id,
-        std::process::id()
-    ));
+    let config_file = build_private_temp_path("claude", provider_id, "json");
 
     // 创建并写入配置文件
     write_claude_config(&config_file, &env_vars)?;
@@ -4700,6 +4835,7 @@ fn launch_terminal_with_env(
 
     #[cfg(target_os = "windows")]
     {
+        let temp_dir = std::env::temp_dir();
         launch_windows_terminal(&temp_dir, &config_file, cwd)?;
         Ok(())
     }
@@ -4725,14 +4861,13 @@ fn write_claude_config(
     let config_json =
         serde_json::to_string_pretty(&config_obj).map_err(|e| format!("序列化配置失败: {e}"))?;
 
-    std::fs::write(config_file, config_json).map_err(|e| format!("写入配置文件失败: {e}"))
+    write_private_temp_file(config_file, &config_json, 0o600)
+        .map_err(|e| format!("写入配置文件失败: {e}"))
 }
 
 /// macOS: 根据用户首选终端启动
 #[cfg(target_os = "macos")]
 fn launch_macos_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-
     let preferred = crate::settings::get_preferred_terminal();
     let terminal = preferred.as_deref().unwrap_or("terminal");
 
@@ -4740,34 +4875,33 @@ fn launch_macos_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> R
     let exec_line = build_exec_line(&shell, cwd);
     let final_cd_command = build_final_shell_cd_command(&shell, cwd);
 
-    let temp_dir = std::env::temp_dir();
-    let script_file = temp_dir.join(format!("phi_launcher_{}.sh", std::process::id()));
+    let script_file = build_private_temp_path("phi_launcher", "macos", "sh");
     let config_path = config_file.to_string_lossy();
+    let quoted_config = shell_single_quote(&config_path);
+    let script_path = script_file.to_string_lossy();
+    let trap_cmd = build_posix_trap_command(&[config_path.as_ref(), script_path.as_ref()]);
     let provider_command = build_provider_command_line(&shell, &config_path, cwd);
 
     // Write the shell script to a temp file
     // 脚本使用 POSIX sh 语法确保可移植性，exec 行切换到用户交互式 shell
     let script_content = format!(
         r#"#!/usr/bin/env sh
-trap 'rm -f "{config_path}" "{script_file}"' EXIT
+trap {trap_cmd} EXIT
 echo "Using provider-specific claude config:"
-echo "{config_path}"
+printf '%s\n' {quoted_config}
 {provider_command}
 {final_cd_command}
 {exec_line}
 "#,
-        config_path = config_path,
-        script_file = script_file.display(),
+        trap_cmd = trap_cmd,
+        quoted_config = quoted_config,
         provider_command = provider_command,
         final_cd_command = final_cd_command,
         exec_line = exec_line,
     );
 
-    std::fs::write(&script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-
-    // Make script executable
-    std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+    write_private_temp_file(&script_file, &script_content, 0o700)
+        .map_err(|e| format!("写入启动脚本失败: {e}"))?;
 
     // Try the preferred terminal first, fall back to Terminal.app if it fails
     // Note: Kitty doesn't need the -e flag, others do
@@ -5123,7 +5257,6 @@ fn launch_macos_warp(script_file: &std::path::Path) -> Result<(), String> {
 /// Linux: 根据用户首选终端启动
 #[cfg(target_os = "linux")]
 fn launch_linux_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     let preferred = crate::settings::get_preferred_terminal();
@@ -5145,31 +5278,31 @@ fn launch_linux_terminal(config_file: &std::path::Path, cwd: Option<&Path>) -> R
     ];
 
     // Create temp script file
-    let temp_dir = std::env::temp_dir();
-    let script_file = temp_dir.join(format!("phi_launcher_{}.sh", std::process::id()));
+    let script_file = build_private_temp_path("phi_launcher", "linux", "sh");
     let config_path = config_file.to_string_lossy();
+    let quoted_config = shell_single_quote(&config_path);
+    let script_path = script_file.to_string_lossy();
+    let trap_cmd = build_posix_trap_command(&[config_path.as_ref(), script_path.as_ref()]);
     let provider_command = build_provider_command_line(&shell, &config_path, cwd);
 
     let script_content = format!(
         r#"#!/usr/bin/env sh
-trap 'rm -f "{config_path}" "{script_file}"' EXIT
+trap {trap_cmd} EXIT
 echo "Using provider-specific claude config:"
-echo "{config_path}"
+printf '%s\n' {quoted_config}
 {provider_command}
 {final_cd_command}
 {exec_line}
 "#,
-        config_path = config_path,
-        script_file = script_file.display(),
+        trap_cmd = trap_cmd,
+        quoted_config = quoted_config,
         provider_command = provider_command,
         final_cd_command = final_cd_command,
         exec_line = exec_line,
     );
 
-    std::fs::write(&script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-
-    std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+    write_private_temp_file(&script_file, &script_content, 0o700)
+        .map_err(|e| format!("写入启动脚本失败: {e}"))?;
 
     // Build terminal list: preferred terminal first (if specified), then defaults
     let terminals_to_try: Vec<(&str, Vec<&str>)> = if let Some(ref pref) = preferred {
@@ -5280,7 +5413,7 @@ del \"%~f0\" >nul 2>&1
     std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
     let bat_path = bat_file.to_string_lossy();
-    let ps_cmd = format!("& '{}'", bat_path);
+    let ps_cmd = format!("& '{}'", bat_path.replace('\'', "''"));
 
     // Try the preferred terminal first
     let result = match terminal {
@@ -5414,24 +5547,25 @@ fn run_windows_start_command_with_env(
 /// **Security**：`command_line` 会被原样拼进 shell/batch 脚本，调用方必须
 /// 保证它是可信字符串（当前只由后端硬编码调用）。
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
-    let temp_dir = std::env::temp_dir();
-    let pid = std::process::id();
+    let safe_label = sanitize_temp_label(label);
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let (script_file, script_content) = {
-        let file = temp_dir.join(format!("phi_{}_{}.sh", label, pid));
+        let file = build_private_temp_path("phi", &safe_label, "sh");
+        let script_path = file.to_string_lossy();
+        let trap_cmd = build_posix_trap_command(&[script_path.as_ref()]);
+        let quoted_label = shell_single_quote(&safe_label);
         let content = format!(
             r#"#!/usr/bin/env sh
-trap 'rm -f "{script_path}"' EXIT
-echo "[phi] Starting: {label}"
-echo ""
+trap {trap_cmd} EXIT
+printf '[phi] Starting: %s\n\n' {quoted_label}
 {cmd}
 echo ""
 echo "[phi] Command exited. Press Enter to close."
 read -r _
 "#,
-            script_path = file.display(),
-            label = label,
+            trap_cmd = trap_cmd,
+            quoted_label = quoted_label,
             cmd = command_line,
         );
         (file, content)
@@ -5439,12 +5573,8 @@ read -r _
 
     #[cfg(target_os = "macos")]
     {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::write(&script_file, &script_content)
+        write_private_temp_file(&script_file, &script_content, 0o700)
             .map_err(|e| format!("写入启动脚本失败: {e}"))?;
-        std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置脚本权限失败: {e}"))?;
 
         let preferred = crate::settings::get_preferred_terminal();
         let terminal = preferred.as_deref().unwrap_or("terminal");
@@ -5474,13 +5604,10 @@ read -r _
 
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
 
-        std::fs::write(&script_file, &script_content)
+        write_private_temp_file(&script_file, &script_content, 0o700)
             .map_err(|e| format!("写入启动脚本失败: {e}"))?;
-        std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置脚本权限失败: {e}"))?;
 
         let preferred = crate::settings::get_preferred_terminal();
         let default_terminals = [
@@ -5546,16 +5673,17 @@ read -r _
         let preferred = crate::settings::get_preferred_terminal();
         let terminal = preferred.as_deref().unwrap_or("cmd");
 
-        let bat_file = temp_dir.join(format!("phi_{}_{}.bat", label, pid));
+        let bat_file = build_private_temp_path("phi", &safe_label, "bat");
         let content = format!(
             "@echo off\r\necho [phi] Starting: {label}\r\necho.\r\n{cmd}\r\necho.\r\necho [phi] Command exited. Press any key to close.\r\npause >nul\r\ndel \"%~f0\" >nul 2>&1\r\n",
-            label = label,
+            label = safe_label,
             cmd = command_line,
         );
-        std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
+        write_private_temp_file(&bat_file, &content, 0o700)
+            .map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
         let bat_path = bat_file.to_string_lossy();
-        let ps_cmd = format!("& '{}'", bat_path);
+        let ps_cmd = format!("& '{}'", bat_path.replace('\'', "''"));
 
         let result = match terminal {
             "powershell" => run_windows_start_command(
@@ -5588,7 +5716,7 @@ read -r _
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        let _ = (temp_dir, pid, command_line, label);
+        let _ = (command_line, label, safe_label);
         Err("不支持的操作系统".to_string())
     }
 }
@@ -6196,6 +6324,43 @@ mod tests {
                 "npm i -g @atomgit.com/atomcode@latest",
             ),
             ("omo", "OmO", "omo-ai", "npm i -g omo-ai@latest"),
+            ("cline", "Cline", "cline", "npm i -g cline@latest"),
+            (
+                "copilot",
+                "GitHub Copilot CLI",
+                "@github/copilot",
+                "npm i -g @github/copilot@latest",
+            ),
+            (
+                "codebuddy",
+                "WorkBuddy / CodeBuddy",
+                "@tencent-ai/codebuddy-code",
+                "npm i -g @tencent-ai/codebuddy-code@latest",
+            ),
+            (
+                "qwen",
+                "Qwen Code",
+                "@qwen-code/qwen-code",
+                "npm i -g @qwen-code/qwen-code@latest",
+            ),
+            (
+                "kilocode",
+                "Kilocode",
+                "@kilocode/cli",
+                "npm i -g @kilocode/cli@latest",
+            ),
+            (
+                "amp",
+                "Amp",
+                "@sourcegraph/amp",
+                "npm i -g @sourcegraph/amp@latest",
+            ),
+            (
+                "auggie",
+                "Auggie",
+                "@augmentcode/auggie",
+                "npm i -g @augmentcode/auggie@latest",
+            ),
         ] {
             assert!(VALID_TOOLS.contains(&tool), "{tool} must be accepted");
             assert_eq!(tool_display_name(tool), display);
@@ -9379,6 +9544,59 @@ mod tests {
         assert_eq!(
             installs_anchored_command("agy", &[install]),
             Some("/Users/me/.local/bin/agy update".to_string())
+        );
+    }
+
+    #[test]
+    fn private_temp_file_sanitizes_label_sets_mode_and_refuses_overwrite() {
+        assert_eq!(sanitize_temp_label("../evil;rm -rf"), "evilrm-rf");
+        assert_eq!(sanitize_temp_label("$$$"), "item");
+
+        let p1 = build_private_temp_path("phi_test", "prov-1", "json");
+        let p2 = build_private_temp_path("phi_test", "prov-1", "json");
+        assert_ne!(p1, p2, "temp paths must include random suffix");
+
+        write_private_temp_file(&p1, "{\"secret\":true}", 0o600).expect("write first");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&p1).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(
+            write_private_temp_file(&p1, "overwrite", 0o600).is_err(),
+            "create_new must reject colliding path"
+        );
+        let _ = std::fs::remove_file(&p1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_trap_command_never_executes_metacharacters_and_cleans_spaced_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let weird_dir = dir.path().join("my dir o'brien $(echo INJECTED >&2);#");
+        std::fs::create_dir_all(&weird_dir).expect("mkdir");
+        let target = weird_dir.join("claude.json");
+        std::fs::write(&target, "{}").expect("write");
+
+        let target_str = target.to_string_lossy();
+        let trap_cmd = build_posix_trap_command(&[target_str.as_ref(), "-rf"]);
+        let script = format!("trap {trap_cmd} EXIT\n");
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .expect("run sh");
+        assert!(
+            output.status.success(),
+            "trap script failed: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.is_empty(), "unexpected stderr from trap: {stderr}");
+        assert!(
+            !target.exists(),
+            "trap must remove file inside special-char dir"
         );
     }
 }

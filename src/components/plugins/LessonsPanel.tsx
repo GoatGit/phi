@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
+import { RefreshCw, ShieldAlert, Trash2 } from "@/components/icons/phiIconSet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {

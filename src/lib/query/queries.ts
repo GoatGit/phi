@@ -52,20 +52,13 @@ export const providersQueryOptions = (appId: AppId) => ({
   // 列表很小：没人订阅时也一直留在缓存里，过了默认的 5 分钟再切过去也不画骨架
   gcTime: Infinity,
   queryFn: async (): Promise<ProvidersQueryData> => {
-    let providers: Record<string, Provider> = {};
-    let currentProviderId = "";
-
-    try {
-      providers = await providersApi.getAll(appId);
-    } catch (error) {
-      console.error("获取供应商列表失败:", error);
-    }
-
-    try {
-      currentProviderId = await providersApi.getCurrent(appId);
-    } catch (error) {
-      console.error("获取当前供应商失败:", error);
-    }
+    const [providers, currentProviderId] = await Promise.all([
+      providersApi.getAll(appId),
+      providersApi.getCurrent(appId).catch((error) => {
+        console.error("获取当前供应商失败:", error);
+        return "";
+      }),
+    ]);
 
     return {
       providers: sortProviders(providers),
@@ -279,15 +272,22 @@ export const useUsageQuery = (
 
   // Keep-last-good：失败时在 10 分钟窗口内继续展示上一次成功值（见 resolveDisplayUsage）。
   // 每个 hook 实例各持一份 ref（按卡片维度）；ref 写入是幂等的（同份成功重复写无副作用）。
-  const lastGoodRef = useRef<LastGoodUsage | null>(null);
+  const scopeKey = `${appId}:${providerId}`;
+  const lastGoodRef = useRef<{ key: string; value: LastGoodUsage | null }>({
+    key: scopeKey,
+    value: null,
+  });
+  if (lastGoodRef.current.key !== scopeKey) {
+    lastGoodRef.current = { key: scopeKey, value: null };
+  }
   const { data, lastQueriedAt, lastGood } = resolveDisplayUsage(
     query.data,
     query.dataUpdatedAt,
-    lastGoodRef.current,
+    lastGoodRef.current.value,
     Date.now(),
     { rejected: query.isError },
   );
-  lastGoodRef.current = lastGood;
+  lastGoodRef.current = { key: scopeKey, value: lastGood };
 
   return {
     ...query,

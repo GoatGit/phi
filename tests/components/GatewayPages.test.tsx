@@ -865,19 +865,24 @@ describe("routing overview", () => {
       ...sharedCatalog,
       groups: [routeGroup],
     });
-    vi.mocked(proxyApi.getAppMode)
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValue({
+    // 路由页本身也会读各应用模式（画供应商直连线），所以不能假设第一次
+    // getAppMode 来自弹窗：保持失败直到用户在弹窗里点重试。
+    let offline = true;
+    vi.mocked(proxyApi.getAppMode).mockImplementation(async () => {
+      if (offline) throw new Error("offline");
+      return {
         mode: "route",
         attached: true,
         directProviderId: null,
         routeProviderId: "gateway-entry:claude",
-      });
+      };
+    });
     mount(<RoutingOverviewPage />);
     const { user, dialog } = await openAppRoute("Claude");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "gateway.loadError",
     );
+    offline = false;
     await user.click(
       within(dialog).getByRole("button", { name: "gateway.retry" }),
     );
@@ -1000,11 +1005,7 @@ describe("gateway resource to request workflow", () => {
       };
       mount(
         kind === "supplier" ? (
-          <ResourcePoolSection
-            catalog={catalog}
-            createOpen={false}
-            onCreateOpenChange={vi.fn()}
-          />
+          <ResourcePoolSection catalog={catalog} />
         ) : (
           <GroupSection catalog={catalog} onOpenTraces={vi.fn()} />
         ),
@@ -1549,6 +1550,20 @@ describe("route groups and routing data", () => {
             "kimi",
             "atomcode",
             "omo",
+            "cursorcli",
+            "cline",
+            "copilotcli",
+            "kirocli",
+            "goose",
+            "aider",
+            "qodercli",
+            "workbuddy",
+            "qwencode",
+            "deepseekcli",
+            "kilocode",
+            "ampcli",
+            "auggie",
+            "customcli",
           ],
           strategy: "ordered",
           members: [{ supplierId: "shared", model: "model-a" }],
@@ -1629,6 +1644,20 @@ describe("route groups and routing data", () => {
       "kimi",
       "atomcode",
       "omo",
+      "cursorcli",
+      "cline",
+      "copilotcli",
+      "kirocli",
+      "goose",
+      "aider",
+      "qodercli",
+      "workbuddy",
+      "qwencode",
+      "deepseekcli",
+      "kilocode",
+      "ampcli",
+      "auggie",
+      "customcli",
     ]);
     const geminiGroup = {
       ...routeGroup,

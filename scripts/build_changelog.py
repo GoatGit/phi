@@ -6,7 +6,7 @@ Sources the entries from scripts/changelog.json and writes:
     website/changelog/index.html            website/changelog/<version>/index.html
     website/en/changelog/...                website/ja/changelog/...
 
-The in-app "what's new" popup links to https://phi.semibot.ai/<lang>/changelog/<version>,
+The in-app "what's new" popup links to https://usephi.dev/<lang>/changelog/<version>,
 so a page must exist for every published version. Use --check in CI.
 """
 
@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WEBSITE = ROOT / "website"
 DATA = ROOT / "scripts" / "changelog.json"
-ORIGIN = "https://phi.semibot.ai"
+ORIGIN = "https://usephi.dev"
 STYLE_VERSION = "flow-5"
 
 LOCALES = {

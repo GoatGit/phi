@@ -259,7 +259,7 @@ describe("AgentFlowView", () => {
     expect(busy.getAttribute("data-state")).toBe("busy");
   });
 
-  it("卡栏自己滚动时连线跟着重算：线不能停在滚动前的位置", () => {
+  it("卡栏自己滚动时连线跟着重算：线不能停在滚动前的位置", async () => {
     // jsdom 没有布局：按 data-flow-node 造一套会随「滚动」整体上移的盒子。
     // 滚动只作用于卡那一层——滚的是卡栏，画布与节点本身不动。
     let shift = 0;
@@ -329,8 +329,10 @@ describe("AgentFlowView", () => {
         document.querySelector('.agent-lane-cards[data-scroll="true"]')!,
       );
 
-      // 滚出去的那张不再连线，剩下的线落在新位置上
-      expect(ownPaths()).toHaveLength(6);
+      // 等 rAF 合批重绘完成：滚出去的那张不再连线，剩下的线落在新位置上
+      await waitFor(() => {
+        expect(ownPaths()).toHaveLength(6);
+      });
       expect(ownPaths().map((path) => path.getAttribute("d"))).not.toEqual(
         before.slice(1),
       );

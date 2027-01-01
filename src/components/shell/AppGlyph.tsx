@@ -1,4 +1,4 @@
-import { Monitor, Terminal } from "lucide-react";
+import { Monitor, Terminal } from "@/components/icons/phiIconSet";
 import type { AppId } from "@/lib/api";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import {

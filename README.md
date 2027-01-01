@@ -1,72 +1,103 @@
 <div align="center">
 
-<img src="docs/logo/phi-app-icon.png" alt="PHI" width="96" />
+<img src="docs/logo/phi-app-icon.png" alt="PHI" width="92" />
 
 # PHI
 
-**一个桌面应用，管理你的 AI 编程工具、模型与本地网关。**
+**一人成军，各司其职。**
 
-在 PHI 内直接运行 CLI，切换模型，查看会话和用量。
+PHI 是你的多 Bots 工作台，一个人指挥上百个 AI Bots 干活。拉群分工、赛马接力。代码各自在独立副本里改，没问题再合并；内置模型网关，断线自动换。多端协作，时时在线。
 
 [![CI](https://github.com/GoatGit/phi/actions/workflows/ci.yml/badge.svg)](https://github.com/GoatGit/phi/actions/workflows/ci.yml)
-[![Download](https://img.shields.io/badge/download-Releases-blue)](https://github.com/GoatGit/phi/releases/latest)
+[![Download](https://img.shields.io/badge/download-Releases-f97316)](https://github.com/GoatGit/phi/releases/latest)
 [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)](#download)
 [![MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 简体中文 · [English](README.en.md)
 
-[下载安装](https://github.com/GoatGit/phi/releases/latest) · [快速上手](docs/getting-started.md) · [文档](docs/README.md) · [官网](https://phi.semibot.ai) · [反馈问题](https://github.com/GoatGit/phi/issues/new/choose)
+[下载安装](https://github.com/GoatGit/phi/releases/latest) · [官网](https://usephi.dev) · [快速上手](docs/getting-started.md) · [文档](docs/README.md) · [五分钟体验视觉反馈](docs/guides/workbench-first-run.md) · [反馈问题](https://github.com/GoatGit/phi/issues/new/choose)
 
 </div>
 
-## 为什么使用 PHI
+---
 
-同时使用 Claude Code、Codex 和 Gemini CLI 时，每个工具都有自己的供应商配置、模型名称和会话记录。换一个模型，往往需要再改一遍配置。
+## PHI 能帮你省什么事
 
-PHI 把这些操作放在一起：添加供应商，为工具选择模型，直接启动 CLI，再查看请求和用量。你可以继续使用熟悉的编程工具，让 PHI 管理它们之间的连接。
+- **不断线 + 可记账的本地 AI 流量网关**：覆盖 Anthropic Messages / OpenAI Chat / OpenAI Responses（含 WebSocket）/ Gemini 原生四协议透传与转换，内置熔断、自动故障切换（Failover 救回）、Prompt Cache 注入、Thinking 整流与本地成本账本。支持 `phi gateway` 独立无头模式，一条命令让任意外部 IDE / CLI / SDK 接入。
+- **无云 P2P 多机 Mesh + 双端手机端**：基于 `iroh` 端到端加密直连（无 PHI 云账号、无需公网 IP），把家里电脑、公司笔记本、服务器和手机连成私有网络，直接访问远端工作区、Bot/群组、收件箱、审阅合并与终端；同时提供 `phi daemon start --with-gateway` 独立无头守护进程。
+- **拉个群，让不同 AI 分工干活**：内置总管和不同特长的 AI 伙伴（25 套重绘卡通头像）。你可以点名找某一位单独聊，也可以让几位**同题竞跑**（Arena）或**自动接力**（Relay），中间随时叫停改方向；每个项目和助手都有独立的**话题**和**双层记忆**。
+- **零迁移原生工作台 + 纯 TUI 主题**：打开文件夹即用 **对话 / 看板 / 审阅 / 文件 / 终端 / 历史**，任务在独立 Git worktree 里修改、逐行评审后一键合并或提 PR；设置里可一键切换为纯黑曜石等宽 + `h/l/j/k/gg/G/?` 键盘导航的 **TUI 主题**。
+- **顺手连上你常用的软件**：授权一次 GitHub、Gmail、Notion、Discord 等服务，AI 就能在对话里直接查信息、看进度，也能配合入站 Webhook 自动响应事件。
 
-- **直接在 PHI 里运行 CLI**：macOS 内置原生 Ghostty 终端，通过应用标签页使用 CLI，减少在多个终端窗口间切换。
-- **集中管理模型与供应商**：管理 Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、ZCode 等工具的配置；具体接入方式因工具而异。
-- **让不同工具复用模型**：本地网关提供协议转换、模型聚合、故障转移与熔断。跨协议调用仍受上游模型能力限制。
-- **统一管理 MCP、Skills 与提示词**：按工具支持的方式同步，减少重复配置。
-- **看清会话与用量**：浏览会话，查看 Token、费用估算、缓存命中与趋势。实际账单以供应商为准。
+## 一眼分清：话题 vs 会话
 
-PHI 基于 **Tauri 2 + Rust + React + TypeScript**，界面支持简体中文、繁体中文、英文与日文。内嵌 Ghostty 终端目前仅支持 macOS；其他平台的 CLI 启动方式取决于平台集成。
+- **话题**：你在 PHI 里和 AI 伙伴或群组聊的对话。支持比方案、自动接力、记住项目习惯、改名和防误删。
+- **会话**：你以前在 Claude Code、Codex、Gemini CLI 等工具里聊过的历史记录。PHI 帮你汇总到一起，方便按项目搜索、查看和回去接着聊。
 
-## 本地优先，意味着什么
+## 隐私与安全
 
-PHI 的配置和统计数据默认保存在本机 `~/.phi/`，不需要 PHI 云端账号。**调用模型时，请求仍会发送到你配置的供应商**；更新检查、Skills 下载和你启用的远程同步也会访问相应服务。
-
-本地保存不等于加密保存。API Key、OAuth 数据、导出文件和备份可能包含敏感信息；存储方式取决于具体集成。PHI 也会根据你的操作写入 CLI 配置文件。使用前建议备份已有配置，详细边界见[安全策略](SECURITY.md)。
+- 所有配置、聊天记录、记忆和费用统计默认保存在你本机的 `~/.phi/`，**不需要注册 PHI 账号**。
+- 只有你真正发消息调用模型、或者使用你授权的外部软件时，数据才会发给对应的服务商。
+- 订阅登录凭证优先交给系统钥匙串保存。本地文件并不等于全盘加密，API 密钥、备份和导出文件仍需妥善保管，详见[安全策略](SECURITY.md)。
 
 <a id="download"></a>
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/GoatGit/phi/releases/latest)，按系统与架构选择安装包。可用产物以该版本的 Assets 为准。
+前往 [GitHub Releases](https://github.com/GoatGit/phi/releases/latest) 选择对应系统（手机端 Android 最新安装包：[mobile-v0.1.4 APK](https://github.com/GoatGit/phi/releases/download/mobile-v0.1.4/PHI-0.1.4-arm64-v8a.apk)，iOS 审核中）：
 
-| 系统 | 架构 | 安装方式 |
+| 系统 | 芯片 | 说明 |
 | --- | --- | --- |
-| macOS 13+ | Apple Silicon / Intel，通用二进制 | 下载 `.dmg` 并拖入 Applications，或使用 `.zip` |
-| Windows 10 / 11 | x64 / ARM64 | `.msi` 安装器，或 `Portable.zip` 便携版 |
-| Linux | x64 / ARM64 | `.AppImage`、`.deb` 或 `.rpm` |
+| macOS 13+ | Apple Silicon / Intel | 下载 `.dmg` 拖入「应用程序」，或下载 `.zip`（内置原生终端） |
+| Windows 10 / 11 | x64 / ARM64 | 提供 `.msi` 安装版和 `Portable.zip` 便携版 |
+| Linux | x64 / ARM64 | 提供 `.AppImage`、`.deb` 或 `.rpm` |
 
-Windows 安装包目前没有 Authenticode 签名，SmartScreen 可能提示「未知发布者」；签名状态与各平台真机验证范围见[已知限制](docs/known-limitations.md)。
+Windows 安装包目前未购买代码签名，系统可能提示「未知发布者」；各平台测试情况见[已知限制](docs/known-limitations.md)。
 
-应用内「检查更新」会打开 GitHub Releases；当前未启用应用内自动安装更新。macOS 如提示签名或来源异常，请先核对下载来源与对应发布说明，再通过 Issue 反馈。
+## 独立本地网关与无头守护进程
 
-## 第一次使用
+不想开桌面窗口，或想把其他 CLI / IDE / SDK 直接挂到 PHI 的故障切换、缓存与成本账本上：
 
-1. 安装 PHI，在「应用」页确认要使用的 CLI 已安装并能正常运行。
-2. 在供应商管理中添加 API 端点与凭据，或使用相应集成支持的登录方式。
-3. 为目标工具选择供应商与模型；需要协议转换或多供应商路由时，启用本地网关。
-4. 启动工具，发起一次简单请求，再检查会话和用量是否符合预期。
+```sh
+# macOS 可先配别名
+alias phi='/Applications/PHI.app/Contents/MacOS/phi'
 
-详细说明见[快速上手](docs/getting-started.md)。用 Codex 调用其他模型，可以从 [DeepSeek](docs/guides/codex-deepseek-routing-guide-zh.md)、[Kimi](docs/guides/codex-kimi-routing-guide-zh.md) 或 [Claude](docs/guides/codex-claude-routing-guide-zh.md) 的配置示例开始。
+# 1. 前台启动独立网关（仅监听回环地址）
+phi gateway start --port 15821
 
-## 从源码运行
+# 2. 在其他终端一键注入环境变量
+eval "$(phi gateway env)"
+# 或只给单个工具注入：eval "$(phi gateway env --app claude)"
 
-需要 Node.js（版本见 `.node-version`）、pnpm（版本见 `package.json`）、Rust（见 `rust-toolchain.toml`）、Go 1.26+（订阅引擎是 Go 侧车，`pnpm dev` 会自动编译它）及 [Tauri 2 平台依赖](https://v2.tauri.app/start/prerequisites/)。macOS 还需要 Python 3.12+ 和 Xcode Command Line Tools。
+# 3. 后台无头常驻（适合 Mac mini / 服务器）
+phi daemon start --with-gateway
+phi daemon status
+phi daemon stop
+```
+
+## 三步上手
+
+1. **装好就聊**：打开软件，左侧已经准备好 **总管** 和几个常用助手，点开就能说话。
+2. **填上你的模型**：点左下角「模型」图标，加上你的 API 密钥或订阅账号；想让 AI 查邮件/看 GitHub，再去「工具 → 连接器」授权。
+3. **打开一个项目**：点左侧「工作区」旁边的 `+` 选一个文件夹，就能把聊天、任务、检查、终端全收进去。
+
+更多示例：[快速上手](docs/getting-started.md) · [用 Codex 接 DeepSeek](docs/guides/codex-deepseek-routing-guide-zh.md) · [接 Kimi](docs/guides/codex-kimi-routing-guide-zh.md) · [接 Claude](docs/guides/codex-claude-routing-guide-zh.md)。
+
+## 常见问题
+
+**软件收费吗？送额度吗？** 软件开源免费，不送免费额度。你填自己的模型账号或密钥，费用由对应服务商收取。
+
+**Windows / Linux 也能派任务吗？** 可以。三个系统都能聊天、派任务、看结果、记账；macOS 额外内置了原生终端窗口。
+
+**可以独立作为本地网关给其他工具用吗？** 可以。运行 `phi gateway` 即可在回环地址启动完整本地网关，再执行 `eval "$(phi gateway env)"` 即可把 Claude Code / Codex / Gemini CLI 或其他兼容客户端零侵入接入 PHI 的故障切换、缓存与账本；无头环境可用 `phi daemon start --with-gateway`。
+
+**多机联网现在能用了吗？** 已经可用。打开侧栏底部的「**多端中心**」，通过 6 位一次性配对码与另一台电脑或 iOS / Android 手机建立端到端加密 P2P 直连（无 PHI 账号与云端消息存储）。
+
+**为什么源码里还能看到 CC Switch？** PHI 基于 [CC Switch](https://github.com/farion1231/cc-switch) 早期快照（v4.0.8）独立发展而来，此后不再合并上游更新。详见 [Fork 基线](FORK-BASELINE.md)。
+
+## 开发者：从源码运行
+
+需要 Node.js（`.node-version`）、pnpm（`package.json`）、Rust（`rust-toolchain.toml`）、Go 1.26+ 及 [Tauri 2 环境依赖](https://v2.tauri.app/start/prerequisites/)；macOS 还需 Python 3.12+ 与 Xcode Command Line Tools。
 
 ```sh
 git clone https://github.com/GoatGit/phi.git
@@ -74,40 +105,16 @@ cd phi
 corepack enable
 pnpm install --frozen-lockfile
 
-# 仅 macOS：首次启动前构建内嵌终端 SDK
+# 仅 macOS：首次构建内嵌终端 SDK
 python3 scripts/build_ghostty.py
 
 pnpm dev
 ```
 
-`pnpm dev` 会启动桌面应用并使用本机配置。需要隔离调试数据时，在启动前设置 `PHI_TEST_HOME` 为工作区内的测试目录，例如 macOS / Linux 下执行 `export PHI_TEST_HOME="$PWD/tmp/phi-dev-home"`。它是路径覆盖机制，不是操作系统沙箱。
-
-只做前端开发可运行 `pnpm dev:renderer`，但浏览器不能提供真实 Tauri IPC 或原生终端。打包、Windows / Linux 依赖与测试隔离方式见[贡献指南](CONTRIBUTING.md)，Ghostty 构建见[终端开发文档](scripts/ghostty/README.md)。
-
-## 文档与参与贡献
-
-- [文档导航](docs/README.md)：上手指南、模型路由示例与设计资料。
-- [贡献指南](CONTRIBUTING.md)：开发环境、架构、验证命令与 PR 约定。文档修正、翻译和可复现的 Bug 报告同样欢迎。
-- [获取帮助](SUPPORT.md) · [报告 Bug](https://github.com/GoatGit/phi/issues/new?template=bug_report.yml) · [提出建议](https://github.com/GoatGit/phi/issues/new?template=feature_request.yml)。
-- [更新日志](CHANGELOG.md) · [发布记录](https://github.com/GoatGit/phi/releases)。
-- 参与社区请遵守[行为准则](CODE_OF_CONDUCT.md)；安全漏洞请通过[私密渠道](SECURITY.md#reporting-a-vulnerability--报告漏洞)报告。
-
-<a id="faq"></a>
-
-## 常见问题
-
-**需要购买 PHI 的模型服务吗？** 你使用自己配置的供应商与凭据，相关费用和服务条款由供应商决定。PHI 不提供免费模型额度。
-
-**可以把任意模型用于任意工具吗？** 网关能够转换部分协议，但工具调用、图片、推理和上下文限制仍取决于目标模型与适配器。请先用一个小任务验证。
-
-**已有的 CLI 配置会受影响吗？** 配置管理和网关接入可能写入工具的配置文件。先备份，再逐个工具启用；具体模式见贡献指南。旧 `~/.cc-switch/` 数据不会自动迁移。
-
-**为什么源码里还有 CC Switch？** PHI 从 [CC Switch](https://github.com/farion1231/cc-switch) 的一次性快照独立发展而来，快照自报版本为 v4.0.8，此后不回合并上游。历史资料和版权归属保留原名，详见 [Fork 基线](FORK-BASELINE.md)。
+需要隔离测试数据时，启动前设置 `PHI_TEST_HOME`（例如 `export PHI_TEST_HOME="$PWD/tmp/phi-dev-home"`）；打包本地 macOS 应用运行 `pnpm build:local`。详情见[贡献指南](CONTRIBUTING.md)。
 
 ## 许可与致谢
 
-PHI 使用 [MIT 许可证](LICENSE)，保留上游 CC Switch 作者 Jason Young 的版权声明，并感谢 PHI 的所有贡献者。
+采用 [MIT 许可证](LICENSE)，保留上游 CC Switch 作者 Jason Young 的版权声明，感谢所有贡献者。内嵌 macOS 终端基于 [Ghostty](scripts/ghostty/README.md)（[MIT 许可证](scripts/ghostty/GHOSTTY-LICENSE)）。
 
-macOS 内嵌终端基于 [Ghostty](scripts/ghostty/README.md)，其 [MIT 许可证](scripts/ghostty/GHOSTTY-LICENSE)与依赖许可随打包资源保留。各第三方组件仍遵循各自的许可证。
-
-界面里出现的第三方应用名称与图标（应用连接列表、图标资源 `src/icons/extracted/`，以及官网的「支持的应用」板块）是各自所有者的商标，仅用于说明 PHI 兼容哪些应用，不代表任何形式的官方背书、赞助或合作。
+页面和软件里出现的第三方名称与图标归各自所有，仅用于说明兼容哪些工具，不代表官方背书或合作。

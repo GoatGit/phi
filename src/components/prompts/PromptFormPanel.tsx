@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert } from "lucide-react";
+import { CircleAlert } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,

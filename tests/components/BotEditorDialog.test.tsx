@@ -174,9 +174,102 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.click(geminiItem);
 
     await waitFor(() => {
-      expect(onUpdateBotEngine).toHaveBeenCalledWith(bot, "gemini");
+      expect(onUpdateBotEngine).toHaveBeenCalledWith(bot, "gemini", null);
     });
     expect(trigger.textContent).toContain("Gemini CLI");
+  });
+
+  it("引擎存在多个可用模型时，可通过二级菜单直接切换底层引擎与具体模型", async () => {
+    const bot: RouterAgent = {
+      id: "bot-submenu",
+      name: "架构师",
+      avatar: "avatar-01",
+      description: "",
+      appId: "codex",
+      prompt: "",
+      model: "",
+      arguments: [],
+      outcome: "",
+      boundary: "",
+      askUserWhen: [],
+      steps: [],
+      constraints: [],
+      completion: { result: "", evidence: [] },
+      pinned: true,
+      defaultWorkspace: null,
+    };
+    const thread: BotThread = {
+      id: "thr-submenu",
+      targetKind: "bot",
+      targetId: bot.id,
+      title: "二级菜单切换模型",
+      workspaceRoot: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
+    vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    vi.spyOn(botsApi, "engineCatalog").mockResolvedValue([
+      {
+        id: "claude",
+        label: "Claude Code",
+        activeModel: "claude-opus-4-6",
+        availableModels: ["claude-opus-4-6", "claude-sonnet-4-6"],
+        configured: true,
+        nodeId: "local",
+      },
+      {
+        id: "codex",
+        label: "Codex",
+        activeModel: "gpt-5.3-codex",
+        availableModels: ["gpt-5.3-codex"],
+        configured: true,
+        nodeId: "local",
+      },
+    ]);
+    vi.spyOn(superAgentApi, "agentModels").mockResolvedValue({
+      models: ["gpt-5.3-codex"],
+      overridable: true,
+    });
+    const onUpdateBotEngine = vi.fn(async () => undefined);
+
+    renderWithProviders(
+      <BotChatPage
+        targetKind="bot"
+        bot={bot}
+        group={null}
+        allBots={[bot]}
+        workspaces={[]}
+        onEditBot={vi.fn()}
+        onEditGroup={vi.fn()}
+        onUpdateBotEngine={onUpdateBotEngine}
+      />,
+    );
+
+    const trigger = await screen.findByRole("button", {
+      name: "切换当前 Bot 底层引擎",
+    });
+    await userEvent.click(trigger);
+
+    const claudeSubTrigger = await screen.findByRole("menuitem", {
+      name: "Claude Code",
+    });
+    await userEvent.hover(claudeSubTrigger);
+
+    const sonnetItem = await screen.findByRole("menuitem", {
+      name: "claude-sonnet-4-6",
+    });
+    await userEvent.click(sonnetItem);
+
+    await waitFor(() => {
+      expect(onUpdateBotEngine).toHaveBeenCalledWith(
+        bot,
+        "claude",
+        "claude-sonnet-4-6",
+      );
+    });
+    expect(trigger.textContent).toContain("Claude Code");
+    expect(trigger.textContent).toContain("claude-sonnet-4-6");
   });
 
   it("群组未显式指定 Bot 时，输入框引擎选择器默认指向群组 Lead Bot 且可直接切换底层引擎", async () => {
@@ -261,7 +354,7 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.click(codexItem);
 
     await waitFor(() => {
-      expect(onUpdateBotEngine).toHaveBeenCalledWith(leadBot, "codex");
+      expect(onUpdateBotEngine).toHaveBeenCalledWith(leadBot, "codex", null);
     });
     expect(trigger.textContent).toContain("Codex");
   });

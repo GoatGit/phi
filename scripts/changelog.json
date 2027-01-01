@@ -1,5 +1,140 @@
 [
   {
+    "version": "2.0.8",
+    "date": "2026-12-30",
+    "items": {
+      "zh": [
+        "新增 Lead 任务编排计划：支持预检、群聊审批门禁与周期执行，并修复路由器向侧车透传 assignees 及规范化指定 Bot 引擎名。",
+        "强化网关与计费准确性：/v1/responses WebSocket 回合接入账本与网关观测，显式声明 input_token_semantics 消除双重扣缓存与外部用量重复记账，修复 count_only 虚高预占，仅对可证未计费的失败原因释放预占（保留 timeout/transport/5xx/未知错误），并同步释放熔断器 HalfOpenPermitGuard。",
+        "加固认证、多端推送与跨节点安全：Bot 凭据改用独立随机 HMAC 密钥，Push Broker 统一小写 nodeId、默认 fail-closed 验签、限制流式请求体 64 KiB 并持久化防重放 nonce 与分页清理，桌面端实时撤销远端对等节点权限。",
+        "加固工作树与远端执行脚本：DeliveryGuard 统一置于 TICK_LOCK 之前，repair_head 与 owns_path 防御软链接与越界，remove() 前置校验归档锁定与 phi/ 分支名，归档恢复禁用 fsmonitor 并支持失败回滚与孤儿清理，runtime_jobs/cloud/flow 强化私密文件打开、filter/textconv 拦截、64 MiB 输出上限与进程组清理，PR 审阅标签过滤 bidi 控制字符并剥离 GH_HOST。",
+        "修复桌面端与移动端体验缺陷：修复 RemoteModel 在失败/中断回合清空用户输入、DispatchPool 异常日期崩溃与双击提交、ReviewQueue/FirstRunNoticeDialog/TasksTab 并发竞态与错误日志、wakeInbox 跨节点 ID 冲突，以及 Zellij 0.46.0 退出码检测与路由流转重复完成图标。"
+      ],
+      "en": [
+        "Added Lead task orchestration plans with preflight checks, group approval gates, and recurring cycles, plus router assignee forwarding and canonical engine naming for assigned bots.",
+        "Improved gateway and billing accuracy: wrapped /v1/responses WebSocket turns in ledger/gateway observers, added explicit input_token_semantics to eliminate double cache subtraction and duplicate external usage rows, fixed phantom count_only holds, restricted failed hold release to provably unbilled reasons (keeping timeout/transport/5xx/unknown held), and fixed synchronous HalfOpenPermitGuard release.",
+        "Hardened auth, push broker, and mesh security: moved bot credentials to a dedicated CSPRNG HMAC key, normalized Push Broker nodeId to lowercase with fail-closed signatures, capped streaming bodies at 64 KiB with persistent nonce replay protection and paginated alarm cleanup, and added live inbound peer revocation.",
+        "Hardened worktrees and remote runtime scripts: ordered DeliveryGuard before TICK_LOCK, blocked symlinks and oversized owner files in repair_head/owns_path, validated archive pins and phi/ branch refs before beforeRemove, disabled fsmonitor on archive restore with rollback/orphan cleanup, enforced O_NOFOLLOW/filter/textconv/64 MiB/pgid guards in runtime_jobs/cloud/flow, stripped bidi chars in PR labels, and removed GH_HOST/GH_ENTERPRISE_TOKEN.",
+        "Fixed desktop and mobile bugs: preserved RemoteModel prompt on failed/interrupted turns even when turn advances, prevented DispatchPool invalid date crashes and double submits, guarded ReviewQueue/FirstRunNoticeDialog/TasksTab races and wakeInbox cross-node collisions, fixed Zellij 0.46.0 missing-session detection, and cleaned duplicate check icons in routing flow."
+      ],
+      "ja": [
+        "Lead タスク計画機能を追加し、事前点検・グループ承認ゲート・周期実行に対応。ルーターからサイドカーへの assignees 受け渡しと Bot エンジン名正規化も修正しました。",
+        "ゲートウェイと課金精度を改善：/v1/responses WebSocket を台帳・観測対象へ統合し、input_token_semantics の明示化で二重キャッシュ控除と重複記録を解消。count_only 仮押さえ残留、失敗時の解放対象限定（timeout/transport/5xx/不明は保持）、HalfOpenPermitGuard の同期解放を修正しました。",
+        "認証・プッシュ・メッシュ安全性を強化：Bot 認証に専用 CSPRNG HMAC 鍵を採用。Push Broker の nodeId 小文字化・署名 fail-closed・64 KiB 上限・nonce 永続化とページ分割掃除、接続中ピアの即時失効を実装しました。",
+        "ワークツリーと遠隔スクリプトを強化：DeliveryGuard を TICK_LOCK より先に取得し、repair_head/owns_path のシンボリックリンク検証、remove() のピン/ブランチ事前検証、復元時の fsmonitor 無効化とロールバック、runtime_jobs/cloud/flow の安全検証・64 MiB 上限・pgid 掃除、bidi 文字除去と GH_HOST 剥離を実施しました。",
+        "デスクトップとモバイルの不具合を修正：RemoteModel の失敗/中断時プロンプト消失、DispatchPool の不正日時例外と二重送信、ReviewQueue/FirstRunNoticeDialog/TasksTab 競合、wakeInbox のノード間 ID 衝突、Zellij 0.46.0 終了判定、ルーティング表示の重複アイコンを修正しました。"
+      ]
+    }
+  },
+  {
+    "version": "2.0.7",
+    "date": "2026-12-27",
+    "items": {
+      "zh": [
+        "强化本地模型网关数据面：增加请求解压输出上限（413）、非法 JSON 返回 400、修复 Anthropic→Chat 流式双重扣缓存少计费与截断伪造正常结束、支持瞬态 DB 错误后账本自动探活恢复、熔断器 Open 态不延冷却、LeastUsed 单时间戳稳定排序、WebSocket 命名空间校验与响应体上限，并修复 7 文件将 \"error\": null 误判为错误。",
+        "加固安全与稳定性边界：Ed25519 私钥改为原子 0600 写入、OAuth 回调 HTML 转义与 state 先验、DCR 三端点校验与全平台浏览器 URL 协议校验、Bot 记忆压缩改传真实工作区路径、fs.write 拦截构建/CI/脚本等敏感路径、入站流增加并发上限、修复 Codex 静默父会话 fork 漏账并预过滤 JSON 行。",
+        "修复前端数据与生命周期缺陷：修复托盘导航布尔反转、SQL 全库导入全量刷新缓存、供应商查询不再吞错清空缓存、用量余额按供应商隔离防止串卡、全部 useUsage* hook 透传 enabled、语音录制双击竞态与卸载泄漏、分屏关闭部分失败状态分裂及终端 Ctrl+\\ 与输入框快捷键冲突。",
+        "优化界面视觉、交互与核心卖点表达：清理 12 个组件中的 bg-surface-alt 死类与 var()/opacity 失效修饰符、TUI / 搜索支持中英日繁、命令面板补齐多端中心与用量账本直达、收件箱 toast 显示标题且失败不闪退、多端中心与官网强化「可靠性成绩单 + 零正文控制面 + 易读 L0–L3」并补齐 UpdateReadyDialog 四语种翻译。",
+        "修复 sidecar/package.json 在 Node 24 下必挂的测试脚本、worktree .worktrees 软链接防护、control ensure_allowed fail-closed、task_specs 休眠跳过补跑与 noise 日志过滤扩展。"
+      ],
+      "en": [
+        "Hardened the local model gateway data plane: bounded request decompression (413), 400 on malformed JSON, fixed Anthropic-to-Chat double cache subtraction and truncated EOF handling, automatic ledger recovery after transient DB errors, Open-state cooldown protection, single-timestamp LeastUsed sorting, WebSocket namespace/body guards, and ignoring JSON \"error\": null across 7 files.",
+        "Strengthened security and reliability boundaries: atomic 0600 Ed25519 key creation, escaped OAuth callback HTML with state-first check, DCR endpoint & cross-platform browser URL validation, real workspace_root for bot memory consolidation, expanded fs.write RCE-path blocking, per-connection inbound stream cap, and settled quiet-parent Codex fork sync with line prefiltering.",
+        "Fixed frontend data & lifecycle bugs: inverted tray navigation lock, full query invalidation on SQL import, provider cache preservation on error, per-provider usage last-good scoping, options.enabled across all useUsage* hooks, voice recorder race/unmount cleanup, partial split-pane close sync, and terminal/IME shortcut guards.",
+        "Refined UI tokens, interactions, and positioning: replaced dead bg-surface-alt and var()/opacity classes across 12 components, enabled cross-locale TUI '/' search, added Devices Hub & Usage Ledger shortcuts to Command Palette, kept TaskInbox drawer on detail load error with title toasts, highlighted Reliability Scorecard and zero-payload P2P mesh, and added missing UpdateReadyDialog translations.",
+        "Fixed sidecar npm test on Node 24, symlinked .worktrees removal guard, fail-closed control ensure_allowed, MissedTickBehavior::Skip on task_specs timers, and expanded noisy log filtering."
+      ],
+      "ja": [
+        "ローカルモデルゲートウェイを強化：リクエスト展開上限（413）、不正 JSON の 400 返却、Anthropic→Chat の二重キャッシュ控除と切断誤終了の修正、一時的 DB エラー後の台帳自動復旧、Open 状態の冷却延長防止、LeastUsed 単一時刻ソート、WebSocket 検証と上限、7 ファイルでの \"error\": null 誤判定修正。",
+        "セキュリティと安定性を強化：秘密鍵のアトミック 0600 作成、OAuth コールバックの HTML エスケープと state 先行検証、DCR/ブラウザ URL 検証、Bot メモリ圧縮の実パス修正、fs.write 危険パス遮断、受信ストリーム同時数制限、Codex 静默後分岐ロールアウトの同期対応。",
+        "フロントエンドの不具合修正：トレイ遷移ロック反転、SQL 全量インポート後のキャッシュ更新、プロバイダー取得エラー時のキャッシュ保持、残高フォールバック分離、全 useUsage* での enabled 対応、音声録音競合/解放漏れ、分割閉鎖の部分失敗、IME/Ctrl+\\ ショートカット競合を修正。",
+        "UI と訴求表現を改善：12 コンポーネントの無効クラスと var()/opacity を整理、TUI の '/' 検索を多言語対応、コマンドパレットにデバイスハブと利用状況を追加、受信箱トーストにタイトル表示、信頼性スコアカードと本文なし P2P 制御面を訴求し、UpdateReadyDialog の不足翻訳を追加。",
+        "Node 24 で失敗していた sidecar テストスクリプト、.worktrees シンボリックリンク保護、control ensure_allowed の fail-closed 化、タイマーの MissedTickBehavior::Skip、ログフィルタ拡張を実施。"
+      ]
+    }
+  },
+  {
+    "version": "2.0.6",
+    "date": "2026-12-26",
+    "items": {
+      "zh": [
+        "新增治理中心（Company Brain）与 Lead 六大管理职能（巡检、质检、财务预算、复盘提案、Bot 记分卡、1 页纸日报），独立持久化于 company_brain.json，支持定时自动落盘与零正文移动端唤醒。",
+        "上线金手指全域任务提炼与执行链路，支持从多端输入及 GitHub Issue / PR 评审一键转入基于工作树的任务卡片，并加固 URL 解析、UTF-8 解码与跨标签保存边界。",
+        "面向百人级并发团队大幅降低注意力占用：收件箱按失败置顶与折叠已完成、审阅队列新增 3 行 TL;DR 与 j/k/a/r/p/o 键盘分诊、侧栏新增舰队脉搏与实时状态点、全面接入 router:updated 实时推送与 30s 防抖手机唤醒。",
+        "加固批量通过、托盘快捷操作与审阅快捷键安全门禁，阻止误通过失败或未合并任务，修复 company_brain.json 并发与损坏覆盖风险、Bot 克隆状态错位、后台定时器并发与移动端 Diff 重置问题。",
+        "优化侧栏 Bot 筛选置顶与折叠入口、数字输入草稿缓冲、空状态与无障碍标签，并补齐多项确定性单测。"
+      ],
+      "en": [
+        "Added Governance Center (Company Brain) with six Lead governance roles (patrol, quality audit, FinOps, postmortem proposals, bot scorecard, and daily 1-page digest), persisted independently with scheduled digest generation and zero-body mobile wake notifications.",
+        "Shipped Golden Finger universal task distillation across surfaces plus one-click GitHub Issue/PR conversion into worktree-based tasks, hardening URL authority parsing, UTF-8 decoding, and tab-switch save guards.",
+        "Reduced attention overhead for large agent fleets with failed-first inbox buckets, 3-line review TL;DR cards, j/k/a/r/p/o keyboard triage, sidebar Fleet Pulse and live status dots, router:updated push sync, and 30s debounced mobile wakes.",
+        "Hardened batch accept, tray quick actions, and review hotkeys against swallowing failed or unmerged items; fixed company_brain.json race/corruption safety, bot clone state, scheduler concurrency, and mobile diff reset bugs.",
+        "Improved sidebar bot filtering and collapsed Governance access, buffered numeric inputs, accessibility roles, empty states, and regression test coverage."
+      ],
+      "ja": [
+        "ガバナンスセンター（Company Brain）と 6 つの管理機能（巡回・品質監査・FinOps・振り返り提案・Bot スコアカード・1 ページ日報）を追加し、独立保存・定時日報生成・本文なしモバイル起動通知に対応しました。",
+        "どこからでもタスクを抽出・実行できる機能と GitHub Issue / PR のワークツリータスク化を追加し、URL 解析・UTF-8 デコード・タブ切替時の保存保護を強化しました。",
+        "大規模フリートの負荷を削減するため、失敗優先の受信箱・3 行 TL;DR カード・j/k/a/r/p/o キーボード仕分け・サイドバーのフリート脈拍と状態ドット・リアルタイム更新・30 秒デバウンス通知を導入しました。",
+        "一括承認・トレイ操作・仕分けショートカットの安全保護を強化し、company_brain.json の破損/競合リスク、Bot 複製状態、タイマー競合、モバイル Diff リセット不具合を修正しました。",
+        "サイドバー検索の配置改善、数値入力のバッファリング、アクセシビリティ、空状態表示、回帰テストを充実させました。"
+      ]
+    }
+  },
+  {
+    "version": "2.0.5",
+    "date": "2026-12-25",
+    "items": {
+      "zh": [
+        "新增纯 TUI 终端主题（黑曜石等宽平面 + 琥珀提示符 + h/l/j/k/gg/G/? 分区键盘导航），并精简全站外层浮框与远端输入框双顶线。",
+        "新增 phi gateway 独立本地网关（start / env / status）与 phi daemon start --with-gateway 无头常驻模式，任意兼容 CLI / IDE / SDK 可直接接入故障切换、缓存与成本账本。",
+        "重塑 macOS 托盘面板为「待办 / 设备 / 网关」三栏，并在托盘与用量页补齐真实「故障切换救回 / 成功率 / 缓存命中读取」指标。",
+        "左侧「设备」入口与页面统一更名为「多端中心」，补齐全套自绘 PhiIcons 图标系统。",
+        "修复远端工作区选择器与 headless 写入授权问题，并全面更新官网（usephi.dev）真实界面切换窗口、24 款带 Logo 支持工具墙与 README。"
+      ],
+      "en": [
+        "Added a pure TUI terminal theme (obsidian monospace planes, amber prompt, and h/l/j/k/gg/G/? pane-aware keyboard navigation) and removed redundant outer and composer borders.",
+        "Added standalone phi gateway (start / env / status) and headless phi daemon start --with-gateway so any compatible CLI, IDE, or SDK can plug into failover, caching, and the cost ledger.",
+        "Redesigned the macOS tray panel into Inbox / Devices / Gateway and surfaced live failover rescues, reliability, and cache-read metrics in both tray and usage views.",
+        "Renamed the Devices hub page to Devices Hub and completed migration to the bespoke PhiIcons system.",
+        "Fixed remote workspace selection and headless write permissions, and updated usephi.dev with a real interface switcher, 24 tool logos, and refreshed READMEs."
+      ],
+      "ja": [
+        "純 TUI ターミナルテーマ（オブシディアン等幅面・アンバープロンプト・h/l/j/k/gg/G/? ペイン別操作）を追加し、重複枠線を簡素化しました。",
+        "独立ローカルゲートウェイ phi gateway（start / env / status）とヘッドレス phi daemon start --with-gateway を追加し、任意の CLI / IDE / SDK から自動切替・キャッシュ・台帳を利用可能にしました。",
+        "macOS トレイパネルを「受信箱 / デバイス / ゲートウェイ」に刷新し、トレイと利用状況画面にフェイルオーバー救済・成功率・キャッシュ読込指標を追加しました。",
+        "「デバイス」画面を「デバイスハブ」へ改称し、独自 PhiIcons アイコンセットへの移行を完了しました。",
+        "遠隔ワークスペース選択とヘッドレス書込権限を修正し、公式サイト（usephi.dev）を実画面スイッチャー・24 ツールロゴ・新 README に更新しました。"
+      ]
+    }
+  },
+  {
+    "version": "2.0.1",
+    "date": "2026-12-22",
+    "items": {
+      "zh": [
+        "路由页改为双通道总览：上方是经 PHI 的路由组，下方是不经 PHI 的直连；提供商与订阅合并成一张卡，点开看具体模型。",
+        "同一应用被多个 Bot 同时使用时显示并发数；点击正在进行的请求，大图会高亮它走过的整条路径。",
+        "输入框的引擎菜单支持二级选择：先选引擎，再选具体模型，每个 Bot 单独记住，选「跟随引擎默认」即可恢复。",
+        "订阅账号可一键直连；ChatGPT 订阅登录自动沿用系统代理，减少地区限制报错。",
+        "修复侧栏同时出现两个选中项、二级菜单被裁切看不到等问题；官网迁移到 usephi.dev。"
+      ],
+      "en": [
+        "The routing page is now a two-lane map: route groups through PHI on top, direct links that bypass PHI below; each provider or subscription is one card you can expand to see models.",
+        "When several bots use the same app at once, nodes show the live count; click an in-flight request to highlight its full path on the map.",
+        "The composer engine menu now has a submenu: pick an engine, then a specific model; each bot remembers it, and \"Follow engine default\" resets it.",
+        "Subscriptions can be connected directly in one click; ChatGPT subscription sign-in now follows the system proxy to avoid region errors.",
+        "Fixed the sidebar showing two selected items and submenus being clipped; the website moved to usephi.dev."
+      ],
+      "ja": [
+        "ルーティング画面を二車線表示に。上段は PHI 経由のルートグループ、下段は PHI を通らない直結。提供元とサブスクは 1 枚のカードにまとめ、展開してモデルを確認できます。",
+        "同じアプリを複数の Bot が同時に使うと並列数を表示。進行中のリクエストをクリックすると、図上で経路全体を強調表示します。",
+        "入力欄のエンジンメニューにサブメニューを追加。エンジンを選んでから具体的なモデルを指定でき、Bot ごとに記憶します。「エンジンの既定に従う」で元に戻せます。",
+        "サブスクをワンクリックで直結可能に。ChatGPT サブスクのログインはシステムプロキシを使い、地域制限エラーを減らしました。",
+        "サイドバーで選択が二重になる問題とサブメニューが切れる問題を修正。公式サイトは usephi.dev に移転しました。"
+      ]
+    }
+  },
+  {
     "version": "1.3.0",
     "date": "2026-11-25",
     "items": {

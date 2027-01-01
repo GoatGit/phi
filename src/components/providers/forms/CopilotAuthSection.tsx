@@ -19,7 +19,7 @@ import {
   AlertTriangle,
   CircleAlert,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { useCopilotAuth } from "./hooks/useCopilotAuth";
 import {
   ManagedAccountRemoveDialog,

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+  Trash2,
+  X,
+} from "@/components/icons/phiIconSet";
 
 import {
   SessionDiff,
@@ -14,6 +20,11 @@ import {
   type WorktreeFileView,
 } from "@/lib/api/superAgent";
 import { cn } from "@/lib/utils";
+import {
+  DIFF_NOTE_SUBMIT_HINT,
+  isDiffNoteCancelShortcut,
+  isDiffNoteSubmitShortcut,
+} from "@/lib/diffShortcuts";
 
 /** 只读文件上下文单次分页加载的行数。 */
 const FILE_VIEW_PAGE_SIZE = 200;
@@ -380,6 +391,16 @@ export function RunDiffSection({
                 autoFocus
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (isDiffNoteSubmitShortcut(event)) {
+                    event.preventDefault();
+                    void submit();
+                  } else if (isDiffNoteCancelShortcut(event)) {
+                    event.preventDefault();
+                    setPending(null);
+                    setDraft("");
+                  }
+                }}
                 placeholder={t("tasks.review.notePlaceholder")}
                 rows={2}
                 className="w-full resize-y rounded-[6px] border border-border bg-canvas px-2 py-1 text-caption text-fg-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -402,6 +423,9 @@ export function RunDiffSection({
                 >
                   {t("tasks.review.cancel")}
                 </Button>
+                <span className="ms-auto text-[10.5px] text-fg-3">
+                  {DIFF_NOTE_SUBMIT_HINT}
+                </span>
               </div>
             </div>
           ) : null}

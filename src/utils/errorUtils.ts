@@ -128,3 +128,75 @@ export const translateMcpBackendError = (
 
   return "";
 };
+
+const HUMAN_ERROR_CODES: Record<string, string> = {
+  "invalid-directory": "目录不存在或无法访问，请检查路径或重新选择文件夹。",
+  "invalid-arguments": "启动参数格式有误，请检查引号或参数配置。",
+  "unsupported-platform": "当前操作系统暂不支持此操作。",
+  "zellij-missing": "未检测到 zellij，请先安装或切换执行后端。",
+  "zellij-timeout": "操作 zellij 会话超时，请稍后重试。",
+  "terminal-limit": "终端数量已达上限，请先关闭部分闲置终端。",
+  "terminal-still-running": "终端仍在运行中，请先停止后再试。",
+  "terminal-access-denied": "没有权限访问该终端会话。",
+  "terminal-engine-unavailable": "内置终端引擎当前不可用。",
+  "no-worktree": "该任务尚未创建独立工作树。",
+  "main-worktree-dirty": "主工作区存在未提交改动，请先提交或暂存后再合并。",
+  "nothing-to-deliver": "当前分支没有可合并的新改动。",
+  "path-outside-worktree": "文件路径超出当前工作树范围。",
+  "path-outside-workspace": "文件路径超出当前工作区范围。",
+  "path-forbidden": "该路径受保护，不允许访问。",
+  "file-not-found": "目标文件不存在。",
+  "not-a-git-repo": "当前目录不是 Git 仓库。",
+  "invalid-path": "路径格式无效。",
+  "p2p-paused": "多端 P2P 同步已暂停，请先在「多端中心」恢复连接。",
+  cancelled: "操作已取消。",
+  "thread-not-found": "对话话题不存在或已被删除。",
+  "bot-not-found": "找不到对应的 Bot。",
+  "group-not-found": "找不到对应的协作群组。",
+  "task-spec-not-found": "找不到对应的任务规则。",
+  "empty-attachment": "附件内容为空，无法添加。",
+  "attachment-too-large": "附件超过 10MB 大小限制。",
+  "invalid-attachment-name": "附件文件名无效。",
+  "gh-cli-missing": "未检测到 GitHub CLI（gh），请先安装并登录。",
+  "missing-cli": "未检测到所需的命令行工具。",
+  "daemon-lock-busy": "后台守护进程正在操作中，请稍后重试。",
+  "daemon-start-timeout": "后台守护进程启动超时。",
+  "invalid-link": "链接格式无效。",
+  "artifact-not-found": "未找到对应的产物文件。",
+  "git-timeout": "Git 操作超时，请检查仓库状态后重试。",
+  "workspace-not-dir": "工作区路径不是有效目录。",
+  "workspace-not-registered": "该目录尚未注册为工作区。",
+  "no-branch": "未找到对应的分支。",
+  "worktree-branch-changed":
+    "任务工作树的分支或提交已变化，请重新核对改动后再交付。",
+  "same-branch": "源分支与目标分支相同，无需合并。",
+  "main-detached-head": "主仓库当前处于游离 HEAD 状态，请先切回分支。",
+  "empty-prompt": "消息内容不能为空。",
+  "message-content-empty": "消息内容不能为空。",
+  "message-content-too-long": "消息内容过长，请精简后再发送。",
+};
+
+/** 将后端原始 kebab-case 错误码或引擎前缀转为可读中文提示。 */
+export function humanizeError(error: unknown): string {
+  const raw = (extractErrorMessage(error) || String(error ?? "")).trim();
+  if (!raw) return "操作失败，请稍后重试。";
+  if (HUMAN_ERROR_CODES[raw]) return HUMAN_ERROR_CODES[raw];
+  for (const prefix of [
+    "agy-empty-reply:",
+    "agy-not-found:",
+    "agy-failed:",
+    "agy-spawn-failed:",
+    "router-sidecar-missing:",
+  ]) {
+    if (raw.startsWith(prefix)) {
+      return raw.slice(prefix.length).trim() || "模型调用失败，请稍后重试。";
+    }
+  }
+  if (raw.startsWith("permission-denied:")) {
+    return `远端设备未授予所需权限（${raw.slice("permission-denied:".length).trim()}）。`;
+  }
+  if (raw.startsWith("cli-not-found:")) {
+    return `未在本机检测到 CLI 工具：${raw.slice("cli-not-found:".length).trim()}。`;
+  }
+  return raw;
+}

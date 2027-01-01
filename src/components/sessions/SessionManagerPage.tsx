@@ -21,7 +21,7 @@ import {
   History,
   LayoutGrid,
   MoreHorizontal,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { useSessionSearch } from "@/hooks/useSessionSearch";
 import {
   piKeys,

@@ -7,6 +7,8 @@
  * 3. callback 跳转目标严格限制为 http://127.0.0.1 / http://localhost（防 Open Redirect）。
  */
 
+import { PHI_FAVICON_SVG } from "./favicon";
+
 export interface Env {
   BROKER_ORIGIN: string;
   GITHUB_CLIENT_ID?: string;
@@ -326,6 +328,16 @@ export default {
       return mcpJsonRpcErr(rpc.id, -32601, `Method not found: ${rpc.method}`);
     }
 
+    if (path === "/favicon.svg" || path === "/favicon.ico") {
+      return new Response(PHI_FAVICON_SVG, {
+        status: 200,
+        headers: {
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Cache-Control": "public, max-age=86400",
+        },
+      });
+    }
+
     if (path === "/health") {
       const configured = Object.entries(PROVIDERS)
         .filter(([, cfg]) => Boolean(cfg.clientId(env) && cfg.clientSecret(env)))
@@ -446,7 +458,7 @@ export default {
                   : JSON.stringify(createCfgData);
             if (createCfgResp.status === 404) {
               return new Response(
-                `<!doctype html><html lang="zh"><meta charset="utf-8"><title>暂不支持托管一键授权</title>` +
+                `<!doctype html><html lang="zh"><head><meta charset="utf-8"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><title>暂不支持托管一键授权</title></head>` +
                   `<body style="font-family:-apple-system,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">` +
                   `<div style="max-width:460px;text-align:center;padding:32px;border:1px solid #333;border-radius:16px;background:#1a1a1d">` +
                   `<h2 style="margin:0 0 12px;color:#f59e0b">${toolkitSlug} 暂不支持托管一键授权</h2>` +

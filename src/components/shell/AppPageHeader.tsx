@@ -50,7 +50,7 @@ export function AppPageHeader({
       className={cn(
         // w-full：页头本身不能按内容宽度收缩，否则「页签占满剩余宽度」时
         // 弹性分配没有确定的可用宽度，页签栏会缩到标签内容上
-        "phi-glass-header flex h-[52px] w-full shrink-0 items-center gap-5 border-b border-border pe-4 ps-6",
+        "phi-glass-header flex h-[52px] w-full shrink-0 items-center gap-5 border-b border-border pe-4 ps-6 max-md:gap-2 max-md:pe-3 max-md:ps-3",
         // 收起后只避让原生红绿灯：52px 图标轨 + 44px 留白。
         "[[data-sidebar-collapsed=true]~#content-area_&]:ps-[44px]",
         className,
@@ -64,7 +64,7 @@ export function AppPageHeader({
         {...DRAG_REGION_ATTR}
         className={cn(
           "flex min-w-0 items-center gap-2.5",
-          truncateTitle ? "flex-1" : "shrink-0",
+          truncateTitle && "flex-1",
         )}
       >
         {leading && (
@@ -82,18 +82,21 @@ export function AppPageHeader({
         )}
         {hasTitle && (
           <h1
+            title={typeof title === "string" ? title : undefined}
             {...DRAG_REGION_ATTR}
             className={cn(
-              "m-0 whitespace-nowrap",
-              variant === "app" ? "text-title" : "text-page",
-              truncateTitle && "min-w-0 truncate",
+              "m-0 min-w-0 truncate",
+              variant === "app" ? "text-strong font-semibold" : "text-title",
             )}
           >
             {title}
           </h1>
         )}
         {subtitle && (
-          <span className="whitespace-nowrap text-body text-fg-3">
+          <span
+            className="min-w-0 truncate text-body text-fg-2"
+            title={typeof subtitle === "string" ? subtitle : undefined}
+          >
             {subtitle}
           </span>
         )}

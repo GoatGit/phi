@@ -4,6 +4,8 @@
 
 ## 开始使用 / Get started
 
+[五分钟体验视觉反馈](guides/workbench-first-run.md) · [工作台竞争力分析与投入路线图](design/workbench-competition-roadmap.md)
+
 | 文档 / Guide | 简体中文 | English | 日本語 |
 | --- | --- | --- | --- |
 | 首次安装与请求 / First request | [上手指南](getting-started.md) | [Getting started](getting-started.en.md) | — |

@@ -231,6 +231,7 @@ describe("SettingsPage", () => {
       "settings.sections.general",
       "nav.apps",
       "settings.sections.routing",
+      "settings.sections.devices",
       "settings.sections.data",
       "settings.sections.about",
     ]);
@@ -303,6 +304,9 @@ describe("SettingsPage", () => {
     renderSettingsPage({ section: "data" });
 
     fireEvent.click(screen.getByRole("button", { name: /settings\.import/ }));
+    expect(importExportMock.importConfig).not.toHaveBeenCalled();
+    expect(screen.getByText("settings.confirmImportTitle")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "settings.import" }));
     expect(importExportMock.importConfig).toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: "settings.exportConfig" }),

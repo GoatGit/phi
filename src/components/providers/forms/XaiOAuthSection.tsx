@@ -11,7 +11,7 @@ import {
   Sparkles,
   User,
   X,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { copyText } from "@/lib/clipboard";
+import { safeHttpUrl } from "@/lib/utils";
 import { useXaiOauth } from "./hooks/useXaiOauth";
 import {
   ManagedAccountRemoveDialog,
@@ -416,15 +417,24 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
             </div>
           </div>
           <div className="text-center">
-            <a
-              href={deviceCode.verification_uri}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-sm text-fg-1 hover:underline"
-            >
-              {deviceCode.verification_uri}
-              <ExternalLink className="h-3 w-3" />
-            </a>
+            {(() => {
+              const safeVerifyUri = safeHttpUrl(deviceCode.verification_uri);
+              return safeVerifyUri ? (
+                <a
+                  href={safeVerifyUri}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-sm text-fg-1 hover:underline"
+                >
+                  {safeVerifyUri}
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ) : (
+                <span className="text-sm text-fg-2">
+                  {deviceCode.verification_uri}
+                </span>
+              );
+            })()}
           </div>
           <div className="text-center">
             <Button

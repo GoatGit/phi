@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { Copy, Maximize2, Minimize2, X } from "lucide-react";
+import { Copy, Maximize2, Minimize2, X } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 
 import {

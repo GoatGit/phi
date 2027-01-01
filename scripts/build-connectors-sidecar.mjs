@@ -24,3 +24,10 @@ if (!fs.existsSync(pkgDir)) {
 }
 
 console.log(`open-connector sidecar ready: ${path.relative(root, entry)}`);
+
+for (const file of ["src/design-browser.mjs", "node_modules/playwright-core/index.mjs"]) {
+  if (!fs.existsSync(path.join(sidecarDir, file))) {
+    console.error(`Missing browser dependency ${file}. Run npm ci --prefix sidecar-connectors --ignore-scripts`);
+    process.exit(1);
+  }
+}

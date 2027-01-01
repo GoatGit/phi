@@ -7,8 +7,9 @@ import {
   FileCode2,
   HandHeart,
   Network,
+  MonitorSmartphone,
   ShieldCheck,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 
 /**
  * 插件的身份语汇：每个插件一种颜色 + 一个图标。
@@ -26,6 +27,11 @@ export interface PluginIdentity {
 }
 
 const IDENTITY: Record<string, PluginIdentity> = {
+  "visual-studio": {
+    icon: MonitorSmartphone,
+    tint: "bg-route-soft",
+    ink: "text-route-text",
+  },
   "report-card": {
     icon: ClipboardList,
     tint: "bg-route-soft",

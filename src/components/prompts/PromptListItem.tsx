@@ -1,6 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { MoreHorizontal, Pencil } from "lucide-react";
+import { MoreHorizontal, Pencil } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

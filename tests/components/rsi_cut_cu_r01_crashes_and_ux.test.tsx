@@ -277,8 +277,9 @@ describe("Super RSI CU Audit R01: P0 崩溃防护、极简顶栏、无双线侧�
       expect(Number(m[1])).toBeGreaterThanOrEqual(0.9);
     }
 
+    const glassCss = css.split("html.tui")[0];
     const sidebarMatches = [
-      ...css.matchAll(/--glass-sidebar-bg:\s*([^;]+);/g),
+      ...glassCss.matchAll(/--glass-sidebar-bg:\s*([^;]+);/g),
     ];
     expect(sidebarMatches.length).toBeGreaterThanOrEqual(2);
     for (const m of sidebarMatches) {

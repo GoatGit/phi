@@ -9,7 +9,7 @@ import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/navigation";
 export interface TrayNavigation {
   app?: AppId;
   section?: SettingsSection;
-  page?: "routingOverview" | "usage";
+  page?: "routingOverview" | "usage" | "inbox" | "devices";
   /** `needsRoute`：弹「需要路由」对话框；`add`：开始添加供应商 */
   intent?: "needsRoute" | "add";
   providerId?: string;
@@ -27,7 +27,12 @@ export function parseTrayNavigation(
   raw: RawTrayNavigation | null | undefined,
 ): TrayNavigation | null {
   if (!raw) return null;
-  if (raw.page === "routingOverview" || raw.page === "usage")
+  if (
+    raw.page === "routingOverview" ||
+    raw.page === "usage" ||
+    raw.page === "inbox" ||
+    raw.page === "devices"
+  )
     return { page: raw.page };
   const section = SETTINGS_SECTIONS.find((s) => s === raw.section);
   if (section) return { section };

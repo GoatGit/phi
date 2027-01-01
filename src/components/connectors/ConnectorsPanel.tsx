@@ -16,7 +16,7 @@ import {
   Trash2,
   Unplug,
   Webhook,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { PageHeaderBackButton } from "@/components/shell/PageHeaderBackButton";
@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -62,9 +63,10 @@ import { botsApi, type BotGroup } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { copyText } from "@/lib/clipboard";
 import type { McpApps, McpServer } from "@/types";
-import { cn } from "@/lib/utils";
+import { cn, safeHttpUrl } from "@/lib/utils";
 import { EmbeddedConnectorCatalog } from "./EmbeddedConnectorCatalog";
 import { ConnectorLogo } from "./ConnectorLogo";
+import { IssueTrackerImportPanel } from "./IssueTrackerImportPanel";
 
 const QUICK_ENABLE_APPS: readonly McpAppId[] = [
   "claude",
@@ -318,6 +320,7 @@ export function ConnectorsPanel({
     const ocConsoleUrl = (
       ocConfiguredUrl ?? "http://127.0.0.1:3000/mcp"
     ).replace(/\/mcp\/?$/i, "/");
+    const safeOcConsoleUrl = safeHttpUrl(ocConsoleUrl);
     const dockerCmd =
       'docker run -d --name open-connector -p 127.0.0.1:3000:3000 -v open-connector-data:/app/data -e OOMOL_CONNECT_ADMIN_TOKEN="change-me-admin" -e OOMOL_CONNECT_ENCRYPTION_KEY="change-me-32-chars-minimum-key!!" ghcr.io/oomol-lab/open-connector:latest';
 
@@ -412,15 +415,17 @@ export function ConnectorsPanel({
                   >
                     {zh ? "浏览工具" : "Browse Tools"}
                   </button>
-                  <a
-                    href={ocConsoleUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    {zh ? "控制台" : "Console"}
-                  </a>
+                  {safeOcConsoleUrl && (
+                    <a
+                      href={safeOcConsoleUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] text-fg-2 hover:text-fg-1"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      {zh ? "控制台" : "Console"}
+                    </a>
+                  )}
                 </>
               ) : ocStatus.managedRunning ? (
                 <button
@@ -554,6 +559,9 @@ export function ConnectorsPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-5xl flex-col gap-5">
+          {/* 本地工单与线上异常直连（Linear / Jira / Sentry → 金手指转工作树任务，零云端中转） */}
+          <IssueTrackerImportPanel />
+
           {/* 统一连接器列表（精选 24 款置顶 + 内嵌 1,788 个全量目录，统一走新方式一键授权） */}
           <EmbeddedConnectorCatalog />
 
@@ -600,7 +608,7 @@ export function ConnectorsPanel({
           if (!open) setToolsPreview(null);
         }}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="overflow-hidden sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>
               {toolsPreview
@@ -616,7 +624,7 @@ export function ConnectorsPanel({
             </DialogDescription>
           </DialogHeader>
           {toolsPreview && !toolsPreview.loading && (
-            <div className="max-h-80 space-y-1.5 overflow-y-auto">
+            <DialogBody className="max-h-80 space-y-1.5">
               {toolsPreview.result?.tools.length ? (
                 toolsPreview.result.tools.map((tool) => (
                   <div
@@ -640,9 +648,9 @@ export function ConnectorsPanel({
                     : "No tools returned yet. Authorize apps in the OpenConnector console first."}
                 </p>
               )}
-            </div>
+            </DialogBody>
           )}
-          <DialogFooter>
+          <DialogFooter className="border-t border-border">
             <Button
               type="button"
               variant="outline"
@@ -774,8 +782,11 @@ function ConnectorConfigDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <DialogContent className="overflow-hidden sm:max-w-lg">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
           <DialogHeader>
             <div className="flex items-center gap-3">
               <ConnectorLogo
@@ -803,7 +814,7 @@ function ConnectorConfigDialog({
             </div>
           </DialogHeader>
 
-          <div className="space-y-3">
+          <DialogBody className="space-y-3">
             {connector.fields.map((field) => {
               const label = zh ? field.labelZh : field.labelEn;
               const placeholder = zh
@@ -901,9 +912,9 @@ function ConnectorConfigDialog({
                 {errorMsg}
               </p>
             )}
-          </div>
+          </DialogBody>
 
-          <DialogFooter className="flex-wrap items-center justify-between gap-2 sm:justify-between">
+          <DialogFooter className="flex-wrap items-center justify-between gap-2 border-t border-border sm:justify-between">
             <a
               href={connector.docsUrl}
               target="_blank"
@@ -988,6 +999,7 @@ function InboundRoutingSection({
   ) => {
     setSaving(true);
     try {
+      const prevConfig = config;
       const normalized: InboundRouteConfig = {
         ...nextConfig,
         secretToken:
@@ -996,19 +1008,24 @@ function InboundRoutingSection({
             : nextConfig.secretToken,
       };
       setConfig(normalized);
-      const next = await connectorsApi.inboundSave(normalized);
-      setStatus(next);
-      setConfig(next.config);
-      if (!silent) {
-        toast.success(
-          next.running
-            ? zh
-              ? `入站路由已开启（127.0.0.1:${next.config.port}）`
-              : `Inbound router active (127.0.0.1:${next.config.port})`
-            : zh
-              ? "入站路由已关闭"
-              : "Inbound router paused",
-        );
+      try {
+        const next = await connectorsApi.inboundSave(normalized);
+        setStatus(next);
+        setConfig(next.config);
+        if (!silent) {
+          toast.success(
+            next.running
+              ? zh
+                ? `入站路由已开启（127.0.0.1:${next.config.port}）`
+                : `Inbound router active (127.0.0.1:${next.config.port})`
+              : zh
+                ? "入站路由已关闭"
+                : "Inbound router paused",
+          );
+        }
+      } catch (innerError) {
+        setConfig(prevConfig);
+        throw innerError;
       }
     } catch (error) {
       toast.error(extractErrorMessage(error));

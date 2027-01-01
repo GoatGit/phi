@@ -1,3 +1,4 @@
+import { isVisualPanel } from "@/components/plugins/visual/contract";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ import {
   HandHeart,
   Network,
   ShieldCheck,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import type { ComponentType } from "react";
 import { pluginsApi, type PluginSummary } from "@/lib/api/plugins";
 
@@ -159,8 +160,10 @@ export function pluginCenterEntries(
     .sort((left, right) => left.name.localeCompare(right.name))
     .map((summary, index) => ({
       id: summary.id,
-      title: summary.name,
-      description: summary.description,
+      title: isVisualPanel(summary) ? t("visual.title") : summary.name,
+      description: isVisualPanel(summary)
+        ? t("visual.description")
+        : summary.description,
       icon: Blocks,
       order: DISCOVERED_ORDER_BASE + index,
       kind: "plugin" as const,

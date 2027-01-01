@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::{
     chat_bridge,
     forwarder::ActiveConnectionGuard,
-    handler_config::{CODEX_PARSER_CONFIG, OPENAI_PARSER_CONFIG},
+    handler_config::{CLAUDE_PARSER_CONFIG, CODEX_PARSER_CONFIG, OPENAI_PARSER_CONFIG},
     handler_context::RequestContext,
     hyper_client::ProxyResponse,
     protocol,
@@ -96,15 +96,23 @@ pub(crate) async fn convert_response(
             std::time::Duration::ZERO
         };
     let (headers, status, bytes) = read_decoded_body(response, ctx.tag, body_timeout).await?;
+    let mut raw_anthropic_bytes: Option<Bytes> = None;
     let chat = match upstream {
-        // Chat → Anthropic 一跳：回包直接从 Anthropic 映射回 Chat，不再经过 Responses。
+        // Chat → Anthropic 一跳：保留原始 Anthropic JSON 供精准记账（fresh input 语义），
+        // 再把回包映射成 cache-inclusive 的 Chat JSON 给客户端。
         Upstream::Anthropic => {
-            let anthropic = match serde_json::from_slice::<Value>(&bytes) {
-                Ok(value) => value,
+            let (anthropic, raw_bytes) = match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value) => (value, bytes.clone()),
                 Err(_) => {
-                    protocol::anthropic_sse_to_message_value(&String::from_utf8_lossy(&bytes))?
+                    let value =
+                        protocol::anthropic_sse_to_message_value(&String::from_utf8_lossy(&bytes))?;
+                    let raw = serde_json::to_vec(&value)
+                        .map(Bytes::from)
+                        .unwrap_or_else(|_| bytes.clone());
+                    (value, raw)
                 }
             };
+            raw_anthropic_bytes = Some(raw_bytes);
             protocol::anthropic_response_to_chat(anthropic)?
         }
         Upstream::Responses => {
@@ -119,10 +127,30 @@ pub(crate) async fn convert_response(
         .unwrap_or_default();
     if request_is_stream {
         // 客户端要的是流，上游却回了整包：补成一次 Chat SSE，客户端才不会把
-        // JSON 当成流解析失败。usage 一并带上，记账和路由页的 token 统计都不丢。
+        // JSON 当成流解析失败。Anthropic 上游按原始报文 + CLAUDE_PARSER_CONFIG 记账，
+        // 避免把 cache-inclusive 的 prompt_tokens 当成 fresh input 双重计费。
         let body = chat_completion_sse(&chat, model, true);
         let once =
             futures::stream::once(async move { Ok::<Bytes, std::io::Error>(Bytes::from(body)) });
+        if let Some(raw_bytes) = raw_anthropic_bytes {
+            let _ = process_response(
+                ProxyResponse::buffered(status, headers.clone(), raw_bytes),
+                ctx,
+                state,
+                &CLAUDE_PARSER_CONFIG,
+                false,
+                None,
+            )
+            .await;
+            let tapped = create_logged_passthrough_stream(
+                once,
+                ctx.tag,
+                None,
+                ctx.streaming_timeout_config(),
+                connection_guard,
+            );
+            return Ok(sse_stream_response(status, headers, tapped));
+        }
         let usage_collector =
             create_usage_collector(ctx, state, status.as_u16(), &OPENAI_PARSER_CONFIG);
         let tapped = create_logged_passthrough_stream(
@@ -145,6 +173,22 @@ pub(crate) async fn convert_response(
     let body = Bytes::from(serde_json::to_vec(&chat).map_err(|error| {
         ProxyError::TransformError(format!("Failed to serialize Chat response: {error}"))
     })?);
+    if let Some(raw_bytes) = raw_anthropic_bytes {
+        let logged = process_response(
+            ProxyResponse::buffered(status, headers.clone(), raw_bytes),
+            ctx,
+            state,
+            &CLAUDE_PARSER_CONFIG,
+            false,
+            connection_guard,
+        )
+        .await?;
+        let (parts, _) = logged.into_parts();
+        return Ok(axum::response::Response::from_parts(
+            parts,
+            axum::body::Body::from(body),
+        ));
+    }
     process_response(
         ProxyResponse::buffered(status, headers, body),
         ctx,
@@ -173,24 +217,65 @@ async fn convert_stream(
         .clone()
         .unwrap_or_else(|| ctx.request_model.clone());
 
-    // Chat → Anthropic 一跳：Anthropic SSE 直接变成 Chat chunk，不再经过 Responses。
+    // Chat → Anthropic 一跳：在原始 Anthropic SSE 上挂采集器（即使客户端省略
+    // stream_options.include_usage 也不丢用量），再转成 Chat SSE。
+    // 外部接入令牌的 proxy_request_logs 行由 ledger_observer::log_external_usage
+    // 统一写入，这里仅在省略 include_usage 时把原始 Anthropic 用量补报给账本。
     if upstream == Upstream::Anthropic {
-        let chat = protocol::create_chat_sse_stream_from_anthropic(raw, model, include_usage);
-        let usage_collector =
-            create_usage_collector(ctx, state, status.as_u16(), &OPENAI_PARSER_CONFIG);
-        let tapped = create_logged_passthrough_stream(
-            chat,
+        fn anthropic_ledger_event_filter(data: &str) -> bool {
+            data.contains("\"message_start\"")
+                || data.contains("\"message_delta\"")
+                || data.contains("\"message_stop\"")
+                || data.contains("\"error\"")
+        }
+        let raw_usage_collector = if super::ledger_observer::external_binding().is_some() {
+            if !include_usage {
+                super::ledger_observer::usage_reporter().map(|reporter| {
+                    crate::proxy::response_processor::SseUsageCollector::new(
+                        ctx.start_time,
+                        Some(anthropic_ledger_event_filter),
+                        move |events, _| {
+                            if let Some(usage) = (CLAUDE_PARSER_CONFIG.stream_parser)(&events) {
+                                let has_error = events.iter().any(|e| {
+                                    e.get("type").and_then(Value::as_str) == Some("error")
+                                        || e.get("error").is_some_and(|v| !v.is_null())
+                                });
+                                let has_stop = events.iter().any(|e| {
+                                    e.get("type").and_then(Value::as_str) == Some("message_stop")
+                                });
+                                let state = if has_error {
+                                    "failed"
+                                } else if has_stop {
+                                    "completed"
+                                } else {
+                                    "interrupted"
+                                };
+                                let _ = reporter.report_fresh(usage, state);
+                            }
+                        },
+                    )
+                })
+            } else {
+                None
+            }
+        } else {
+            create_usage_collector(ctx, state, status.as_u16(), &CLAUDE_PARSER_CONFIG)
+        };
+        let tapped_raw = create_logged_passthrough_stream(
+            raw,
             ctx.tag,
-            usage_collector,
+            raw_usage_collector,
             ctx.streaming_timeout_config(),
             connection_guard,
         );
+        let chat =
+            protocol::create_chat_sse_stream_from_anthropic(tapped_raw, model, include_usage);
         let mut builder = axum::response::Response::builder().status(status);
         for (key, value) in &rebuilt_sse_headers(headers) {
             builder = builder.header(key, value);
         }
         return builder
-            .body(axum::body::Body::from_stream(tapped))
+            .body(axum::body::Body::from_stream(chat))
             .map_err(|error| {
                 log::error!("[ChatBridge] Failed to build streaming Chat response: {error}");
                 ProxyError::Internal(format!("Failed to build streaming response: {error}"))

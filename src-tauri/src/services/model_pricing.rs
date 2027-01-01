@@ -123,7 +123,7 @@ fn normalize_decimal(label: &str, value: &str) -> Result<String, AppError> {
 }
 
 fn normalize_pricing(entry: ModelPricingInfo) -> Result<ModelPricingInfo, AppError> {
-    let model_id = entry.model_id.trim().to_string();
+    let model_id = entry.model_id.trim().to_ascii_lowercase();
     let display_name = entry.display_name.trim().to_string();
     if model_id.is_empty() {
         return Err(AppError::localized(

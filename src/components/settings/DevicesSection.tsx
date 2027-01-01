@@ -1,8 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
-import { Laptop, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { humanizeError } from "@/utils/errorUtils";
+import {
+  Copy,
+  Laptop,
+  Plus,
+  Power,
+  RefreshCw,
+  Smartphone,
+  Trash2,
+  Wifi,
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
+import { encode as encodeQr } from "uqr";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   netApi,
   type NetStatus,
@@ -32,6 +44,7 @@ export function DevicesSection({
   const [nodes, setNodes] = useState<TrustedNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
 
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<number>(0);
@@ -41,6 +54,8 @@ export function DevicesSection({
   const [inputCode, setInputCode] = useState("");
   const [accepting, setAccepting] = useState(false);
   const [pingingId, setPingingId] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<TrustedNode | null>(null);
+  const [revoking, setRevoking] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -51,7 +66,7 @@ export function DevicesSection({
       setStatus(s);
       setNodes(list);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setLoading(false);
     }
@@ -78,27 +93,41 @@ export function DevicesSection({
     return () => clearInterval(timer);
   }, [pairCode, expiresAt]);
 
+  const onDevicesChangedRef = useRef(onDevicesChanged);
+  onDevicesChangedRef.current = onDevicesChanged;
+
   useEffect(() => {
     if (!pairCode) return;
     let active = true;
+    let polling = false;
+    let consecutiveFailures = 0;
     const poller = setInterval(() => {
+      if (polling) return;
+      polling = true;
       void netApi
         .pairPoll(pairCode)
         .then((res) => {
           if (!active) return;
+          consecutiveFailures = 0;
           if (res.status === "paired" && res.peer) {
             toast.success(`已添加设备「${res.peer.displayName}」`);
             setPairCode(null);
             setExpiresAt(0);
             void refresh();
-            onDevicesChanged?.();
+            onDevicesChangedRef.current?.();
           } else if (res.status === "expired") {
             setPairCode(null);
             setExpiresAt(0);
           }
         })
         .catch(() => {
-          // 瞬态网络波动忽略，下个周期重试
+          consecutiveFailures += 1;
+          if (active && consecutiveFailures === 3) {
+            toast.error("配对状态查询连续失败，请检查网络连接");
+          }
+        })
+        .finally(() => {
+          polling = false;
         });
     }, 2000);
     return () => {
@@ -107,6 +136,35 @@ export function DevicesSection({
     };
   }, [pairCode, refresh]);
 
+  const pairingUri = pairCode
+    ? (() => {
+        const params = new URLSearchParams({ code: pairCode });
+        if (status?.brokerOrigin) params.set("origin", status.brokerOrigin);
+        if (status?.displayName) params.set("name", status.displayName);
+        if (status?.nodeId) params.set("node", status.nodeId);
+        return `phi://pair?${params.toString()}`;
+      })()
+    : null;
+
+  const pairingQr = useMemo(() => {
+    if (!pairingUri) return null;
+    try {
+      return encodeQr(pairingUri, { ecc: "M", border: 2 });
+    } catch {
+      return null;
+    }
+  }, [pairingUri]);
+
+  const handleCopyPairingUri = async () => {
+    if (!pairingUri) return;
+    try {
+      await navigator.clipboard.writeText(pairingUri);
+      toast.success("已复制手机配对链接");
+    } catch {
+      toast.error("复制失败，请手动输入 6 位配对码");
+    }
+  };
+
   const handleStart = async () => {
     setStarting(true);
     try {
@@ -114,9 +172,22 @@ export function DevicesSection({
       setStatus(next);
       toast.success("已开启直连");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setStarting(false);
+    }
+  };
+
+  const handleStop = async () => {
+    setStopping(true);
+    try {
+      const next = await netApi.stop();
+      setStatus(next);
+      toast.success("已暂停直连");
+    } catch (e) {
+      toast.error(humanizeError(e));
+    } finally {
+      setStopping(false);
     }
   };
 
@@ -127,7 +198,7 @@ export function DevicesSection({
       setPairCode(res.code);
       setExpiresAt(res.expiresAt || Date.now() + res.expiresIn * 1000);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setCreatingCode(false);
     }
@@ -147,7 +218,7 @@ export function DevicesSection({
       void refresh();
       onDevicesChanged?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setAccepting(false);
     }
@@ -168,7 +239,7 @@ export function DevicesSection({
       );
       onDevicesChanged?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     }
   };
 
@@ -197,21 +268,26 @@ export function DevicesSection({
             : n,
         ),
       );
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
     } finally {
       setPingingId(null);
     }
   };
 
-  const handleRevoke = async (node: TrustedNode) => {
+  const handleConfirmRevoke = async () => {
+    if (!revokeTarget) return;
+    setRevoking(true);
     try {
-      await netApi.revokeNode(node.nodeId);
-      setNodes((prev) => prev.filter((n) => n.nodeId !== node.nodeId));
+      await netApi.revokeNode(revokeTarget.nodeId);
+      setNodes((prev) => prev.filter((n) => n.nodeId !== revokeTarget.nodeId));
       void refresh();
       onDevicesChanged?.();
-      toast.success(`已移除「${node.displayName}」`);
+      toast.success(`已移除「${revokeTarget.displayName}」`);
+      setRevokeTarget(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(humanizeError(e));
+    } finally {
+      setRevoking(false);
     }
   };
 
@@ -243,7 +319,11 @@ export function DevicesSection({
                       status?.running ? "bg-success" : "bg-fg-3",
                     )}
                   />
-                  {loading ? "读取中" : status?.running ? "直连已开启" : "未开启"}
+                  {loading
+                    ? "读取中"
+                    : status?.running
+                      ? "直连已开启"
+                      : "未开启"}
                 </span>
               </div>
               {status?.nodeId && (
@@ -255,7 +335,18 @@ export function DevicesSection({
           </div>
 
           <div className="flex items-center gap-2">
-            {!status?.running && (
+            {status?.running ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={stopping || loading}
+                onClick={() => void handleStop()}
+              >
+                <Power className="me-1.5 h-3.5 w-3.5" />
+                {stopping ? "暂停中…" : "暂停直连"}
+              </Button>
+            ) : (
               <Button
                 type="button"
                 size="sm"
@@ -270,7 +361,12 @@ export function DevicesSection({
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => void refresh()}
+              aria-label="刷新设备"
+              title="刷新"
+              onClick={() => {
+                void refresh();
+                onDevicesChanged?.();
+              }}
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
@@ -292,18 +388,64 @@ export function DevicesSection({
             )}
           </div>
           {pairCode ? (
-            <div className="flex items-center justify-between rounded-xl border border-action/60 bg-action-soft px-4 py-2.5">
-              <span className="font-mono text-[24px] font-bold tracking-[0.22em] text-action">
-                {pairCode}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void handleCreateCode()}
-              >
-                刷新
-              </Button>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between rounded-xl border border-action/60 bg-action-soft px-4 py-2.5">
+                <span className="font-mono text-[24px] font-bold tracking-[0.22em] text-action">
+                  {pairCode}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleCreateCode()}
+                >
+                  刷新
+                </Button>
+              </div>
+              {pairingQr && (
+                <div className="flex items-center justify-center rounded-lg border border-border bg-white p-2.5">
+                  <svg
+                    role="img"
+                    aria-label="手机扫码配对二维码"
+                    viewBox={`0 0 ${pairingQr.size} ${pairingQr.size}`}
+                    className="h-32 w-32"
+                    shapeRendering="crispEdges"
+                  >
+                    {pairingQr.data.map((row, y) =>
+                      row.map((dark, x) =>
+                        dark ? (
+                          <rect
+                            key={`${x}-${y}`}
+                            x={x}
+                            y={y}
+                            width={1}
+                            height={1}
+                            fill="#111111"
+                          />
+                        ) : null,
+                      ),
+                    )}
+                  </svg>
+                </div>
+              )}
+              {pairingUri && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-subtle px-2.5 py-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-2">
+                    <Smartphone className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                    <span className="truncate font-mono">{pairingUri}</span>
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 shrink-0 px-2 text-[11px]"
+                    onClick={() => void handleCopyPairingUri()}
+                  >
+                    <Copy className="me-1 h-3 w-3" />
+                    复制链接
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <Button
@@ -327,6 +469,7 @@ export function DevicesSection({
           <div className="flex items-center gap-2">
             <Input
               value={inputCode}
+              aria-label="输入 6 位配对码"
               onChange={(e) =>
                 setInputCode(e.target.value.replace(/\D/g, "").slice(0, 6))
               }
@@ -354,7 +497,11 @@ export function DevicesSection({
           </span>
         </div>
 
-        {nodes.length === 0 ? (
+        {loading && nodes.length === 0 ? (
+          <div className="rounded-panel border border-border bg-surface px-4 py-8 text-center text-[12.5px] text-fg-3">
+            正在加载已配对设备…
+          </div>
+        ) : nodes.length === 0 ? (
           <div className="rounded-panel border border-dashed border-border bg-surface px-4 py-8 text-center text-[12.5px] text-fg-3">
             还没有其他设备。在另一台电脑打开 PHI，用 6 位配对码即可直连。
           </div>
@@ -370,10 +517,14 @@ export function DevicesSection({
                     <span className="truncate text-[13px] font-semibold text-fg-1">
                       {node.displayName}
                     </span>
-                    {node.lastRttMs != null && (
+                    {node.lastRttMs != null ? (
                       <span className="rounded-full bg-success-soft px-2 py-px text-[10.5px] font-medium tabular-nums text-success-text">
                         {node.lastPath === "relay" ? "中继" : "直连"} ·{" "}
                         {node.lastRttMs}ms
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-subtle px-2 py-px text-[10.5px] font-medium text-fg-3">
+                        未测速 / 离线
                       </span>
                     )}
                   </div>
@@ -418,7 +569,7 @@ export function DevicesSection({
                     variant="ghost"
                     className="h-7 px-2 text-danger-text hover:bg-danger-soft"
                     aria-label={`移除 ${node.displayName}`}
-                    onClick={() => void handleRevoke(node)}
+                    onClick={() => setRevokeTarget(node)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
@@ -428,6 +579,23 @@ export function DevicesSection({
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={revokeTarget !== null}
+        title="移除已配对设备？"
+        message={
+          revokeTarget
+            ? `确定要撤销「${revokeTarget.displayName}」的信任权限吗？撤销后需要重新配对才能连接。`
+            : ""
+        }
+        confirmText="移除"
+        cancelText="取消"
+        pending={revoking}
+        onConfirm={() => void handleConfirmRevoke()}
+        onCancel={() => {
+          if (!revoking) setRevokeTarget(null);
+        }}
+      />
     </div>
   );
 }

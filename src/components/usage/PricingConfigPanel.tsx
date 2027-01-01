@@ -1,7 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { Globe, Info, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  Globe,
+  Info,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -95,11 +102,12 @@ function useBillingSources() {
         for (const result of results) next[result.app] = result.source;
         setSources(next);
       } catch (error) {
-        toast.error(
-          t("settings.globalProxy.pricingLoadFailed", {
-            error: errorText(error),
-          }),
-        );
+        if (isMounted)
+          toast.error(
+            t("settings.globalProxy.pricingLoadFailed", {
+              error: errorText(error),
+            }),
+          );
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -127,6 +135,13 @@ function BillingDefaultsDialog({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SourceState>(initial);
   const [isSaving, setIsSaving] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (open) setDraft(initial);
@@ -142,17 +157,19 @@ function BillingDefaultsDialog({
           proxyApi.setPricingModelSource(app, draft[app]),
         ),
       );
+      if (!mountedRef.current) return;
       toast.success(t("settings.globalProxy.pricingSaved"));
       onSaved({ ...draft });
       onClose();
     } catch (error) {
-      toast.error(
-        t("settings.globalProxy.pricingSaveFailed", {
-          error: errorText(error),
-        }),
-      );
+      if (mountedRef.current)
+        toast.error(
+          t("settings.globalProxy.pricingSaveFailed", {
+            error: errorText(error),
+          }),
+        );
     } finally {
-      setIsSaving(false);
+      if (mountedRef.current) setIsSaving(false);
     }
   };
 

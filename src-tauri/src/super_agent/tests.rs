@@ -70,7 +70,12 @@ fn settings(shadow: bool) -> RouterSettings {
 /// 这正是生产里的形状：卡片不在版本里，新检出的工作树天然没有它们。
 fn git_workspace(count: usize, status: &str) -> Workspace {
     let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path().to_string_lossy().into_owned();
+    let root = temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     std::fs::write(temp.path().join("README.md"), "phi\n").expect("write");
     for args in [
         vec!["init", "-q"],
@@ -1196,12 +1201,32 @@ async fn a_worker_that_never_ends_is_stopped_and_retried() {
         .expect("run")
         .expect("row");
     assert_eq!(run.state, RunState::Failed);
-    assert_eq!(run.attempts, 2);
+    assert_eq!(run.attempts, 1, "看门狗结算不能重复扣除派发次数");
+    assert!(run.session_id.is_none());
     assert!(run.detail.expect("detail").contains("没有结束"));
     assert!(report
         .degraded
         .iter()
         .any(|note| note.starts_with("stalled:TASK-1")));
+
+    // 只有真正重新派发，尝试次数才从 1 变成 2。
+    let mut retry = settings(false);
+    retry.cooldown_seconds = 0;
+    run_tick(
+        &workspace.db,
+        retry,
+        &FixedJudge::noul(0.9),
+        &workers,
+        &RuleEpisode,
+    )
+    .await;
+    assert_eq!(workers.count(), 1);
+    let run = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.attempts, 2);
 }
 
 /// 还在跑的 worker 不能被看门狗误伤：上限没到就得继续等。
@@ -2116,6 +2141,65 @@ async fn parking_a_run_pauses_it_and_empties_the_queue() {
     assert!(crate::super_agent::commands::review_queue(&workspace.db)
         .unwrap()
         .is_empty());
+}
+
+/// 无代码改动 / 无 worktree 且 exit 0 的已完成任务自动收下，不进入审阅队列；
+/// 失败（Failed）与待决（NeedsYou）任务仍保留在审阅队列中。
+#[tokio::test]
+async fn review_queue_skips_clean_done_exit_zero_and_keeps_failed_and_needs_you() {
+    let workspace = workspace(1, "Done");
+    let now = crate::super_agent::store::now_ms();
+    awaiting_review(&workspace, "3f2504e0-4f89-11d3-9a0c-0305e82c3504");
+    assert_eq!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .len(),
+        1,
+        "needs-you run should stay in review queue"
+    );
+
+    workspace
+        .db
+        .set_router_state(
+            &workspace.root,
+            "TASK-1",
+            RunState::Done,
+            Some("worker 退出码 0，任务已移到 Done"),
+            now,
+        )
+        .unwrap();
+    workspace
+        .db
+        .finish_router_run(&workspace.root, "TASK-1", Some(0), None, now)
+        .unwrap();
+    assert!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .is_empty(),
+        "no-worktree done exit 0 should be auto-accepted"
+    );
+
+    workspace
+        .db
+        .set_router_state(
+            &workspace.root,
+            "TASK-1",
+            RunState::Failed,
+            Some("worker 退出码 1"),
+            now + 1,
+        )
+        .unwrap();
+    workspace
+        .db
+        .finish_router_run(&workspace.root, "TASK-1", Some(1), None, now + 1)
+        .unwrap();
+    assert_eq!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .len(),
+        1,
+        "failed run should enter review queue"
+    );
 }
 
 /// 改过的批注退回「未发」：否则发出去的是旧文本（R-RV-3）。
@@ -3207,6 +3291,208 @@ async fn a_long_wait_for_you_eventually_runs_again() {
         report.degraded
     );
     assert_eq!(dispatcher.count(), 1, "超时后应当真的重新派发一次");
+}
+
+/// 僵尸 `queued`（卡片已完成 Done）：巡检应自动收口为 Idle 并释放租约。
+#[tokio::test]
+async fn queued_run_on_done_card_is_settled_to_idle() {
+    let workspace = workspace(1, "Done");
+    let now = crate::super_agent::store::now_ms();
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Queued,
+                worker_app: Some("claude"),
+                session_id: Some("stale-session"),
+                attempts: 2,
+                detail: Some("批量重新排队"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now - 60_000,
+        )
+        .expect("run");
+    workspace
+        .db
+        .acquire_router_lease(&workspace.root, "TASK-1", "stale-holder", now + 60_000)
+        .expect("lease");
+
+    let dispatcher = RecordingDispatcher::default();
+    let report = run_tick(
+        &workspace.db,
+        settings(false),
+        &FixedJudge::noul(0.9),
+        &dispatcher,
+        &RuleEpisode,
+    )
+    .await;
+
+    assert_eq!(dispatcher.count(), 0, "已完成卡片绝不能被派发");
+    assert!(
+        report
+            .degraded
+            .iter()
+            .any(|note| note == "settled-queued-done:TASK-1"),
+        "清理残留排队态必须记录到 degraded：{:?}",
+        report.degraded
+    );
+    let after = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::Idle);
+    assert!(after
+        .detail
+        .as_deref()
+        .is_some_and(|d| d.contains("卡片已完成")));
+    assert!(
+        workspace
+            .db
+            .acquire_router_lease(&workspace.root, "TASK-1", "next-holder", now + 60_000)
+            .expect("lease re-acquire"),
+        "残留租约应已被释放"
+    );
+}
+
+/// 僵尸 `queued`（位于触发列但 attempts 已耗尽上限）：巡检应升级为 NeedsYou，避免静默永久卡死。
+#[tokio::test]
+async fn queued_run_with_exhausted_attempts_escalates_to_needs_you() {
+    let workspace = workspace(1, "In Progress");
+    let now = crate::super_agent::store::now_ms();
+    let mut config = settings(false);
+    config.max_attempts = 3;
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Queued,
+                worker_app: Some("claude"),
+                session_id: None,
+                attempts: 3,
+                detail: Some("批量重新排队"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now - 60_000,
+        )
+        .expect("run");
+
+    let dispatcher = RecordingDispatcher::default();
+    let report = run_tick(
+        &workspace.db,
+        config,
+        &FixedJudge::noul(0.9),
+        &dispatcher,
+        &RuleEpisode,
+    )
+    .await;
+
+    assert_eq!(dispatcher.count(), 0, "耗尽尝试上限的任务不应再次派发");
+    assert!(
+        report.needs_you.iter().any(|id| id == "TASK-1"),
+        "应进入 needs_you 提醒用户：{:?}",
+        report.needs_you
+    );
+    assert!(
+        report
+            .degraded
+            .iter()
+            .any(|note| note == "queued-exhausted:TASK-1"),
+        "应记录 queued-exhausted 降级信息：{:?}",
+        report.degraded
+    );
+    let after = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::NeedsYou);
+    assert!(after.detail.as_deref().is_some_and(|d| d.contains("3/3")));
+}
+
+/// 批量重排：拒绝 Done 与非触发列卡片；对触发列卡片重置 attempts、清 session_id 并释放租约。
+#[test]
+fn batch_requeue_rejects_done_and_off_column_and_resets_attempts() {
+    let done_ws = workspace(1, "Done");
+    let todo_ws = workspace(1, "To Do");
+    let active_ws = workspace(1, "In Progress");
+    let now = crate::super_agent::store::now_ms();
+    done_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+    todo_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+    active_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+
+    for ws in [&done_ws, &todo_ws, &active_ws] {
+        ws.db
+            .put_router_run(
+                &ws.root,
+                "TASK-1",
+                RunWrite {
+                    state: RunState::Failed,
+                    worker_app: Some("claude"),
+                    session_id: Some("old-session"),
+                    attempts: 3,
+                    detail: Some("old error"),
+                    card_fingerprint: None,
+                    shadow: false,
+                },
+                now - 60_000,
+            )
+            .expect("run");
+        ws.db
+            .acquire_router_lease(&ws.root, "TASK-1", "stale-holder", now + 60_000)
+            .expect("lease");
+    }
+
+    let err_done =
+        crate::super_agent::commands::requeue_for_batch(&done_ws.db, &done_ws.root, "TASK-1", now)
+            .expect_err("done must be rejected");
+    assert!(err_done.contains("Done"), "got: {err_done}");
+
+    let err_todo =
+        crate::super_agent::commands::requeue_for_batch(&todo_ws.db, &todo_ws.root, "TASK-1", now)
+            .expect_err("off-column must be rejected");
+    assert!(err_todo.contains("不在触发列"), "got: {err_todo}");
+
+    let wake = crate::super_agent::commands::requeue_for_batch(
+        &active_ws.db,
+        &active_ws.root,
+        "TASK-1",
+        now,
+    )
+    .expect("in-progress should requeue");
+    assert!(wake);
+
+    let after = active_ws
+        .db
+        .router_run(&active_ws.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::Queued);
+    assert_eq!(after.attempts, 0, "重排必须重置 attempts");
+    assert_eq!(after.session_id, None, "重排必须清掉旧 session_id");
+    assert_eq!(after.detail.as_deref(), Some("批量重新排队"));
+    assert!(
+        active_ws
+            .db
+            .acquire_router_lease(&active_ws.root, "TASK-1", "next-holder", now + 60_000)
+            .expect("lease re-acquire"),
+        "重排必须释放旧租约"
+    );
 }
 
 /// 时限没到就继续等人：没人回话不等于可以自作主张。
@@ -4597,6 +4883,92 @@ fn two_completed_cards_are_not_a_suggestion() {
     assert!(crate::super_agent::proposals::propose(&db, &RouterSettings::default()).is_empty());
 }
 
+/// 新提炼卡片从 To Do 挪进触发列后指纹会更新；`prepare_worktree` 必须收到挪列后的新指纹，
+/// 否则 `set_worktree` 会因 `stale-fingerprint` 失败并把自动启动的新卡直接踢回待办。
+#[test]
+fn prepare_worktree_after_status_move_requires_synced_candidate_fingerprint() {
+    let cfg = settings(false);
+
+    // 1) 反例：挪列后未同步 candidate.fingerprint 时，prepare_worktree 必然因 stale-fingerprint 失败
+    {
+        let ws = git_workspace(1, "To Do");
+        let stale_candidate =
+            tick::resolve_task(&ws.db, Some(&ws.root), "TASK-1").expect("resolve");
+        let opened = document::open(std::path::Path::new(&ws.root)).expect("open");
+        let moved = repository::set_status(
+            &opened,
+            "TASK-1",
+            &cfg.trigger_status,
+            &stale_candidate.fingerprint,
+        )
+        .expect("move to trigger status");
+        assert_ne!(moved.task.fingerprint, stale_candidate.fingerprint);
+        let stale_err = tick::prepare_worktree(&cfg, &stale_candidate)
+            .expect_err("stale fingerprint must be rejected");
+        assert!(stale_err.contains("stale-fingerprint"), "{stale_err}");
+    }
+
+    // 2) 正例：挪列后同步 candidate.fingerprint（对齐 start_task_locked），首次开树即成功写回卡片
+    {
+        let ws = git_workspace(1, "To Do");
+        let mut candidate = tick::resolve_task(&ws.db, Some(&ws.root), "TASK-1").expect("resolve");
+        let opened = document::open(std::path::Path::new(&ws.root)).expect("open");
+        let moved = repository::set_status(
+            &opened,
+            "TASK-1",
+            &cfg.trigger_status,
+            &candidate.fingerprint,
+        )
+        .expect("move to trigger status");
+        candidate.fingerprint = moved.task.fingerprint.clone();
+        candidate.status = moved.task.status;
+        candidate.discussion_hold = false;
+
+        let (tree_path, after_wt_fp) = tick::prepare_worktree(&cfg, &candidate)
+            .expect("prepare_worktree with synced fingerprint")
+            .expect("worktree created");
+        assert!(std::path::Path::new(&tree_path).is_dir());
+        assert_ne!(after_wt_fp, moved.task.fingerprint);
+    }
+}
+
+/// 已在 `agents` 注册但未放入 `worker_apps` 的 Bot 必须报 `agent-disabled:<id>:<name>`，
+/// 与根本不存在的 `unknown-assignee:<id>` 区分开。
+#[test]
+fn preferred_agent_distinguishes_disabled_bot_from_unknown_assignee() {
+    let mut cfg = settings(false);
+    cfg.agents = vec![
+        RouterAgent {
+            id: "lead".into(),
+            name: "Lead".into(),
+            app_id: "claude".into(),
+            ..Default::default()
+        },
+        agent("architect", "claude"),
+    ];
+    cfg.worker_apps = vec!["architect".into()];
+
+    let disabled_card = Candidate {
+        task_id: "TASK-2".into(),
+        assignees: vec!["lead".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::super_agent::commands::preferred_agent(&disabled_card, &cfg),
+        Err("agent-disabled:lead:Lead".to_string())
+    );
+
+    let unknown_card = Candidate {
+        task_id: "TASK-3".into(),
+        assignees: vec!["ghost".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::super_agent::commands::preferred_agent(&unknown_card, &cfg),
+        Err("unknown-assignee:ghost".to_string())
+    );
+}
+
 fn agent(id: &str, app: &str) -> RouterAgent {
     RouterAgent {
         id: id.into(),
@@ -4613,4 +4985,163 @@ fn assign_on(workspace: &Workspace, ids: &[&str]) {
     let values: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
     repository::set_assignees(&opened, "TASK-1", &values, &detail.task.fingerprint)
         .expect("assign");
+}
+
+#[tokio::test]
+async fn skipped_delivery_does_not_block_corrected_ci_event() {
+    let workspace = workspace(0, "In Progress");
+    let mut trigger = trigger_for(&workspace, "");
+    let event = webhook_event();
+    let now = crate::super_agent::store::now_ms();
+    let deliver = |rule: &crate::super_agent::model::EventTrigger, time| {
+        crate::super_agent::event::handle(&workspace.db, rule, &event, time).action
+    };
+    trigger.branch = "main".into();
+    assert_eq!(deliver(&trigger, now), "skipped");
+    trigger.branch = event.branch.clone();
+    assert_eq!(deliver(&trigger, now + 1), "created");
+    assert_eq!(deliver(&trigger, now + 2), "duplicate");
+}
+
+#[test]
+fn concurrent_webhook_replays_create_one_task() {
+    let workspace = workspace(0, "In Progress");
+    let rule = &trigger_for(&workspace, "");
+    let db = &workspace.db;
+    let now = crate::super_agent::store::now_ms();
+    let barrier = &std::sync::Barrier::new(10);
+    let actions = std::thread::scope(|scope| {
+        let deliver = move || {
+            barrier.wait();
+            (0..10)
+                .map(|_| crate::super_agent::event::handle(db, rule, &webhook_event(), now).action)
+                .collect::<Vec<_>>()
+        };
+        let threads: Vec<_> = (0..10).map(|_| scope.spawn(deliver)).collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(actions.iter().filter(|a| *a == "created").count(), 1);
+    assert_eq!(actions.iter().filter(|a| *a == "duplicate").count(), 99);
+}
+
+#[test]
+fn review_repair_verifies_head_and_resumes_only_once() {
+    use crate::super_agent::{
+        commands::{repair_check, RepairRequest},
+        model::{RunEvidence, VerifyCommand},
+        worktree,
+    };
+    let w = git_workspace(1, "In Progress");
+    let session = "3f2504e0-4f89-11d3-9a0c-0305e82c3505";
+    awaiting_review(&w, session);
+    let ws = crate::tasks::document::open(std::path::Path::new(&w.root)).unwrap();
+    let tree = worktree::ensure(&w.root, "TASK-1").unwrap().unwrap();
+    let current = repository::read(&ws, "TASK-1").unwrap();
+    repository::set_worktree(
+        &ws,
+        "TASK-1",
+        &tree.branch,
+        &tree.path,
+        1,
+        &tree.base,
+        &current.task.fingerprint,
+    )
+    .unwrap();
+    w.db.finish_router_run(
+        &w.root,
+        "TASK-1",
+        Some(1),
+        Some(&RunEvidence {
+            reported: true,
+            commands: vec![VerifyCommand {
+                command: "untrusted-command".into(),
+                status: "fail".into(),
+                note: "untrusted-output".into(),
+            }],
+        }),
+        2,
+    )
+    .unwrap();
+    let item = crate::super_agent::commands::review_queue(&w.db)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut r:RepairRequest=serde_json::from_value(serde_json::json!({
+     "root":w.root,"taskId":"TASK-1","sessionId":session,"updatedAt":item.updated_at,"head":"0".repeat(40),"check":0
+    })).unwrap();
+    assert!(repair_check(&w.db, &r).is_err());
+    r.target.head = item.repair_head.unwrap();
+    repair_check(&w.db, &r).unwrap();
+    assert!(repair_check(&w.db, &r).is_err());
+    let run = w.db.router_run(&w.root, "TASK-1").unwrap().unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.session_id.as_deref(), Some(session));
+    let card = repository::read(&ws, "TASK-1").unwrap().body;
+    assert!(card.contains(&r.target.head));
+    assert!(!card.contains("untrusted-"));
+}
+
+#[test]
+fn pr_repair_rejects_resolved_and_replayed_nodes_without_local_failures() {
+    use super::{
+        commands::{apply_pr_repair, PrSelection, RepairTarget},
+        pr_repair::{Finding, Report},
+        worktree,
+    };
+    let w = git_workspace(1, "In Progress");
+    let session = "3f2504e0-4f89-11d3-9a0c-0305e82c3505";
+    awaiting_review(&w, session);
+    let ws = crate::tasks::document::open(std::path::Path::new(&w.root)).unwrap();
+    let tree = worktree::ensure(&w.root, "TASK-1").unwrap().unwrap();
+    let current = repository::read(&ws, "TASK-1").unwrap();
+    repository::set_worktree(
+        &ws,
+        "TASK-1",
+        &tree.branch,
+        &tree.path,
+        1,
+        &tree.base,
+        &current.task.fingerprint,
+    )
+    .unwrap();
+    let item = super::commands::review_queue(&w.db).unwrap().pop().unwrap();
+    let target = RepairTarget {
+        root: w.root.clone(),
+        task_id: "TASK-1".into(),
+        session_id: session.into(),
+        updated_at: item.updated_at,
+        head: item.repair_head.unwrap(),
+    };
+    let selection: PrSelection =
+        serde_json::from_value(serde_json::json!({"number":42,"id":"check_1"})).unwrap();
+    let report = |number| Report {
+        number,
+        findings: vec![Finding {
+            id: "check_1".into(),
+            thread: false,
+            label: "untrusted-message".into(),
+        }],
+    };
+    assert!(apply_pr_repair(&w.db, &target, &selection, report(43)).is_err());
+    assert!(apply_pr_repair(
+        &w.db,
+        &target,
+        &selection,
+        Report {
+            number: 42,
+            findings: vec![]
+        }
+    )
+    .is_err());
+    assert_eq!(repository::read(&ws, "TASK-1").unwrap().body, current.body);
+    apply_pr_repair(&w.db, &target, &selection, report(42)).unwrap();
+    assert!(apply_pr_repair(&w.db, &target, &selection, report(42)).is_err());
+    let body = repository::read(&ws, "TASK-1").unwrap().body;
+    assert!(body.contains("check_1") && !body.contains("untrusted-message"));
+    let run = w.db.router_run(&w.root, "TASK-1").unwrap().unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.session_id.as_deref(), Some(session));
 }

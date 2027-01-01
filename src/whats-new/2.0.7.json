@@ -1,0 +1,33 @@
+{
+  "version": "2.0.7",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "强化网关可靠性、解压炸弹防护、账本自愈与多协议缓存计费准确性",
+      "zh-TW": "強化閘道可靠性、解壓炸彈防護、帳本自癒與多協定快取計費準確性",
+      "en": "Hardened gateway reliability, decompression limits, ledger recovery, and cache billing",
+      "ja": "ゲートウェイの信頼性・展開制限・台帳の自動復旧・キャッシュ課金精度を強化"
+    },
+    {
+      "type": "fix",
+      "zh": "修复私钥 0600、OAuth 校验、Bot 记忆路径与 Codex 同步",
+      "zh-TW": "修復私鑰 0600、OAuth 校驗、Bot 記憶路徑與 Codex 同步",
+      "en": "Fixed atomic 0600 keys, OAuth escaping/validation, bot memory path, and Codex sync",
+      "ja": "秘密鍵のアトミック 0600 保存・OAuth 検証・Bot メモリ経路・Codex 分岐同期を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复托盘导航锁、供应商缓存清空、余额串卡、语音卸载泄漏与分屏关闭分裂",
+      "zh-TW": "修復系統列導覽鎖、供應商快取清空、餘額串卡、語音卸載洩漏與分割關閉分裂",
+      "en": "Fixed tray nav guard, cache wipes, scoped usage fallback, voice cleanup, and split close",
+      "ja": "トレイ遷移保護・プロバイダーキャッシュ・残高混在・音声解放・分割閉鎖状態を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "清理失效样式令牌，补齐跨语言 TUI 搜索、命令面板直达与零正文多端说明",
+      "zh-TW": "清理失效樣式權杖，補齊跨語言 TUI 搜尋、命令面板直達與零正文多端說明",
+      "en": "Cleaned dead style tokens; added cross-locale TUI search and zero-payload P2P note",
+      "ja": "無効スタイルを整理し、多言語 TUI 検索・パレット導線・本文なし P2P 説明を追加"
+    }
+  ]
+}

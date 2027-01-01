@@ -27,6 +27,7 @@ const MAX_TRACKED_EXITED_PROCESSES: usize = 256;
 #[derive(Clone, Debug)]
 struct TrackedProcess {
     pid: u32,
+    start_time: Option<u64>,
     exited: Option<i32>,
     updated_at: i64,
 }
@@ -182,17 +183,24 @@ pub(crate) fn spawn_process(
     for (key, value) in extra_env {
         command.env(key, value);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
 
-    let mut child = command
+    let child = command
         .spawn()
         .map_err(|error| format!("process-spawn-failed:{error}"))?;
     let pid = child.id();
+    let start_time = process_start_time(pid);
 
     if let Ok(mut map) = registry().lock() {
         map.insert(
             session_id.to_string(),
             TrackedProcess {
                 pid,
+                start_time,
                 exited: None,
                 updated_at: crate::super_agent::store::now_ms(),
             },
@@ -200,13 +208,19 @@ pub(crate) fn spawn_process(
         prune_registry(&mut map);
     }
 
+    let child_slot = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+    let watcher_child = child_slot.clone();
     let wait_session = session_id.to_string();
     let wait_app = app_id.to_string();
     let wait_cwd = cwd.to_path_buf();
     let wait_journal = journal.to_path_buf();
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name(format!("phi-worker-{pid}"))
         .spawn(move || {
+            let mut child = match watcher_child.lock().ok().and_then(|mut g| g.take()) {
+                Some(c) => c,
+                None => return,
+            };
             let code = match child.wait() {
                 Ok(status) => normalize_exit_code(status.code()),
                 Err(error) => {
@@ -219,6 +233,7 @@ pub(crate) fn spawn_process(
                     wait_session.clone(),
                     TrackedProcess {
                         pid,
+                        start_time,
                         exited: Some(code),
                         updated_at: crate::super_agent::store::now_ms(),
                     },
@@ -227,9 +242,25 @@ pub(crate) fn spawn_process(
             }
             append_journal(&wait_journal, &wait_session, code, &wait_app, &wait_cwd);
         })
-        .map_err(|error| format!("process-watcher-spawn:{error}"))?;
+    {
+        if let Some(mut child) = child_slot.lock().ok().and_then(|mut g| g.take()) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Ok(mut map) = registry().lock() {
+            map.remove(session_id);
+        }
+        return Err(format!("process-watcher-spawn:{error}"));
+    }
 
     Ok(pid)
+}
+
+fn process_start_time(pid: u32) -> Option<u64> {
+    let mut system = System::new();
+    let target = Pid::from_u32(pid);
+    system.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
+    system.process(target).map(|p| p.start_time())
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -239,14 +270,66 @@ fn pid_alive(pid: u32) -> bool {
     system.process(target).is_some()
 }
 
-fn kill_pid(pid: u32) -> Result<(), String> {
+fn kill_pid(pid: u32, expected_start: Option<u64>) -> Result<(), String> {
+    if pid <= 1 || pid == std::process::id() {
+        return Err(format!("process-kill-refused:{pid}"));
+    }
+    let Some(expected) = expected_start else {
+        // 缺少可验证的进程启动时间时不盲杀，防 PID 复用误伤无关进程或进程组；
+        // 若 PID 仍存活，显式报错，禁止静默 Ok(()) 导致误删归属记录与释放租约。
+        if pid_alive(pid) {
+            return Err(format!("process-cancel-unverified:{pid}"));
+        }
+        return Ok(());
+    };
     let mut system = System::new();
     let target = Pid::from_u32(pid);
     system.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
     let Some(process) = system.process(target) else {
         return Ok(());
     };
-    if process.kill() {
+    if process.start_time() != expected {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        // 因 spawn_process 建立了独立进程组 (pgid == pid)，向 -pid 发信号可一并回收子孙进程。
+        let pgid = format!("-{pid}");
+        let _ = Command::new("/bin/kill")
+            .args(["-TERM", "--", &pgid])
+            .status();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while std::time::Instant::now() < deadline {
+            if process_start_time(pid) != Some(expected) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if process_start_time(pid) == Some(expected) {
+            let _ = Command::new("/bin/kill")
+                .args(["-KILL", "--", &pgid])
+                .status();
+            let kill_deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+            while std::time::Instant::now() < kill_deadline
+                && process_start_time(pid) == Some(expected)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+        if process_start_time(pid) != Some(expected) {
+            return Ok(());
+        }
+    }
+    // 兜底前再次核验进程身份防 TOCTOU 复用。
+    let mut verify = System::new();
+    verify.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
+    let Some(live) = verify.process(target) else {
+        return Ok(());
+    };
+    if live.start_time() != expected {
+        return Ok(());
+    }
+    if live.kill() {
         Ok(())
     } else {
         Err(format!("process-kill-failed:{pid}"))
@@ -277,13 +360,21 @@ pub(crate) fn probe_process(session_id: &str, recorded_pid: Option<u32>) -> Work
 }
 
 pub(crate) fn cancel_process(session_id: &str, recorded_pid: Option<u32>) -> Result<(), String> {
-    let pid = registry()
+    let tracked = registry()
         .lock()
         .ok()
-        .and_then(|map| map.get(session_id).map(|entry| entry.pid))
-        .or(recorded_pid);
+        .and_then(|map| map.get(session_id).cloned());
+    let (pid, expected_start) = match tracked {
+        Some(entry) => {
+            if entry.exited.is_some() {
+                return Ok(());
+            }
+            (Some(entry.pid), entry.start_time)
+        }
+        None => (recorded_pid, None),
+    };
     if let Some(pid) = pid {
-        kill_pid(pid)?;
+        kill_pid(pid, expected_start)?;
     }
     Ok(())
 }
@@ -301,6 +392,10 @@ impl WorkerRuntime for ProcessWorker {
         );
         let parsed = shlex::split(&raw_args).ok_or_else(|| "invalid-arguments".to_string())?;
         let mut argv: Vec<String> = fixed_args.iter().map(|s| (*s).to_string()).collect();
+        if spec.app_id == "antigravity" {
+            argv.push("--add-dir".to_string());
+            argv.push(spec.workdir().to_string());
+        }
         argv.extend(parsed);
 
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -445,6 +540,24 @@ mod tests {
         assert!(
             matches!(probe_process(&session_id, Some(pid)), WorkerState::Exited(code) if code != 0),
             "被终止的子进程不能被当成 0 退出码"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_process_refuses_silent_noop_when_untracked_pid_is_alive() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 30"])
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let err = cancel_process("untracked-after-restart", Some(pid))
+            .expect_err("unverified live PID must return error instead of silent Ok");
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            err.contains("process-cancel-unverified"),
+            "unexpected error: {err}"
         );
     }
 }

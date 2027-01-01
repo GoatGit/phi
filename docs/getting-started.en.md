@@ -53,6 +53,6 @@ If the problem persists, use the [bug report template](https://github.com/GoatGi
 
 Configuration and the database live in `~/.phi/` by default (`phi.db` is the database). Settings and portable mode can override the directory. Old `~/.cc-switch/` data is not automatically migrated. Treat API credentials, OAuth files, and backups as sensitive. Local storage does not mean everything is encrypted. Model requests and remote sync send data to the services you configure.
 
-"Check for updates" opens GitHub Releases. Back up your configuration before installing a new package if needed. In-app automatic update installation is currently disabled.
+Installed desktop builds support signed in-app update checks and background downloads; portable builds should be updated manually from GitHub Releases.
 
 See the [security policy](../SECURITY.md) and [support guide](../SUPPORT.md) for more.

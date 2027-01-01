@@ -14,7 +14,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { ConfirmDialog } from "@/components/ConfirmDialog";

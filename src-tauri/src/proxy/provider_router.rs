@@ -150,9 +150,21 @@ impl ProviderRouter {
     /// 注意：调用方必须在请求结束后通过 `record_result()` 释放 HalfOpen 名额，
     /// 否则会导致该 Provider 长时间无法进入探测状态。
     pub async fn allow_provider_request(&self, provider_id: &str, app_type: &str) -> AllowResult {
+        let (result, _) = self
+            .allow_provider_request_with_breaker(provider_id, app_type)
+            .await;
+        result
+    }
+
+    pub(crate) async fn allow_provider_request_with_breaker(
+        &self,
+        provider_id: &str,
+        app_type: &str,
+    ) -> (AllowResult, Arc<CircuitBreaker>) {
         let circuit_key = format!("{app_type}:{provider_id}");
         let breaker = self.get_or_create_circuit_breaker(&circuit_key).await;
-        breaker.allow_request().await
+        let result = breaker.allow_request().await;
+        (result, breaker)
     }
 
     /// 记录供应商请求结果
@@ -272,28 +284,24 @@ impl ProviderRouter {
             }
         }
 
-        // 如果不存在，获取写锁创建
-        let mut breakers = self.circuit_breakers.write().await;
-
-        // 双重检查，防止竞争条件
-        if let Some(breaker) = breakers.get(key) {
-            return breaker.clone();
-        }
-
         // 从 key 中提取 app_type (格式: "app_type:provider_id")
         let app_type = key.split(':').next().unwrap_or("claude");
 
-        // 按应用独立读取熔断器配置
+        // Read per-app circuit breaker config outside the write lock.
         let config = match self.db.get_proxy_config_for_app(app_type).await {
-            Ok(app_config) => crate::proxy::circuit_breaker::CircuitBreakerConfig {
-                failure_threshold: app_config.circuit_failure_threshold,
-                success_threshold: app_config.circuit_success_threshold,
-                timeout_seconds: app_config.circuit_timeout_seconds as u64,
-                error_rate_threshold: app_config.circuit_error_rate_threshold,
-                min_requests: app_config.circuit_min_requests,
+            Ok(c) => crate::proxy::circuit_breaker::CircuitBreakerConfig {
+                failure_threshold: c.circuit_failure_threshold,
+                success_threshold: c.circuit_success_threshold,
+                timeout_seconds: c.circuit_timeout_seconds as u64,
+                error_rate_threshold: c.circuit_error_rate_threshold,
+                min_requests: c.circuit_min_requests,
             },
             Err(_) => crate::proxy::circuit_breaker::CircuitBreakerConfig::default(),
         };
+        let mut breakers = self.circuit_breakers.write().await;
+        if let Some(breaker) = breakers.get(key) {
+            return breaker.clone();
+        }
 
         let breaker = Arc::new(CircuitBreaker::new(config));
         breakers.insert(key.to_string(), breaker.clone());

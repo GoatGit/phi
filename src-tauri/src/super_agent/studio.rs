@@ -154,31 +154,53 @@ fn form_snapshot(agent: &RouterAgent) -> String {
     clip(&text, CURRENT_LIMIT)
 }
 
-/// 把回复拆成「给人读的话」和「草稿」。
+/// 把回复拆成「给人读的话」和「草稿」（按行识别 ` ```phi-agent ` 围栏，忽略嵌套示例，取最后一块合法草稿并保留异常块）。
 pub(crate) fn split(reply: String, app_id: &str) -> StudioReply {
-    let Some(start) = reply.find(DRAFT_MARK) else {
+    let lines: Vec<&str> = reply.split('\n').collect();
+    let (mut fence, mut blocks, mut i) = (None, Vec::new(), 0usize);
+    while i < lines.len() {
+        let t = lines[i].trim();
+        if fence.is_none()
+            && t.strip_prefix(DRAFT_MARK)
+                .is_some_and(|r| r.trim().is_empty())
+        {
+            let open_len = t.chars().take_while(|&c| c == '`').count().max(3);
+            if let Some(end_idx) = (i + 1..lines.len()).find(|&j| {
+                let jt = lines[j].trim();
+                let run = jt.chars().take_while(|&c| c == '`').count();
+                run >= open_len && jt[run..].trim().is_empty()
+            }) {
+                let json = lines[i + 1..end_idx].join("\n");
+                if let Some(d) = serde_json::from_str::<RouterAgent>(json.trim())
+                    .ok()
+                    .map(|d| sanitize(d, app_id))
+                    .filter(|d| !d.name.is_empty())
+                {
+                    blocks.push((i, end_idx, d));
+                }
+                i = end_idx + 1;
+                continue;
+            }
+        }
+        let _ = crate::super_agent::model::fence_step(lines[i], &mut fence);
+        i += 1;
+    }
+    let Some((start, end, last_valid)) = blocks.pop() else {
         return StudioReply {
             reply: reply.trim().to_string(),
             draft: None,
         };
     };
-    let fence = "\u{60}\u{60}\u{60}";
-    let after = &reply[start + DRAFT_MARK.len()..];
-    let Some(end) = after.find(fence) else {
-        return StudioReply {
-            reply: reply.trim().to_string(),
-            draft: None,
-        };
-    };
-    let json = after[..end].trim();
-    let spoken = format!("{}{}", &reply[..start], &after[end + fence.len()..]);
-    let draft = serde_json::from_str::<RouterAgent>(json)
-        .ok()
-        .map(|draft| sanitize(draft, app_id))
-        .filter(|draft| !draft.name.is_empty());
+    let spoken = lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i < start || *i > end)
+        .map(|(_, l)| *l)
+        .collect::<Vec<_>>()
+        .join("\n");
     StudioReply {
         reply: spoken.trim().to_string(),
-        draft,
+        draft: Some(last_valid),
     }
 }
 
@@ -188,6 +210,7 @@ fn sanitize(mut draft: RouterAgent, app_id: &str) -> RouterAgent {
     draft.id = String::new();
     draft.app_id = app_id.to_string();
     draft.model = String::new();
+    draft.chat_model = None;
     draft.arguments = Vec::new();
     draft.prompt = String::new();
     draft.name = clip(&draft.name, 160);

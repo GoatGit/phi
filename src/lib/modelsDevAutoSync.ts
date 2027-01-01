@@ -88,6 +88,11 @@ let startupSync: Promise<ModelsDevSyncResult> | null = null;
 
 /** Run once per renderer and at most once per interval across WebView rebuilds. */
 export function syncModelsDevPricingOnStartup(): Promise<ModelsDevSyncResult> {
-  startupSync ??= syncModelsDevPricing();
+  if (!startupSync) {
+    startupSync = syncModelsDevPricing().catch((error) => {
+      startupSync = null;
+      throw error;
+    });
+  }
   return startupSync;
 }

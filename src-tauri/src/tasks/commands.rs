@@ -5,7 +5,9 @@
 
 use crate::store::AppState;
 use crate::super_agent::model::RouterSettings;
-use crate::tasks::model::{Board, NewTask, Task, TaskDetail, TaskLink, WorkspaceInfo};
+use crate::tasks::model::{
+    Board, InboxTaskItem, NewTask, Task, TaskDetail, TaskLink, WorkspaceInfo,
+};
 use crate::tasks::{board, document, repository};
 use crate::Database;
 use std::path::{Path, PathBuf};
@@ -43,6 +45,11 @@ pub(crate) fn open_in(db: &Database, root: &str) -> Result<document::Workspace, 
     document::open(&registered_in(db, root)?)
 }
 
+/// 打开已登记工作区；若完全未初始化 backlog，则自动创建最小 `backlog/` 布局。
+pub(crate) fn open_or_init_in(db: &Database, root: &str) -> Result<document::Workspace, String> {
+    document::open_or_init(&registered_in(db, root)?)
+}
+
 pub(super) fn detail_with_links(
     state: &AppState,
     workspace: &document::Workspace,
@@ -59,8 +66,9 @@ pub(super) fn detail_with_links(
         .db
         .discussion_turns(&key, &detail.task.id)
         .map_err(|e| e.to_string())?;
-    detail.artifacts = crate::tasks::result::resolve(
+    detail.artifacts = crate::tasks::result::resolve_with_worktree(
         &workspace.root,
+        detail.task.worktree.as_deref(),
         &crate::tasks::result::artifacts(&detail.body),
     );
     Ok(detail)
@@ -116,22 +124,68 @@ fn arm_schedule(db: &Database, root: &str, task: &Task) {
     }
 }
 
-#[tauri::command]
-pub fn task_workspaces(state: State<'_, AppState>) -> Result<Vec<WorkspaceInfo>, String> {
-    let roots = state.db.task_workspaces().map_err(|e| e.to_string())?;
-    Ok(roots
-        .iter()
-        .map(|root| board::info(Path::new(root)))
-        .collect())
+/// 默认工作区目录路径（`~/.phi/workspace/default`），用于承接未绑定具体代码仓库的全局任务与定时/信号规则。
+pub(crate) fn default_workspace_path() -> PathBuf {
+    crate::config::get_app_config_dir()
+        .join("workspace")
+        .join("default")
 }
 
-/// 登记任意本地目录为工作区（不强制要求已有 `backlog/`）：
-/// 侧栏工作区列表用它添加普通项目目录；目录没有 `backlog/` 时 `valid=false`，
-/// 终端与会话可直接用，点「看板」时按需初始化。
+/// 若默认工作区已存在（且已初始化），返回其规范路径字符串。
+pub(crate) fn default_workspace_root_if_exists() -> Option<String> {
+    let dir = default_workspace_path();
+    if dir.join("backlog").join("config.yml").is_file() {
+        let resolved = std::fs::canonicalize(&dir).unwrap_or(dir);
+        Some(resolved.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
+/// 启动时确保默认工作区存在、已初始化最小 `backlog/` 结构，并登记进 SQLite（幂等）。
+pub(crate) fn ensure_default_workspace(db: &Database) -> Option<String> {
+    let dir = default_workspace_path();
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("create default workspace dir failed: {e}");
+        return None;
+    }
+    if !dir.join("backlog").join("config.yml").is_file() {
+        if let Err(e) = document::initialize(&dir, "默认") {
+            log::warn!("init default workspace backlog failed: {e}");
+            return None;
+        }
+    }
+    let resolved = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let key = resolved.to_string_lossy().into_owned();
+    if let Err(e) = db.add_task_workspace(&key) {
+        log::warn!("register default workspace failed: {e}");
+    }
+    Some(key)
+}
+
+#[tauri::command]
+pub fn task_workspaces(state: State<'_, AppState>) -> Result<Vec<WorkspaceInfo>, String> {
+    let default_key = ensure_default_workspace(&state.db);
+    let roots = state.db.task_workspaces().map_err(|e| e.to_string())?;
+    let mut infos: Vec<WorkspaceInfo> = roots
+        .iter()
+        .map(|root| board::info(Path::new(root)))
+        .collect();
+    if let Some(def) = default_key {
+        infos.sort_by_key(|info| if info.root == def { 0 } else { 1 });
+    }
+    Ok(infos)
+}
+
+/// 登记任意本地目录为工作区：可写且完全未初始化时自动创建最小 `backlog/` 布局，
+/// 若目录只读或存在异常配置则不阻塞登记，仍允许终端与会话使用。
 pub(crate) fn register_workspace_in(db: &Database, root: &str) -> Result<WorkspaceInfo, String> {
     let path = canonical(root)?;
     let key = path.to_string_lossy().into_owned();
     db.add_task_workspace(&key).map_err(|e| e.to_string())?;
+    if let Err(err) = document::open_or_init(&path) {
+        log::debug!("auto-init backlog skipped for {key}: {err}");
+    }
     Ok(board::info(&path))
 }
 
@@ -179,6 +233,11 @@ pub fn task_workspace_init(
 
 #[tauri::command]
 pub fn task_workspace_remove(state: State<'_, AppState>, root: String) -> Result<(), String> {
+    if let Some(def) = default_workspace_root_if_exists() {
+        if root.trim() == def {
+            return Err("默认工作区不可移除".into());
+        }
+    }
     // 目录被删掉后也要能移除登记，所以先按原字符串比对；对不上再走规范化校验。
     let roots = state.db.task_workspaces().map_err(|e| e.to_string())?;
     let matched = roots
@@ -197,10 +256,95 @@ pub fn task_workspace_remove(state: State<'_, AppState>, root: String) -> Result
 
 #[tauri::command]
 pub fn task_board(state: State<'_, AppState>, root: String) -> Result<Board, String> {
-    let workspace = open(&state, &root)?;
+    let workspace = open_or_init_in(&state.db, &root)?;
     let mut tasks = repository::list(&workspace)?;
     fill_schedules(&state.db, &workspace.root.to_string_lossy(), &mut tasks);
     Ok(board::project(&workspace, tasks))
+}
+
+/// 跨所有已登记工作区只读聚合任务与运行态（供「全局收件箱」视图使用，不触发写入/初始化）。
+pub fn collect_inbox(db: &Database) -> Result<Vec<InboxTaskItem>, String> {
+    let roots = db.task_workspaces().map_err(|e| e.to_string())?;
+    let runs = db.router_runs().unwrap_or_default();
+    let mut items = Vec::new();
+    for root in roots {
+        let Ok(workspace) = document::open(Path::new(&root)) else {
+            continue;
+        };
+        let key = workspace.root.to_string_lossy().into_owned();
+        let Ok(mut tasks) = repository::list(&workspace) else {
+            continue;
+        };
+        fill_schedules(db, &key, &mut tasks);
+        let ws_name = workspace.config.project_name.clone();
+        let statuses = workspace.config.statuses.clone();
+        let default_status = workspace.config.default_status.clone();
+        for task in tasks {
+            let run = runs
+                .iter()
+                .find(|r| r.root == key && r.task_id == task.id)
+                .cloned();
+            items.push(InboxTaskItem {
+                root: key.clone(),
+                workspace_name: ws_name.clone(),
+                statuses: statuses.clone(),
+                default_status: default_status.clone(),
+                task,
+                run,
+            });
+        }
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn task_inbox(state: State<'_, AppState>) -> Result<Vec<InboxTaskItem>, String> {
+    collect_inbox(&state.db)
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+
+    #[test]
+    fn collect_inbox_aggregates_and_skips_uninitialized_without_side_effects() {
+        let db = Database::memory().expect("mem db");
+        let ws1 = tempfile::tempdir().expect("ws1");
+        let ws2 = tempfile::tempdir().expect("ws2");
+        let ws1_str = ws1
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let ws2_str = ws2
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+
+        db.add_task_workspace(&ws1_str).expect("reg ws1");
+        db.add_task_workspace(&ws2_str).expect("reg ws2");
+
+        let workspace = document::initialize(ws1.path(), "ws1").expect("init ws1");
+        repository::create(
+            &workspace,
+            &NewTask {
+                discussion_hold: true,
+                discussion_question: Some("需确认接口".into()),
+                title: "跨仓任务".into(),
+                ..Default::default()
+            },
+        )
+        .expect("create card");
+
+        let items = collect_inbox(&db).expect("collect inbox");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].task.title, "跨仓任务");
+        assert!(items[0].task.discussion_hold);
+        assert!(!ws2.path().join("backlog").exists());
+    }
 }
 
 #[tauri::command]
@@ -340,15 +484,31 @@ pub fn task_set_session(
     detail_with_links(&state, &workspace, &detail.task.id)
 }
 
-/// 在文件管理器中显示一个产物。只接受仓库内、确实存在的文件。
+fn worktree_for_task(workspace: &document::Workspace, task_id: Option<&str>) -> Option<String> {
+    let id = task_id?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    repository::read(workspace, id)
+        .ok()
+        .and_then(|detail| detail.task.worktree)
+}
+
+/// 在文件管理器中显示一个产物。只接受仓库（或其独立工作树）内、确实存在的文件。
 #[tauri::command]
 pub async fn task_reveal_artifact(
     state: State<'_, AppState>,
     root: String,
     path: String,
+    task_id: Option<String>,
 ) -> Result<bool, String> {
     let workspace = open(&state, &root)?;
-    let target = crate::tasks::result::within_workspace(&workspace.root, &path)?;
+    let worktree = worktree_for_task(&workspace, task_id.as_deref());
+    let target = crate::tasks::result::within_workspace_or_worktree(
+        &workspace.root,
+        worktree.as_deref(),
+        &path,
+    )?;
     tauri::async_runtime::spawn_blocking(move || {
         tauri_plugin_opener::reveal_item_in_dir(&target)
             .map_err(|_| "无法在文件管理器中显示该文件".to_string())?;
@@ -356,6 +516,124 @@ pub async fn task_reveal_artifact(
     })
     .await
     .map_err(|e| format!("reveal-failed:{e}"))?
+}
+
+fn is_office_artifact_path(path: &str) -> bool {
+    let lower = path.trim().to_ascii_lowercase();
+    lower.ends_with(".docx") || lower.ends_with(".xlsx") || lower.ends_with(".pptx")
+}
+
+/// 安全读取任务产物用于弹窗预览：支持主仓库与独立工作树回退、文本截断与二进制 base64。
+#[tauri::command]
+pub async fn task_read_artifact(
+    state: State<'_, AppState>,
+    root: String,
+    path: String,
+    task_id: Option<String>,
+    binary: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let display_path = path.trim().to_string();
+    let is_sensitive = display_path.replace('\\', "/").split('/').any(|seg| {
+        let lower = seg.trim().to_ascii_lowercase();
+        lower == ".git" || lower == ".env" || lower.starts_with(".env.")
+    });
+    if is_sensitive {
+        return Err("invalid-artifact".into());
+    }
+    let db = state.db.clone();
+    let want_binary = binary.unwrap_or(false);
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let ws_root = registered_in(&db, &root)?;
+        let workspace = document::open(&ws_root)?;
+        let worktree = worktree_for_task(&workspace, task_id.as_deref());
+        let target = crate::tasks::result::within_workspace_or_worktree(
+            &workspace.root,
+            worktree.as_deref(),
+            &display_path,
+        )?;
+        // canonicalize 之后再校验真实路径段，防止仓内软链接 `notes.txt -> .env` 绕过拦截。
+        let canon_root = workspace
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| workspace.root.clone());
+        let rel_target = target.strip_prefix(&canon_root).unwrap_or(&target);
+        let real_sensitive = rel_target.components().any(|comp| {
+            let lower = comp.as_os_str().to_string_lossy().to_ascii_lowercase();
+            lower == ".git" || lower == ".env" || lower.starts_with(".env.")
+        });
+        if real_sensitive {
+            return Err("invalid-artifact".into());
+        }
+        let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
+        if !meta.is_file() {
+            return Err("target-is-not-file".into());
+        }
+        if want_binary {
+            use base64::Engine as _;
+            const MAX_BINARY_BYTES: u64 = 16 * 1024 * 1024;
+            const MAX_OFFICE_BYTES: u64 = 8 * 1024 * 1024;
+            let limit = if is_office_artifact_path(&display_path) {
+                MAX_OFFICE_BYTES
+            } else {
+                MAX_BINARY_BYTES
+            };
+            if meta.len() > limit {
+                return Err(format!(
+                    "文件超过 {}MB 预览上限，请在文件夹中显示后用外部应用打开",
+                    limit / (1024 * 1024)
+                ));
+            }
+            let file = std::fs::File::open(&target).map_err(|e| format!("打开文件失败：{e}"))?;
+            let mut bytes = Vec::with_capacity((meta.len() as usize).min(limit as usize));
+            file.take(limit + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("读取文件失败：{e}"))?;
+            if bytes.len() as u64 > limit {
+                return Err(format!(
+                    "文件超过 {}MB 预览上限，请在文件夹中显示后用外部应用打开",
+                    limit / (1024 * 1024)
+                ));
+            }
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let mime = crate::net::commands::mime_for_extension(&display_path);
+            return Ok(serde_json::json!({
+                "path": display_path,
+                "mimeType": mime,
+                "base64": encoded,
+                "size": bytes.len(),
+                "truncated": false,
+                "isBinary": true,
+            }));
+        }
+        const MAX_TEXT_BYTES: usize = 256 * 1024;
+        let file = std::fs::File::open(&target).map_err(|e| format!("打开文件失败：{e}"))?;
+        let mut buf = Vec::with_capacity(MAX_TEXT_BYTES.min(meta.len() as usize) + 1);
+        file.take(MAX_TEXT_BYTES as u64 + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取文件失败：{e}"))?;
+        let truncated = buf.len() > MAX_TEXT_BYTES;
+        let is_binary = buf.iter().take(8192).any(|&b| b == 0);
+        if is_binary {
+            return Ok(serde_json::json!({
+                "path": display_path,
+                "content": "",
+                "size": meta.len(),
+                "truncated": truncated,
+                "isBinary": true,
+            }));
+        }
+        let (content, _) = crate::net::transport::truncate_utf8_bytes(&buf, MAX_TEXT_BYTES);
+        Ok(serde_json::json!({
+            "path": display_path,
+            "content": content,
+            "size": meta.len(),
+            "truncated": truncated,
+            "isBinary": false,
+        }))
+    })
+    .await
+    .map_err(|e| format!("读取产物失败：{e}"))?
 }
 
 #[tauri::command]
@@ -474,6 +752,7 @@ mod tests {
     fn new_task() -> NewTask {
         NewTask {
             discussion_hold: false,
+            discussion_question: None,
             title: "整理今天的AI新闻".into(),
             description: None,
             status: None,

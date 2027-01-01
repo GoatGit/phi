@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, Check, ChevronDown, Plus, Users } from "@/components/icons/phiIconSet";
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  Plus,
+  Users,
+} from "@/components/icons/phiIconSet";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import { Button } from "@/components/ui/button";
@@ -28,11 +34,17 @@ interface WorkspaceChatViewProps {
   groups: BotGroup[];
   onEditBot: (bot: RouterAgent) => void;
   onEditGroup: (group: BotGroup) => void;
-  onUpdateBotEngine?: (bot: RouterAgent, appId: string) => Promise<void> | void;
+  onUpdateBotEngine?: (
+    bot: RouterAgent,
+    appId: string,
+    chatModel?: string | null,
+  ) => Promise<void> | void;
   onCreateBot?: () => void;
   onCreateGroup?: () => void;
   onOpenBoardTab: () => void;
+  onOpenFilesTab?: () => void;
   onOpenTerminal: (appId?: string) => void;
+  onOpenWorker?: (root: string, taskId: string) => void | Promise<unknown>;
 }
 
 interface SelectedTarget {
@@ -58,7 +70,9 @@ export function WorkspaceChatView({
   onCreateBot,
   onCreateGroup,
   onOpenBoardTab,
+  onOpenFilesTab,
   onOpenTerminal,
+  onOpenWorker,
 }: WorkspaceChatViewProps) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<SelectedTarget | null>(null);
@@ -323,7 +337,9 @@ export function WorkspaceChatView({
       onEditGroup={onEditGroup}
       onUpdateBotEngine={onUpdateBotEngine}
       onOpenWorkspaceBoard={() => onOpenBoardTab()}
+      onOpenWorkspaceFiles={onOpenFilesTab ? () => onOpenFilesTab() : undefined}
       onOpenWorkspaceTerminal={(_root, appId) => onOpenTerminal(appId)}
+      onOpenWorker={onOpenWorker}
     />
   );
 }

@@ -132,6 +132,39 @@ pub fn open(root: &Path) -> Result<Workspace, String> {
     Err("no-backlog".into())
 }
 
+/// 检查目录下是否完全没有任何 backlog 目录或配置文件（使用 `symlink_metadata`，不跟随符号链接）。
+pub fn is_uninitialized_backlog(root: &Path) -> bool {
+    [
+        "backlog",
+        ".backlog",
+        "backlog.config.yml",
+        "backlog.config.yaml",
+    ]
+    .iter()
+    .all(|name| root.join(name).symlink_metadata().is_err())
+}
+
+/// 打开工作区；若该目录尚未初始化任何 backlog 结构，则自动创建最小 `backlog/` 布局。
+/// 若已存在损坏配置或越界符号链接，则原样返回 `no-backlog`，避免覆盖或越权写入。
+pub fn open_or_init(root: &Path) -> Result<Workspace, String> {
+    match open(root) {
+        Ok(workspace) => Ok(workspace),
+        Err(ref err) if err == "no-backlog" => {
+            let canon = root
+                .canonicalize()
+                .map_err(|_| "invalid-directory".to_string())?;
+            if !canon.is_dir() {
+                return Err("invalid-directory".into());
+            }
+            if !is_uninitialized_backlog(&canon) {
+                return Err("no-backlog".into());
+            }
+            initialize(&canon, "")
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// 工作区目录必须落在仓库根之内。
 ///
 /// 目录是仓库里的内容决定的（`backlog` / `.backlog` 目录本身，或 `backlog.config.yml`

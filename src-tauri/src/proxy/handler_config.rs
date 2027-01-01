@@ -33,6 +33,8 @@ pub struct UsageParserConfig {
     pub stream_event_filter: Option<StreamUsageEventFilter>,
     /// 应用类型字符串（用于日志记录）
     pub app_type_str: &'static str,
+    /// 输入 token 协议语义（`INPUT_TOKEN_SEMANTICS_TOTAL` 或 `FRESH`）。
+    pub input_token_semantics: i64,
 }
 
 // ============================================================================
@@ -142,6 +144,7 @@ pub const CLAUDE_PARSER_CONFIG: UsageParserConfig = UsageParserConfig {
     model_extractor: claude_model_extractor,
     stream_event_filter: Some(claude_stream_usage_event_filter),
     app_type_str: "claude",
+    input_token_semantics: crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
 };
 
 /// OpenAI Chat Completions API 解析配置（用于 Codex /v1/chat/completions）
@@ -151,6 +154,7 @@ pub const OPENAI_PARSER_CONFIG: UsageParserConfig = UsageParserConfig {
     model_extractor: openai_model_extractor,
     stream_event_filter: Some(openai_stream_usage_event_filter),
     app_type_str: "codex",
+    input_token_semantics: crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL,
 };
 
 /// Codex 智能解析配置（自动检测 OpenAI 或 Codex 格式）
@@ -160,6 +164,7 @@ pub const CODEX_PARSER_CONFIG: UsageParserConfig = UsageParserConfig {
     model_extractor: codex_auto_model_extractor,
     stream_event_filter: Some(codex_stream_usage_event_filter),
     app_type_str: "codex",
+    input_token_semantics: crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL,
 };
 
 /// Gemini API 解析配置
@@ -169,6 +174,7 @@ pub const GEMINI_PARSER_CONFIG: UsageParserConfig = UsageParserConfig {
     model_extractor: gemini_model_extractor,
     stream_event_filter: Some(gemini_stream_usage_event_filter),
     app_type_str: "gemini",
+    input_token_semantics: crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL,
 };
 
 /// Antigravity CLI（agy）使用 Gemini 原生协议，但按独立应用记账
@@ -178,6 +184,7 @@ pub const ANTIGRAVITY_PARSER_CONFIG: UsageParserConfig = UsageParserConfig {
     model_extractor: gemini_model_extractor,
     stream_event_filter: Some(gemini_stream_usage_event_filter),
     app_type_str: "antigravity",
+    input_token_semantics: crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL,
 };
 
 // ============================================================================

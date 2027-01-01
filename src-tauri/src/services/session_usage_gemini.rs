@@ -29,6 +29,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+const MAX_GEMINI_SESSION_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// 从 Gemini message 中提取的 token 数据
 #[derive(Debug)]
 struct GeminiTokens {
@@ -150,11 +152,25 @@ fn sync_single_gemini_file(
         return Ok((0, 0));
     }
 
+    if metadata.len() > MAX_GEMINI_SESSION_FILE_BYTES {
+        let _ = update_sync_state(db, &file_path_str, file_modified, 0);
+        return Err(AppError::Config(format!(
+            "Gemini 会话文件超过上限 ({} bytes)",
+            metadata.len()
+        )));
+    }
+
     // 读取并解析整个 JSON 文件
     let content = fs::read_to_string(file_path)
         .map_err(|e| AppError::Config(format!("无法读取文件: {e}")))?;
-    let value = parse_session_document(&content)
-        .ok_or_else(|| AppError::Config("JSON 解析失败".to_string()))?;
+    let value = match parse_session_document(&content) {
+        Some(v) => v,
+        None => {
+            // 确定性解析失败推进游标 mtime，避免每轮同步重复全量读取和告警
+            let _ = update_sync_state(db, &file_path_str, file_modified, 0);
+            return Err(AppError::Config("JSON 解析失败".to_string()));
+        }
+    };
 
     // 提取顶层 sessionId
     let session_id = value
@@ -192,7 +208,12 @@ fn sync_single_gemini_file(
         gemini_msg_count += 1;
 
         // 提取消息 ID 和模型
-        let message_id = msg.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
+        let fallback_msg_id = format!("idx-{gemini_msg_count}");
+        let message_id = msg
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback_msg_id.as_str());
         let model = msg
             .get("model")
             .and_then(|v| v.as_str())
@@ -200,7 +221,14 @@ fn sync_single_gemini_file(
         let timestamp = msg.get("timestamp").and_then(|v| v.as_str());
 
         // 生成唯一 request_id
-        let session_id_str = session_id.as_deref().unwrap_or("unknown");
+        let fallback_session_id = file_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown");
+        let session_id_str = session_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback_session_id);
         let request_id = format!("gemini_session:{session_id_str}:{message_id}");
 
         match insert_gemini_session_entry(
@@ -228,11 +256,14 @@ fn sync_single_gemini_file(
 
 /// 从 tokens JSON 对象中提取 token 数据
 fn parse_gemini_tokens(tokens: &serde_json::Value) -> GeminiTokens {
+    let as_u32 = |key: &str| {
+        u32::try_from(tokens.get(key).and_then(|v| v.as_u64()).unwrap_or(0)).unwrap_or(u32::MAX)
+    };
     GeminiTokens {
-        input: tokens.get("input").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
-        output: tokens.get("output").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
-        cached: tokens.get("cached").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
-        thoughts: tokens.get("thoughts").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+        input: as_u32("input"),
+        output: as_u32("output"),
+        cached: as_u32("cached"),
+        thoughts: as_u32("thoughts"),
     }
 }
 
@@ -261,7 +292,7 @@ fn insert_gemini_session_entry(
         });
 
     // 合并 thoughts 到 output（思考 token 按输出计费）
-    let output_tokens = tokens.output + tokens.thoughts;
+    let output_tokens = tokens.output.saturating_add(tokens.thoughts);
 
     let dedup_key = DedupKey {
         app_type: "gemini",

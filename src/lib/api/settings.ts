@@ -173,6 +173,12 @@ export const settingsApi = {
     return await invoke("get_auto_launch_status");
   },
 
+  getCliLoginState(tool: "claude" | "codex") {
+    return invoke<"signedIn" | "signedOut" | "unknown">("get_cli_login_state", {
+      tool,
+    });
+  },
+
   async getToolVersions(
     tools?: string[],
     wslShellByTool?: Record<

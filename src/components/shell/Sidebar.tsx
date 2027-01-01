@@ -1,19 +1,26 @@
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
   useState,
   type ComponentType,
 } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { MonitorSmartphone } from "lucide-react";
+import {
+  GoldenFinger,
+  MonitorSmartphone,
+  Search,
+} from "@/components/icons/phiIconSet";
 import {
   ChevronDown,
   ChevronRight,
   FolderX,
+  ListChecks,
   MoreHorizontal,
   Pencil,
-  Play,
   Trash2,
   X,
 } from "@/components/icons/phiIconSet";
@@ -27,10 +34,8 @@ import {
   PhiFolderOpen as FolderOpen,
   PhiFolderPlus as FolderPlus,
   PhiPlus as Plus,
-  PhiPullRequest as GitPullRequest,
   PhiRoute as Route,
   PhiSettings as Settings,
-  PhiTerminal as TerminalIcon,
   PhiToolCase as ToolCase,
   PhiUsers as Users,
 } from "@/components/icons/PhiIcons";
@@ -46,7 +51,12 @@ import {
   workspaceTabFromView,
 } from "@/lib/navigation";
 import type { TaskWorkspace } from "@/lib/api/tasks";
-import { isLeadBot, type BotGroup } from "@/lib/api/bots";
+import {
+  botsApi,
+  isLeadBot,
+  type BotGroup,
+  type BotThread,
+} from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
 import type {
@@ -75,6 +85,7 @@ import type {
 import { fmtUsd } from "@/components/usage/format";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import { cn } from "@/lib/utils";
 // 日间用黑 φ、夜间用白 φ：跟随主题的双版本
 import phiLogoLight from "@/assets/icons/phi/phi-logo-light.png";
@@ -134,6 +145,8 @@ interface SidebarProps {
     root: string,
     item: WorkspaceActivityItem,
   ) => void;
+  /** 点击工作区展开后的话题：直达对应 Bot / 群组话题。 */
+  onSelectWorkspaceThread?: (root: string, thread: BotThread) => void;
   /** 点击「添加工作区」：打开系统目录选择器并登记工作区。 */
   onAddWorkspace: () => void;
   /** 从侧栏移除工作区登记（不删磁盘文件）。 */
@@ -143,6 +156,18 @@ interface SidebarProps {
   onSelectPage: (page: GlobalPage | "settings") => void;
   /** 在线已配对设备数（用于在左侧一级入口「设备」上显示绿色在线指示点）。 */
   onlineDeviceCount?: number;
+  liveBotStates?: Record<
+    string,
+    "running" | "done" | "awaiting_user" | "error" | "cancelled"
+  >;
+  /** 全局收件箱待处理计数（失败 + 待我确认 + 讨论挂起）。 */
+  inboxAttentionCount?: number;
+  /** 与收件箱同源的分项计数（用于提示与状态色，避免与另一套统计口径冲突）。 */
+  inboxBreakdown?: {
+    failed: number;
+    needsYou: number;
+    running: number;
+  };
   /** 打开了「启动时检查应用更新」并且查到了新版本 */
   appsUpdateAvailable?: boolean;
   /** 钉在侧栏一级导航的插件 id（顺序即显示顺序） */
@@ -174,6 +199,7 @@ export function Sidebar(props: SidebarProps) {
   return (
     <nav
       ref={navRef}
+      data-tui-sidebar
       data-sidebar-collapsed={collapsed && isMac()}
       aria-label={t("nav.mainLabel")}
       className={cn(
@@ -227,12 +253,12 @@ function SidebarTopBar({
         aria-label={label}
         aria-expanded={!collapsed}
         style={NO_DRAG}
-        className="phi-glass-nav-item flex h-7 w-7 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:text-fg-1 active:scale-[0.96]"
+        className="phi-glass-nav-item flex h-6 w-6 items-center justify-center rounded-control text-fg-2 transition-[background-color,color,scale] hover:text-fg-1 active:scale-[0.96]"
       >
         <svg
           aria-hidden="true"
           viewBox="0 0 256 256"
-          className="size-[18px]"
+          className="size-[16px]"
           fill="currentColor"
         >
           <path d="M216 40H40a16 16 0 0 0-16 16v144a16 16 0 0 0 16 16h176a16 16 0 0 0 16-16V56a16 16 0 0 0-16-16M40 56h40v144H40Zm176 144H96V56h120z" />
@@ -242,20 +268,20 @@ function SidebarTopBar({
   );
 
   const brand = (
-    <span className="pointer-events-none me-auto flex min-w-0 items-center gap-2">
+    <span className="pointer-events-none me-auto flex min-w-0 items-center gap-1.5">
       <img
         src={phiLogoLight}
         alt=""
         draggable={false}
-        className="size-[20px] shrink-0 dark:hidden"
+        className="size-[16px] shrink-0 dark:hidden"
       />
       <img
         src={phiLogoDark}
         alt=""
         draggable={false}
-        className="hidden size-[20px] shrink-0 dark:block"
+        className="hidden size-[16px] shrink-0 dark:block"
       />
-      <span className="text-[16px] font-semibold leading-none tracking-[0.08em] text-fg-1">
+      <span className="text-[13px] font-semibold leading-none tracking-[0.06em] text-fg-1">
         PHI
       </span>
     </span>
@@ -277,11 +303,11 @@ function SidebarTopBar({
         aria-label={usageTip}
         style={NO_DRAG}
         className={cn(
-          "flex h-7 w-7 items-center justify-center rounded-control text-fg-3 transition-[background-color,box-shadow,color,scale] hover:text-fg-1 active:scale-[0.96]",
+          "flex h-6 w-6 items-center justify-center rounded-control text-fg-3 transition-[background-color,box-shadow,color,scale] hover:text-fg-1 active:scale-[0.96]",
           usageSelected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
         )}
       >
-        <ChartColumn aria-hidden className="h-[16px] w-[16px]" />
+        <ChartColumn aria-hidden className="h-[15px] w-[15px]" />
       </button>
     </HoverTip>
   );
@@ -308,7 +334,7 @@ function SidebarTopBar({
     return (
       <>
         <div
-          className="h-[22px] shrink-0"
+          className="h-[36px] shrink-0"
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         />
@@ -323,7 +349,7 @@ function SidebarTopBar({
           </>
         ) : (
           <div
-            className="mb-[18px] flex h-[24px] shrink-0 items-center gap-0.5 pe-2.5 ps-[18px]"
+            className="mb-[14px] flex h-[28px] shrink-0 items-center gap-1 pe-[7px] ps-[12px]"
             {...DRAG_REGION_ATTR}
             style={DRAG_REGION_STYLE as React.CSSProperties}
           >
@@ -387,16 +413,21 @@ function MainDirectory({
   workspaceActivities = EMPTY_ACTIVITIES,
   onSelectWorkspace,
   onSelectWorkspaceActivity,
+  onSelectWorkspaceThread,
   onAddWorkspace,
   onRemoveWorkspace,
   onRevealWorkspace,
   onSelectPage,
+  onOpenCommandPalette,
   onlineDeviceCount = 0,
+  liveBotStates,
+  inboxAttentionCount = 0,
+  inboxBreakdown,
   appsUpdateAvailable = false,
   pinnedPlugins = [],
 }: DirectoryProps) {
   const { t } = useTranslation();
-  const { hasUpdate } = useUpdate();
+  const { hasUpdate, isReadyToInstall } = useUpdate();
   const pluginEntries = usePluginCenterEntries();
   const pinnedPluginEntries = useMemo(
     () =>
@@ -458,10 +489,149 @@ function MainDirectory({
           collapsed && "no-scrollbar",
         )}
       >
+        {/* ── 快捷命令面板入口（⌘K） + 金手指全局提炼入口（⌘⇧T） ───────── */}
+        {!collapsed && (
+          <div className="mb-1.5 flex shrink-0 items-center gap-1 px-2">
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control border border-border bg-subtle px-2.5 text-[11.5px] text-fg-3 transition-colors hover:border-border-strong hover:text-fg-1"
+              >
+                <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {t("nav.commandPalette", { defaultValue: "搜索或执行命令…" })}
+                </span>
+                <kbd className="ms-auto rounded border border-border bg-subtle px-1 py-0 text-[10px] font-mono text-fg-3">
+                  {isMac() ? "⌘K" : "Ctrl+K"}
+                </kbd>
+              </button>
+            )}
+            <HoverTip
+              content={`金手指：选中内容、语音或剪贴板一键转任务 (${isMac() ? "⌘⇧T" : "Ctrl+Shift+T"})`}
+              side="right"
+              disableHoverableContent
+            >
+              <button
+                type="button"
+                aria-label="金手指：一键提炼为任务"
+                onClick={() => dispatchGoldenFinger()}
+                className="group flex h-7 shrink-0 items-center gap-1 rounded-control border border-border bg-subtle px-2 text-[11.5px] text-fg-2 transition-colors hover:border-action hover:bg-action-soft hover:text-action"
+              >
+                <GoldenFinger
+                  aria-hidden
+                  className="h-3.5 w-3.5 shrink-0 text-action"
+                />
+                <span className="font-medium">金手指</span>
+              </button>
+            </HoverTip>
+          </div>
+        )}
+
+        {/* ── 全局指挥中心（合并「收件箱」与「治理中心」两个页签，统一同源口径） ── */}
+        {(() => {
+          const failed = inboxBreakdown?.failed ?? 0;
+          const needsYou = inboxBreakdown?.needsYou ?? 0;
+          const running = inboxBreakdown?.running ?? 0;
+          const parts: string[] = [];
+          if (failed > 0) parts.push(`失败 ${failed}`);
+          if (needsYou > 0) parts.push(`待处理 ${needsYou}`);
+          if (running > 0) parts.push(`运行中 ${running}`);
+          const breakdownText = parts.join(" · ");
+          const centerTitle = breakdownText
+            ? `指挥中心（${breakdownText}）`
+            : inboxAttentionCount > 0
+              ? `指挥中心（${inboxAttentionCount}）`
+              : "指挥中心";
+          const isCenterActive = view === "inbox" || view === "governance";
+
+          return collapsed ? (
+            <div className="mb-1.5 flex shrink-0 flex-col items-center gap-1">
+              <HoverTip
+                content={`金手指 · 一键转任务 (${isMac() ? "⌘⇧T" : "Ctrl+Shift+T"})`}
+                side="right"
+                disableHoverableContent
+              >
+                <button
+                  type="button"
+                  onClick={() => dispatchGoldenFinger()}
+                  aria-label="金手指：一键提炼为任务"
+                  className="phi-glass-nav-item flex h-8 w-10 items-center justify-center rounded-control text-action transition-[background-color,box-shadow] hover:bg-action-soft"
+                >
+                  <GoldenFinger aria-hidden className="h-4 w-4 shrink-0" />
+                </button>
+              </HoverTip>
+              <HoverTip
+                content={centerTitle}
+                side="right"
+                disableHoverableContent
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectPage("inbox")}
+                  aria-label="指挥中心"
+                  aria-current={isCenterActive ? "page" : undefined}
+                  className={cn(
+                    "relative flex h-8 w-10 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+                    isCenterActive
+                      ? "phi-glass-pill text-fg-1"
+                      : "phi-glass-nav-item text-fg-2 hover:text-fg-1",
+                  )}
+                >
+                  <ListChecks aria-hidden className="h-4 w-4 shrink-0" />
+                  {inboxAttentionCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "absolute end-1.5 top-1 h-2 w-2 rounded-full",
+                        failed > 0 ? "bg-danger" : "bg-action",
+                      )}
+                    />
+                  )}
+                </button>
+              </HoverTip>
+            </div>
+          ) : (
+            <div className="mb-2 shrink-0 px-2">
+              <button
+                type="button"
+                data-testid="sidebar-inbox-button"
+                title={breakdownText || undefined}
+                onClick={() => onSelectPage("inbox")}
+                aria-current={isCenterActive ? "page" : undefined}
+                className={cn(
+                  "flex h-7 w-full items-center gap-2 rounded-control px-2.5 text-[12px] transition-colors",
+                  isCenterActive
+                    ? "bg-selected font-medium text-fg-1"
+                    : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                )}
+              >
+                <ListChecks aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">指挥中心</span>
+                {inboxAttentionCount > 0 ? (
+                  <span
+                    className={cn(
+                      "ms-auto rounded-full px-1.5 py-0 text-[10.5px] font-medium tabular-nums",
+                      failed > 0
+                        ? "bg-danger-soft text-danger-text"
+                        : "bg-action-soft text-action-text",
+                    )}
+                  >
+                    {inboxAttentionCount}
+                  </span>
+                ) : running > 0 ? (
+                  <span className="ms-auto rounded-full bg-subtle px-1.5 py-0 text-[10px] font-medium tabular-nums text-fg-2">
+                    跑 {running}
+                  </span>
+                ) : null}
+              </button>
+            </div>
+          );
+        })()}
         {/* ── 中上区：全局 Bots & 群组 ──────────────────────────────── */}
         {!collapsed && (
-          <div className="mb-1 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
-            <span className="text-[11px] font-medium text-fg-3">
+          <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
+            <span className="text-caption font-medium text-fg-2">
               {t("nav.botsGroup")}
             </span>
             {(onCreateBot || onCreateGroup) && (
@@ -514,7 +684,8 @@ function MainDirectory({
                 group={item.group}
                 bots={bots}
                 collapsed={collapsed}
-                selected={activeGroupId === item.group.id}
+                selected={!selectedRemoteKey && activeGroupId === item.group.id}
+                liveState={liveBotStates?.[`group:${item.group.id}`]}
                 onSelect={() => onSelectGroup?.(item.group.id)}
                 onEdit={onEditGroup ? () => onEditGroup(item.group) : undefined}
                 onDelete={
@@ -526,7 +697,8 @@ function MainDirectory({
                 key={`bot:${item.bot.id}`}
                 bot={item.bot}
                 collapsed={collapsed}
-                selected={activeBotId === item.bot.id}
+                selected={!selectedRemoteKey && activeBotId === item.bot.id}
+                liveState={liveBotStates?.[`bot:${item.bot.id}`]}
                 onSelect={() => onSelectBot?.(item.bot.id)}
                 onEdit={onEditBot ? () => onEditBot(item.bot) : undefined}
                 onDelete={
@@ -594,8 +766,10 @@ function MainDirectory({
               <div
                 key={key}
                 className={cn(
-                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
-                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+                  "mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  selected
+                    ? "phi-glass-pill font-medium"
+                    : "phi-glass-nav-item",
                 )}
               >
                 <button
@@ -649,7 +823,9 @@ function MainDirectory({
                     aria-current={selected ? "page" : undefined}
                     className={cn(
                       "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
-                      selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+                      selected
+                        ? "phi-glass-pill text-fg-1"
+                        : "phi-glass-nav-item",
                     )}
                   >
                     <Users aria-hidden className="h-[18px] w-[18px]" />
@@ -661,8 +837,10 @@ function MainDirectory({
               <div
                 key={key}
                 className={cn(
-                  "mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
-                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+                  "mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  selected
+                    ? "phi-glass-pill font-medium"
+                    : "phi-glass-nav-item",
                 )}
               >
                 <button
@@ -707,10 +885,13 @@ function MainDirectory({
         </div>
 
         {/* ── 中下区：工作区（目录）列表 ────────────────────────────── */}
-        <div className="mx-[18px] my-2.5 shrink-0 border-t border-border" />
+        <div className="mx-[12px] my-2.5 shrink-0 border-t border-border" />
         {!collapsed && (
-          <div className="mb-1 flex shrink-0 items-center justify-between pe-[14px] ps-[18px]">
-            <span className="text-[11px] font-medium text-fg-3">
+          <div className="mb-1 flex shrink-0 items-center justify-between pe-[7px] ps-[12px]">
+            <span
+              className="text-caption font-medium text-fg-2"
+              title="工作区用于绑定代码仓库、任务看板、审阅与终端；Bot/群组用于跨工作区长期对话与记忆"
+            >
               {t("nav.workspacesGroup")}
             </span>
             <HoverTip content={t("nav.addWorkspace")} side="right">
@@ -742,7 +923,11 @@ function MainDirectory({
               key={ws.root}
               workspace={ws}
               collapsed={collapsed}
-              selected={onWorkspacePage && activeWorkspaceRoot === ws.root}
+              selected={
+                !selectedRemoteKey &&
+                onWorkspacePage &&
+                activeWorkspaceRoot === ws.root
+              }
               badges={workspaceBadges[ws.root]}
               activities={workspaceActivities[ws.root]}
               expanded={Boolean(expandedRoots[ws.root])}
@@ -750,6 +935,11 @@ function MainDirectory({
               onSelect={() => onSelectWorkspace(ws.root)}
               onSelectActivity={(item) =>
                 onSelectWorkspaceActivity?.(ws.root, item)
+              }
+              onSelectThread={
+                onSelectWorkspaceThread
+                  ? (thread) => onSelectWorkspaceThread(ws.root, thread)
+                  : undefined
               }
               onRemove={() => onRemoveWorkspace(ws.root)}
               onReveal={
@@ -777,7 +967,9 @@ function MainDirectory({
                     aria-current={selected ? "page" : undefined}
                     className={cn(
                       "mx-auto flex h-8 w-10 shrink-0 items-center justify-center rounded-control text-fg-2 transition-[background-color,box-shadow] hover:text-fg-1",
-                      selected ? "phi-glass-pill text-fg-1" : "phi-glass-nav-item",
+                      selected
+                        ? "phi-glass-pill text-fg-1"
+                        : "phi-glass-nav-item",
                     )}
                   >
                     <FolderGit2 className="h-4 w-4" strokeWidth={1.6} />
@@ -789,8 +981,10 @@ function MainDirectory({
               <div
                 key={key}
                 className={cn(
-                  "mx-2.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
-                  selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
+                  "mx-1.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  selected
+                    ? "phi-glass-pill font-medium"
+                    : "phi-glass-nav-item",
                 )}
               >
                 <button
@@ -828,7 +1022,7 @@ function MainDirectory({
       </div>
 
       {/* ── 底部固定区：系统基础能力紧凑 Dock ───────────────────────── */}
-      <div className="mx-3 shrink-0 border-t border-border/60" />
+      <div className="mx-[12px] shrink-0 border-t border-border/60" />
       <div className="shrink-0 pb-2 pt-1.5">
         {pinnedPluginEntries.length > 0 && (
           <div className="mb-1 flex flex-col gap-0.5">
@@ -875,8 +1069,8 @@ function MainDirectory({
               icon={MonitorSmartphone}
               label={
                 onlineDeviceCount > 0
-                  ? `设备 · ${onlineDeviceCount} 台在线`
-                  : "设备"
+                  ? `多端中心 · ${onlineDeviceCount} 台在线`
+                  : "多端中心"
               }
               dot={onlineDeviceCount > 0}
               dotTone="success"
@@ -887,14 +1081,20 @@ function MainDirectory({
               selected={view === "settings"}
               icon={Settings}
               label={t("nav.settings")}
-              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              title={
+                isReadyToInstall
+                  ? t("nav.settingsUpdateReady")
+                  : hasUpdate
+                    ? t("nav.settingsHasUpdate")
+                    : t("nav.settings")
+              }
               dot={hasUpdate || appsUpdateAvailable}
               dotTone={hasUpdate ? "success" : "neutral"}
               onClick={() => onSelectPage("settings")}
             />
           </div>
         ) : (
-          <div className="mx-2.5 grid grid-cols-5 gap-1">
+          <div className="mx-1.5 grid grid-cols-5 gap-1">
             <DockButton
               selected={routingSelected}
               icon={Route}
@@ -918,11 +1118,11 @@ function MainDirectory({
             <DockButton
               selected={view === "devices"}
               icon={MonitorSmartphone}
-              label="设备"
+              label="多端中心"
               title={
                 onlineDeviceCount > 0
-                  ? `设备 · ${onlineDeviceCount} 台在线`
-                  : "设备"
+                  ? `多端中心 · ${onlineDeviceCount} 台在线`
+                  : "多端中心"
               }
               dot={onlineDeviceCount > 0}
               dotTone="success"
@@ -932,7 +1132,13 @@ function MainDirectory({
               selected={view === "settings"}
               icon={Settings}
               label={t("nav.settings")}
-              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              title={
+                isReadyToInstall
+                  ? t("nav.settingsUpdateReady")
+                  : hasUpdate
+                    ? t("nav.settingsHasUpdate")
+                    : t("nav.settings")
+              }
               dot={hasUpdate || appsUpdateAvailable}
               dotTone={hasUpdate ? "success" : "neutral"}
               onClick={() => onSelectPage("settings")}
@@ -979,7 +1185,7 @@ function DockButton({
           <span
             aria-hidden
             className={cn(
-              "absolute end-2 top-1.5 h-2 w-2 rounded-full",
+              "absolute end-1.5 top-1 h-1.5 w-1.5 rounded-full ring-2 ring-sidebar",
               dotFill,
             )}
           />
@@ -993,6 +1199,7 @@ function BotNavItem({
   bot,
   collapsed,
   selected,
+  liveState,
   onSelect,
   onEdit,
   onDelete,
@@ -1000,6 +1207,7 @@ function BotNavItem({
   bot: RouterAgent;
   collapsed: boolean;
   selected: boolean;
+  liveState?: "running" | "done" | "awaiting_user" | "error" | "cancelled";
   onSelect: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -1034,7 +1242,7 @@ function BotNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -1046,12 +1254,36 @@ function BotNavItem({
         className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
       >
         <span className="flex w-[38px] shrink-0 items-center">
-          <AgentAvatar
-            agentId={bot.id}
-            avatar={bot.avatar}
-            size={32}
-            className="shrink-0 rounded-[24%]"
-          />
+          <span className="relative">
+            <AgentAvatar
+              agentId={bot.id}
+              avatar={bot.avatar}
+              size={32}
+              className="shrink-0 rounded-[24%]"
+            />
+            {(liveState === "running" ||
+              liveState === "awaiting_user" ||
+              liveState === "error") && (
+              <span
+                role="img"
+                aria-label={
+                  liveState === "error"
+                    ? "执行失败"
+                    : liveState === "awaiting_user"
+                      ? "等待确认"
+                      : "运行中"
+                }
+                className={cn(
+                  "absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-sidebar",
+                  liveState === "error"
+                    ? "bg-danger"
+                    : liveState === "awaiting_user"
+                      ? "bg-warning"
+                      : "bg-action motion-safe:animate-pulse",
+                )}
+              />
+            )}
+          </span>
         </span>
         <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
           {bot.name}
@@ -1110,6 +1342,7 @@ function BotGroupNavItem({
   bots,
   collapsed,
   selected,
+  liveState,
   onSelect,
   onEdit,
   onDelete,
@@ -1118,6 +1351,7 @@ function BotGroupNavItem({
   bots: RouterAgent[];
   collapsed: boolean;
   selected: boolean;
+  liveState?: "running" | "done" | "awaiting_user" | "error" | "cancelled";
   onSelect: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -1154,7 +1388,7 @@ function BotGroupNavItem({
   return (
     <div
       className={cn(
-        "group relative mx-2.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+        "group relative mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
         selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
       )}
     >
@@ -1187,6 +1421,28 @@ function BotGroupNavItem({
         <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
           {group.name}
         </span>
+        {(liveState === "running" ||
+          liveState === "awaiting_user" ||
+          liveState === "error") && (
+          <span
+            role="img"
+            aria-label={
+              liveState === "error"
+                ? "执行失败"
+                : liveState === "awaiting_user"
+                  ? "等待确认"
+                  : "运行中"
+            }
+            className={cn(
+              "h-2 w-2 shrink-0 rounded-full",
+              liveState === "error"
+                ? "bg-danger"
+                : liveState === "awaiting_user"
+                  ? "bg-warning"
+                  : "bg-action motion-safe:animate-pulse",
+            )}
+          />
+        )}
         <span
           className={cn(
             "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-subtle px-1.5 text-[10px] font-medium tabular-nums text-fg-3 transition-opacity",
@@ -1273,16 +1529,34 @@ function SidebarAddWorkspace({
   );
 }
 
+const WORKSPACE_ACCENT_DOTS = [
+  "bg-blue-500",
+  "bg-emerald-500",
+  "bg-amber-500",
+  "bg-violet-500",
+  "bg-rose-500",
+  "bg-cyan-500",
+  "bg-orange-500",
+  "bg-teal-500",
+] as const;
+
+function workspaceAccentClass(key: string): string {
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return WORKSPACE_ACCENT_DOTS[hash % WORKSPACE_ACCENT_DOTS.length];
+}
+
 function WorkspaceNavItem({
   workspace,
   collapsed,
   selected,
   badges,
-  activities = [],
   expanded,
   onToggleExpand,
   onSelect,
-  onSelectActivity,
+  onSelectThread,
   onRemove,
   onReveal,
 }: {
@@ -1295,18 +1569,53 @@ function WorkspaceNavItem({
   onToggleExpand: () => void;
   onSelect: () => void;
   onSelectActivity: (item: WorkspaceActivityItem) => void;
+  onSelectThread?: (thread: BotThread) => void;
   onRemove: () => void;
   onReveal?: () => void;
 }) {
   const { t } = useTranslation();
-  const [showAllActivities, setShowAllActivities] = useState(false);
+  const [showAllThreads, setShowAllThreads] = useState(false);
+  const [threads, setThreads] = useState<BotThread[] | null>(null);
   const displayName =
     workspace.projectName?.trim() || workspace.name || workspace.root;
   const running = badges?.running ?? 0;
   const review = badges?.review ?? 0;
+  const failed = badges?.failed ?? 0;
+  const needsYou = badges?.needsYou ?? 0;
   const terminals = badges?.terminals ?? 0;
   const isMissing = Boolean(workspace.missing);
-  const canExpand = !isMissing && activities.length > 0;
+  const canExpand = !isMissing;
+
+  useEffect(() => {
+    if (!expanded || isMissing) return;
+    let cancelled = false;
+    const refresh = () => {
+      void botsApi
+        .listThreadsForWorkspace(workspace.root)
+        .then((list) => {
+          if (!cancelled) setThreads(list);
+        })
+        .catch(() => {
+          if (!cancelled) setThreads([]);
+        });
+    };
+    refresh();
+    let unlisten: (() => void) | null = null;
+    if (isTauri()) {
+      void listen("bot:thread-updated", () => {
+        if (!cancelled) refresh();
+      })
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [expanded, isMissing, workspace.root]);
 
   const statusParts: string[] = [displayName];
   if (isMissing) statusParts.push(t("nav.workspaceMissing"));
@@ -1335,15 +1644,19 @@ function WorkspaceNavItem({
         >
           <span className="relative flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-[11px] font-semibold text-fg-1">
             {initial}
-            {(isMissing || running > 0 || review > 0) && (
+            {(isMissing ||
+              failed > 0 ||
+              needsYou > 0 ||
+              running > 0 ||
+              review > 0) && (
               <span
                 aria-hidden="true"
                 className={cn(
                   "absolute -end-1 -top-1 h-2.5 w-2.5 rounded-full border-2",
                   selected ? "border-selected" : "border-sidebar",
-                  isMissing
+                  isMissing || failed > 0
                     ? "bg-danger"
-                    : review > 0
+                    : needsYou > 0 || review > 0
                       ? "bg-warning"
                       : "bg-success",
                 )}
@@ -1359,7 +1672,7 @@ function WorkspaceNavItem({
     <div className="flex flex-col">
       <div
         className={cn(
-          "group relative mx-2.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+          "group relative mx-1.5 flex h-11 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
           selected ? "phi-glass-pill font-medium" : "phi-glass-nav-item",
         )}
       >
@@ -1373,11 +1686,20 @@ function WorkspaceNavItem({
           <span className="flex w-[38px] shrink-0 items-center">
             <span
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle",
+                "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[24%] border border-border bg-subtle",
                 isMissing ? "text-danger-text" : "text-fg-2",
               )}
             >
               <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.6} />
+              {!isMissing && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute -bottom-0.5 -end-0.5 h-2 w-2 rounded-full ring-2 ring-sidebar",
+                    workspaceAccentClass(workspace.root),
+                  )}
+                />
+              )}
             </span>
           </span>
           <span
@@ -1389,6 +1711,22 @@ function WorkspaceNavItem({
             {displayName}
           </span>
           <span className="flex shrink-0 items-center gap-1 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+            {failed > 0 && (
+              <span
+                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-danger-soft px-1.5 text-[10px] font-medium tabular-nums text-danger-text"
+                title={`失败任务：${failed}`}
+              >
+                {failed}
+              </span>
+            )}
+            {needsYou > 0 && (
+              <span
+                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-warning-soft px-1.5 text-[10px] font-medium tabular-nums text-warning-text"
+                title={`待确认：${needsYou}`}
+              >
+                !{needsYou}
+              </span>
+            )}
             {running > 0 && (
               <span
                 className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-success-text"
@@ -1475,60 +1813,58 @@ function WorkspaceNavItem({
       </div>
       {canExpand && expanded && (
         <div className="ms-5 me-2 mt-0.5 flex flex-col gap-0.5 border-s border-border ps-2">
-          {(showAllActivities ? activities : activities.slice(0, 4)).map(
-            (item) => {
-              const SubIcon =
-                item.kind === "terminal"
-                  ? TerminalIcon
-                  : item.kind === "review"
-                    ? GitPullRequest
-                    : Play;
-              return (
+          {threads === null ? (
+            <div className="px-1.5 py-1 text-[11px] text-fg-3">
+              {t("common.loading", "加载中…")}
+            </div>
+          ) : (
+            <>
+              {(showAllThreads ? threads : threads.slice(0, 4)).map(
+                (thread) => {
+                  const ThreadIcon =
+                    thread.targetKind === "group" ? Users : Bot;
+                  return (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      onClick={() => {
+                        if (onSelectThread) onSelectThread(thread);
+                        else onSelect();
+                      }}
+                      title={thread.title || "未命名话题"}
+                      className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                    >
+                      <ThreadIcon
+                        aria-hidden
+                        className="h-3 w-3 shrink-0 text-fg-3"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {thread.title || "未命名话题"}
+                      </span>
+                    </button>
+                  );
+                },
+              )}
+              {threads.length > 4 && (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => onSelectActivity(item)}
-                  title={
-                    item.sublabel
-                      ? `${item.label} · ${item.sublabel}`
-                      : item.label
-                  }
-                  className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-caption text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                  onClick={() => setShowAllThreads((prev) => !prev)}
+                  className="flex h-6 w-full items-center rounded-control px-1.5 text-start text-caption font-medium text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
                 >
-                  <SubIcon
-                    aria-hidden
-                    className={cn(
-                      "h-3 w-3 shrink-0",
-                      item.kind === "run"
-                        ? "text-success-text"
-                        : item.kind === "review"
-                          ? "text-warning-text"
-                          : "text-fg-3",
-                    )}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.sublabel && (
-                    <span className="shrink-0 text-[10px] text-fg-3">
-                      {item.sublabel}
-                    </span>
-                  )}
+                  {showAllThreads
+                    ? t("bots.showLess", "收起")
+                    : `更多话题 (${threads.length - 4})`}
                 </button>
-              );
-            },
-          )}
-          {activities.length > 4 && (
-            <button
-              type="button"
-              onClick={() => setShowAllActivities((prev) => !prev)}
-              className="flex h-6 w-full items-center rounded-control px-1.5 text-start text-[11px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            >
-              {showAllActivities
-                ? t("bots.showLess", "收起")
-                : t("bots.showMore", {
-                    count: activities.length - 4,
-                    defaultValue: `还有 ${activities.length - 4} 项…`,
-                  })}
-            </button>
+              )}
+              <button
+                type="button"
+                onClick={onSelect}
+                className="flex h-6 w-full items-center gap-1.5 rounded-control px-1.5 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <Plus aria-hidden className="h-3 w-3 shrink-0" />
+                <span>新建话题</span>
+              </button>
+            </>
           )}
         </div>
       )}

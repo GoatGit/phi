@@ -2374,10 +2374,17 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
             section: Some(target?.to_string()),
             ..Default::default()
         },
-        "page" if matches!(target, Some("routingOverview" | "usage")) => TrayNavigation {
-            page: target.map(str::to_string),
-            ..Default::default()
-        },
+        "page"
+            if matches!(
+                target,
+                Some("routingOverview" | "usage" | "inbox" | "devices")
+            ) =>
+        {
+            TrayNavigation {
+                page: target.map(str::to_string),
+                ..Default::default()
+            }
+        }
         "app" => TrayNavigation {
             app: Some(app(target?)?),
             ..Default::default()
@@ -2709,10 +2716,7 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
     match event_id {
         "show_main" => show_main_window(app),
         "open_website" => {
-            if let Err(e) = app
-                .opener()
-                .open_url("https://phi.semibot.ai", None::<String>)
-            {
+            if let Err(e) = app.opener().open_url("https://usephi.dev", None::<String>) {
                 log::error!("打开官方网站失败: {e}");
             }
         }

@@ -137,7 +137,7 @@ describe("Workspace-centric Sidebar & Navigation", () => {
         workspaces={sampleWorkspaces}
         activeWorkspaceRoot="/Users/dev/phi"
         workspaceBadges={{
-          "/Users/dev/phi": { running: 2, review: 3, terminals: 1 },
+          "/Users/dev/phi": { running: 2, review: 3, failed: 0, needsYou: 0, terminals: 1 },
         }}
         onSelectWorkspace={onSelect}
         onAddWorkspace={vi.fn()}

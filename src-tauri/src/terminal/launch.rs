@@ -32,6 +32,154 @@ pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// 工作区级 Shell 覆盖（I-057 / I-060）：支持 Windows/WSL2/PowerShell/CMD/sh。
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellOverride {
+    #[default]
+    Auto,
+    Wsl,
+    PowerShell,
+    Cmd,
+    Sh,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceShellSpec {
+    #[serde(default)]
+    pub shell: ShellOverride,
+    #[serde(default)]
+    pub wsl_distro: Option<String>,
+}
+
+/// 校验 WSL 发行版名称，避免参数注入。
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn validate_wsl_distro(raw: &str) -> Result<String, String> {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return Ok(String::new());
+    }
+    if clean.len() > 64
+        || !clean
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+    {
+        return Err("invalid-wsl-distro".into());
+    }
+    Ok(clean.to_string())
+}
+
+/// Windows 盘符路径转为 WSL 挂载路径（如 `C:\Users\a b` → `/mnt/c/Users/a b`）。
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn windows_to_wsl_path(path: &str) -> Option<String> {
+    let bytes = path.trim().as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    if bytes.len() > 2 && bytes[2] != b'\\' && bytes[2] != b'/' {
+        return None;
+    }
+    let drive = (bytes[0] as char).to_ascii_lowercase();
+    let rest = if bytes.len() > 2 {
+        path.trim()[3..].replace('\\', "/")
+    } else {
+        String::new()
+    };
+    let rest = rest.trim_start_matches('/');
+    if rest.is_empty() {
+        Some(format!("/mnt/{drive}"))
+    } else {
+        Some(format!("/mnt/{drive}/{rest}"))
+    }
+}
+
+/// WSL 挂载路径转回 Windows 盘符路径（如 `/mnt/c/Users/a b` → `C:\Users\a b`）。
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn wsl_to_windows_path(path: &str) -> Option<String> {
+    let trimmed = path.trim();
+    let after = trimmed.strip_prefix("/mnt/")?;
+    let mut chars = after.chars();
+    let drive = chars.next()?;
+    if !drive.is_ascii_alphabetic() {
+        return None;
+    }
+    match chars.next() {
+        None => Some(format!("{}:\\", drive.to_ascii_uppercase())),
+        Some('/') => {
+            let rest = &after[2..].replace('/', "\\");
+            let rest = rest.trim_start_matches('\\');
+            if rest.is_empty() {
+                Some(format!("{}:\\", drive.to_ascii_uppercase()))
+            } else {
+                Some(format!("{}:\\{}", drive.to_ascii_uppercase(), rest))
+            }
+        }
+        Some(_) => None,
+    }
+}
+
+/// 构造跨平台安全的 Shell 启动 argv（用于工作区 Shell 覆盖与 WSL CWD 恢复）。
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn build_shell_launch_argv(
+    spec: &WorkspaceShellSpec,
+    cwd: &str,
+) -> Result<Vec<String>, String> {
+    let clean_cwd = cwd.trim();
+    if clean_cwd.contains('\0') {
+        return Err("invalid-directory".into());
+    }
+    match spec.shell {
+        ShellOverride::Auto => Ok(Vec::new()),
+        ShellOverride::Wsl => {
+            let mut argv = vec!["wsl.exe".to_string()];
+            if let Some(ref distro) = spec.wsl_distro {
+                let valid = validate_wsl_distro(distro)?;
+                if !valid.is_empty() {
+                    argv.push("-d".into());
+                    argv.push(valid);
+                }
+            }
+            if !clean_cwd.is_empty() {
+                let wsl_cwd = windows_to_wsl_path(clean_cwd)
+                    .or_else(|| clean_cwd.starts_with('/').then(|| clean_cwd.to_string()))
+                    .ok_or_else(|| "invalid-wsl-directory".to_string())?;
+                argv.push("--cd".into());
+                argv.push(wsl_cwd);
+            }
+            Ok(argv)
+        }
+        ShellOverride::PowerShell => {
+            let mut argv = vec![
+                "powershell.exe".to_string(),
+                "-NoLogo".to_string(),
+                "-NoExit".to_string(),
+            ];
+            if !clean_cwd.is_empty() {
+                // PowerShell 单引号字面量内用双单引号转义，避免 `$()`/反引号注入
+                let escaped = clean_cwd.replace('\'', "''");
+                argv.push("-Command".into());
+                argv.push(format!("Set-Location -LiteralPath '{escaped}'"));
+            }
+            Ok(argv)
+        }
+        ShellOverride::Cmd => {
+            if clean_cwd.contains('"') {
+                return Err("invalid-directory".into());
+            }
+            let mut argv = vec!["cmd.exe".to_string()];
+            if !clean_cwd.is_empty() {
+                argv.push("/K".into());
+                argv.push(format!("cd /d \"{clean_cwd}\""));
+            }
+            Ok(argv)
+        }
+        ShellOverride::Sh => Ok(vec!["sh".to_string(), "-il".to_string()]),
+    }
+}
+
 /// 后台 worker 的非交互启动参数。
 ///
 /// 这不是风格选择，是「调度器能不能知道任务停了」的前提：交互式 TUI 跑完一轮会
@@ -56,11 +204,23 @@ pub fn worker_flags(app: &str) -> Option<&'static [&'static str]> {
             "--skip-git-repo-check",
         ],
         // 非交互模式下没人能点「允许」：至少要放开编辑，否则它一个字都改不了。
+        // 注意：claude 的 `-p` 是布尔开关（prompt 为末尾位置参数）；
+        // gemini / antigravity(agy) 的 `-p` 是带值选项，必须写成 `-p=<prompt>` 并放在最后，
+        // 否则 `-p` 会吞掉紧跟其后的 `--approval-mode` / `--mode` 导致退出码 2。
         "claude" => &["-p", "--permission-mode", "acceptEdits"],
-        "gemini" => &["-p", "--approval-mode", "auto_edit"],
+        "gemini" => &["--approval-mode", "auto_edit"],
         // agy 没有 --approval-mode：对应物是 `--mode`（accept-edits / auto / plan，
-        // 见 `agy --help`）。和 Gemini CLI 同一口径：无人值守时至少要放开编辑。
-        "antigravity" => &["-p", "--mode", "accept-edits"],
+        // 见 `agy --help`）。`-p` 无头模式下 `accept-edits` 仍会因无法弹窗而自动拒绝
+        // `command` 工具并以退出码 0 结束；按用户选择默认跳过审批。
+        // 使用 `--output-format stream-json` 让终端实时展示工具调用与执行过程，
+        // 并在 `prepare_worker` 里通过 `agy_stream.sh` 格式化为可读输出（同时保留退出码）。
+        "antigravity" => &[
+            "--mode",
+            "accept-edits",
+            "--dangerously-skip-permissions",
+            "--output-format",
+            "stream-json",
+        ],
         "opencode" => &["run"],
         _ => return None,
     })
@@ -102,7 +262,13 @@ pub fn worker_arguments(app: &str, extra: &[String], resume: &[String], prompt: 
         .collect();
     parts.extend(resume.iter().map(|part| quote(part)));
     parts.extend(extra.iter().map(|part| quote(part)));
-    parts.push(quote(prompt));
+    // gemini 与 antigravity(agy) 的 `-p` 会立即吃掉下一个 token 作为 prompt；
+    // 使用 `-p=<prompt>` 既避免吞掉其他 flag，也防止以 `-` 开头的 prompt 被当成选项。
+    if matches!(app, "antigravity" | "gemini") {
+        parts.push(quote(&format!("-p={prompt}")));
+    } else {
+        parts.push(quote(prompt));
+    }
     parts.join(" ")
 }
 #[cfg(any(target_os = "macos", test))]
@@ -168,6 +334,9 @@ pub struct WorkerLaunch {
 /// `session.sh` 的同门师弟：跑 CLI、记退出码、不落回交互式 shell。
 #[cfg(target_os = "macos")]
 pub const WORKER_SUPERVISOR: &str = include_str!("worker.sh");
+
+#[cfg(target_os = "macos")]
+pub const AGY_STREAM_FORMATTER: &str = include_str!("agy_stream.sh");
 
 /// 启动一个 CLI 要的全部事实。托管 PTY 与 zellij pane 共用这一份解析，
 /// 免得两条路径对「用哪个可执行文件、带哪些环境变量」各说一套。
@@ -257,8 +426,11 @@ pub fn prepare_with(
         &resolved.executable.to_string_lossy(),
         &resolved.args,
     );
-    let mut environment: BTreeMap<String, String> =
-        BTreeMap::from([("PATH".to_string(), resolved.path)]);
+    let mut environment: BTreeMap<String, String> = BTreeMap::from([
+        ("PATH".to_string(), resolved.path),
+        ("TERM".to_string(), "xterm-256color".to_string()),
+        ("COLORTERM".to_string(), "truecolor".to_string()),
+    ]);
     if let Some((key, value)) = resolved.custom {
         environment.insert(key.into(), value);
     }
@@ -295,8 +467,11 @@ pub fn prepare_worker(
     extra_env: Vec<(String, String)>,
 ) -> Result<WorkerLaunch, String> {
     let resolved = resolve(app, cwd, arguments, extra_env)?;
-    let mut environment: BTreeMap<String, String> =
-        BTreeMap::from([("PATH".to_string(), resolved.path)]);
+    let mut environment: BTreeMap<String, String> = BTreeMap::from([
+        ("PATH".to_string(), resolved.path),
+        ("TERM".to_string(), "xterm-256color".to_string()),
+        ("COLORTERM".to_string(), "truecolor".to_string()),
+    ]);
     if let Some((key, value)) = resolved.custom {
         environment.insert(key.into(), value);
     }
@@ -322,6 +497,12 @@ pub fn prepare_worker(
     argv.push("-c".into());
     argv.push(WORKER_SUPERVISOR.into());
     argv.push("phi-worker".into());
+    if app.eq_ignore_ascii_case("antigravity") {
+        argv.push("/bin/sh".into());
+        argv.push("-c".into());
+        argv.push(AGY_STREAM_FORMATTER.into());
+        argv.push("phi-agy".into());
+    }
     argv.push(resolved.executable.to_string_lossy().into_owned());
     argv.extend(resolved.args);
     Ok(WorkerLaunch {
@@ -385,7 +566,17 @@ mod tests {
             .unwrap()
             .contains(&"--permission-mode"));
         assert!(worker_flags("claude").unwrap().contains(&"acceptEdits"));
-        assert_eq!(worker_flags("gemini").unwrap()[1], "--approval-mode");
+        assert_eq!(worker_flags("gemini").unwrap()[0], "--approval-mode");
+        assert_eq!(
+            worker_flags("antigravity").unwrap(),
+            &[
+                "--mode",
+                "accept-edits",
+                "--dangerously-skip-permissions",
+                "--output-format",
+                "stream-json",
+            ]
+        );
         assert_eq!(worker_flags("opencode").unwrap(), &["run"]);
         // 没有验证过非交互模式的 CLI 一字不加：宁可由卡死看门狗兜底，
         // 也不能凭空塞一个它不认的参数。
@@ -453,13 +644,19 @@ mod tests {
         assert_eq!(
             parse_arguments(&worker_arguments("antigravity", &[], &resume, prompt)).unwrap(),
             vec![
-                "-p",
                 "--mode",
                 "accept-edits",
+                "--dangerously-skip-permissions",
+                "--output-format",
+                "stream-json",
                 "--conversation",
                 "conv-1",
-                prompt
+                &format!("-p={prompt}")
             ]
+        );
+        assert_eq!(
+            parse_arguments(&worker_arguments("gemini", &[], &[], prompt)).unwrap(),
+            vec!["--approval-mode", "auto_edit", &format!("-p={prompt}")]
         );
     }
 
@@ -602,6 +799,61 @@ mod tests {
     }
 
     #[test]
+    fn windows_and_wsl_paths_roundtrip_safely() {
+        assert_eq!(
+            windows_to_wsl_path(r"C:\Users\dev\my repo"),
+            Some("/mnt/c/Users/dev/my repo".to_string())
+        );
+        assert_eq!(windows_to_wsl_path("D:/"), Some("/mnt/d".to_string()));
+        assert_eq!(windows_to_wsl_path(r"\\server\share"), None);
+        assert_eq!(
+            wsl_to_windows_path("/mnt/c/Users/dev/my repo"),
+            Some(r"C:\Users\dev\my repo".to_string())
+        );
+        assert_eq!(wsl_to_windows_path("/mnt/d"), Some("D:\\".to_string()));
+        assert_eq!(wsl_to_windows_path("/home/dev"), None);
+    }
+
+    #[test]
+    fn shell_override_argv_escapes_paths_and_rejects_bad_distro() {
+        let wsl = build_shell_launch_argv(
+            &WorkspaceShellSpec {
+                shell: ShellOverride::Wsl,
+                wsl_distro: Some("Ubuntu-24.04".into()),
+            },
+            r"C:\work\my app",
+        )
+        .unwrap();
+        assert_eq!(
+            wsl,
+            vec![
+                "wsl.exe",
+                "-d",
+                "Ubuntu-24.04",
+                "--cd",
+                "/mnt/c/work/my app"
+            ]
+        );
+        assert!(build_shell_launch_argv(
+            &WorkspaceShellSpec {
+                shell: ShellOverride::Wsl,
+                wsl_distro: Some("Ubuntu; rm -rf /".into()),
+            },
+            r"C:\work",
+        )
+        .is_err());
+        let ps = build_shell_launch_argv(
+            &WorkspaceShellSpec {
+                shell: ShellOverride::PowerShell,
+                wsl_distro: None,
+            },
+            r"C:\it's $(bad)",
+        )
+        .unwrap();
+        assert_eq!(ps[4], "Set-Location -LiteralPath 'C:\\it''s $(bad)'");
+    }
+
+    #[test]
     fn shell_tokens_are_literal() {
         #[cfg(unix)]
         for value in [
@@ -618,5 +870,39 @@ mod tests {
                 .unwrap();
             assert_eq!(String::from_utf8(output.stdout).unwrap(), value);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn agy_stream_formatter_formats_events_and_preserves_exit_code() {
+        let emitter = r#"
+printf '%s\n' '{"event":"init","conversation_id":"12345678-abcd","init":{"cwd":"/tmp/ws"}}'
+printf '%s\n' 'plain warning'
+printf '%s\n' '{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"echo hi"}}}}'
+printf '%s\n' '{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"run_command","duration_seconds":0.25,"tool_info":{"output":"Command exited with code 2.\nboom"}}}'
+printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"DONE\n"}}'
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","duration_seconds":1.5,"usage":{"input_tokens":1200,"output_tokens":34,"cache_read_tokens":500}}}'
+exit 7
+"#;
+        let output = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                AGY_STREAM_FORMATTER,
+                "phi-agy",
+                "/bin/sh",
+                "-c",
+                emitter,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("12345678"));
+        assert!(text.contains("plain warning"));
+        assert!(text.contains("run_command"));
+        assert!(text.contains("echo hi"));
+        assert!(text.contains("✗"));
+        assert!(text.contains("DONE"));
+        assert!(text.contains("in 1.2k / out 34 / cache 500"));
     }
 }

@@ -77,8 +77,13 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
     // before hyper parses (and lowercases) the header names.
     let original_cases = {
         let mut peek_buf = vec![0u8; 8192];
-        match stream.peek(&mut peek_buf).await {
-            Ok(n) => {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.peek(&mut peek_buf),
+        )
+        .await
+        {
+            Ok(Ok(n)) => {
                 let cases =
                     super::hyper_client::OriginalHeaderCases::from_raw_bytes(&peek_buf[..n]);
                 log::debug!(
@@ -88,8 +93,12 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
                 );
                 cases
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 log::debug!("[ProxyServer] peek failed (non-fatal): {e}");
+                super::hyper_client::OriginalHeaderCases::default()
+            }
+            Err(_) => {
+                log::debug!("[ProxyServer] peek timed out after 5s");
                 super::hyper_client::OriginalHeaderCases::default()
             }
         }
@@ -117,6 +126,8 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
     // `OnUpgrade`，升级提取器直接报 “Connection not upgradable”，连接会被降级成 400。
     // 普通 HTTP/1.1 请求不走升级路径，行为不变。
     let connection = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(std::time::Duration::from_secs(30))
         .preserve_header_case(true)
         .serve_connection(TokioIo::new(stream), service);
     if let Err(e) = connection.with_upgrades().await {
@@ -132,6 +143,7 @@ async fn run_listener(
 ) -> std::io::Result<()> {
     let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(5));
     let mut connections = tokio::task::JoinSet::new();
+    let conn_limit = Arc::new(tokio::sync::Semaphore::new(256));
     let mut accept_errors = 0;
     loop {
         tokio::select! {
@@ -147,7 +159,17 @@ async fn run_listener(
                         continue;
                     }
                 };
-                connections.spawn(serve_connection(stream, app.clone()));
+                // 非阻塞获取并发许可：达上限时立即丢弃新连接，绝不阻塞 heartbeat 或 join_next 回收
+                let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
+                    log::warn!("代理入站连接达到上限（256），已拒绝新连接");
+                    drop(stream);
+                    continue;
+                };
+                let app_cloned = app.clone();
+                connections.spawn(async move {
+                    let _permit = permit;
+                    serve_connection(stream, app_cloned).await;
+                });
             }
         }
     }
@@ -372,7 +394,7 @@ impl ProxyServer {
     }
 
     fn build_router(&self) -> Router {
-        Router::new()
+        let mut router = Router::new()
             // 健康检查
             .route("/health", get(handlers::health_check))
             .route("/status", get(handlers::get_status))
@@ -468,43 +490,7 @@ impl ProxyServer {
                 "/typesafe/v1/systemone",
                 post(handlers::handle_typesafe_systemone),
             )
-            // 路由专用应用：只写应用原生配置指向网关，不进入侧栏的应用管理。
-            .route(
-                "/commandcode/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/crush/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/droid/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/kimi/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/atomcode/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/omo/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/commandcode/v1/models",
-                get(handlers::handle_route_app_models),
-            )
-            .route("/crush/v1/models", get(handlers::handle_route_app_models))
-            .route("/droid/v1/models", get(handlers::handle_route_app_models))
-            .route("/kimi/v1/models", get(handlers::handle_route_app_models))
-            .route(
-                "/atomcode/v1/models",
-                get(handlers::handle_route_app_models),
-            )
-            .route("/omo/v1/models", get(handlers::handle_route_app_models))
+            // 路由专用应用：统一从 LOCAL_APPS 单一来源动态注册，避免新增 CLI 路由遗漏 404。
             // OpenAI Responses Compact API (Codex CLI 远程压缩，透传)
             .route(
                 "/responses/compact",
@@ -575,7 +561,19 @@ impl ProxyServer {
                 "/antigravity/v1beta/*path",
                 any(handlers::handle_antigravity),
             )
-            .route("/antigravity/v1/*path", any(handlers::handle_antigravity))
+            .route("/antigravity/v1/*path", any(handlers::handle_antigravity));
+        for app in crate::gateway::local_apps::LOCAL_APPS {
+            router = router
+                .route(
+                    &format!("{}/v1/chat/completions", app.ingress),
+                    post(handlers::handle_local_app_chat_completions),
+                )
+                .route(
+                    &format!("{}/v1/models", app.ingress),
+                    get(handlers::handle_route_app_models),
+                );
+        }
+        router
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(200 * 1024 * 1024))
             .layer(axum::middleware::from_fn_with_state(

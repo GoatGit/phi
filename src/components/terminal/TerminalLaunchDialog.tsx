@@ -24,7 +24,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "@/components/icons/phiIconSet";
 import type { TerminalWorkspace } from "./useTerminalWorkspace";
 
 /** 参数历史按应用记（MRU，去重，最多 8 条）；与 cwdKey 的记忆模式一致 */
@@ -71,6 +71,7 @@ export function TerminalLaunchDialog({
   const [picking, setPicking] = useState(false);
   const [pickerError, setPickerError] = useState(false);
   const activeDraft = useRef(draft);
+  const pickingRef = useRef(false);
   activeDraft.current = draft;
   // 「记住选择」：全新草稿（没带参数）预填该应用最近一次用过的参数
   const historyApp = draft?.appId ?? "";
@@ -88,6 +89,8 @@ export function TerminalLaunchDialog({
   }, [historyApp]);
   const busy = workspace.launchPending || picking;
   const pickDirectory = async () => {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
     setPicking(true);
     setPickerError(false);
     try {
@@ -101,6 +104,7 @@ export function TerminalLaunchDialog({
     } catch {
       if (activeDraft.current === draft) setPickerError(true);
     } finally {
+      pickingRef.current = false;
       setPicking(false);
     }
   };

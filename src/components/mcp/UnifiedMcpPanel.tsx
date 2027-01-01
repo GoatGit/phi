@@ -1,7 +1,13 @@
 import React, { useMemo, useRef, useState, type ReactNode } from "react";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useTranslation } from "react-i18next";
-import { Download, MoreHorizontal, Pencil, Plus, Server } from "lucide-react";
+import {
+  Download,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Server,
+} from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -590,7 +596,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
         title={tabs ? null : "MCP"}
         tabs={tabs}
         titleExtra={
-          <HelpTip title={t("mcpPage.helpTitle")}>{t("mcpPage.help")}</HelpTip>
+          tabs ? undefined : (
+            <HelpTip title={t("mcpPage.helpTitle")}>
+              {t("mcpPage.help")}
+            </HelpTip>
+          )
         }
         actions={
           <>
@@ -657,6 +667,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
       <div id="main-content" className="flex min-h-0 flex-1 flex-col">
         {showList && (
           <div className="flex h-14 shrink-0 items-center gap-3 px-6">
+            {tabs && (
+              <HelpTip title={t("mcpPage.helpTitle")}>
+                {t("mcpPage.help")}
+              </HelpTip>
+            )}
             <MatrixSearch
               collapsible
               className="w-[320px] min-w-[180px] shrink"

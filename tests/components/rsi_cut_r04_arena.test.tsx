@@ -123,6 +123,8 @@ describe("Round 4 Adversarial Cut: ArenaComparePanel side-by-side comparison", (
     expect(pickButtons).toHaveLength(2);
 
     await userEvent.click(pickButtons[0]);
+    const confirmBtn = await screen.findByRole("button", { name: /确认|采纳/ });
+    await userEvent.click(confirmBtn);
     await waitFor(() => expect(onPickWinner).toHaveBeenCalledWith("claude"));
   });
 });

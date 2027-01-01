@@ -3,18 +3,18 @@
   <id>ai.semibot.phi</id>
   <developer_name translatable="no">PHI contributors</developer_name>
   <name>PHI</name>
-  <summary>Local-first AI agent gateway &amp; configuration manager</summary>
+  <summary>Multi-bot workbench with a built-in model gateway and local-first multi-device sync</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <content_rating type="oars-1.1" />
 
   <description>
-    <p>PHI is a local-first desktop app that manages model provider configurations for AI coding CLIs and serves them through a built-in local gateway.</p>
+    <p>PHI is a local-first multi-bot workbench that lets one person direct a full team of AI bots across isolated Git worktrees, backed by a built-in failover model gateway and P2P multi-device sync.</p>
     <ul>
-      <li>Manage providers, endpoints, and model configs for Claude Code, Codex, Gemini CLI, and more</li>
-      <li>Local gateway with cross-protocol conversion, model aggregation, failover, and circuit breaking</li>
-      <li>MCP servers, Skills, and prompt management with per-tool sync</li>
-      <li>Session and usage analytics: tokens, cost, cache hits, and trends — all stored locally</li>
+      <li>Multi-bot groups with mention routing, Arena comparisons, and Relay handoffs</li>
+      <li>Built-in local gateway with cross-protocol conversion, failover, circuit breaking, and cost ledger</li>
+      <li>Golden Finger one-click task distillation across code, terminals, issues, and sessions</li>
+      <li>Local-first P2P multi-device sync with no PHI cloud account required</li>
     </ul>
   </description>
 
@@ -23,13 +23,13 @@
     <binary>phi</binary>
   </provides>
 
-  <url type="homepage">https://phi.semibot.ai</url>
+  <url type="homepage">https://usephi.dev</url>
   <url type="bugtracker">https://github.com/GoatGit/phi/issues</url>
 
   <releases>
-    <release version="1.0.0" date="2026-10-14">
+    <release version="2.0.7" date="2026-12-27">
       <description>
-        <p>First public release of PHI, independently developed from a one-time CC Switch v4.0.8 snapshot.</p>
+        <p>Hardened gateway reliability, decompression limits, ledger recovery, cache billing, security defaults, and cross-locale TUI polish.</p>
       </description>
     </release>
   </releases>

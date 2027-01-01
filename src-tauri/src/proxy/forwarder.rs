@@ -339,6 +339,41 @@ impl Drop for ActiveConnectionGuard {
     }
 }
 
+/// HalfOpen 熔断探测名额的 RAII 守卫。
+///
+/// 当上游 `forward(...).await` 期间客户端断连或 future 被 cancel 时，
+/// 若未显式通过 `take()` 把许可交给 `finish_*`/`record_*`，`Drop` 会异步归还探测名额，
+/// 防止 provider 的 HalfOpen 探测窗口永久卡死。
+pub(crate) struct HalfOpenPermitGuard {
+    breaker: Option<Arc<super::circuit_breaker::CircuitBreaker>>,
+    active: bool,
+}
+
+impl HalfOpenPermitGuard {
+    pub(crate) fn new(
+        breaker: Option<Arc<super::circuit_breaker::CircuitBreaker>>,
+        active: bool,
+    ) -> Self {
+        Self { breaker, active }
+    }
+
+    pub(crate) fn release_now(&mut self) -> bool {
+        let was_active = std::mem::replace(&mut self.active, false);
+        if was_active {
+            if let Some(breaker) = self.breaker.take() {
+                breaker.release_half_open_permit();
+            }
+        }
+        was_active
+    }
+}
+
+impl Drop for HalfOpenPermitGuard {
+    fn drop(&mut self) {
+        let _ = self.release_now();
+    }
+}
+
 pub struct RequestForwarder {
     /// 共享的 ProviderRouter（持有熔断器状态）
     router: Arc<ProviderRouter>,
@@ -380,6 +415,27 @@ pub struct RequestForwarder {
     gateway_db: Option<Arc<crate::database::Database>>,
     /// 插件运行时：`None` 时不跑任何插件阶段（测试默认值）。
     plugin_runtime: Option<Arc<crate::plugin::PluginRuntime>>,
+}
+
+fn rewrite_gemini_routed_endpoint(endpoint: &str, model: &str) -> String {
+    let (path, query) = match endpoint.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (endpoint, None),
+    };
+    let Some(idx) = path.find("models/") else {
+        return endpoint.to_string();
+    };
+    let model_start = idx + "models/".len();
+    let tail = &path[model_start..];
+    let model_len = tail.find(':').unwrap_or(tail.len());
+    if model_len == 0 {
+        return endpoint.to_string();
+    }
+    let rewritten_path = format!("{}{}{}", &path[..model_start], model, &tail[model_len..]);
+    match query {
+        Some(q) => format!("{rewritten_path}?{q}"),
+        None => rewritten_path,
+    }
 }
 
 impl RequestForwarder {
@@ -581,18 +637,19 @@ impl RequestForwarder {
         &self,
         provider_id: &str,
         app_type: &str,
-        used_half_open_permit: bool,
+        half_open_guard: &mut HalfOpenPermitGuard,
     ) {
-        if used_half_open_permit {
+        if half_open_guard.active {
             if let Err(e) = self
                 .router
-                .record_result(provider_id, app_type, true, true, None)
+                .record_result(provider_id, app_type, false, true, None)
                 .await
             {
                 log::warn!(
                     "[{app_type}] 记录 Provider 成功结果失败: provider_id={provider_id}, error={e}"
                 );
             }
+            half_open_guard.release_now();
             return;
         }
 
@@ -623,7 +680,7 @@ impl RequestForwarder {
         retry_err: ProxyError,
         provider: &Provider,
         app_type_str: &str,
-        used_half_open_permit: bool,
+        half_open_guard: &mut HalfOpenPermitGuard,
         rectifier_label: &str,
         last_error: &mut Option<ProxyError>,
         last_provider: &mut Option<Provider>,
@@ -640,7 +697,7 @@ impl RequestForwarder {
             self.record_provider_failure(
                 provider,
                 app_type_str,
-                used_half_open_permit,
+                half_open_guard,
                 &retry_err,
                 format!(
                     "Provider {} {rectifier_label}重试失败: {}",
@@ -654,7 +711,7 @@ impl RequestForwarder {
         }
 
         Some(
-            self.finish_neutral_failure(retry_err, provider, app_type_str, used_half_open_permit)
+            self.finish_neutral_failure(retry_err, provider, app_type_str, half_open_guard)
                 .await,
         )
     }
@@ -678,7 +735,7 @@ impl RequestForwarder {
         &self,
         provider: &Provider,
         app_type_str: &str,
-        used_half_open_permit: bool,
+        half_open_guard: &mut HalfOpenPermitGuard,
         (response, claude_api_format, outbound_model): (
             ProxyResponse,
             Option<String>,
@@ -695,12 +752,13 @@ impl RequestForwarder {
             connection_guard: None,
         };
         if !self.routing_state_enabled() {
+            half_open_guard.release_now();
             return result;
         }
 
         // 普通闭合熔断状态异步记录，避免阻塞流式首包返回；
         // HalfOpen 探测仍同步等待，保证 permit 与熔断状态及时释放。
-        self.record_success_result(&provider.id, app_type_str, used_half_open_permit)
+        self.record_success_result(&provider.id, app_type_str, half_open_guard)
             .await;
 
         {
@@ -738,11 +796,12 @@ impl RequestForwarder {
         &self,
         provider: &Provider,
         app_type_str: &str,
-        used_half_open_permit: bool,
+        half_open_guard: &mut HalfOpenPermitGuard,
         error: &ProxyError,
         last_error: String,
     ) {
         if !self.routing_state_enabled() {
+            half_open_guard.release_now();
             return;
         }
         let _ = self
@@ -750,11 +809,12 @@ impl RequestForwarder {
             .record_result(
                 &provider.id,
                 app_type_str,
-                used_half_open_permit,
+                false,
                 false,
                 Some(error.to_string()),
             )
             .await;
+        half_open_guard.release_now();
         self.status.write().await.last_error = Some(last_error);
     }
 
@@ -763,13 +823,11 @@ impl RequestForwarder {
         &self,
         error: ProxyError,
         provider: &Provider,
-        app_type_str: &str,
-        used_half_open_permit: bool,
+        _app_type_str: &str,
+        half_open_guard: &mut HalfOpenPermitGuard,
     ) -> ForwardError {
+        half_open_guard.release_now();
         if self.routing_state_enabled() {
-            self.router
-                .release_permit_neutral(&provider.id, app_type_str, used_half_open_permit)
-                .await;
             self.record_failed_request(error.to_string()).await;
         }
         ForwardError {
@@ -918,19 +976,20 @@ impl RequestForwarder {
 
             // 发起请求前先获取熔断器放行许可（HalfOpen 会占用探测名额）
             // 单 Provider 场景下跳过此检查，避免熔断器阻塞所有请求
-            let (allowed, used_half_open_permit) = if bypass_circuit_breaker {
-                (true, false)
+            let (allowed, used_half_open_permit, breaker) = if bypass_circuit_breaker {
+                (true, false, None)
             } else {
-                let permit = self
+                let (permit, breaker) = self
                     .router
-                    .allow_provider_request(&provider.id, app_type_str)
+                    .allow_provider_request_with_breaker(&provider.id, app_type_str)
                     .await;
-                (permit.allowed, permit.used_half_open_permit)
+                (permit.allowed, permit.used_half_open_permit, Some(breaker))
             };
 
             if !allowed {
                 continue;
             }
+            let mut half_open_guard = HalfOpenPermitGuard::new(breaker, used_half_open_permit);
 
             // PRE-SEND 优化器：每个 provider 独立决定是否优化
             // clone body 以避免 Bedrock 优化字段泄漏到非 Bedrock provider（failover 场景）
@@ -978,7 +1037,7 @@ impl RequestForwarder {
                         .finish_success(
                             provider,
                             app_type_str,
-                            used_half_open_permit,
+                            &mut half_open_guard,
                             forwarded,
                             attempted_codex_upstream_format,
                         )
@@ -987,12 +1046,7 @@ impl RequestForwarder {
                 Err(mut e) => {
                     if super::ledger_observer::is_local_refusal(&e) {
                         return Err(self
-                            .finish_neutral_failure(
-                                e,
-                                provider,
-                                app_type_str,
-                                used_half_open_permit,
-                            )
+                            .finish_neutral_failure(e, provider, app_type_str, &mut half_open_guard)
                             .await);
                     }
                     // 检测是否需要触发整流器（仅 Claude/ClaudeAuth 供应商）
@@ -1051,7 +1105,7 @@ impl RequestForwarder {
                                         .finish_success(
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            &mut half_open_guard,
                                             forwarded,
                                             media_retry_codex_upstream_format,
                                         )
@@ -1064,7 +1118,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                &mut half_open_guard,
                                             )
                                             .await);
                                     }
@@ -1076,7 +1130,7 @@ impl RequestForwarder {
                                             retry_err,
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            &mut half_open_guard,
                                             "media 降级",
                                             &mut last_error,
                                             &mut last_provider,
@@ -1114,7 +1168,7 @@ impl RequestForwarder {
                                     unreadable_agent_task_error(),
                                     provider,
                                     app_type_str,
-                                    used_half_open_permit,
+                                    &mut half_open_guard,
                                 )
                                 .await);
                         }
@@ -1150,7 +1204,7 @@ impl RequestForwarder {
                                         .finish_success(
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            &mut half_open_guard,
                                             forwarded,
                                             opaque_retry_codex_upstream_format,
                                         )
@@ -1165,7 +1219,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                &mut half_open_guard,
                                             )
                                             .await);
                                     }
@@ -1193,7 +1247,7 @@ impl RequestForwarder {
                                                 unreadable_agent_task_error(),
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                &mut half_open_guard,
                                             )
                                             .await);
                                     }
@@ -1218,7 +1272,7 @@ impl RequestForwarder {
                                         e,
                                         provider,
                                         app_type_str,
-                                        used_half_open_permit,
+                                        &mut half_open_guard,
                                     )
                                     .await);
                             }
@@ -1266,7 +1320,7 @@ impl RequestForwarder {
                                             .finish_success(
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                &mut half_open_guard,
                                                 forwarded,
                                                 signature_retry_codex_upstream_format,
                                             )
@@ -1279,7 +1333,7 @@ impl RequestForwarder {
                                                     retry_err,
                                                     provider,
                                                     app_type_str,
-                                                    used_half_open_permit,
+                                                    &mut half_open_guard,
                                                 )
                                                 .await);
                                         }
@@ -1291,7 +1345,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                &mut half_open_guard,
                                                 "整流",
                                                 &mut last_error,
                                                 &mut last_provider,
@@ -1324,7 +1378,7 @@ impl RequestForwarder {
                                         e,
                                         provider,
                                         app_type_str,
-                                        used_half_open_permit,
+                                        &mut half_open_guard,
                                     )
                                     .await);
                             }
@@ -1339,7 +1393,7 @@ impl RequestForwarder {
                                         e,
                                         provider,
                                         app_type_str,
-                                        used_half_open_permit,
+                                        &mut half_open_guard,
                                     )
                                     .await);
                             }
@@ -1375,7 +1429,7 @@ impl RequestForwarder {
                                         .finish_success(
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            &mut half_open_guard,
                                             forwarded,
                                             budget_retry_codex_upstream_format,
                                         )
@@ -1388,7 +1442,7 @@ impl RequestForwarder {
                                                 retry_err,
                                                 provider,
                                                 app_type_str,
-                                                used_half_open_permit,
+                                                &mut half_open_guard,
                                             )
                                             .await);
                                     }
@@ -1400,7 +1454,7 @@ impl RequestForwarder {
                                             retry_err,
                                             provider,
                                             app_type_str,
-                                            used_half_open_permit,
+                                            &mut half_open_guard,
                                             "budget 整流",
                                             &mut last_error,
                                             &mut last_provider,
@@ -1417,12 +1471,7 @@ impl RequestForwarder {
 
                     if signature_rectifier_non_retryable_client_error {
                         return Err(self
-                            .finish_neutral_failure(
-                                e,
-                                provider,
-                                app_type_str,
-                                used_half_open_permit,
-                            )
+                            .finish_neutral_failure(e, provider, app_type_str, &mut half_open_guard)
                             .await);
                     }
 
@@ -1437,7 +1486,7 @@ impl RequestForwarder {
                             self.record_provider_failure(
                                 provider,
                                 app_type_str,
-                                used_half_open_permit,
+                                &mut half_open_guard,
                                 &e,
                                 format!("Provider {} 失败: {}", provider.name, e),
                             )
@@ -1463,7 +1512,7 @@ impl RequestForwarder {
                                     e,
                                     provider,
                                     app_type_str,
-                                    used_half_open_permit,
+                                    &mut half_open_guard,
                                 )
                                 .await);
                         }
@@ -1525,14 +1574,7 @@ impl RequestForwarder {
             .and_then(|r| r.models.get(&provider.id))
         {
             if matches!(app_type, AppType::Gemini | AppType::Antigravity) {
-                if let Some(old) = super::handler_context::extract_gemini_model_from_path(endpoint)
-                {
-                    routed_endpoint = endpoint.replace("%2F", "/").replace("%2f", "/").replacen(
-                        &format!("models/{old}"),
-                        &format!("models/{model}"),
-                        1,
-                    );
-                }
+                routed_endpoint = rewrite_gemini_routed_endpoint(endpoint, model);
             } else {
                 routed_body["model"] = serde_json::json!(model);
             }
@@ -1579,9 +1621,11 @@ impl RequestForwarder {
                 codex_upstream_format_out,
             )
             .await;
-        if let Err(error) = &result {
-            super::ledger_observer::failed(super::ledger_observer::current_attempt(), error)?;
-        }
+        let ledger_err = if let Err(error) = &result {
+            super::ledger_observer::failed(super::ledger_observer::current_attempt(), error).err()
+        } else {
+            None
+        };
         if let Some((supplier, model, index)) = attempt {
             let latency = started.elapsed().as_millis() as u64;
             let local_refusal = result
@@ -1608,6 +1652,9 @@ impl RequestForwarder {
                     }
                 }
             }
+        }
+        if let Some(err) = ledger_err {
+            return Err(err);
         }
         result
     }
@@ -2697,6 +2744,13 @@ impl RequestForwarder {
                 key_str,
                 "content-length"
                     | "transfer-encoding"
+                    | "connection"
+                    | "keep-alive"
+                    | "te"
+                    | "trailer"
+                    | "upgrade"
+                    | "proxy-authorization"
+                    | "cookie"
                     | "x-forwarded-host"
                     | "x-forwarded-port"
                     | "x-forwarded-proto"
@@ -2990,7 +3044,7 @@ impl RequestForwarder {
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_url
             .as_deref()
-            .map(|u| u.starts_with("socks5"))
+            .map(|u| u.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("socks5")))
             .unwrap_or(false);
 
         let preserve_exact_header_case = should_preserve_exact_header_case(
@@ -3050,6 +3104,12 @@ impl RequestForwarder {
             let uri: http::Uri = url.parse().map_err(|e| {
                 ProxyError::ForwardFailed(format!("Invalid upstream URL ({target_for_log}): {e}"))
             })?;
+            let header_timeout =
+                if request_is_streaming && !self.streaming_first_byte_timeout.is_zero() {
+                    self.streaming_first_byte_timeout
+                } else {
+                    timeout
+                };
             super::hyper_client::send_request(
                 uri,
                 &target_for_log,
@@ -3057,7 +3117,7 @@ impl RequestForwarder {
                 ordered_headers,
                 extensions.clone(),
                 body_bytes,
-                timeout,
+                header_timeout,
                 upstream_proxy_url.as_deref(),
             )
             .await?
@@ -3112,7 +3172,21 @@ impl RequestForwarder {
             // 自动解压 feature，这里拿到的是原始字节；不解压的话，压缩过的错误体会
             // 在 from_utf8 处变成非 UTF-8 而被丢弃，隐藏掉上游的限流/鉴权等详情。
             let encoding = get_content_encoding(response.headers());
-            let raw = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?;
+            let raw = if !self.non_streaming_timeout.is_zero() {
+                tokio::time::timeout(
+                    self.non_streaming_timeout,
+                    response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES),
+                )
+                .await
+                .map_err(|_| {
+                    ProxyError::Timeout(format!(
+                        "上游错误体读取超时: {}s",
+                        self.non_streaming_timeout.as_secs()
+                    ))
+                })??
+            } else {
+                response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES).await?
+            };
             let decoded = match encoding {
                 Some(encoding) => {
                     match decompress_body_with_limit(&encoding, &raw, MAX_RESPONSE_BODY_BYTES) {
@@ -3229,6 +3303,13 @@ impl RequestForwarder {
         &self,
         response: ProxyResponse,
     ) -> Result<ProxyResponse, ProxyError> {
+        self.prime_responses_stream_start(response).await
+    }
+
+    async fn prime_responses_stream_start(
+        &self,
+        response: ProxyResponse,
+    ) -> Result<ProxyResponse, ProxyError> {
         const MAX_PRIME_BYTES: usize = 256 * 1024;
 
         let status = response.status();
@@ -3238,11 +3319,12 @@ impl RequestForwarder {
         let mut parse_buffer = String::new();
         let mut utf8_remainder = Vec::new();
 
+        let deadline = tokio::time::Instant::now() + self.streaming_first_byte_timeout;
         loop {
             let next = if self.streaming_first_byte_timeout.is_zero() {
                 stream.next().await
             } else {
-                tokio::time::timeout(self.streaming_first_byte_timeout, stream.next())
+                tokio::time::timeout_at(deadline, stream.next())
                     .await
                     .map_err(|_| {
                         ProxyError::Timeout(format!(
@@ -5029,11 +5111,12 @@ mod tests {
                 Bytes::from_static(b"{}"),
             );
 
+            let mut guard = HalfOpenPermitGuard::new(None, false);
             let result = forwarder
                 .finish_success(
                     &provider,
                     "codex",
-                    false,
+                    &mut guard,
                     (response, None, Some("resolved-model".to_string())),
                     format,
                 )
@@ -8776,5 +8859,72 @@ mod tests {
             assert_eq!(books(&fwd).await, untouched());
             assert!(breaker_untouched(&fwd, "kimi").await);
         }
+
+        #[tokio::test]
+        async fn half_open_permit_guard_releases_on_drop_and_respects_take() {
+            let db = Arc::new(crate::Database::memory().expect("db"));
+            db.update_circuit_breaker_config(
+                &crate::proxy::circuit_breaker::CircuitBreakerConfig {
+                    failure_threshold: 1,
+                    timeout_seconds: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("cb config");
+            let up = upstream(vec![]).await;
+            let p = provider("guard-p", &up);
+            db.save_provider("claude", &p)
+                .expect("register test provider");
+            let router = Arc::new(ProviderRouter::new(db));
+            router
+                .record_result(&p.id, "claude", false, false, Some("fail".into()))
+                .await
+                .expect("open breaker");
+            let (first, first_breaker) = router
+                .allow_provider_request_with_breaker(&p.id, "claude")
+                .await;
+            assert!(first.allowed && first.used_half_open_permit);
+            assert!(!router.allow_provider_request(&p.id, "claude").await.allowed);
+
+            {
+                let _guard =
+                    HalfOpenPermitGuard::new(Some(first_breaker), first.used_half_open_permit);
+            }
+            let (second, second_breaker) = router
+                .allow_provider_request_with_breaker(&p.id, "claude")
+                .await;
+            assert!(second.allowed && second.used_half_open_permit);
+
+            {
+                let mut guard =
+                    HalfOpenPermitGuard::new(Some(second_breaker), second.used_half_open_permit);
+                assert!(guard.release_now());
+                assert!(!guard.release_now());
+            }
+            let (third, third_breaker) = router
+                .allow_provider_request_with_breaker(&p.id, "claude")
+                .await;
+            assert!(third.allowed && third.used_half_open_permit);
+            drop(HalfOpenPermitGuard::new(Some(third_breaker), true));
+        }
+    }
+
+    #[test]
+    fn gemini_routed_endpoint_rewrite_does_not_decode_percent2f_elsewhere() {
+        let endpoint = "/v1beta/models/group%2Fprod:generateContent/..%2F..%2Fadmin?cb=a%2Fb";
+        let got = super::rewrite_gemini_routed_endpoint(endpoint, "gemini-2.5-pro");
+        assert_eq!(
+            got,
+            "/v1beta/models/gemini-2.5-pro:generateContent/..%2F..%2Fadmin?cb=a%2Fb"
+        );
+        // Also works for unencoded group alias and no query string.
+        assert_eq!(
+            super::rewrite_gemini_routed_endpoint(
+                "/v1beta/models/group/prod:streamGenerateContent",
+                "gemini-2.5-flash"
+            ),
+            "/v1beta/models/gemini-2.5-flash:streamGenerateContent"
+        );
     }
 }

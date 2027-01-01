@@ -3,507 +3,339 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#fffdfa">
-  <title>PHI — ひとつのゲートウェイで、AI 開発スタックをまとめる</title>
-  <meta name="description" content="PHI は Claude Code、Codex、Gemini CLI をひとつのローカルゲートウェイにつなぎます。プロトコルは必要に応じて変換し、モデルは直接接続かルートグループから選び、ターミナル、セッション、Super Agent、エージェントの派遣を同じウィンドウにまとめます。">
-  <link rel="canonical" href="https://phi.semibot.ai/ja/">
-  <link rel="alternate" hreflang="zh-CN" href="https://phi.semibot.ai/">
-  <link rel="alternate" hreflang="en" href="https://phi.semibot.ai/en/">
-  <link rel="alternate" hreflang="ja" href="https://phi.semibot.ai/ja/">
-  <link rel="alternate" hreflang="x-default" href="https://phi.semibot.ai/">
-  <meta property="og:title" content="PHI — ひとつのゲートウェイで、AI 開発スタックをまとめる">
-  <meta property="og:description" content="プロトコル変換、直接接続とルートグループ、内蔵 CLI ターミナル、Super Agent とエージェントの派遣、利用記録。すべて同じデスクトップウィンドウに。">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f4ef">
+  <title>PHI — ひとりで、ひとつのチーム。それぞれが、自分の役割で。</title>
+  <meta name="description" content="PHI はあなた専用のマルチ Bot ワークベンチ。ひとりで百体の AI Bot を指揮できます。グループで分担・競走・リレーを進め、コードは独立コピーで編集して確認後にマージ。内蔵モデルゲートウェイが障害時に自動切替。マルチ端末でいつでもつながります。">
+  <link rel="canonical" href="https://usephi.dev/ja/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/">
+  <meta property="og:title" content="PHI — ひとりで、ひとつのチーム。それぞれが、自分の役割で。">
+  <meta property="og:description" content="PHI はあなた専用のマルチ Bot ワークベンチ。ひとりで百体の AI Bot を指揮できます。グループで分担・競走・リレーを進め、コードは独立コピーで編集して確認後にマージ。内蔵モデルゲートウェイが障害時に自動切替。マルチ端末でいつでもつながります。">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://phi.semibot.ai/ja/">
+  <meta property="og:url" content="https://usephi.dev/ja/">
   <meta property="og:locale" content="ja_JP">
   <meta property="og:locale:alternate" content="en_US">
   <meta property="og:locale:alternate" content="zh_CN">
-  <link rel="icon" type="image/svg+xml" href="../assets/phi-app.svg">
-  <link rel="stylesheet" href="../css/style.css?v=flow-7">
   <script type="application/ld+json">
-  {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PHI", "operatingSystem": "macOS, Windows, Linux", "applicationCategory": "DeveloperApplication", "description": "PHI は Claude Code、Codex、Gemini CLI などのアプリをひとつのローカルゲートウェイにつなぎます。OpenAI Chat、OpenAI Responses、Anthropic Messages、Gemini の間を変換し（System One は近日対応）、直接接続またはルートグループでモデルを選び、内蔵ターミナルで CLI を実行します。Super Agent はリポジトリの backlog を読み、エージェントごとに割り当てて自動で派遣し、利用量はローカル台帳に記録します。", "url": "https://phi.semibot.ai/ja/", "inLanguage": "ja", "downloadUrl": "https://github.com/GoatGit/phi/releases/latest", "codeRepository": "https://github.com/GoatGit/phi", "license": "https://opensource.org/licenses/MIT"}
+  {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PHI", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://usephi.dev/ja/", "inLanguage": "ja", "description": "PHI はあなた専用のマルチ Bot ワークベンチ。ひとりで百体の AI Bot を指揮できます。グループで分担・競走・リレーを進め、コードは独立コピーで編集して確認後にマージ。内蔵モデルゲートウェイが障害時に自動切替。マルチ端末でいつでもつながります。"}
   </script>
+  <link rel="icon" type="image/svg+xml" href="../assets/phi-app.svg">
+  <link rel="stylesheet" href="../css/style.css?v=glass-16">
 </head>
 <body>
   <a class="skip-link" href="#main">本文へスキップ</a>
 
   <header class="site-header">
     <div class="wrap header-inner">
-      <a class="brand" href="#top" aria-label="PHI ホーム"><img src="../assets/phi-app.svg" width="34" height="34" alt=""><span>PHI</span></a>
-      <nav class="language-switch" aria-label="言語を選択">
-        <select aria-label="言語を選択" onchange="if (this.value) window.location.href = this.value;">
+      <a class="brand" href="#top"><img class="logo-light" src="../assets/phi-logo-light.png" width="22" height="22" alt=""><img class="logo-dark" src="../assets/phi-logo-dark.png" width="22" height="22" alt=""><span>PHI</span></a>
+      <nav class="nav-links" aria-label="メインナビゲーション">
+        <a href="#features">主な機能</a>
+        <a href="#apps">対応ツール</a>
+        <a href="#faq">よくある質問</a>
+      </nav>
+      <div class="header-right">
+        <button class="icon-btn" id="theme-toggle" type="button" aria-label="ライト・ダークテーマを切り替え" title="テーマ切り替え">
+          <svg width="15" height="15" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>
+        </button>
+        <select class="lang-select" aria-label="言語を選択" onchange="if (this.value) window.location.href = this.value;">
           <option value="../" lang="zh-CN">中文</option>
           <option value="../en/" lang="en">English</option>
           <option value="../ja/" lang="ja" selected>日本語</option>
         </select>
-        <noscript>
-          <a href="../" lang="zh-CN" hreflang="zh-CN">中文</a>
-          <a href="../en/" lang="en" hreflang="en">English</a>
-          <a href="../ja/" lang="ja" hreflang="ja" aria-current="page">日本語</a>
-        </noscript>
-      </nav>
+        <a class="btn-sm" href="#download">ダウンロード</a>
+      </div>
     </div>
   </header>
 
-  <main id="main">
-    <section class="hero wrap" id="top" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <img class="hero-mark" src="../assets/phi-app.svg" width="84" height="84" alt="" aria-hidden="true">
-        <p class="hero-kicker">ゲートウェイ・ルーティング・エージェントのチーム</p>
-        <h1 id="hero-title">ゲートウェイ 1 つで、<br><span class="h1-mark">AI 開発をまとめる。</span></h1>
-        <p class="lede">
-          Claude Code、Codex、Gemini CLI は、それぞれ違うプロトコルで話します。その間を PHI が変換するので、プロバイダーの設定は一度で済みます。直接接続かルートグループかは自分のルールで決められ、ターミナルも同じウィンドウにあります。仕事が多いときは、カードをエージェントのチームに渡し、自分で書いた境界の中で走らせられます。
-        </p>
-        <div class="actions">
-          <a class="button" href="#download">PHI をダウンロード <span aria-hidden="true">↓</span></a>
-          <a class="text-link" href="https://github.com/GoatGit/phi">GitHub を見る <span aria-hidden="true">↗</span></a>
-        </div>
-        <p class="platforms">macOS · Windows · Linux<span class="sep">/</span>オープンソース・MIT ライセンス</p>
+  <main id="main" class="wrap">
+    <section class="hero-center" id="top">
+      <h1>ひとりで、ひとつのチーム。<br><span class="h1-accent">それぞれが、自分の役割で。</span></h1>
+      <div class="lede-block">
+        <p class="lede">PHI はあなた専用のマルチ Bot ワークベンチ。ひとりで百体の AI Bot を指揮できます。</p>
+        <p class="lede-sub">グループで分担・競走・リレーを進め、コードは独立コピーで編集して確認後にマージ。<br class="lede-br">内蔵モデルゲートウェイが障害時に自動切替し、マルチ端末でいつでもつながります。</p>
+      </div>
+      <div class="cta-row">
+        <a class="btn-primary" href="#download">無料でダウンロード <span aria-hidden="true">↓</span></a>
+        <a class="btn-secondary" href="https://github.com/GoatGit/phi">ソースを見る <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="hero-meta">
+        <span>macOS · Windows · Linux</span>
+        <span class="dot" aria-hidden="true"></span>
+        <span>登録不要</span>
+        <span class="dot" aria-hidden="true"></span>
+        <span>MIT ライセンス</span>
       </div>
 
-      <div class="hero-stage">
-        <div class="stage-glow" aria-hidden="true"><span class="stage-sun"></span></div>
-        <figure class="workspace-preview" aria-labelledby="preview-caption">
-          <div class="preview-bar" aria-hidden="true"><span class="preview-lights">● ● ●</span><span>PHI / ワークスペース</span></div>
-          <div class="preview-workspace" aria-hidden="true">
-            <div class="preview-sidebar"><b>PHI</b><span class="preview-selected">Codex</span><span>Claude Code</span><span>Gemini CLI</span><hr><span>プロバイダー</span><span>ルートグループ</span><span>セッション</span><span>利用状況</span></div>
-            <div class="preview-main">
-              <div class="preview-tabs"><span>設定</span><strong>ターミナル · プロジェクト</strong><span>＋</span></div>
-              <div class="preview-terminal"><p class="dim">~/projects/my-app</p><p><span class="prompt">$</span> codex</p><p class="preview-task">そのアイデアを、<br>動くコードに。</p><p class="dim">プロジェクトを確認 · 編集 · テスト</p><p class="preview-input"><span class="prompt">›</span> 何から始めましょう？<span class="caret"></span></p></div>
-              <div class="preview-status"><span>ローカルゲートウェイ</span><span>同じプロバイダー群とモデル</span></div>
+      <div class="stage-wrap">
+        <div class="stage-halo" aria-hidden="true"></div>
+        <figure class="mockup-window hero-real-window" aria-label="PHI 実際の画面プレビュー">
+          <div class="hero-win-bar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <div class="hero-shot-tabs" role="tablist" aria-label="実際の画面ビューを切り替え">
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="true" data-shot="video">テーマ切替</button>
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="golden">ゴールデンフィンガー</button>
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="tui">純 TUI</button>
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="dark">ダーク</button>
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="light">ライト</button>
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="usage">台帳</button>
+              <button type="button" class="hero-shot-tab" role="tab" aria-selected="false" data-shot="devices">デバイス</button>
             </div>
           </div>
-          <figcaption id="preview-caption">ワークスペースのレイアウト例です。CLI の表示はインストールしたバージョンにより異なります。</figcaption>
+          <div class="hero-shot-stage">
+            <video class="hero-shot-media active" data-shot-panel="video" data-caption="ウォームペーパーのライト、チャコールダーク、純 TUI の 3 テーマを滑らかに切り替え。" src="../assets/shots/theme-showcase.mp4" poster="../assets/shots/tui-workbench.webp" autoplay muted loop playsinline preload="metadata" aria-label="PHI ライト・ダーク・純 TUI テーマ切り替えデモ"></video>
+            <img class="hero-shot-media" data-shot-panel="golden" data-caption="⌘⇧T で即座に起動：フォーム不要でエラー貼り付けや一言入力だけで、Enter を押すと独立ワークツリーで Bot が実行します。" src="../assets/shots/golden-finger.webp" alt="PHI ゴールデンフィンガー フォーム不要の即座タスク化画面" loading="lazy">
+            <img class="hero-shot-media" data-shot-panel="tui" data-caption="オブシディアンのフラット面、等幅タイポグラフィ、アンバープロンプト、h/l/j/k キーボード操作バー。" src="../assets/shots/tui-workbench.webp" alt="PHI 純 TUI テーマワークベンチ" loading="lazy">
+            <img class="hero-shot-media" data-shot-panel="dark" data-caption="柔らかなリキッドグラス階層とアンバーのステータス光。長時間の開発でも目に優しい設計です。" src="../assets/shots/dark-workbench.webp" alt="PHI チャコールダークテーマワークベンチ" loading="lazy">
+            <img class="hero-shot-media" data-shot-panel="light" data-caption="日中の長時間開発・レビューでも見やすいウォームペーパーのライトテーマ。" src="../assets/shots/light-workbench.webp" alt="PHI ウォームペーパーライトテーマワークベンチ" loading="lazy">
+            <img class="hero-shot-media" data-shot-panel="usage" data-caption="成功率・フェイルオーバー救済数・キャッシュヒット・リクエスト別コストログをリアルタイム表示。" src="../assets/shots/usage-gateway.webp" alt="PHI ゲートウェイ耐障害性とコスト台帳" loading="lazy">
+            <img class="hero-shot-media" data-shot-panel="devices" data-caption="6 桁ペアリングコードで PC とスマホを直結し、端末ごとにチャット・タスク・ターミナル・連携の権限を細かく制御。" src="../assets/shots/devices-hub.webp" alt="PHI デバイスハブ画面" loading="lazy">
+          </div>
+          <figcaption class="hero-shot-caption" id="hero-shot-caption">ウォームペーパーのライト、チャコールダーク、純 TUI の 3 テーマを滑らかに切り替え。</figcaption>
         </figure>
-        <span class="stage-chip" aria-hidden="true">⌘T</span>
       </div>
     </section>
 
-    <section class="chapter wrap" id="gateway" aria-labelledby="gateway-title">
-      <div class="chapter-intro">
-        <h2 id="gateway-title">プロトコルのことは、真ん中の層に任せる。</h2>
-        <div class="chapter-copy">
-          <p>
-            Claude Code は Anthropic Messages、Codex は OpenAI Responses、Gemini CLI は Gemini ネイティブで話します。接続先のプロバイダーは別のプロトコルでもかまいません。PHI が判別し、そのまま通すか変換するので、アプリごとにプロバイダーへ接続し直す必要はありません。5 つ目は System One。質問と回答で構成される判断プロトコルで、近日対応予定です。
-          </p>
-        </div>
+    <section class="roster reveal" aria-label="25 種類の個性ある AI メンバーアバター">
+      <div class="roster-item"><img src="../assets/avatars/avatar-07.webp" alt="リード"><span>リード</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-12.webp" alt="アーキテクト"><span>アーキテクト</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-08.webp" alt="レビュアー"><span>レビュアー</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-09.webp" alt="プロダクト"><span>プロダクト</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-01.webp" alt="リサーチャー"><span>リサーチャー</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-13.webp" alt="デザイナー"><span>デザイナー</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-19.webp" alt="ライター"><span>ライター</span></div>
+      <div class="roster-item"><img src="../assets/avatars/avatar-24.webp" alt="運用担当"><span>運用担当</span></div>
+    </section>
+
+    <section class="section reveal" id="features">
+      <div class="section-head center">
+        <p class="eyebrow">主な機能</p>
+        <h2>課題の発見からマルチ端末での納品まで、<br>ひとつの流れで最後まで完結。</h2>
+        <p>チャット・ターミナル・ボード・ブラウザを行き来する必要はありません。5 つすべてが 1 つのウィンドウに揃います。</p>
       </div>
 
-      <div class="gateway-layout">
-        <div class="flow protocol-flow" role="img" aria-label="図：ツール入口の 5 つのプロトコルが PHI ゲートウェイを通り、上流プロバイダーへ接続する">
-          <ul class="flow-col">
-            <li>Anthropic Messages</li>
-            <li>OpenAI Responses</li>
-            <li>OpenAI Chat</li>
-            <li>Gemini ネイティブ</li>
-            <li class="soon">System One<small>近日対応</small></li>
+      <nav class="flow-strip" aria-label="コアワークフロー">
+        <a class="flow-step" href="#feat-golden"><b>01</b> ゴールデンフィンガー取り込み</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-group"><b>02</b> グループ協業</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-worktree"><b>03</b> 独立コピーでレビュー</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-gateway"><b>04</b> ローカルゲートウェイ保護</a>
+        <span class="flow-arrow" aria-hidden="true">→</span>
+        <a class="flow-step" href="#feat-devices"><b>05</b> マルチ端末直結</a>
+      </nav>
+
+      <div class="split" id="feat-golden">
+        <div class="split-copy">
+          <h3>01 · ゴールデンフィンガー：見た場所からそのままタスク化</h3>
+          <p>コード・ターミナル・外部履歴セッション・チケットで課題を見つけたら、コピペも面倒なフォーム入力も不要。そのまま文脈を取り込み、Enter でバックグラウンドの Bot に実行を任せられます。</p>
+          <ul>
+            <li>コードや Diff 選択行、ターミナルエラー、GitHub Issue / PR / 失敗 CI、外部 CLI 履歴セッションからワンクリックで引き継ぎ</li>
+            <li>トレイ小窓やスマホからクリップボード・音声で即座にタスク化でき、メイン画面を切替ずに依頼可能</li>
+            <li>標準はフォーム不要。複雑な計画では切替可能： <code>1→N</code> 直列依存または並列ワークツリーのタスクカードへ自動分割</li>
           </ul>
-          <div class="flow-node">
-            <strong>PHI ゲートウェイ</strong>
-            <span>プロトコルを判別<br>透過または相互変換<br>ストリーミング出力</span>
-          </div>
-          <ul class="flow-col flow-col-up">
-            <li>Anthropic Messages</li>
-            <li>OpenAI Responses</li>
-            <li>OpenAI Chat</li>
-            <li>Gemini ネイティブ</li>
-            <li class="soon">System One<small>近日対応</small></li>
+        </div>
+        <figure class="gf-shot-frame">
+          <img src="../assets/shots/golden-finger-batch.webp" alt="PHI ゴールデンフィンガー 1→N 一括タスク分割画面" loading="lazy">
+          <figcaption>長い計画をワンクリックで複数サブタスクに分割し、依存関係の連結や独立ワークツリー並列実行を自動化します。</figcaption>
+        </figure>
+      </div>
+
+      <div class="split rev" id="feat-group">
+        <div class="split-copy">
+          <h3>02 · グループ協業：分担・競走・リレー</h3>
+          <p>迷う設計やバグも、グループで 1 回聞くだけ。異なる役割やモデルが並行で競い合うことも、バトンを渡すようにリレーすることもできます。方向性はあなたが決め、Lead が段取りを分解します。</p>
+          <ul>
+            <li>25 種のオリジナルアバターで役割が一目瞭然</li>
+            <li>単発実行・定期実行・メール／コードイベント起動に対応</li>
+            <li>個人の好みとプロジェクトのルールを分けて記憶し、新しい話題でも即適用</li>
           </ul>
         </div>
-
-        <div class="facts">
-          <div><h3>同一プロトコルの透過転送</h3><p>両側が同じプロトコルなら、そのまま転送します。ストリーミング、ツール呼び出し、使用量のフィールドは書き換えません。</p></div>
-          <div><h3>プロトコル間の変換</h3><p>リクエスト、レスポンス、ストリーミングイベントを対象プロトコルへ変換します。ツール呼び出し、思考内容、トークン使用量はできるだけ保持します。</p></div>
-          <div><h3>4 つのチャットプロトコル</h3><p>OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini ネイティブ。入口側と上流側でそれぞれ選べ、同じである必要はありません。</p></div>
-          <div><h3>System One（近日対応）</h3><p>判断プロトコルです。リクエストには状態と複数の質問が含まれ、応答は確率付きの構造化された回答になります。ゲートウェイ内でも独自の経路を通り、チャットリクエストとして書き換えられることはありません。</p></div>
+        <div class="m-arena">
+          <div class="m-arena-card picked">
+            <b><span>プロダクト</span></b>
+            <span>まずは主要 3 ページと分かりやすい案内文を先に公開し、反応を見て広げます。</span>
+          </div>
+          <div class="m-arena-card">
+            <b><span>リサーチャー</span></b>
+            <span>評価の高い製品はファーストビューに試せるプレビューを置いています。</span>
+          </div>
         </div>
       </div>
-      <p class="footnote">System One はまだ利用できません。公開後はプロバイダーのプロトコル一覧に表示されます。プロトコルをまたぐ接続では、まず簡単なタスクでツール呼び出しとストリーミングを確認してください。Gemini CLI は現在、Gemini ネイティブの上流のみを受け付けます。</p>
+
+      <div class="split" id="feat-worktree">
+        <div class="split-copy">
+          <h3>03 · 独立コピー：変更を確認し、納得してからマージ</h3>
+          <p>複数の Bot が同じリポジトリを同時に編集しても衝突しません。各タスクは独立した Git worktree で動き、差分を分かりやすく提示します。</p>
+          <ul>
+            <li>任意の行にコメントし、担当 Bot にそのまま差し戻し</li>
+            <li>コード変更のない完了タスクは自動承認し、実差分だけをレビューへ</li>
+            <li>問題なければワンクリックでマージまたは PR 作成</li>
+          </ul>
+        </div>
+        <div class="m-diff">
+          <div class="m-diff-head"><span>checkout/payment.ts · 別コピー</span><span>+3  −1</span></div>
+          <div class="m-diff-line del">− submitOrder(payload)</div>
+          <div class="m-diff-line add">+ const res = await submitOrder(payload)</div>
+          <div class="m-diff-line add">+ if (!res.ok) showFriendlyError(res.reason)</div>
+          <div class="m-diff-line add">+ return res.orderId</div>
+          <div class="m-diff-note">レビュアー：失敗時のメッセージを追加し、無反応に見える状態を解消しました</div>
+        </div>
+      </div>
+
+      <div class="compare-grid" style="margin-top: 22px;">
+        <article class="bento-card" id="feat-gateway">
+          <h3>04 · ローカルゲートウェイ：障害時に自動切替、コストも明確</h3>
+          <p>主要なチャット・コードプロトコルに対応したローカルモデルゲートウェイを内蔵。制限や障害時は自動で予備へ切り替わり、自分のリポジトリ実測で <strong>信頼性スコアカード</strong> を作成し、コストとキャッシュ節約額をリアルタイム記録。他ツールは  <code>phi gateway</code>  と  <code>eval "$(phi gateway env)"</code>  を実行するだけです。</p>
+        </article>
+        <article class="bento-card" id="feat-devices">
+          <h3>05 · デバイスハブ：PC とスマホを直接接続</h3>
+          <p>6 桁のワンタイムコードで複数 PC と iOS / Android を <strong>E2E 暗号化直結</strong>。<strong>本文なし制御面</strong> — ペアリングやシグナリングにチャットやコード本文は送信せず、自前リレーにも対応。遠隔チーム・プロジェクト・受信箱・レビュー・ターミナルへ接続でき、サーバーでは  <code>phi daemon start --with-gateway</code>  でヘッドレス常駐できます。</p>
+        </article>
+      </div>
+
+      <article class="bento-card" id="feat-autogov" style="margin-top: 22px;">
+        <h3>06 · 自動ガバナンスシステム：会話でチーム構築、AI が AI を管理</h3>
+        <p>Lead Bot に業務や用途を伝えるだけで、ローカルで実際に設定済みのエンジンを検出し、編集可能なチーム設計図カードを提案します。ワンクリックで専任 Bot チーム・協業グループ・定時日報ルールを一括構築。すべての操作は単一のローカル制御面ツール表を共有し、「閲覧のみ / 下書き撤回可 / 重要変更は承認必須 / 危険操作は永久禁止」（L0–L3）の 4 段階権限と監査ログで管理されます。</p>
+        <p style="margin-top: 10px; opacity: 0.85;">独立した会社メモリ（巡回ヘルススコア、検証済み完了率、予算管理、振り返り提案、Bot スコアカード、1 ページ日報）を内蔵。モデルやプロンプトを変更しても失われず、ひとりでの大規模 AI Bot 運用を現実のものにします。</p>
+      </article>
     </section>
 
-    <section class="chapter chapter-center wrap" id="apps" aria-labelledby="apps-title">
-      <div class="chapter-intro">
-        <h2 id="apps-title">いつものアプリは、もう中に。</h2>
-        <div class="chapter-copy">
-          <p>17 のアプリを、ひとつの設定で。既存の設定を引き継ぐか共存させるか。どちらも同じプロバイダー群と同じルートを使います。</p>
-        </div>
+    <section class="section reveal" id="connectors">
+      <div class="section-head center">
+        <p class="eyebrow">コネクタ連携</p>
+        <h2>よく使うアプリを一度つなぐだけ。</h2>
       </div>
-      <ul class="app-grid">
-        <li class="app-card"><img src="../assets/apps/claude.svg" width="26" height="26" alt=""><strong>Claude</strong></li>
-        <li class="app-card"><img src="../assets/apps/claude.svg" width="26" height="26" alt=""><strong>Claude Desktop</strong></li>
-        <li class="app-card"><img src="../assets/apps/openai.svg" width="26" height="26" alt=""><strong>Codex</strong></li>
-        <li class="app-card"><img src="../assets/apps/gemini.svg" width="26" height="26" alt=""><strong>Gemini</strong></li>
-        <li class="app-card"><img src="../assets/apps/grok.svg" width="26" height="26" alt=""><strong>Grok Build</strong></li>
-        <li class="app-card"><img src="../assets/apps/opencode.svg" width="26" height="26" alt=""><strong>OpenCode</strong></li>
-        <li class="app-card"><img src="../assets/apps/claw.svg" width="26" height="26" alt=""><strong>OpenClaw</strong></li>
-        <li class="app-card"><img src="../assets/apps/hermes.png" width="26" height="26" alt=""><strong>Hermes</strong></li>
-        <li class="app-card"><img src="../assets/apps/pi.svg" width="26" height="26" alt=""><strong>Pi</strong></li>
-        <li class="app-card"><img src="../assets/apps/minimax.svg" width="26" height="26" alt=""><strong>MiniMax Code</strong></li>
-        <li class="app-card"><img src="../assets/apps/commandcode.svg" width="26" height="26" alt=""><strong>Command Code</strong></li>
-        <li class="app-card"><img src="../assets/apps/crush.png" width="26" height="26" alt=""><strong>Crush</strong></li>
-        <li class="app-card"><img src="../assets/apps/droid.svg" width="26" height="26" alt=""><strong>Droid</strong></li>
-        <li class="app-card"><img src="../assets/apps/kimi.svg" width="26" height="26" alt=""><strong>Kimi Code</strong></li>
-        <li class="app-card"><img src="../assets/apps/atomcode.png" width="26" height="26" alt=""><strong>AtomCode</strong></li>
-        <li class="app-card"><img src="../assets/apps/omo.svg" width="26" height="26" alt=""><strong>OmO</strong></li>
-        <li class="app-card"><img src="../assets/apps/typesafe.svg" width="26" height="26" alt=""><strong>System One</strong></li>
-      </ul>
-      <p class="app-note">System One は近日対応。残り 16 のアプリは今すぐ使えます。</p>
-    </section>
-
-    <section class="chapter wrap" id="routing" aria-labelledby="routing-title">
-      <div class="chapter-intro">
-        <h2 id="routing-title">直接接続はシンプル。ルートグループはもっと頼れる。</h2>
-        <div class="chapter-copy">
-          <p>
-            各アプリはひとつのプロバイダーに固定することも、プロバイダーやモデルをルートグループに入れて PHI に戦略で選ばせることもできます。メンバーは同じプロトコルやモデルである必要はなく、転送時にゲートウェイが変換します。
-          </p>
+      <div class="connector-banner">
+        <div class="connector-stats">
+          <div><b>1,788</b><span>内蔵アプリ</span></div>
+          <div><b>23,306</b><span>実行アクション</span></div>
         </div>
-      </div>
-
-      <figure class="flow-board" aria-labelledby="flow-caption">
-        <div class="flow-board-top">
-          <span class="flow-live"><i aria-hidden="true"></i>直近のリクエスト</span>
-          <span class="flow-board-title">ルーティングフロー</span>
-          <span class="flow-replay" aria-hidden="true">再生</span>
-        </div>
-        <div class="flow-board-grid">
-          <span class="flow-col-head flow-head-apps">アプリ</span>
-          <span class="flow-col-head flow-head-hub">PHI</span>
-          <span class="flow-col-head flow-head-groups">ルートグループ</span>
-          <span class="flow-col-head flow-head-outlets">プロバイダー · モデル</span>
-
-          <div class="flow-app is-active flow-row-2"><span class="flow-app-name">Codex<i class="flow-dot" aria-hidden="true"></i></span><span class="flow-app-meta">gpt-6.1-sol · 20:58:52</span></div>
-          <div class="flow-app flow-row-3"><span class="flow-app-name">Claude</span><span class="flow-app-meta">未実行</span></div>
-          <div class="flow-app flow-row-4"><span class="flow-app-name">Claude Desktop</span><span class="flow-app-meta">未実行</span></div>
-          <div class="flow-app flow-row-5"><span class="flow-app-name">Grok Build</span><span class="flow-app-meta">未実行</span></div>
-          <div class="flow-app flow-row-6"><span class="flow-app-name">OpenCode</span><span class="flow-app-meta">未実行</span></div>
-          <div class="flow-app flow-row-7"><span class="flow-app-name">OpenClaw</span><span class="flow-app-meta">未実行</span></div>
-          <div class="flow-more flow-row-8"><span aria-hidden="true">＋</span>残り 11 アプリを表示</div>
-
-          <div class="flow-wire-cell flow-col-wire-1" aria-hidden="true">
-            <svg class="flow-wire" viewbox="0 0 34 440" preserveaspectratio="none">
-              <path class="wire-base" d="M0 63 C17 63 17 237 34 237"></path>
-              <path class="wire-base" d="M0 121 C17 121 17 237 34 237"></path>
-              <path class="wire-base" d="M0 179 C17 179 17 237 34 237"></path>
-              <path class="wire-base" d="M0 237 L34 237"></path>
-              <path class="wire-base" d="M0 295 C17 295 17 237 34 237"></path>
-              <path class="wire-base" d="M0 353 C17 353 17 237 34 237"></path>
-              <path class="wire-base" d="M0 411 C17 411 17 237 34 237"></path>
-              <path class="wire-done" d="M0 63 C17 63 17 237 34 237"></path>
-            </svg>
-          </div>
-
-          <div class="flow-hub flow-col-hub">
-            <img src="../assets/phi-app.svg" width="30" height="30" alt="">
-            <strong>PHI</strong>
-            <span>17 アプリ</span>
-          </div>
-
-          <span class="flow-down" aria-hidden="true">↓</span>
-
-          <div class="flow-ghost flow-col-group flow-row-4">＋ ルートグループを作成</div>
-          <div class="flow-group flow-col-group flow-row-5"><strong>メインルート</strong><span>低使用量優先 · 失敗時は自動で次へ</span></div>
-
-          <span class="flow-down flow-down-2" aria-hidden="true">↓</span>
-
-          <div class="flow-wire-cell flow-col-wire-2" aria-hidden="true">
-            <svg class="flow-wire" viewbox="0 0 34 440" preserveaspectratio="none">
-              <path class="wire-base" d="M0 237 L34 237"></path>
-              <path class="wire-done" d="M0 237 L34 237"></path>
-            </svg>
-          </div>
-
-          <div class="flow-outlet is-done flow-col-outlet flow-row-3"><i aria-hidden="true"></i><div><strong>プロバイダー A</strong><span>claude-sonnet</span></div></div>
-          <div class="flow-outlet is-failed flow-col-outlet flow-row-4"><i aria-hidden="true"></i><div><strong>プロバイダー B</strong><span>gpt-6.1-sol</span></div></div>
-          <div class="flow-outlet is-unknown flow-col-outlet flow-row-6"><i aria-hidden="true"></i><div><strong>プロバイダー C</strong><span>gemini-2.5-pro</span></div></div>
-          <div class="flow-outlet is-idle flow-col-outlet flow-row-7"><i aria-hidden="true"></i><div><strong>プロバイダー D</strong><span>glm-5.3</span></div></div>
-
-          <div class="flow-wire-cell flow-col-wire-3" aria-hidden="true">
-            <svg class="flow-wire" viewbox="0 0 34 440" preserveaspectratio="none">
-              <path class="wire-base" d="M0 237 C17 237 17 121 34 121"></path>
-              <path class="wire-base" d="M0 237 C17 237 17 179 34 179"></path>
-              <path class="wire-base" d="M0 237 C17 237 17 295 34 295"></path>
-              <path class="wire-base" d="M0 237 C17 237 17 353 34 353"></path>
-              <path class="wire-done" d="M0 237 C17 237 17 121 34 121"></path>
-              <path class="wire-fail" d="M0 237 C17 237 17 179 34 179"></path>
-              <path class="wire-unknown" d="M0 237 C17 237 17 295 34 295"></path>
-            </svg>
-          </div>
-        </div>
-
-        <ul class="flow-legend" aria-label="凡例">
-          <li><i class="flow-key key-base" aria-hidden="true"></i>薄い灰の破線 · 設定トポロジ</li>
-          <li><i class="flow-key key-done" aria-hidden="true"></i>実線 · 完了</li>
-          <li><i class="flow-key key-fail" aria-hidden="true"></i>破線 · 失敗</li>
-          <li><i class="flow-key key-unknown" aria-hidden="true"></i>点線 · 結果未確認</li>
-          <li><i class="flow-key key-app" aria-hidden="true"></i>色 · アプリごと</li>
-        </ul>
-        <figcaption id="flow-caption">図：薄い灰は設定済みのトポロジ、色は直近のリクエストが通った経路です。リクエストの実行中は線が流れます。</figcaption>
-      </figure>
-
-      <ul class="flow-notes">
-        <li>
-          <h3>1 枚の図に、2 つの層</h3>
-          <p>薄い灰の破線は設定済みのトポロジで、常に表示されます。色の線は直近のリクエストで、最新の 1 本だけが残ります。設定ページとログページを行き来する必要はありません。</p>
-        </li>
-        <li>
-          <h3>線の種類が結果を表す</h3>
-          <p>色はアプリごとに固定し、線の種類が状態を表します。実線は完了、破線は失敗、点線は結果未確認です。リクエストの実行中は線が流れます。</p>
-        </li>
-        <li>
-          <h3>図がそのまま操作パネル</h3>
-          <p>アプリをクリックしてルートを設定し、ルートグループをクリックしてメンバーと戦略を変更できます。ここで新しいグループも作れます。メンバーはプロバイダーまたはモデルで、グループは 1 階層だけです。</p>
-        </li>
-      </ul>
-    </section>
-
-    <section class="chapter wrap" id="cli" aria-labelledby="cli-title">
-      <div class="chapter-intro">
-        <h2 id="cli-title">ターミナルは、このウィンドウの中で。</h2>
-        <div class="chapter-copy">
-          <p>
-            アプリページ右上の「＋」をクリックするか、 <kbd>⌘T</kbd>を押してディレクトリを選べば起動します。まず CLI がインストールされているか確認します。Claude Code、Codex、Gemini CLI など 9 つのアプリをこの方法で開け、設定済みのプロバイダーとルートグループも反映されます。
-            <span class="inline-note">現在は macOS 13 以降のみ対応。CLI が見つからない場合は、インストール案内を表示します。</span>
-          </p>
-        </div>
-      </div>
-
-      <div class="terminal-layout">
-        <ul class="points">
-          <li>
-            <h3>設定もターミナルも、タブで切り替え</h3>
-            <p>同じアプリ内で切り替えられます。プロバイダーを変更したら、別ウィンドウを開かずにコマンドを実行できます。</p>
-          </li>
-          <li>
-            <h3>見比べたいときは、画面を分割</h3>
-            <p>同じツールの 2 つのセッションを並べて、一方で編集し、もう一方で結果を確認。上下分割もできます。</p>
-          </li>
-          <li>
-            <h3>いつもの配色で作業</h3>
-            <p>PHI のライト／ダークに合わせるか、内蔵の配色から選べます。</p>
-          </li>
-          <li>
-            <h3>別のページを見ていても、実行は継続</h3>
-            <p>別のページで利用状況や設定を確認しても、プロセスは止まりません。</p>
-          </li>
-          <li>
-            <h3>CLI を終了しても、シェルはそのまま</h3>
-            <p>同じシェルに戻るので、作業ディレクトリも直前の出力もそのままです。</p>
-          </li>
-        </ul>
-
-        <figure class="terminal-shot">
-          <span class="terminal-chip" aria-hidden="true">⌘T</span>
-          <div class="shot-chrome" aria-hidden="true">
-            <span class="shot-dots"><i></i><i></i><i></i></span>
-            <span class="shot-tabs"><b class="tab">設定</b><b class="tab tab-run">● プロジェクト</b><b class="tab tab-run">● テスト</b><b class="tab-plus">＋</b></span>
-          </div>
-          <div class="shot-body" role="img" aria-label="アプリページのターミナルタブで claude コマンドを実行する表示例">
-            <p class="dim">~/code/phi</p>
-            <p><span class="prompt">$</span> claude</p>
-            <p class="dim">選択したプロジェクトディレクトリで CLI を起動</p>
-            <p><span class="prompt">&gt;</span> プロジェクトを確認して、この機能の実装を手伝って</p>
-            <p class="caret" aria-hidden="true"></p>
-          </div>
-          <figcaption>画面は表示例です。ターミナルは Ghostty が描画します。</figcaption>
-        </figure>
+        <p class="desc">GitHub、Gmail、Notion、Feishu、Slack、Linear、Yuque など主要ツールに対応。一度連携すれば会話内で検索・タスク作成・メッセージ送信や外部イベント応答が可能。Linear・Jira・Sentry チケットはクラウド中継なしでローカル直接取得しタスク化できます。</p>
       </div>
     </section>
 
-    <section class="chapter wrap" id="agents" aria-labelledby="agents-title">
-      <div class="chapter-intro">
-        <h2 id="agents-title">ひとりでも、エージェントのチームを率いられる。</h2>
-        <div class="chapter-copy">
-          <p>
-            ターミナルは自分で手を動かす場所、Super Agent は仕事を任せる場所です。開くとエージェントビューになり、4 列を左から右へ読んでいきます。あなたが Lead と話す列、Lead、その配下のエージェント、そしてあるエージェントが抱えているカードです。別のノードを選べば右側の束が入れ替わり、実際に走り出すのはカードの ▶ です。段階の進み具合を見たいときは「ボード」に切り替えます。
-          </p>
-          <p>
-            タスクカードはリポジトリの <code>backlog/</code> にある markdown で、Backlog.md のディレクトリと命名をそのまま使うため、backlog コマンドや他の agent からも読み書きできます。エージェントの定義はこのマシンに保存され、どの CLI を使い、どのモデルで、どんな追加引数を付けるかはローカルの話です。
-          </p>
-        </div>
+    <section class="section reveal" id="apps">
+      <div class="section-head center">
+        <p class="eyebrow">対応ツール</p>
+        <h2>32 の主要ツールを標準対応、カスタム CLI も接続可能。</h2>
       </div>
-
-      <figure class="agent-graph" aria-labelledby="graph-caption">
-        <div class="agent-graph-top" aria-hidden="true">
-          <span class="board-switch"><b class="is-on">エージェント</b><b>ボード</b></span>
-          <span class="board-title">Super Agent</span>
-          <span class="board-add">＋ エージェントを追加</span>
-        </div>
-        <div class="agent-graph-body" aria-hidden="true">
-          <p class="graph-label col-input">入力</p>
-          <div class="graph-node is-talk col-input row-a">
-            <span class="graph-face"><svg viewbox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 10.4a1.7 1.7 0 0 1-1.7 1.7H5.1L2 14.2V3.7A1.7 1.7 0 0 1 3.7 2h8.6A1.7 1.7 0 0 1 14 3.7z"></path></svg></span>
-            <span class="graph-node-text"><strong>Lead と相談</strong><span class="graph-node-meta">1 件を相談中</span></span>
-          </div>
-
-          <p class="graph-label col-lead">Lead</p>
-          <div class="graph-node is-lead col-lead row-a">
-            <img src="../assets/phi-app.svg" width="26" height="26" alt="">
-            <span class="graph-node-text"><strong>Lead</strong><span class="graph-node-meta">ルールで割り当て</span></span>
-          </div>
-
-          <p class="graph-label col-agents">エージェント</p>
-          <div class="graph-node is-agent is-focus col-agents row-a">
-            <img src="../assets/apps/claude.svg" width="26" height="26" alt="">
-            <span class="graph-node-text"><strong>リサーチ担当</strong><span class="graph-node-meta">Claude Code · claude-sonnet</span><span class="graph-chip">1 件を実行中</span></span>
-          </div>
-          <div class="graph-node is-agent col-agents row-b">
-            <img src="../assets/apps/openai.svg" width="26" height="26" alt="">
-            <span class="graph-node-text"><strong>ドキュメント担当</strong><span class="graph-node-meta">Codex · gpt-6.1-sol</span></span>
-          </div>
-          <div class="graph-node is-agent is-empty col-agents row-c">
-            <span class="graph-face is-empty"><svg viewbox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h3.2l.8 1.6h4l.8-1.6H14"></path><path d="M3.4 3h9.2l1.4 5.2v3.1H2V8.2z"></path></svg></span>
-            <span class="graph-node-text"><strong>未割り当て</strong><span class="graph-node-meta">誰に渡すか待ち</span></span>
-          </div>
-
-          <p class="graph-label col-tasks">リサーチ担当のタスク</p>
-          <div class="graph-stack col-tasks">
-            <div class="graph-tools">
-              <span class="graph-switch"></span>
-              <span class="graph-tool"><svg viewbox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.7 1.9l2.4 2.4-7.3 7.3-3 .6.6-3z"></path><path d="M8.3 3.3l2.4 2.4"></path></svg></span>
-              <span class="graph-tool"><svg viewbox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.7 3.5h10.6"></path><path d="M5.4 3.5V2h3.2v1.5"></path><path d="M3.2 3.5l.6 8.3h6.4l.6-8.3"></path></svg></span>
-              <span class="graph-tool">＋</span>
-            </div>
-            <div class="graph-card is-run">
-              <b>今日の AI ニュースをまとめる</b>
-              <span class="graph-tag is-run">実行中</span>
-            </div>
-            <div class="graph-card">
-              <b>サイトのナビにキーボードフォーカスを足す</b>
-              <span class="graph-tag is-new">担当決定</span>
-            </div>
-          </div>
-
-          <svg class="agent-graph-wire col-wire-a" viewbox="0 0 34 218" preserveaspectratio="none"><path data-wire="human" d="M0 39C11 19 23 19 34 39"></path></svg>
-          <svg class="agent-graph-wire col-wire-b" viewbox="0 0 34 218" preserveaspectratio="none">
-            <path data-wire="run" d="M0 39H34"></path>
-            <path data-wire="idle" d="M0 39C17 39 17 113 34 113"></path>
-            <path data-wire="off" d="M0 39C17 39 17 183 34 183"></path>
-          </svg>
-          <svg class="agent-graph-wire col-wire-c" viewbox="0 0 40 218" preserveaspectratio="none">
-            <path data-wire="run" d="M0 39C20 39 20 65 40 65"></path>
-            <path data-wire="own" d="M0 39C20 39 20 131 40 131"></path>
-          </svg>
-        </div>
-        <figcaption id="graph-caption">図の説明。左から右へ、入力・Lead・エージェント・タスクの 4 列です。紫の線はあなたが Lead と話す列で、派遣には関わりません。オレンジで流れる線は実際に走っているもの、灰色の線は仕事をエージェントへ、そしてその手元の各カードへ渡す線です。</figcaption>
-      </figure>
-
-      <div class="facts">
-        <div><h3>割り当ては所属、着手は操作</h3><p>ドロップしても担当が書き込まれるだけで、プロセスは起きません。手動の割り当ては自動の選人より優先され、解決できない担当は推測も格下げもせず、人に回します。</p></div>
-        <div><h3>まず話を固めてから着手</h3><p>相談はカードの詳細の中だけで、話すのはあなたと Lead の二人です。決まったことはカードに書き戻され、タスクと一緒に実行する側へ渡ります。相談と実行は同時に成立しないので、同じカードが話しながら走ることはありません。</p></div>
-        <div><h3>エージェントは会話から生まれる</h3><p>何を担うのかを Lead に伝えると、右側に定義ができていきます。それは誰で、何を担い、何を使え、どうなれば完了か。やり取りごとに版が残り、どの版に戻っても続きを編集できます。</p></div>
-        <div><h3>任せた仕事には上限がある</h3><p>同時に走らせる数、1 日の派遣回数、どこからを停止とみなすか、何回続けて失敗したら人に戻すかは、すべて設定できます。まずは影のモードで判断だけをさせ、派遣はしません。予定は一定間隔、毎日定時、1 回だけから選べます。</p></div>
-      </div>
-      <p class="footnote">派遣は内蔵ターミナルを通るため、macOS 13 以降でのみ使えます。Windows と Linux ではカード作成・相談・割り当てはできますが、PHI の中から実行を始めることはまだできません。自動派遣には設定でルーターモデルを選ぶ必要があり、エージェントが使う CLI とプロバイダーはこれまでどおり設定します。</p>
-    </section>
-
-    <section class="chapter wrap" id="memory" aria-labelledby="memory-title">
-      <div class="chapter-intro">
-        <h2 id="memory-title">ツールは変えても、セッションは引っ越さない。</h2>
-        <div class="chapter-copy">
-          <p>
-            PHI は各ツールがこのマシンに残したセッション記録を、ひとつの一覧にまとめています。プロジェクト別にまとめ、検索し、元の記録を開き、再開コマンドをコピーできます。次はツールをまたぐ文脈と長期記憶です。このプロジェクトで話したことを、毎回ゼロから言い直さずに済むようにします。
-          </p>
-        </div>
-      </div>
-
-      <div class="session-layout">
-        <p class="pull">Claude Code で始めた作業を、Codex でそのまま続けられます。</p>
-        <figure class="session-stack" role="img" aria-labelledby="session-caption">
-          <div class="session-card" aria-hidden="true"><img src="../assets/apps/claude.svg" width="24" height="24" alt=""><span>auth-refactor</span><b>↗</b></div>
-          <div class="session-card" aria-hidden="true"><img src="../assets/apps/openai.svg" width="24" height="24" alt=""><span>site-redesign</span><b>↗</b></div>
-          <div class="session-card" aria-hidden="true"><img src="../assets/apps/gemini.svg" width="24" height="24" alt=""><span>usage-ledger</span><b>↗</b></div>
-          <figcaption id="session-caption">セッション一覧の表示例</figcaption>
-        </figure>
-      </div>
-      <p class="footnote">ツールをまたぐ文脈と長期記憶は計画中です。現在のセッション閲覧は、各ツールがこのマシンに保存した記録を読むだけです。</p>
-    </section>
-
-    <section class="chapter wrap" id="workbench" aria-labelledby="workbench-title">
-      <div class="chapter-intro">
-        <h2 id="workbench-title">設定、利用状況、データ、<br>すべて同じ場所に。</h2>
-        <div class="chapter-copy">
-          <p>
-            プロバイダー、MCP、Skills、プロンプトをひとつの場所で管理し、各ツールが対応する形で設定に反映します。ゲートウェイ、ルートグループ、ターミナルの CLI は同じ内容を読みます。
-          </p>
-        </div>
-      </div>
-
-      <dl class="rows">
-        <div>
-          <dt>プロバイダーとキー</dt>
-          <dd>複数のプロバイダーとモデルをまとめ、クリックひとつで切り替え。サブスクリプションの認証情報はシステムのキーチェーンに預けます。</dd>
-        </div>
-        <div>
-          <dt>MCP と Skills</dt>
-          <dd>サーバーとスキルを一覧で管理。どのアプリに導入したか、有効になっているかを確認できます。</dd>
-        </div>
-        <div>
-          <dt>プロンプト</dt>
-          <dd>よく使うプロンプトをライブラリに保存し、いつでもコピーしたり、プロジェクト設定に書き込んだりできます。</dd>
-        </div>
-        <div>
-          <dt>利用台帳</dt>
-          <dd>リクエストはローカルゲートウェイを通り、セッション数、トークン、費用、キャッシュヒット、稼働時間がローカルの台帳に記録されます。日ごとの推移や、曜日 × 時間のヒートマップで、よく使う時間帯を見つけられます。</dd>
-        </div>
-        <div>
-          <dt>ローカルデータ</dt>
-          <dd>PHI は開発元のクラウドバックエンドを持ちません。設定、エージェントの定義、セッション統計、利用台帳はローカルの <code>~/.phi/</code> に保存し、サブスクリプションの OAuth トークンはシステムのキーチェーンに預けます。オンラインモデルを使うときだけ、CLI またはローカルゲートウェイが選択したプロバイダーへ接続します。</dd>
-        </div>
-      </dl>
-    </section>
-
-    <section class="chapter wrap" id="start" aria-labelledby="start-title">
-      <div class="chapter-intro">
-        <h2 id="start-title">使い慣れたアプリから、始めよう。</h2>
-        <div class="chapter-copy">
-          <p>最初からすべて設定する必要はありません。まずひとつのアプリを接続して、少しずつ自分の作業環境を整えていきましょう。</p>
-        </div>
-      </div>
-      <ol class="start-steps">
-        <li><span class="step-glyph" aria-hidden="true">入</span><div><h3>PHI と使いたい CLI をインストール</h3><p>PHI はアプリの管理と起動を担当します。CLI は各ツールの公式手順でインストールしてください。すでに入っているものはそのまま使えます。</p></div></li>
-        <li><span class="step-glyph" aria-hidden="true">接</span><div><h3>プロバイダーと接続方法を設定</h3><p>モデルサービスを入力し、「ルート」ページで直接接続かルートグループかを選びます。必要ならグループの戦略も選びます。</p></div></li>
-        <li><span class="step-glyph" aria-hidden="true">開</span><div><h3>プロジェクトを開いて、作業開始</h3><p>アプリページの「＋」からディレクトリを選ぶと、macOS 13 以降ではその場でターミナルが開きます。いつものターミナルでプロジェクトを開いてもかまいません。</p></div></li>
-      </ol>
-    </section>
-
-    <section class="chapter wrap" id="faq" aria-labelledby="faq-title">
-      <div class="chapter-intro">
-        <h2 id="faq-title">ダウンロードの前に。</h2>
-      </div>
-      <div class="faq-list">
-        <details><summary>モデルや無料利用枠は付いていますか？</summary><p>PHI はオープンソースのデスクトップツールで、モデルの利用枠は提供しません。プロバイダーの API キー、または使うアプリが対応するサブスクリプションアカウントを用意してください。モデルの利用料は選択したサービスから請求されます。</p></details>
-        <details><summary>直接接続とルートグループは何が違いますか？</summary><p>直接接続はゲートウェイを通らず、アプリ従来の方法でひとつのプロバイダーにつなぎます。ルートグループは複数のプロバイダーやモデルをまとめ、PHI が戦略に従って選び、失敗時は次へ切り替えます。メンバーは別プロトコルでもかまいません。</p></details>
-        <details><summary>キーやリクエストはどこに送られますか？</summary><p>主な設定と使用量データはこのマシンに保存し、サブスクリプションの OAuth トークンはシステムキーチェーンに預けます。ローカルゲートウェイ経由では、リクエストはまず PHI に届き、設定したプロバイダーへ転送されます。直接接続ではアプリがプロバイダーに直接つなぎます。どちらも、リクエスト内容と必要な認証情報は選んだプロバイダーに渡ります。</p></details>
-        <details><summary>セッション統合と長期記憶は今使えますか？</summary><p>セッション閲覧は利用できます。各ツールがこのマシンに残した記録がひとつの一覧に集まり、プロジェクト別または時系列で表示し、検索し、再開コマンドをコピーできます。ツールをまたぐ継続セッションと長期記憶は計画中です。</p></details>
-        <details><summary>エージェントが勝手にコードを書き換えますか？</summary><p>実行が始まるのは、カードを実行列にドラッグするか、詳細で「開始」を押したときだけです。使うのは自分で入れた CLI と自分で設定したプロバイダーです。エージェントが追加できる引数は、権限も実行のしかたも変えないものに限られます。実行には同時数の上限、停止判定のタイムアウト、連続失敗で人に戻す仕組みがあります。タスクカードはリポジトリの markdown なので、変更は git に残り、確認も取り消しもできます。</p></details>
-        <details><summary>Windows や Linux でもアプリ内で CLI を実行できますか？</summary><p>内蔵ターミナルは現在 macOS 13 以降のみ対応しています。Windows と Linux では、PHI で設定管理、モデル接続、利用状況の確認を行い、CLI は外部ターミナルで実行してください。</p></details>
-        <details><summary>更新や不具合の報告はどうすればよいですか？</summary><p>アプリ内の「更新を確認」、または <a href="https://github.com/GoatGit/phi/releases/latest">GitHub Releases</a> から新しいバージョンを入手できます。不具合は <a href="https://github.com/GoatGit/phi/issues">GitHub Issues</a> へ、OS のバージョン、ツール名、再現手順を添えて報告してください。キーなどの秘密情報は必ず伏せてください。</p></details>
+      <div class="apps-grid">
+        <span class="app-pill"><img src="../assets/apps/claude.svg" alt="">Claude Code</span>
+        <span class="app-pill"><img src="../assets/apps/claude.svg" alt="">Claude Desktop</span>
+        <span class="app-pill"><img src="../assets/apps/openai.svg" alt="">Codex</span>
+        <span class="app-pill"><img src="../assets/apps/gemini.svg" alt="">Gemini CLI</span>
+        <span class="app-pill"><img src="../assets/apps/antigravity.svg" alt="">Antigravity CLI</span>
+        <span class="app-pill"><img src="../assets/apps/grok.svg" alt="">Grok Build</span>
+        <span class="app-pill"><img src="../assets/apps/opencode.svg" alt="">OpenCode</span>
+        <span class="app-pill"><img src="../assets/apps/claw.svg" alt="">OpenClaw</span>
+        <span class="app-pill"><img src="../assets/apps/hermes.png" alt="">Hermes</span>
+        <span class="app-pill"><img src="../assets/apps/pi.svg" alt="">Pi</span>
+        <span class="app-pill"><img src="../assets/apps/minimax.svg" alt="">MiniMax Code</span>
+        <span class="app-pill"><img src="../assets/apps/zcode.png" alt="">ZCode</span>
+        <span class="app-pill"><img src="../assets/apps/commandcode.svg" alt="">Command Code</span>
+        <span class="app-pill"><img src="../assets/apps/crush.png" alt="">Crush</span>
+        <span class="app-pill"><img src="../assets/apps/droid.svg" alt="">Droid</span>
+        <span class="app-pill"><img src="../assets/apps/kimi.svg" alt="">Kimi Code</span>
+        <span class="app-pill"><img src="../assets/apps/atomcode.png" alt="">AtomCode</span>
+        <span class="app-pill"><img src="../assets/apps/omo.svg" alt="">OmO</span>
+        <span class="app-pill"><img src="../assets/apps/cursor.svg" alt="">Cursor CLI</span>
+        <span class="app-pill"><img src="../assets/apps/cline.svg" alt="">Cline</span>
+        <span class="app-pill"><img src="../assets/apps/githubcopilot.svg" alt="">GitHub Copilot CLI</span>
+        <span class="app-pill"><img src="../assets/apps/kiro.svg" alt="">Kiro CLI</span>
+        <span class="app-pill"><img src="../assets/apps/goose.svg" alt="">Goose</span>
+        <span class="app-pill"><img src="../assets/apps/aider.png" alt="">Aider</span>
+        <span class="app-pill"><img src="../assets/apps/qoder.svg" alt="">Qoder CLI</span>
+        <span class="app-pill"><img src="../assets/apps/workbuddy.svg" alt="">WorkBuddy / CodeBuddy</span>
+        <span class="app-pill"><img src="../assets/apps/qwen.svg" alt="">Qwen Code</span>
+        <span class="app-pill"><img src="../assets/apps/deepseek.svg" alt="">DeepSeek Harness</span>
+        <span class="app-pill"><img src="../assets/apps/kilocode.svg" alt="">Kilocode</span>
+        <span class="app-pill"><img src="../assets/apps/amp.svg" alt="">Amp</span>
+        <span class="app-pill"><img src="../assets/apps/auggie.svg" alt="">Auggie</span>
+        <span class="app-pill"><img src="../assets/apps/customcli.svg" alt="">Custom CLI</span>
       </div>
     </section>
 
-    <section class="download wrap" id="download" aria-labelledby="download-title">
-      <div class="download-heading">
-        <h2 id="download-title">プラットフォームを選んで、インストール。</h2>
-        <p>バージョン、アーキテクチャ、配布ファイルは GitHub Releases で確認できます。</p>
+    <section class="section reveal" id="story">
+      <div class="story">
+        <p class="eyebrow">なぜ PHI</p>
+        <p class="story-eq" aria-label="one plus phi equals phi squared">1 + φ = <span>φ²</span></p>
+        <p class="story-body">多くの協働はただ人数を足すだけ。PHI が目指すのは 1 + φ = φ²。<strong>足すことで、二乗になる。</strong></p>
       </div>
-      <div class="download-platforms">
-        <a href="https://github.com/GoatGit/phi/releases/latest"><strong>macOS <span aria-hidden="true">↗</span></strong><span>Apple Silicon / Intel</span><small>内蔵ターミナル：macOS 13 以降</small></a>
-        <a href="https://github.com/GoatGit/phi/releases/latest"><strong>Windows <span aria-hidden="true">↗</span></strong><span>x64 / ARM64</span><small>Windows 10 / 11</small></a>
-        <a href="https://github.com/GoatGit/phi/releases/latest"><strong>Linux <span aria-hidden="true">↗</span></strong><span>x64 / ARM64</span><small>AppImage / deb / rpm</small></a>
+    </section>
+
+    <section class="section reveal" id="principles">
+      <div class="section-head center">
+        <p class="eyebrow">設計原則</p>
+        <h2>自分のアカウントで、データは手元に。</h2>
       </div>
-      <p class="download-note">上のリンクはすべてリリースページを開きます。ダウンロードは自動では始まりません。また、<a href="https://github.com/GoatGit/phi/blob/main/CONTRIBUTING.md">ソースからビルド <span aria-hidden="true">↗</span></a></p>
+      <div class="versus-grid">
+        <article class="versus-card">
+          <h3>手持ちの契約をそのまま</h3>
+          <p>お持ちのアカウントやキーを直接接続。月額費用も上乗せ料金もなく、特定サービスに縛られません。</p>
+        </article>
+        <article class="versus-card">
+          <h3>ネイティブ＆軽量、純 TUI テーマ搭載</h3>
+          <p>ネイティブデスクトップアプリとして高速起動・低メモリを実現。ウォームペーパーのライト、チャコールのダークに加え、キーボード操作対応の純 TUI テーマを備えます。</p>
+        </article>
+        <article class="versus-card">
+          <h3>データは手元に</h3>
+          <p>PHI 独自のクラウドはなし。履歴は PC 内に保存し、認証情報は OS のキーチェーンを優先します。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section reveal" id="faq">
+      <div class="section-head center">
+        <p class="eyebrow">よくある質問</p>
+        <h2>使い始める前に確認しておきたいこと。</h2>
+      </div>
+      <div class="faq">
+        <details><summary>すでに Claude Code / Codex を使っていますが、PHI も必要ですか？</summary><p>PHI はそれらを置き換えるのではなく、安定したゲートウェイとチームワークベンチを足します。既存のサブスクと設定のまま、自動フェイルオーバー・キャッシュ指標・ローカルコスト台帳を使い、並列編集・差分レビュー・1,788 アプリ連携を 1 ウィンドウで完結できます。</p></details>
+        <details><summary>ゴールデンフィンガーと通常のタスク作成の違いは？</summary><p>通常のタスク作成ではボード移動・タイトル入力・原文貼り付け・担当指定が必要です。ゴールデンフィンガーはコード選択・ターミナルエラー・GitHub / Linear / Jira / Sentry チケット・外部セッション・トレイやスマホの音声/クリップボードに直結。フォーム不要で文脈を自動添付し、Enter で独立ワークツリー実行、長文計画もワンクリックで分割できます： <code>1→N</code> 複数の依存・並列タスクカード。</p></details>
+        <details><summary>デスクトップ画面を開かずに、ゲートウェイやヘッドレスノードとして使えますか？</summary><p>はい。 <code>phi gateway</code>  を実行するとループバック上でローカルゲートウェイが起動し、続いて  <code>eval "$(phi gateway env)"</code>  で対応 CLI / IDE / SDK をフェイルオーバーと台帳へ接続できます。サーバーや Mac mini では  <code>phi daemon start --with-gateway</code>  でヘッドレス運用できます。</p></details>
+        <details><summary>複数の AI が同じプロジェクトを同時に編集して、上書きされませんか？</summary><p>いいえ。タスクごとに専用の別コピーで編集するため、お互い干渉しません。完了後に 1 行ずつ差分を確認し、コメントで差し戻して、納得してからメインへ統合できます。</p></details>
+        <details><summary>定期実行やイベント起動のタスクが暴走し続けませんか？</summary><p>いいえ。指定した時刻や対象イベント（メールやコード更新など）のときだけ起動します。リレー協業中も各ステップで一時停止・中止・軌道修正でき、履歴も残ります。</p></details>
+        <details><summary>デバイスハブで PC とスマホはどう接続しますか？クラウドへアップロードされますか？</summary><p>PC とスマホの間で 6 桁のワンタイムペアリングコードを入力すると、E2E 暗号化 P2P 直結が確立され、遠隔の AI チーム・プロジェクト・受信箱・レビュー・ターミナルを直接利用できます。権限は細かく調整・いつでも解除でき、履歴は自分の端末に留まります。</p></details>
+        <details><summary>自動ガバナンスシステムが暴走したり、勝手に Bot やタスクを作成・削除したりしませんか？</summary><p>いいえ。単一のローカル制御面と 4 段階権限で厳密に制御されています。L0 の読取は自動実行、L1 の下書き・可逆操作はレート制限と監査付き、L2 のチーム構築・ルール変更・会社メモリ昇格は確認カードでの明示的な承認が必須です。タスク削除・受入条件変更・秘密鍵読取・強制マージなどの L3 禁止事項はコードで永久にブロックされます。</p></details>
+      </div>
+    </section>
+
+    <section class="download reveal" id="download">
+      <h2>デスクトップでもモバイルでも、すぐに始められます。</h2>
+      <p>デスクトップ版と Android 版は GitHub Releases で配布中。iOS 版は App Store 審査中です。</p>
+      <p class="dl-group-label">デスクトップ</p>
+      <div class="dl-grid">
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>macOS <span>↗</span></strong><span>Apple Silicon / Intel</span><small>macOS 13 以降推奨</small></a>
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Windows <span>↗</span></strong><span>x64 / ARM64</span><small>インストーラー / ポータブル版</small></a>
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/latest"><strong>Linux <span>↗</span></strong><span>x64 / ARM64</span><small>AppImage / deb / rpm</small></a>
+      </div>
+      <p class="dl-group-label">モバイル</p>
+      <div class="dl-grid dl-grid-mobile">
+        <a class="dl-card" href="https://github.com/GoatGit/phi/releases/download/mobile-v0.1.4/PHI-0.1.4-arm64-v8a.apk"><strong>Android <span>↓</span></strong><span>arm64-v8a · v0.1.4</span><small>APK 直接ダウンロード（初回は提供元不明アプリの許可が必要）</small></a>
+        <div class="dl-card dl-card-pending"><strong>iOS <span>審査中</span></strong><span>App Store · iOS 15 以降</span><small>審査提出済み・承認後にダウンロード可能</small></div>
+      </div>
+      <p class="dl-note">ソースからのビルドは <a href="https://github.com/GoatGit/phi/blob/main/CONTRIBUTING.md">こちら ↗</a> · ご要望・不具合は <a href="https://github.com/GoatGit/phi/issues">GitHub Issues</a>。</p>
     </section>
   </main>
 
   <footer class="wrap">
-    <div class="footer-main">
-      <a class="brand" href="#top" aria-label="PHI — ページの先頭へ"><img src="../assets/phi-app.svg" width="26" height="26" alt=""><span>PHI</span></a>
-      <div class="footer-links"><a href="https://github.com/GoatGit/phi">GitHub</a><a href="https://github.com/GoatGit/phi/issues">問題を報告</a><a href="https://github.com/GoatGit/phi/blob/main/LICENSE">MIT License</a></div>
+    <div class="footer-top">
+      <a class="brand" href="#top"><img class="logo-light" src="../assets/phi-logo-light.png" width="18" height="18" alt=""><img class="logo-dark" src="../assets/phi-logo-dark.png" width="18" height="18" alt=""><span>PHI</span></a>
+      <div class="footer-links">
+        <a href="https://github.com/GoatGit/phi">GitHub</a>
+        <a href="https://github.com/GoatGit/phi/releases">リリース</a>
+        <a href="https://github.com/GoatGit/phi/issues">Issues</a>
+        <a href="privacy/">プライバシーポリシー</a>
+        <a href="https://github.com/GoatGit/phi/blob/main/LICENSE">MIT ライセンス</a>
+      </div>
     </div>
-    <p class="credits">ベースとなった <a href="https://github.com/farion1231/cc-switch">CC Switch</a> から独立して開発。原著作者の著作権表示を保持しています。</p>
-    <p class="credits">Claude、OpenAI、Gemini などのアプリ名とアイコンは各所有者の商標で、対応アプリを示す目的にのみ使用しています。</p>
+    <p class="credits">© 2026 PHI · MIT ライセンス。各社名称・アイコンはそれぞれの所有者に帰属し、互換対応のみを示します。</p>
   </footer>
+
+  <script src="../js/main.js?v=glass-7" defer></script>
 </body>
 </html>

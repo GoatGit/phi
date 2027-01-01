@@ -87,10 +87,13 @@ describe("language and links", () => {
     expect(resolveWhatsNewLanguage("fr")).toBe("en");
   });
 
-  it("links to the website changelog, Traditional Chinese uses the zh pages", () => {
+  it("links to the website changelog, Traditional Chinese uses the root zh pages", () => {
     expect(changelogUrl("en", "4.0.2")).toBe(
-      "https://phi.semibot.ai/en/changelog/4.0.2",
+      "https://usephi.dev/en/changelog/4.0.2",
     );
-    expect(changelogUrl("zh-TW")).toBe("https://phi.semibot.ai/zh/changelog");
+    expect(changelogUrl("zh-TW")).toBe("https://usephi.dev/changelog");
+    expect(changelogUrl("zh", "2.0.7")).toBe(
+      "https://usephi.dev/changelog/2.0.7",
+    );
   });
 });

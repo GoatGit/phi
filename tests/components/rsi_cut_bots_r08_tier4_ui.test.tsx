@@ -9,7 +9,12 @@ import { BotChatPage } from "@/components/bots/BotChatPage";
 import { WorkspaceBotsMenu } from "@/components/workspace/WorkspaceBotsMenu";
 import { UpdateProvider } from "@/contexts/UpdateContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { botsApi, type BotGroup, type BotMessage, type BotThread } from "@/lib/api/bots";
+import {
+  botsApi,
+  type BotGroup,
+  type BotMessage,
+  type BotThread,
+} from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 
@@ -135,7 +140,28 @@ describe("RSI Cut R08 (Frontend): 锁定 Tier 4 发现的 4 项 P1 交互与并�
 
     vi.spyOn(botsApi, "listThreads").mockResolvedValue([oldThread]);
     vi.spyOn(botsApi, "createThread").mockResolvedValue(createdThread);
-    const listMsgSpy = vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    // 旧线程要有消息：空话题会被直接复用（不新建），那是另一条有意为之的行为。
+    const listMsgSpy = vi
+      .spyOn(botsApi, "listMessages")
+      .mockImplementation(async (threadId: string) =>
+        threadId === "thr-old"
+          ? [
+              {
+                id: "msg-old-1",
+                threadId: "thr-old",
+                senderKind: "user",
+                senderBotId: null,
+                senderName: "我",
+                content: "旧线程里的一条消息",
+                attachments: [],
+                status: "done",
+                hopIndex: 0,
+                durationMs: null,
+                createdAt: 5,
+              } as BotMessage,
+            ]
+          : [],
+      );
 
     renderWithProviders(
       <BotChatPage
@@ -209,7 +235,9 @@ describe("RSI Cut R08 (Frontend): 锁定 Tier 4 发现的 4 项 P1 交互与并�
     // 立即切到 /ws/b
     rerender(
       <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
       >
         <UpdateProvider>
           <TooltipProvider>

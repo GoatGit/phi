@@ -7,15 +7,15 @@
   <meta name="theme-color" content="#fffdfa">
   <title>Changelog — PHI</title>
   <meta name="description" content="What changed in each PHI release: new features, improvements and fixes.">
-  <link rel="canonical" href="https://phi.semibot.ai/en/changelog/">
-  <link rel="alternate" hreflang="zh-CN" href="https://phi.semibot.ai/changelog/">
-  <link rel="alternate" hreflang="en" href="https://phi.semibot.ai/en/changelog/">
-  <link rel="alternate" hreflang="ja" href="https://phi.semibot.ai/ja/changelog/">
-  <link rel="alternate" hreflang="x-default" href="https://phi.semibot.ai/changelog/">
+  <link rel="canonical" href="https://usephi.dev/en/changelog/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/changelog/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/changelog/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/changelog/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/changelog/">
   <meta property="og:title" content="Changelog — PHI">
   <meta property="og:description" content="What changed in each PHI release: new features, improvements and fixes.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://phi.semibot.ai/en/changelog/">
+  <meta property="og:url" content="https://usephi.dev/en/changelog/">
   <meta property="og:locale" content="en_US">
   <link rel="icon" type="image/svg+xml" href="/assets/phi-app.svg">
   <link rel="stylesheet" href="/css/style.css?v=flow-5">
@@ -27,15 +27,15 @@
     <div class="wrap header-inner">
       <a class="brand" href="/en/" aria-label="PHI home"><img src="/assets/phi-app.svg" width="34" height="34" alt=""><span>PHI</span></a>
       <nav class="language-switch" aria-label="Choose language">
-        <select aria-label="Choose language" onchange="switch (this.value) { case &quot;https://phi.semibot.ai/changelog/&quot;: window.location.assign(&quot;https://phi.semibot.ai/changelog/&quot;); break; case &quot;https://phi.semibot.ai/en/changelog/&quot;: window.location.assign(&quot;https://phi.semibot.ai/en/changelog/&quot;); break; case &quot;https://phi.semibot.ai/ja/changelog/&quot;: window.location.assign(&quot;https://phi.semibot.ai/ja/changelog/&quot;); break; }">
-          <option value="https://phi.semibot.ai/changelog/" lang="zh-CN">中文</option>
-          <option value="https://phi.semibot.ai/en/changelog/" lang="en" selected>English</option>
-          <option value="https://phi.semibot.ai/ja/changelog/" lang="ja">日本語</option>
+        <select aria-label="Choose language" onchange="switch (this.value) { case &quot;https://usephi.dev/changelog/&quot;: window.location.assign(&quot;https://usephi.dev/changelog/&quot;); break; case &quot;https://usephi.dev/en/changelog/&quot;: window.location.assign(&quot;https://usephi.dev/en/changelog/&quot;); break; case &quot;https://usephi.dev/ja/changelog/&quot;: window.location.assign(&quot;https://usephi.dev/ja/changelog/&quot;); break; }">
+          <option value="https://usephi.dev/changelog/" lang="zh-CN">中文</option>
+          <option value="https://usephi.dev/en/changelog/" lang="en" selected>English</option>
+          <option value="https://usephi.dev/ja/changelog/" lang="ja">日本語</option>
         </select>
         <noscript>
-          <a href="https://phi.semibot.ai/changelog/" lang="zh-CN" hreflang="zh-CN">中文</a>
-          <a href="https://phi.semibot.ai/en/changelog/" lang="en" hreflang="en" aria-current="page">English</a>
-          <a href="https://phi.semibot.ai/ja/changelog/" lang="ja" hreflang="ja">日本語</a>
+          <a href="https://usephi.dev/changelog/" lang="zh-CN" hreflang="zh-CN">中文</a>
+          <a href="https://usephi.dev/en/changelog/" lang="en" hreflang="en" aria-current="page">English</a>
+          <a href="https://usephi.dev/ja/changelog/" lang="ja" hreflang="ja">日本語</a>
         </noscript>
       </nav>
     </div>
@@ -50,6 +50,51 @@
         </div>
       </div>
       <ol class="changelog-list">
+        <li class="changelog-entry">
+          <h2><a href="2.0.8/">2.0.8</a><time datetime="2026-12-30">2026-12-30</time></h2>
+          <ul>
+            <li>Added Lead task orchestration plans with preflight checks, group approval gates, and recurring cycles, plus router assignee forwarding and canonical engine naming for assigned bots.</li>
+            <li>Improved gateway and billing accuracy: wrapped /v1/responses WebSocket turns in ledger/gateway observers, added explicit input_token_semantics to eliminate double cache subtraction and duplicate external usage rows, fixed phantom count_only holds, restricted failed hold release to provably unbilled reasons (keeping timeout/transport/5xx/unknown held), and fixed synchronous HalfOpenPermitGuard release.</li>
+            <li>Hardened auth, push broker, and mesh security: moved bot credentials to a dedicated CSPRNG HMAC key, normalized Push Broker nodeId to lowercase with fail-closed signatures, capped streaming bodies at 64 KiB with persistent nonce replay protection and paginated alarm cleanup, and added live inbound peer revocation.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.8/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
+          <h2><a href="2.0.7/">2.0.7</a><time datetime="2026-12-27">2026-12-27</time></h2>
+          <ul>
+            <li>Hardened the local model gateway data plane: bounded request decompression (413), 400 on malformed JSON, fixed Anthropic-to-Chat double cache subtraction and truncated EOF handling, automatic ledger recovery after transient DB errors, Open-state cooldown protection, single-timestamp LeastUsed sorting, WebSocket namespace/body guards, and ignoring JSON &quot;error&quot;: null across 7 files.</li>
+            <li>Strengthened security and reliability boundaries: atomic 0600 Ed25519 key creation, escaped OAuth callback HTML with state-first check, DCR endpoint &amp; cross-platform browser URL validation, real workspace_root for bot memory consolidation, expanded fs.write RCE-path blocking, per-connection inbound stream cap, and settled quiet-parent Codex fork sync with line prefiltering.</li>
+            <li>Fixed frontend data &amp; lifecycle bugs: inverted tray navigation lock, full query invalidation on SQL import, provider cache preservation on error, per-provider usage last-good scoping, options.enabled across all useUsage* hooks, voice recorder race/unmount cleanup, partial split-pane close sync, and terminal/IME shortcut guards.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.7/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
+          <h2><a href="2.0.6/">2.0.6</a><time datetime="2026-12-26">2026-12-26</time></h2>
+          <ul>
+            <li>Added Governance Center (Company Brain) with six Lead governance roles (patrol, quality audit, FinOps, postmortem proposals, bot scorecard, and daily 1-page digest), persisted independently with scheduled digest generation and zero-body mobile wake notifications.</li>
+            <li>Shipped Golden Finger universal task distillation across surfaces plus one-click GitHub Issue/PR conversion into worktree-based tasks, hardening URL authority parsing, UTF-8 decoding, and tab-switch save guards.</li>
+            <li>Reduced attention overhead for large agent fleets with failed-first inbox buckets, 3-line review TL;DR cards, j/k/a/r/p/o keyboard triage, sidebar Fleet Pulse and live status dots, router:updated push sync, and 30s debounced mobile wakes.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.6/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
+          <h2><a href="2.0.5/">2.0.5</a><time datetime="2026-12-25">2026-12-25</time></h2>
+          <ul>
+            <li>Added a pure TUI terminal theme (obsidian monospace planes, amber prompt, and h/l/j/k/gg/G/? pane-aware keyboard navigation) and removed redundant outer and composer borders.</li>
+            <li>Added standalone phi gateway (start / env / status) and headless phi daemon start --with-gateway so any compatible CLI, IDE, or SDK can plug into failover, caching, and the cost ledger.</li>
+            <li>Redesigned the macOS tray panel into Inbox / Devices / Gateway and surfaced live failover rescues, reliability, and cache-read metrics in both tray and usage views.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.5/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
+          <h2><a href="2.0.1/">2.0.1</a><time datetime="2026-12-22">2026-12-22</time></h2>
+          <ul>
+            <li>The routing page is now a two-lane map: route groups through PHI on top, direct links that bypass PHI below; each provider or subscription is one card you can expand to see models.</li>
+            <li>When several bots use the same app at once, nodes show the live count; click an in-flight request to highlight its full path on the map.</li>
+            <li>The composer engine menu now has a submenu: pick an engine, then a specific model; each bot remembers it, and &quot;Follow engine default&quot; resets it.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.1/">See all items →</a></p>
+        </li>
         <li class="changelog-entry">
           <h2><a href="1.3.0/">1.3.0</a><time datetime="2026-11-25">2026-11-25</time></h2>
           <ul>

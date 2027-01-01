@@ -429,7 +429,7 @@ pub fn validate(catalog: &Catalog) -> Result<(), AppError> {
                     if !s.models.contains(&m.model)
                         || g.app_ids
                             .iter()
-                            .any(|a| !compatible(a, &s.endpoint.protocol))
+                            .any(|a| !compatible_supplier(a, &s.endpoint))
                     {
                         return Err(invalid("gateway.invalidCandidate"));
                     }
@@ -491,7 +491,7 @@ pub fn validate(catalog: &Catalog) -> Result<(), AppError> {
                 m.enabled
                     && (g.strategy != Strategy::Manual
                         || Some(&m.id) == g.manual_member_id.as_ref())
-                    && member_load(catalog, &RuntimeState::default(), m, 0) < f64::MAX
+                    && member_load_at(catalog, &RuntimeState::default(), m, 0, now()) < f64::MAX
             })
         {
             return Err(invalid("gateway.emptyGroup"));
@@ -645,6 +645,29 @@ pub fn app_connection<'a>(catalog: &'a Catalog, app_id: &str) -> Option<&'a Rout
         .find(|p| p.id == id && p.app_id == app_id)
 }
 
+/// 若该应用在「路由」页已接入并启用了某个路由组（含订阅直连组），返回该组。
+pub(crate) fn app_routed_group<'a>(catalog: &'a Catalog, app_id: &str) -> Option<&'a RouteGroup> {
+    let conn = app_connection(catalog, app_id)?;
+    if !conn.enabled {
+        return None;
+    }
+    let group_id = conn.group_id.as_deref()?;
+    catalog
+        .groups
+        .iter()
+        .find(|g| g.id == group_id && g.enabled && g.app_ids.iter().any(|a| a == app_id))
+}
+
+/// 返回该应用在「路由」页已接入路由组的全部启用模型（去重、保持成员顺序）。
+pub(crate) fn app_routed_models(catalog: &Catalog, app_id: &str) -> Vec<String> {
+    let Some(group) = app_routed_group(catalog, app_id) else {
+        return Vec::new();
+    };
+    let mut models = Vec::new();
+    collect_group_models(catalog, &group.id, &mut models, 0);
+    models
+}
+
 pub fn group_policy(
     catalog: &Catalog,
     app_id: &str,
@@ -670,11 +693,19 @@ pub fn group_policy(
     })
 }
 
+/// 内部订阅直连组 id 前缀：用于承载单应用的订阅账号直连（不对外暴露为 `group/<组名>` 别名）。
+pub const SUB_DIRECT_GROUP_PREFIX: &str = "phi-subdirect.";
+
 /// 客户端拿到的组别名是用户起的组名，重名会让别名指向不确定的组。这里只在
 /// 「同一个应用可见的组」范围内判重——不同应用各有一个同名组是允许的。
+/// 内部 `phi-subdirect.*` 组只绑定单个订阅直连，不参与组别名判重。
 pub fn validate_aliases(catalog: &Catalog) -> Result<(), AppError> {
     let mut seen: Vec<(&RouteGroup, String)> = Vec::new();
-    for group in catalog.groups.iter().filter(|group| group.enabled) {
+    for group in catalog
+        .groups
+        .iter()
+        .filter(|group| group.enabled && !group.id.starts_with(SUB_DIRECT_GROUP_PREFIX))
+    {
         if !group
             .app_ids
             .iter()
@@ -714,7 +745,12 @@ pub fn published_models(catalog: &Catalog, app_id: &str) -> Vec<String> {
     models
 }
 
-fn collect_group_models(catalog: &Catalog, group_id: &str, models: &mut Vec<String>, depth: usize) {
+pub(crate) fn collect_group_models(
+    catalog: &Catalog,
+    group_id: &str,
+    models: &mut Vec<String>,
+    depth: usize,
+) {
     if depth > 8 {
         return;
     }
@@ -725,7 +761,11 @@ fn collect_group_models(catalog: &Catalog, group_id: &str, models: &mut Vec<Stri
     else {
         return;
     };
-    for member in group.members.iter().filter(|member| member.enabled) {
+    for member in group.members.iter().filter(|member| {
+        member.enabled
+            && (group.strategy != Strategy::Manual
+                || Some(&member.id) == group.manual_member_id.as_ref())
+    }) {
         // 一个成员就是一个出口：应用侧只能看到成员自己声明的模型。把供应商的
         // 全部模型都发布出去会出现「选了 n、实际转发 m」的静默替换。
         if member.supplier_id.is_some() {
@@ -994,12 +1034,13 @@ fn expand(
     path.push(id.into());
     let start = decision.candidates.len();
     let mut entries: Vec<_> = g.members.iter().filter(|m| m.enabled).collect();
+    let partition_at = now();
     let skipped: Vec<_> = entries
         .iter()
         .copied()
-        .filter(|m| member_load(catalog, state, m, 0) == f64::MAX)
+        .filter(|m| member_load_at(catalog, state, m, 0, partition_at) == f64::MAX)
         .collect();
-    entries.retain(|m| member_load(catalog, state, m, 0) < f64::MAX);
+    entries.retain(|m| member_load_at(catalog, state, m, 0, partition_at) < f64::MAX);
     let key = format!("{}:{}:{}", catalog.revision, policy.app_id, id);
     let reason = match g.strategy {
         Strategy::Ordered => "ordered",
@@ -1039,9 +1080,8 @@ fn expand(
             "weighted"
         }
         Strategy::LeastUsed => {
-            entries.sort_by(|a, b| {
-                member_load(catalog, state, a, 0).total_cmp(&member_load(catalog, state, b, 0))
-            });
+            let at = now();
+            entries.sort_by_cached_key(|a| member_load_at(catalog, state, a, 0, at).to_bits());
             "least_used"
         }
     };
@@ -1145,6 +1185,12 @@ fn expand(
             }
         }
     }
+    // 显式点名模型在裁剪 attempt_limit 前置顶，避免 failover=false 或超限成员被误裁后路由到错误模型。
+    let wanted = policy.request_model.trim();
+    if !wanted.is_empty() {
+        decision.candidates[start..]
+            .sort_by_key(|candidate| !candidate.model.eq_ignore_ascii_case(wanted));
+    }
     let limit = if g.failover {
         g.max_attempts as usize
     } else {
@@ -1170,7 +1216,13 @@ fn expand(
     }
     Ok(())
 }
-fn member_load(catalog: &Catalog, state: &RuntimeState, m: &GroupMember, depth: usize) -> f64 {
+fn member_load_at(
+    catalog: &Catalog,
+    state: &RuntimeState,
+    m: &GroupMember,
+    depth: usize,
+    at_ms: i64,
+) -> f64 {
     if depth > 8 {
         return f64::MAX;
     }
@@ -1179,10 +1231,10 @@ fn member_load(catalog: &Catalog, state: &RuntimeState, m: &GroupMember, depth: 
             .members
             .get(&candidate_key(s, &m.model))
             .map(|s| {
-                if s.cooldown_until.is_some_and(|at| at > now()) {
+                if s.cooldown_until.is_some_and(|at| at > at_ms) {
                     f64::MAX
                 } else {
-                    decay(s, now()) + f64::from(s.active) * 1024. + s.unknown_usage as f64
+                    decay(s, at_ms) + f64::from(s.active) * 1024. + s.unknown_usage as f64
                 }
             })
             .unwrap_or(0.);
@@ -1199,7 +1251,7 @@ fn member_load(catalog: &Catalog, state: &RuntimeState, m: &GroupMember, depth: 
                         && (g.strategy != Strategy::Manual
                             || Some(&m.id) == g.manual_member_id.as_ref())
                 })
-                .map(|m| member_load(catalog, state, m, depth + 1))
+                .map(|m| member_load_at(catalog, state, m, depth + 1, at_ms))
                 .fold(f64::MAX, f64::min)
         })
         .unwrap_or(f64::MAX)

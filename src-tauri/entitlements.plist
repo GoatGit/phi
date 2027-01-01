@@ -14,5 +14,8 @@
   <true/>
   <key>com.apple.security.cs.disable-library-validation</key>
   <true/>
+  <!-- 允许语音输入访问 macOS 麦克风（Hardened Runtime 下必需） -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
 </dict>
 </plist>

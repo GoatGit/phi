@@ -118,16 +118,52 @@ pub(crate) fn parse_conclusion(reply: &str) -> Conclusion {
     }
 }
 
-/// 标记之后、下一个标记之前的正文。回复里没有这个标记时返回 `None`。
+/// 标记之后、下一个标记之前的正文。只在围栏代码块外按行首匹配，且取最后一次出现。
 fn block<'a>(reply: &'a str, mark: &str, until: &[&str]) -> Option<&'a str> {
-    let start = reply.find(mark)? + mark.len();
-    let rest = &reply[start..];
-    let end = until
-        .iter()
-        .filter_map(|other| rest.find(other))
-        .min()
-        .unwrap_or(rest.len());
-    Some(&rest[..end])
+    let mut fence = None;
+    let mut last_start: Option<usize> = None;
+    let mut offset = 0usize;
+    let lines: Vec<(usize, &str)> = reply
+        .lines()
+        .map(|s| {
+            let start = offset;
+            offset += s.len();
+            if reply[offset..].starts_with("\r\n") {
+                offset += 2;
+            } else if reply[offset..].starts_with('\n') {
+                offset += 1;
+            }
+            (start, s)
+        })
+        .collect();
+    for (line_start, raw) in &lines {
+        if crate::super_agent::model::fence_step(raw, &mut fence) {
+            continue;
+        }
+        let trimmed = raw.trim_start();
+        let lead = raw.len() - trimmed.len();
+        if trimmed.strip_prefix(mark).is_some() {
+            last_start = Some(line_start + lead + mark.len());
+        }
+    }
+    let start = last_start?;
+    let mut end = reply.len();
+    let mut end_fence = None;
+    for (line_start, raw) in &lines {
+        if *line_start < start {
+            let _ = crate::super_agent::model::fence_step(raw, &mut end_fence);
+            continue;
+        }
+        if crate::super_agent::model::fence_step(raw, &mut end_fence) {
+            continue;
+        }
+        let trimmed = raw.trim_start();
+        if until.iter().any(|u| trimmed.strip_prefix(u).is_some()) {
+            end = *line_start;
+            break;
+        }
+    }
+    Some(&reply[start..end])
 }
 
 /// 去掉列表符号与序号：模型有时写「- 」，有时写「1. 」，两者都要能读。

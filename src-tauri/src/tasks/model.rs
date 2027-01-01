@@ -213,6 +213,18 @@ pub struct Board {
     pub columns: Vec<BoardColumn>,
 }
 
+/// 跨工作区全局任务收件箱条目（只读聚合，数据真相源仍在各工作区的 `backlog/`）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxTaskItem {
+    pub root: String,
+    pub workspace_name: String,
+    pub statuses: Vec<String>,
+    pub default_status: String,
+    pub task: Task,
+    pub run: Option<crate::super_agent::model::TaskRun>,
+}
+
 /// 已登记的工作区。`valid=false` 时 `error` 说明缺什么，看板页据此提示而不是白屏。
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +249,8 @@ pub struct WorkspaceInfo {
 pub struct NewTask {
     #[serde(default)]
     pub discussion_hold: bool,
+    #[serde(default)]
+    pub discussion_question: Option<String>,
     pub title: String,
     #[serde(default)]
     pub description: Option<String>,

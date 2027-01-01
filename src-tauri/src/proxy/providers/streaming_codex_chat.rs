@@ -741,7 +741,9 @@ pub fn create_responses_sse_stream_from_chat<E: std::error::Error + Send + 'stat
 
 /// Create a stream that converts Chat Completions SSE chunks into Responses SSE
 /// events while restoring Codex tool namespace/custom/tool_search metadata.
-pub fn create_responses_sse_stream_from_chat_with_context<E: std::error::Error + Send + 'static>(
+pub(crate) fn create_responses_sse_stream_from_chat_with_context<
+    E: std::error::Error + Send + 'static,
+>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
     tool_context: CodexToolContext,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
@@ -791,7 +793,7 @@ pub fn create_responses_sse_stream_from_chat_with_context<E: std::error::Error +
                             Err(_) => continue,
                         };
 
-                        if event_name.as_deref() == Some("error") || chunk.get("error").is_some() {
+                        if event_name.as_deref() == Some("error") || chunk.get("error").is_some_and(|e| !e.is_null()) {
                             let (message, error_type) = extract_chat_sse_error(&chunk);
                             yield Ok(state.failed_event(message, error_type));
                             stream_failed = true;

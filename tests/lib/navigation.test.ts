@@ -21,6 +21,7 @@ describe("visibleSettingsSections", () => {
       "general",
       "apps",
       "routing",
+      "devices",
       "data",
       "about",
     ]);
