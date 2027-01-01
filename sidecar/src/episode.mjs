@@ -21,15 +21,56 @@ const pending = new Map();
 let nextId = 0;
 let finished = false;
 
+const TOOL_CALL_TIMEOUT_MS = 60_000;
+
 function write(frame) {
   process.stdout.write(`${JSON.stringify(frame)}\n`);
+}
+
+function writeAndFlush(frame) {
+  return new Promise((resolve) => {
+    const line = `${JSON.stringify(frame)}\n`;
+    const cleanup = () => {
+      process.stdout.off("drain", onDone);
+      process.stdout.off("error", onDone);
+      process.stdout.off("close", onDone);
+    };
+    const onDone = () => {
+      cleanup();
+      resolve();
+    };
+    if (!process.stdout.write(line)) {
+      process.stdout.once("drain", onDone);
+      process.stdout.once("error", onDone);
+      process.stdout.once("close", onDone);
+    } else {
+      resolve();
+    }
+  });
+}
+
+function rejectAllPending(code, message) {
+  for (const [, waiter] of pending) {
+    if (waiter.timer) clearTimeout(waiter.timer);
+    const error = new Error(message);
+    error.code = code;
+    waiter.reject(error);
+  }
+  pending.clear();
 }
 
 /** 调一个 Rust 侧的工具。失败时抛出的错误里带 code，调用方自己应变。 */
 function callTool(name, args = {}) {
   const id = `c${++nextId}`;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      if (!pending.has(id)) return;
+      pending.delete(id);
+      const error = new Error(`tool call timed out: ${name}`);
+      error.code = "tool_timeout";
+      reject(error);
+    }, TOOL_CALL_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
     write({ type: "tool.call", id, name, args });
   });
 }
@@ -38,6 +79,7 @@ function onFrame(frame) {
   if (frame.type !== "tool.result") return;
   const waiter = pending.get(frame.id);
   if (!waiter) return;
+  if (waiter.timer) clearTimeout(waiter.timer);
   pending.delete(frame.id);
   if (frame.ok) {
     waiter.resolve(frame.result);
@@ -128,7 +170,7 @@ const SYSTEM_PROMPT = `你是 phi Super Agent 的 Lead。你没有 shell、没�
 
 纪律：
 - 只处理请求里给出的候选卡，不要臆造任务。
-- 派发用 nominate_worker，worker 必须是 list_workers 里的人。被闸门拒绝就接受结论，不要换个名字重试。
+- 派发用 nominate_worker，appId 必须填 list_workers 中条目的 id 字段（例如 lead / 产品经理），不要填底层引擎 app 字段（例如 antigravity / claude / codex）。若卡片已指定 assignees 且在允许列表里，直接提名该 id。被闸门拒绝就接受结论，不要换个名字重试。
 - 卡片信息不够、或者这件事本来就需要人拍板，用 ask_user 问一句具体的问题。
 - 判官（judge）是可选的。不确定时问它，但别为每张卡都问；它的额度有限。
 - 决策要快：每张卡最多读一次卡、最多一次提名。
@@ -146,13 +188,17 @@ function textResult(text) {
  * 身份签的令牌，所以这里不需要任何供应商 key。
  */
 function channelModel(channel) {
+  const hasEffort = Boolean(
+    channel.reasoningEffort &&
+      ["low", "medium", "high", "xhigh", "max"].includes(channel.reasoningEffort),
+  );
   return {
     id: channel.model,
     name: channel.model,
     api: "openai-completions",
     provider: "phi",
     baseUrl: channel.baseUrl,
-    reasoning: false,
+    reasoning: hasEffort,
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: channel.contextWindow ?? 200000,
@@ -179,29 +225,297 @@ function lastAssistantText(messages) {
 }
 
 /**
- * 讨论：没有工具表的一次补全。
- *
- * 「讨论阶段不动手」在这里是能力上的不可能：工具表是空的，它既改不了文件，
- * 也提名不了 worker。系统提示词只负责说清讨论该产出什么，不负责防守。
+ * 解析 Streamable HTTP MCP 响应：兼容标准 application/json 与多行 text/event-stream (SSE)。
+ * SSE 场景按事件块拼接多行 data:，并优先返回包含 JSON-RPC result / error 的响应帧。
+ */
+async function parseMcpHttpResponse(resp) {
+  const contentType = (resp.headers.get("content-type") || "").toLowerCase();
+  const raw = await resp.text();
+  if (!raw.trim()) return null;
+  if (contentType.includes("text/event-stream") || raw.trimStart().startsWith("data:")) {
+    const blocks = raw.split(/\r?\n\r?\n/);
+    let fallback = null;
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const dataLines = blocks[i]
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim());
+      if (dataLines.length === 0) continue;
+      const payload = dataLines.join("\n").trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload);
+        if (parsed && (Object.hasOwn(parsed, "result") || Object.hasOwn(parsed, "error"))) {
+          return parsed;
+        }
+        if (!fallback) fallback = parsed;
+      } catch {
+        // continue checking earlier event blocks
+      }
+    }
+    return fallback;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 从授权的 HTTP MCP 连接器（Streamable HTTP JSON-RPC 2.0）拉取工具列表，
+ * 并包装成 pi-agent-core 可直接执行的工具对象。
+ * 任一连接器不可达时优雅跳过，不影响对话主流程。
+ */
+async function loadMcpTools(mcpServers) {
+  if (!Array.isArray(mcpServers) || mcpServers.length === 0) return [];
+  const MAX_TOOLS_PER_SERVER = 30;
+  const tools = [];
+  const seenNames = new Set();
+  let rpcId = 0;
+
+  const pickPriority = (tool) => {
+    const name = String(tool?.name ?? "").toUpperCase();
+    if (/(LIST|FETCH|GET|SEARCH|READ|FIND|QUERY)/.test(name)) return 0;
+    return 1;
+  };
+
+  await Promise.all(
+    mcpServers.map(async (srv) => {
+      const url = typeof srv?.url === "string" ? srv.url.trim() : "";
+      if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+        return;
+      }
+      const headers = {
+        ...(srv.headers && typeof srv.headers === "object" ? srv.headers : {}),
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: ++rpcId,
+            method: "tools/list",
+            params: {},
+          }),
+          signal: controller.signal,
+        });
+        if (!resp.ok) return;
+        const data = await parseMcpHttpResponse(resp);
+        const rawTools = Array.isArray(data?.result?.tools)
+          ? data.result.tools
+          : [];
+        const sorted = [...rawTools].sort(
+          (a, b) => pickPriority(a) - pickPriority(b),
+        );
+        for (const item of sorted.slice(0, MAX_TOOLS_PER_SERVER)) {
+          const name = typeof item?.name === "string" ? item.name.trim() : "";
+          if (!name || seenNames.has(name)) continue;
+          seenNames.add(name);
+          tools.push({
+            name,
+            label: name,
+            description:
+              typeof item.description === "string" && item.description.trim()
+                ? item.description.trim()
+                : name,
+            parameters:
+              item.inputSchema && typeof item.inputSchema === "object"
+                ? item.inputSchema
+                : { type: "object", properties: {} },
+            execute: async (_toolCallId, params) => {
+              const callCtrl = new AbortController();
+              const callTimer = setTimeout(() => callCtrl.abort(), 25000);
+              try {
+                const execResp = await fetch(url, {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: ++rpcId,
+                    method: "tools/call",
+                    params: {
+                      name,
+                      arguments: params && typeof params === "object" ? params : {},
+                    },
+                  }),
+                  signal: callCtrl.signal,
+                });
+                if (!execResp.ok) {
+                  const errBody = await execResp.text().catch(() => "");
+                  return textResult(
+                    `工具调用失败 (HTTP ${execResp.status}): ${errBody.slice(0, 400)}`,
+                  );
+                }
+                const execData = await parseMcpHttpResponse(execResp);
+                if (!execData) {
+                  return textResult("工具调用失败：服务端返回了无法解析的响应");
+                }
+                if (execData?.error) {
+                  return textResult(
+                    `工具调用失败：${execData.error.message ?? JSON.stringify(execData.error)}`,
+                  );
+                }
+                const isErr = execData?.result?.isError === true;
+                const content = execData?.result?.content;
+                let text = "";
+                if (Array.isArray(content)) {
+                  text = content
+                    .map((c) => (typeof c?.text === "string" ? c.text : JSON.stringify(c)))
+                    .join("\n");
+                }
+                const finalText = text || JSON.stringify(execData?.result ?? execData);
+                return textResult(isErr ? `工具执行返回错误：${finalText}` : finalText);
+              } catch (err) {
+                return textResult(
+                  `工具调用异常：${err instanceof Error ? err.message : String(err)}`,
+                );
+              } finally {
+                clearTimeout(callTimer);
+              }
+            },
+          });
+        }
+      } catch (err) {
+        process.stderr.write(
+          `mcp tools/list skipped for ${srv?.id ?? url}: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+
+  return tools;
+}
+
+/**
+ * 讨论 / Bot 对话：当请求携带授权的 mcpServers 时挂载真实连接器工具；
+ * 未携带时工具表为空（保持 Router「讨论不动手」的硬边界）。
  */
 async function replyDiscussion(request) {
   const channel = request.model;
-  const [{ Agent }, { streamSimple }] = await Promise.all([
+  const [{ Agent }, { streamSimple }, mcpTools] = await Promise.all([
     import("@mariozechner/pi-agent-core"),
     import("@mariozechner/pi-ai"),
+    loadMcpTools(request.mcpServers),
   ]);
+
+  const extraHint =
+    mcpTools.length > 0
+      ? `\n\n[已挂载外部连接器工具]\n你当前已直接挂载 ${mcpTools.length} 个外部连接器工具（如 ${mcpTools
+          .slice(0, 8)
+          .map((t) => t.name)
+          .join(", ")}${mcpTools.length > 8 ? " 等" : ""}）。涉及邮件、文档、消息或仓库查询时，请直接调用对应工具获取真实结果后再回复，不要再声称没有权限。`
+      : "";
+
+  const thinkingLevel =
+    channel.reasoningEffort === "xhigh" || channel.reasoningEffort === "max"
+      ? "xhigh"
+      : ["low", "medium", "high"].includes(channel.reasoningEffort)
+        ? channel.reasoningEffort
+        : undefined;
 
   const agent = new Agent({
     initialState: {
-      systemPrompt: request.system ?? "",
+      systemPrompt: `${request.system ?? ""}${extraHint}`,
       model: channelModel(channel),
-      tools: [],
+      tools: mcpTools,
+      ...(thinkingLevel ? { thinkingLevel } : {}),
     },
     streamFn: streamSimple,
     getApiKey: () => channel.apiKey,
   });
 
-  await agent.prompt(request.prompt ?? "");
+  // 订阅流式文本增量与工具执行过程事件，实时推送给宿主（所有底层引擎统一走同一套事件协议）
+  let stepCounter = 0;
+  let accumulated = "";
+  const stepByCallId = new Map();
+  const startedByCallId = new Map();
+  const summarizeArgs = (args) => {
+    if (!args || typeof args !== "object") return "";
+    for (const k of ["command", "CommandLine", "path", "Path", "AbsolutePath", "query", "url", "title", "to"]) {
+      const v = args[k];
+      if (typeof v === "string" && v.trim()) return v.trim().slice(0, 120);
+    }
+    try {
+      const s = JSON.stringify(args);
+      return s === "{}" ? "" : s.slice(0, 120);
+    } catch {
+      return "";
+    }
+  };
+  const summarizeResult = (result) => {
+    if (!result) return null;
+    if (typeof result === "string") return result.trim().slice(0, 600) || null;
+    if (Array.isArray(result.content)) {
+      const txt = result.content
+        .filter((c) => c?.type === "text" && typeof c.text === "string")
+        .map((c) => c.text)
+        .join("\n")
+        .trim();
+      return txt ? txt.slice(0, 600) : null;
+    }
+    try {
+      const s = JSON.stringify(result);
+      return s ? s.slice(0, 600) : null;
+    } catch {
+      return null;
+    }
+  };
+  const unsubscribe = agent.subscribe?.((ev) => {
+    if (!ev || typeof ev !== "object") return;
+    if (ev.type === "message_update") {
+      const ae = ev.assistantMessageEvent;
+      if (ae?.type === "text_delta" && typeof ae.delta === "string" && ae.delta) {
+        accumulated += ae.delta;
+        write({
+          type: "discussion.delta",
+          id: request.id,
+          delta: ae.delta,
+          fullText: accumulated,
+        });
+      }
+    } else if (ev.type === "tool_execution_start") {
+      stepCounter += 1;
+      const idx = stepCounter;
+      stepByCallId.set(ev.toolCallId, idx);
+      startedByCallId.set(ev.toolCallId, Date.now());
+      write({
+        type: "discussion.step",
+        id: request.id,
+        stepIndex: idx,
+        state: "ACTIVE",
+        toolName: String(ev.toolName ?? "tool"),
+        summary: summarizeArgs(ev.args),
+      });
+    } else if (ev.type === "tool_execution_end") {
+      const idx = stepByCallId.get(ev.toolCallId) ?? ++stepCounter;
+      const startAt = startedByCallId.get(ev.toolCallId);
+      write({
+        type: "discussion.step",
+        id: request.id,
+        stepIndex: idx,
+        state: "DONE",
+        toolName: String(ev.toolName ?? "tool"),
+        summary: "",
+        output: summarizeResult(ev.result),
+        durationMs: typeof startAt === "number" ? Date.now() - startAt : null,
+      });
+    }
+  });
+
+  try {
+    await agent.prompt(request.prompt ?? "");
+  } finally {
+    unsubscribe?.();
+  }
 
   // pi 把上游错误收进 state 而不是抛出来，与 episode 那条路同样处理。
   const failure = agent.state?.errorMessage;
@@ -259,7 +573,11 @@ function buildTools() {
       type: "object",
       properties: {
         taskId: { type: "string" },
-        appId: { type: "string" },
+        appId: {
+          type: "string",
+          description:
+            "目标 Bot 的 id（取自 worker 的 id 字段，例如 lead / 产品经理；不要填底层引擎 app 字段如 antigravity/claude/codex）",
+        },
         reason: { type: "string" },
       },
       required: ["taskId", "appId"],
@@ -302,6 +620,7 @@ async function planWithModel(request) {
         taskId: candidate.taskId,
         title: candidate.title,
         status: candidate.status,
+        assignees: candidate.assignees ?? [],
         dependencies: candidate.dependencies,
         run: candidate.run,
       })),
@@ -338,6 +657,10 @@ async function runEpisode(request) {
   await finish(`${request.candidates?.length ?? 0} 张卡`);
 }
 
+lines.on("close", () => {
+  rejectAllPending("stdin_closed", "stdin closed before tool result arrived");
+});
+
 lines.on("line", (line) => {
   const text = line.trim();
   if (!text) return;
@@ -359,7 +682,7 @@ lines.on("line", (line) => {
   if (frame.type === "discussion.request") {
     replyDiscussion(frame)
       .catch((error) =>
-        write({
+        writeAndFlush({
           type: "discussion.error",
           id: frame.id,
           message: error?.message ?? String(error),
@@ -367,7 +690,7 @@ lines.on("line", (line) => {
       )
       .finally(() => {
         lines.close();
-        process.exit(0);
+        process.exitCode = 0;
       });
     return;
   }
@@ -379,6 +702,6 @@ lines.on("line", (line) => {
     .finally(() => {
       // 收尾即退出：一次 episode 一个进程，不留上下文给下一轮。
       lines.close();
-      process.exit(0);
+      process.exitCode = 0;
     });
 });

@@ -8,7 +8,7 @@ import {
   ChevronDown,
   KeyRound,
   Loader2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { PageTabs } from "@/components/ui/page-tabs";
 import { Button } from "@/components/ui/button";

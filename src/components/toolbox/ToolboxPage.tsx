@@ -6,6 +6,7 @@ import {
   type ToolboxTab,
 } from "@/lib/navigation";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
+import { ConnectorsPanel } from "@/components/connectors/ConnectorsPanel";
 import UnifiedSkillsPanel from "@/components/skills/UnifiedSkillsPanel";
 import PromptPanel from "@/components/prompts/PromptPanel";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
@@ -82,6 +83,13 @@ export function ToolboxPage({
           onInteractionBlockedChange={onMcpBusyChange}
         />
       )}
+      {tab === "connectors" && (
+        <ConnectorsPanel
+          tabs={tabs}
+          onBack={onBack}
+          onBusyChange={onMcpBusyChange}
+        />
+      )}
       {tab === "skills" && (
         <UnifiedSkillsPanel
           tabs={tabs}
@@ -119,6 +127,7 @@ function TOOLBOX_TAB_LABELS(
 ): Record<ToolboxTab, string> {
   return {
     mcp: "MCP",
+    connectors: t("nav.connectors"),
     skills: "Skills",
     prompts: t("nav.prompts"),
     sessions: t("nav.sessions"),

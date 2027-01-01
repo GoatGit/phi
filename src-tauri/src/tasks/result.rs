@@ -266,23 +266,34 @@ fn is_url(path: &str) -> bool {
     path.starts_with("http://") || path.starts_with("https://")
 }
 
-/// 把产物路径落到磁盘上：在仓库里的文件给出大小，找不到就如实标 `exists=false`。
+/// 把产物路径落到磁盘上：在仓库（或其校验后的独立工作树）里的文件给出大小，
+/// 找不到就如实标 `exists=false`。
 ///
 /// 路径来自卡片正文（不可信输入），所以这里只 stat，不读内容；越出仓库的路径
 /// 一律拒绝，避免把工作区外的文件状态当看板信息展示出来。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn resolve(root: &Path, refs: &[ArtifactRef]) -> Vec<super::model::TaskArtifact> {
+    resolve_with_worktree(root, None, refs)
+}
+
+/// 同 [`resolve`]，但当主仓库下找不到时允许回退到任务自己的独立工作树（必须位于 `root` 内）。
+pub fn resolve_with_worktree(
+    root: &Path,
+    worktree: Option<&str>,
+    refs: &[ArtifactRef],
+) -> Vec<super::model::TaskArtifact> {
+    let wt_dir = safe_worktree_dir(root, worktree);
     refs.iter()
         .map(|artifact| {
             let url = is_url(&artifact.path).then(|| artifact.path.clone());
-            let file = url
-                .is_none()
-                .then(|| resolve_inside(root, &artifact.path))
-                .flatten();
-            let size = file
-                .as_ref()
-                .and_then(|path| std::fs::metadata(path).ok())
-                .filter(|meta| meta.is_file())
-                .map(|meta| meta.len());
+            let size = if url.is_some() {
+                None
+            } else {
+                resolve_file_in_bases(root, wt_dir.as_deref(), &artifact.path)
+                    .and_then(|path| std::fs::metadata(path).ok())
+                    .filter(|meta| meta.is_file())
+                    .map(|meta| meta.len())
+            };
             super::model::TaskArtifact {
                 label: artifact.label.clone(),
                 path: artifact.path.clone(),
@@ -294,16 +305,65 @@ pub fn resolve(root: &Path, refs: &[ArtifactRef]) -> Vec<super::model::TaskArtif
         .collect()
 }
 
-/// 仓库内的**已存在文件**，用于「在文件管理器中显示」。
+fn safe_worktree_dir(root: &Path, worktree: Option<&str>) -> Option<PathBuf> {
+    let raw = worktree?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let dir = resolve_inside(root, raw)?;
+    let wt_base = normalize(&root.join(".worktrees"))?;
+    let real_base = wt_base.canonicalize().ok()?;
+    let real_dir = dir.canonicalize().ok()?;
+    if !real_dir.starts_with(&real_base) || real_dir == real_base {
+        return None;
+    }
+    real_dir.is_dir().then_some(real_dir)
+}
+
+fn resolve_file_in_bases(root: &Path, worktree: Option<&Path>, path: &str) -> Option<PathBuf> {
+    if let Some(p) = resolve_inside(root, path) {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(wt) = worktree {
+        if let Some(p) = resolve_inside(wt, path) {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// 仓库内的**已存在文件**，用于「在文件管理器中显示」与产物预览。
 ///
 /// 卡片正文里的产物路径是不可信输入，这里除了越界检查还要确认它真的存在：
-/// 把一个不存在的路径交结给系统，只会弹一个没有意义的错误。
+/// 把一个不存在的路径交给系统，只会弹一个没有意义的错误。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn within_workspace(root: &Path, path: &str) -> Result<PathBuf, String> {
-    let resolved = resolve_inside(root, path).ok_or_else(|| "invalid-artifact".to_string())?;
-    if !resolved.is_file() {
-        return Err("artifact-not-found".into());
+    within_workspace_or_worktree(root, None, path)
+}
+
+/// 同 [`within_workspace`]，但允许回退到位于 `root` 内的任务工作树目录。
+pub fn within_workspace_or_worktree(
+    root: &Path,
+    worktree: Option<&str>,
+    path: &str,
+) -> Result<PathBuf, String> {
+    let wt_dir = safe_worktree_dir(root, worktree);
+    let in_root = resolve_inside(root, path);
+    let in_wt = wt_dir.as_deref().and_then(|wt| resolve_inside(wt, path));
+    if in_root.is_none() && in_wt.is_none() {
+        return Err("invalid-artifact".into());
     }
-    Ok(resolved)
+    if let Some(p) = in_root.filter(|p| p.is_file()) {
+        return Ok(p);
+    }
+    if let Some(p) = in_wt.filter(|p| p.is_file()) {
+        return Ok(p);
+    }
+    Err("artifact-not-found".into())
 }
 
 /// 仓库内的绝对路径 / 相对路径，超出仓库一律 `None`。
@@ -495,5 +555,63 @@ mod tests {
         let items = artifacts(body);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].path, "x.md");
+    }
+
+    #[test]
+    fn resolve_and_within_workspace_fall_back_to_validated_worktree() {
+        let root_dir = tempfile::tempdir().unwrap();
+        let outside_dir = tempfile::tempdir().unwrap();
+        let wt_dir = root_dir.path().join(".worktrees/task-3");
+        std::fs::create_dir_all(wt_dir.join("backlog/reports")).unwrap();
+        std::fs::write(wt_dir.join("backlog/reports/gap.md"), "# gap").unwrap();
+        std::fs::write(root_dir.path().join("main.md"), "# main").unwrap();
+        std::fs::write(outside_dir.path().join("secret.md"), "nope").unwrap();
+
+        let refs = vec![
+            ArtifactRef {
+                label: "gap".into(),
+                path: "backlog/reports/gap.md".into(),
+                explicit: true,
+            },
+            ArtifactRef {
+                label: "main".into(),
+                path: "main.md".into(),
+                explicit: true,
+            },
+        ];
+        // 无 worktree 时 worktree-only 报告找不到
+        let without_wt = resolve(root_dir.path(), &refs);
+        assert!(!without_wt[0].exists);
+        assert!(without_wt[1].exists);
+
+        // 带合法 worktree 后二者均可见
+        let wt_str = wt_dir.to_string_lossy().into_owned();
+        let with_wt = resolve_with_worktree(root_dir.path(), Some(&wt_str), &refs);
+        assert!(with_wt[0].exists);
+        assert_eq!(with_wt[0].size, Some(5));
+        assert!(with_wt[1].exists);
+
+        assert!(within_workspace_or_worktree(
+            root_dir.path(),
+            Some(&wt_str),
+            "backlog/reports/gap.md"
+        )
+        .is_ok());
+
+        // 仓库外 worktree 与 ../ 越界必须拒绝
+        let outside_str = outside_dir.path().to_string_lossy().into_owned();
+        let escaped = resolve_with_worktree(
+            root_dir.path(),
+            Some(&outside_str),
+            &[ArtifactRef {
+                label: "secret".into(),
+                path: "secret.md".into(),
+                explicit: true,
+            }],
+        );
+        assert!(!escaped[0].exists);
+        assert!(
+            within_workspace_or_worktree(root_dir.path(), Some(&wt_str), "../secret.md").is_err()
+        );
     }
 }

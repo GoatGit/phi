@@ -1,0 +1,35 @@
+name: 工作流体验反馈 / Workflow feedback
+description: 记录一次任务卡在哪一步，以及怎样复现。 / Report a workflow blocker.
+title: "[Workflow] "
+body:
+  - type: markdown
+    attributes:
+      value: 请使用虚构样例，移除源码、密钥、设备标识和私人对话。安全问题请通过安全公告私下报告。
+  - type: input
+    id: environment
+    attributes:
+      label: PHI 版本、操作系统和设备类型 / Version, OS and device type
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 在哪一步遇到问题 / Stage
+      options:
+        - 启动与恢复 / Recovery
+        - 预览与标注 / Design
+        - 连接远程设备 / Remote
+        - 首页与导航 / Navigation
+        - 派发、审阅与交付 / Delivery
+        - 移动提醒 / Mobile
+        - 模型与费用 / Cost
+        - 文档与上手 / Onboarding
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 操作步骤、预期、实际结果 / Steps, expected and actual results
+      description: 如能复现，请附最小示例、尝试次数与失败次数。
+    validations:
+      required: true

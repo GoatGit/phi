@@ -47,7 +47,7 @@ import {
   Loader2,
   Plus,
   Trash2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";

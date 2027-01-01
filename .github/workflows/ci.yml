@@ -11,9 +11,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # 带上事件名：定时全量和 push 到 main 都在 refs/heads/main 上，别互相取消
+  # 带上事件名：定时全量和 push 到 main 都在 refs/heads/main 上，别互相取消。
+  # 只有 PR 分支允许「新提交取消旧提交」：主干被连续取消就永远没有一次跑完的绿测，
+  # 门禁与发版都会一起卡住。
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   repository-quality:
@@ -97,6 +99,7 @@ jobs:
       backend: ${{ steps.filter.outputs.backend || 'true' }}
       sidecar: ${{ steps.filter.outputs.sidecar || 'true' }}
       router: ${{ steps.filter.outputs.router || 'true' }}
+      workflows: ${{ steps.filter.outputs.workflows || 'true' }}
     steps:
       # On pull_request the filter reads changed files via the API (no checkout);
       # on push it needs a local git history to diff against.
@@ -109,8 +112,18 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
+          # 每个过滤器只列「会改变这件产物」的路径。`.github/workflows/**` 以前同时写在
+          # 四个过滤器里，于是改一行 workflow 就把前端、三平台后端矩阵、Go 侧车和 router
+          # 侧车全部拉起来跑一遍；现在它单独算一类，交给下面那个十几秒的 job 做结构校验。
           filters: |
             frontend:
+              - "sidecar-connectors/**"
+              - "workers/net-broker/**"
+              - "scripts/**.py"
+              - "scripts/tests/**"
+              - "mobile/src/**"
+              - "mobile/tsconfig.json"
+              - "mobile/package.json"
               - "src/**"
               - "tests/**"
               - "index.html"
@@ -124,20 +137,59 @@ jobs:
               - "tailwind.config.cjs"
               - "postcss.config.cjs"
               - "components.json"
-              - ".github/workflows/**"
             backend:
+              - "scripts/workbench_drill.py"
+              - "scripts/runtime_probe.py"
+              - "crates/phi-mesh-core/**"
               - "src-tauri/**"
               - "rust-toolchain.toml"
-              - ".github/workflows/**"
             sidecar:
               - "subscriptions/**"
               - "scripts/build-subscriptions.mjs"
-              - ".github/workflows/**"
             router:
               - "sidecar/**"
               - "scripts/build-sidecar.mjs"
               - "scripts/build-node-runtime.mjs"
+            workflows:
               - ".github/workflows/**"
+              - ".github/actionlint.yaml"
+
+  # workflow 文件写坏了，往往要到「下一次该工作流触发」才暴露：release.yml 只有打 tag
+  # 或手动发版才跑，stale / labeler / wsl2-nightly 一天一次。这条分支以前靠「workflow
+  # 路径在四个过滤器里，改了就全套跑一遍」顺带兜着，那笔钱现在不花了，就得显式验。
+  # actionlint 只做结构校验（YAML、未知键、表达式与上下文、needs 环、runner 标签），
+  # 不启 shellcheck，见下面那一步的注释。
+  workflow-files:
+    name: Workflow files
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # 钉版本 + 校验 sha256，不吃 latest：workflow 校验本身不能成为不确定性来源。
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: "1.7.7"
+          ACTIONLINT_SHA256: "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" --version
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # 故意关掉 shellcheck：runner 镜像自带它，actionlint 会自动拿它检查 run: 块，
+      # 那会把历史 shell 写法一次性翻红，与「workflow 文件本身有没有写坏」无关。
+      # 要开就单独做一次「清理 run 块 + 打开 shellcheck」的改动。
+      - name: Lint workflows
+        run: actionlint -shellcheck=
 
   # 调度侧车（sidecar/）是独立 npm 项目：tauri build 的前置命令会把它打成
   # sidecar/dist/router-episode.mjs，pi 依赖只在它自己的 node_modules 里。
@@ -239,14 +291,28 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: ${{ runner.os }}-pnpm-store-
+          # 带 v1- 前缀：缓存 key 要能被人为换代——依赖装法或 store 布局一变，
+          # 改这个版本号就能让旧缓存整体失效，不必去删缓存或改 lock。
+          key: v1-${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: v1-${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check browser, mobile wake delivery and remote jobs
+        run: |
+          npm ci --prefix sidecar-connectors --ignore-scripts
+          npm ci --prefix workers/net-broker --ignore-scripts
+          node scripts/build-connectors-sidecar.mjs
+          node --test sidecar-connectors/src/design-browser.test.mjs
+          node --experimental-strip-types --test workers/net-broker/test/*.test.mjs
+          python3 -B -m unittest scripts.tests.test_runtime_probe scripts.tests.test_runtime_jobs scripts.tests.test_runtime_flow scripts.tests.test_runtime_session scripts.tests.test_runtime_cloud scripts.tests.test_runtime_install scripts.tests.test_runtime_reconnect scripts.tests.test_workbench_benchmark
+
       - name: TypeScript type check
         run: pnpm typecheck
+
+      - name: Type check and build mobile renderer
+        run: pnpm -C mobile typecheck && pnpm -C mobile build
 
       - name: Check formatting
         run: pnpm format:check
@@ -264,8 +330,16 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     strategy:
       fail-fast: false
+      # 三平台矩阵只在「每周定时」和「手动全量（workflow_dispatch）」时跑；PR 与 push 到 main
+      # 都只跑一台 ubuntu。
+      # 代价说清楚：`cfg(target_os = ...)` 里的平台专有代码在 ubuntu 上根本不会被编译，
+      # 所以 Windows/macOS 的编译错误与测试回归在 PR 上完全看不到，最长要等到下一次
+      # 定时（当前是周日）才暴露；人工发版走 release.yml 也会当场撞上。
+      # 换来的是：macOS（单价是 Linux 的 10 倍）与 Windows 不再为每次 PR 各付一遍。
+      # 两个分支都返回字符串：`X && Y || Z` 里只要 X 是布尔就安全，别写成
+      # `A || B && Y || Z`——那样 schedule 命中时会把布尔 true 交给 fromJSON。
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -324,7 +398,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libssl-dev \
-            libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+            libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            libasound2-dev
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev \
             || sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.0-dev
           sudo apt-get install -y --no-install-recommends libsoup-3.0-dev \
@@ -343,21 +418,29 @@ jobs:
         with:
           tool: cargo-nextest
 
-      - name: Create frontend dist placeholder
+      - name: Create frontend dist and sidecar resource placeholders
         shell: bash
-        run: mkdir -p dist
+        run: mkdir -p dist sidecar-connectors/node_modules
 
       - name: Check Rust formatting
         run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
 
-      - name: Set up Python for embedded Ghostty
-        if: runner.os == 'macOS'
+      - name: Set up Python for embedded Ghostty and recovery drills
+        if: runner.os == 'macOS' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - name: Build embedded Ghostty SDK
+      - name: Cache embedded Ghostty SDK
+        id: ghostty-cache
         if: runner.os == 'macOS'
+        uses: actions/cache@v5
+        with:
+          path: src-tauri/ghostty-sdk
+          key: v1-ghostty-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_ghostty.py') }}
+
+      - name: Build embedded Ghostty SDK
+        if: runner.os == 'macOS' && steps.ghostty-cache.outputs.cache-hit != 'true'
         run: python3 scripts/build_ghostty.py
 
       - name: Clippy
@@ -365,15 +448,30 @@ jobs:
 
       # 每个测试一个进程，单测超时见 src-tauri/.config/nextest.toml。doctest 目前只有两个
       # ignored，nextest 不跑 doctest 也不漏。
+      #
+      # 这里不再按平台跳过：macOS/Windows 只会在定时全量与手动全量时出现在矩阵里，
+      # 它们一旦跑起来就该跑全量。
       - name: Run tests
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci
+
+      - name: Repeat scheduler recovery and event replay in 30 fresh processes
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          python scripts/workbench_drill.py
+          cargo build --manifest-path src-tauri/Cargo.toml --bin phi
+          executable="src-tauri/target/debug/phi"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then executable+=".exe"; fi
+          python scripts/workbench_drill.py --app "$executable"
 
   backend-windows-wsl2:
     name: Backend Checks (Windows + WSL2 home)
     runs-on: windows-2025
     timeout-minutes: 45
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    # 同 backend 的 matrix：Windows 上的东西（含这个 WSL2 契约）只在每周定时与
+    # 手动全量时跑，PR 与 push 上都不跑。
+    if: needs.changes.outputs.backend == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
     steps:
@@ -432,9 +530,9 @@ jobs:
           shared-key: backend
           save-if: false
 
-      - name: Create frontend dist placeholder
+      - name: Create frontend dist and sidecar resource placeholders
         shell: bash
-        run: mkdir -p dist
+        run: mkdir -p dist sidecar-connectors/node_modules
 
       - name: Prepare WSL2-backed test environment
         shell: pwsh

@@ -3,7 +3,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
-const origin = "https://phi.semibot.ai";
+const origin = "https://usephi.dev";
 const locales = ["", "en/", "ja/"];
 const entries = JSON.parse(
   fs.readFileSync(path.resolve("scripts/changelog.json"), "utf8"),

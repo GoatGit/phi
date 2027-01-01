@@ -12,7 +12,7 @@ export const SIDEBAR_AUTO_COLLAPSE_WIDTH = 960;
 
 const STORAGE_KEY = "phi-sidebar-collapsed";
 
-export const SIDEBAR_EXPANDED_WIDTH = 200;
+export const SIDEBAR_EXPANDED_WIDTH = 228;
 /** 与 Semibot 的 --sidebar-collapsed-width 保持一致。 */
 export const sidebarRailWidth = () => 52;
 
@@ -159,7 +159,16 @@ export function useSidebarCollapsed(navRef: RefObject<HTMLElement | null>) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.repeat) return;
       if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+        const el = event.target as HTMLElement | null;
+        const isEditableOrTerminal =
+          Boolean(el) &&
+          (el!.tagName === "INPUT" ||
+            el!.tagName === "TEXTAREA" ||
+            el!.isContentEditable ||
+            Boolean(el!.closest?.(".xterm, [data-terminal-surface]")));
+        if (event.ctrlKey && !event.metaKey && isEditableOrTerminal) return;
         event.preventDefault();
         toggle();
       }

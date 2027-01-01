@@ -50,6 +50,21 @@ export interface RouterAgent {
   constraints: string[];
   /** 怎样才算完成。 */
   completion: AgentCompletion;
+  /** 是否在左侧栏 Bots 区块常驻展示（默认 true）。 */
+  pinned?: boolean;
+  /** 新建单 Bot 对话时可选默认挂载的工作区根路径（null = 全局未挂载）。 */
+  defaultWorkspace?: string | null;
+  /** Bot 级连接器权限：null/未设置 = 继承全部已连接；[] = 禁用全部；非空 = 仅允许清单内连接器。 */
+  allowedConnectorIds?: string[] | null;
+  /** 对话输入框显式指定的模型覆盖（null/未设置 = 跟随底层引擎默认）。 */
+  chatModel?: string | null;
+  reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | null;
+  /** 层级协作上报权限硬策略：是否允许直接向用户发起 Needs You（默认 true）。 */
+  canEscalateToUser?: boolean;
+  /** 直答模式（I-084）：为 true 时跳过委派与建卡，直接在对话中秒回。 */
+  directReplyOnly?: boolean;
+  /** Bot 级技能权限（I-041）：null/未设置 = 继承全部；[] = 禁用全部；非空 = 仅允许清单内技能。 */
+  allowedSkillIds?: string[] | null;
 }
 
 /** 「指派」/「指派并开工」的结果。 */
@@ -130,6 +145,10 @@ export interface RouterSettings {
   leaseSeconds: number;
   cooldownSeconds: number;
   judgeModel: string;
+  /** 后台自动化单轮 episode 步数上限（I-001，null = 默认）。 */
+  episodeMaxSteps?: number | null;
+  /** 后台自动化日费用熔断阈值（USD，I-001，null 或 <= 0 = 不启用）。 */
+  dailyCostBudgetUsd?: number | null;
   /** worker 后端（R-LF-1）：`auto` / `zellij` / `terminal`。 */
   workerBackend: string;
   /** 让智能体反向驱动 phi（R-CT）。关闭时本地端口根本不会监听。 */
@@ -137,6 +156,8 @@ export interface RouterSettings {
   controlPort: number;
   /** 控制面令牌：为空时后端生成一个并落盘。界面上只读展示，不必手填。 */
   controlToken: string;
+  /** 控制面的写入口（R-CT-5）：关着时只能读，建卡/改状态/批注/起停运行一律被拒。 */
+  controlWriteEnabled: boolean;
   /** 单个智能体在一次运行内的写操作上限（R-CT-6）。0 表示不限。 */
   controlWriteLimit: number;
   /** 每个智能体在这个仓库里的长期记忆（R-MEM）。 */
@@ -240,7 +261,19 @@ export interface ReviewAcceptance {
 }
 
 /** 审阅队列里的一项（R-RV-5）。 */
+export interface RepairTarget {
+  root: string;
+  taskId: string;
+  sessionId: string;
+  updatedAt: number;
+  head: string;
+}
+export interface PrReport {
+  number: number;
+  findings: Array<{ id: string; label: string; thread: boolean }>;
+}
 export interface ReviewItem {
+  repairHead?: string | null;
   root: string;
   taskId: string;
   title: string;
@@ -260,6 +293,91 @@ export interface ReviewItem {
   diffNote: string | null;
   notes: number;
   unsentNotes: number;
+  /** 任务分支名；存在有效工作树时才非空，用于交付合入或提 PR。 */
+  branch?: string | null;
+}
+
+/** 工作树内单个文件的只读上下文视图（G4）。 */
+export interface WorktreeFileView {
+  path: string;
+  startLine: number;
+  totalLines: number;
+  lines: string[];
+  truncated: boolean;
+  binary: boolean;
+}
+
+/** 审阅交付模式（G3）。 */
+export type DeliverMode = "merge" | "squash" | "pr";
+
+/** 一次交付的结果（G3）。 */
+export interface DeliverResult {
+  mode: DeliverMode | string;
+  branch: string;
+  targetBranch: string | null;
+  commit: string | null;
+  prUrl: string | null;
+  /** Full source commit pinned by the delivering host (absent on older hosts). */
+  sourceCommit?: string;
+  worktreeCleaned: boolean;
+}
+
+/** 审阅交付前自动生成的提交说明与 PR 描述草稿。 */
+export interface DeliveryDraft {
+  commitMessage: string;
+  prTitle: string;
+  prBody: string;
+  inferredType: string;
+  filesChanged: number;
+  added: number;
+  deleted: number;
+}
+
+export interface ArenaCandidateSpec {
+  candidateId: string;
+  agentId: string;
+  model: string;
+}
+
+export interface ArenaCandidateRecord {
+  candidateId: string;
+  agentId: string;
+  model: string;
+  worktree: string;
+  branch: string;
+  base: string;
+  status: string;
+  estimatedCostUsd: number | null;
+  durationMs: number | null;
+  exitCode: number | null;
+  summary: string | null;
+}
+
+export interface ArenaSession {
+  taskId: string;
+  root: string;
+  cardFile: string;
+  createdAt: number;
+  winnerId: string | null;
+  candidates: ArenaCandidateRecord[];
+}
+
+export interface ArenaCandidateView {
+  candidate: ArenaCandidateRecord;
+  diff: RunDiff;
+}
+
+export interface ArenaComparison {
+  session: ArenaSession;
+  candidates: ArenaCandidateView[];
+}
+
+export interface ArenaPickResult {
+  winnerId: string;
+  winnerBranch: string;
+  winnerWorktree: string;
+  winnerBase: string;
+  cleanedLosers: string[];
 }
 
 /** 一个智能体在这个仓库里的记忆（R-MEM）。 */
@@ -440,6 +558,21 @@ export const superAgentApi = {
   /** 这次运行改了什么：只给仓库与卡号，工作树与基线都在卡片里。 */
   runDiff: (root: string, taskId: string) =>
     invoke<RunDiff>("router_run_diff", { root, taskId }),
+  /** 读取工作树内单个文件的只读上下文（G4）。 */
+  reviewFile: (
+    root: string,
+    taskId: string,
+    path: string,
+    startLine?: number,
+    lineCount?: number,
+  ) =>
+    invoke<WorktreeFileView>("router_review_file", {
+      root,
+      taskId,
+      path,
+      startLine: startLine ?? null,
+      lineCount: lineCount ?? null,
+    }),
   /**
    * 手动「开始会话」要交给 CLI 的参数：与自动派发同一句指令，且已由 Rust 侧转义。
    * 前端不自己拼任务描述，否则两条入口的说法迟早会分叉。
@@ -519,6 +652,16 @@ export const superAgentApi = {
    */
   openWorker: (root: string, taskId: string) =>
     invoke<OpenedWorker>("task_open_worker", { root, taskId }),
+  /** 绑定看板任务与其发起会话，供任务终态自动回流汇报。 */
+  linkOriginThread: (root: string, taskId: string, threadId: string) =>
+    invoke<void>("task_link_origin_thread", { root, taskId, threadId }),
+  /** 在指定会话线程写入一条持久化任务卡片消息并广播刷新。 */
+  postTaskCard: (threadId: string, content: string, senderName?: string) =>
+    invoke<unknown>("bot_post_task_card", {
+      threadId,
+      content,
+      senderName: senderName ?? null,
+    }),
   /**
    * 查一个 worker 自己的状态。
    *
@@ -529,7 +672,27 @@ export const superAgentApi = {
   /** 强制结束（R-LF-4）：连不上 worker 也要收尾，并把工作树清掉。 */
   forceEnd: (root: string, taskId: string) =>
     invoke<void>("router_force_end_task", { root, taskId }),
+  /** 批量调度动作（百人并发减负）：返回成功数与逐项失败清单。 */
+  batchAction: (
+    items: Array<{ root: string; taskId: string }>,
+    action: "pause" | "requeue" | "accept" | "assign",
+    agentId?: string | null,
+  ) =>
+    invoke<{
+      okCount: number;
+      failed: Array<{ root: string; taskId: string; error: string }>;
+    }>("router_batch_action", {
+      items,
+      action,
+      agentId: agentId ?? null,
+    }),
   /** 审阅队列（R-RV-5）。 */
+  repairCheck: (request: RepairTarget & { check: number }) =>
+    invoke<void>("router_repair_check", { request }),
+  prFindings: (target: RepairTarget) =>
+    invoke<PrReport>("router_pr_findings", { target }),
+  repairPr: (target: RepairTarget, selection: { id: string; number: number }) =>
+    invoke<void>("router_repair_pr", { target, selection }),
   reviewQueue: () => invoke<ReviewItem[]>("router_review_queue"),
   reviewNotes: (root: string, taskId: string) =>
     invoke<ReviewNote[]>("router_review_notes", { root, taskId }),
@@ -559,6 +722,40 @@ export const superAgentApi = {
     taskId: string,
     action: "accept" | "reject" | "park",
   ) => invoke<void>("router_review_resolve", { root, taskId, action }),
+  /** 基于 RunDiff、卡片目标与验收标准自动起草提交说明与 PR 描述。 */
+  draftDelivery: (root: string, taskId: string) =>
+    invoke<DeliveryDraft>("router_review_draft_delivery", { root, taskId }),
+  /** 启动同卡多模型竞技场，并行创建隔离候选工作树。 */
+  arenaStart: (
+    root: string,
+    taskId: string,
+    candidates: ArenaCandidateSpec[],
+  ) => invoke<ArenaSession>("router_arena_start", { root, taskId, candidates }),
+  /** 读取同卡竞技场的并排 Diff / 成本对比视图。 */
+  arenaCompare: (root: string, taskId: string) =>
+    invoke<ArenaComparison | null>("router_arena_compare", { root, taskId }),
+  /** 采纳竞技场胜出方案并清理落选工作树与分支。 */
+  arenaPick: (root: string, taskId: string, winnerId: string) =>
+    invoke<ArenaPickResult>("router_arena_pick", { root, taskId, winnerId }),
+  /** 在审阅队列里直接交付分支：本地合入 / 压缩合入 / 推送并建 PR（G3）。 */
+  deliverReview: (
+    root: string,
+    taskId: string,
+    mode: DeliverMode,
+    commitMessage?: string,
+    cleanupWorktree?: boolean,
+    prTitle?: string,
+    prBody?: string,
+  ) =>
+    invoke<DeliverResult>("router_review_deliver", {
+      root,
+      taskId,
+      mode,
+      commitMessage: commitMessage ?? null,
+      cleanupWorktree: cleanupWorktree ?? null,
+      prTitle: prTitle ?? null,
+      prBody: prBody ?? null,
+    }),
   /** 把未发出的批注写回卡片并让这张卡重新排一次（R-RV-4）。 */
   sendReview: (
     root: string,
@@ -590,4 +787,120 @@ export const superAgentApi = {
       taskId,
       limit: limit ?? null,
     }),
+  /** 扫描工作区 `.worktrees/` 磁盘占用与状态（I-005 / I-033 TTL 缓存防风暴）。 */
+  worktreeUsage: (root: string) =>
+    cachedWorktreeCall(`usage:${root}`, () =>
+      invoke<WorktreeUsage[]>("router_worktree_usage", { root }),
+    ),
+  /** 安全清理过期且干净的 `phi/` 工作树（I-005）。 */
+  worktreeCleanup: async (
+    root: string,
+    keepNames?: string[],
+    deleteDirty = false,
+  ) => {
+    invalidateWorktreeCache(root);
+    return invoke<WorktreeCleanupReport>("router_worktree_cleanup", {
+      root,
+      keepNames: keepNames ?? null,
+      deleteDirty,
+    });
+  },
+  /** 检测并行工作树的同文件碰撞（I-024 / I-033）。 */
+  worktreeOverlaps: (root: string) =>
+    cachedWorktreeCall(`overlaps:${root}`, () =>
+      invoke<WorktreeOverlap[]>("router_worktree_overlaps", { root }),
+    ),
+  worktreeBehind: (root: string) =>
+    cachedWorktreeCall(`behind:${root}`, () =>
+      invoke<number | null>("router_worktree_behind", { root }),
+    ),
+  worktreeBranches: (root: string) =>
+    cachedWorktreeCall(`branches:${root}`, () =>
+      invoke<string[]>("router_worktree_branches", { root }),
+    ),
+  worktreeCreateFromBranch: async (
+    root: string,
+    branch: string,
+    name: string,
+  ) => {
+    invalidateWorktreeCache(root);
+    return invoke<string>("router_worktree_create_from_branch", {
+      root,
+      branch,
+      name,
+    });
+  },
+  worktreeCheckpointCreate: async (root: string, label: string) => {
+    invalidateWorktreeCache(root);
+    return invoke<string>("router_worktree_checkpoint_create", { root, label });
+  },
+  worktreeCheckpoints: (root: string) =>
+    invoke<Array<[string, string]>>("router_worktree_checkpoints", { root }),
+  worktreeCheckpointRestore: (root: string, oid: string) =>
+    invoke<void>("router_worktree_checkpoint_restore", { root, oid }),
 };
+
+const WORKTREE_CACHE_TTL_MS = 4000;
+const worktreeValueCache = new Map<
+  string,
+  { expiresAt: number; value: unknown }
+>();
+const worktreeInFlight = new Map<string, Promise<unknown>>();
+
+function cachedWorktreeCall<T>(
+  key: string,
+  loader: () => Promise<T>,
+): Promise<T> {
+  const now = Date.now();
+  const hit = worktreeValueCache.get(key);
+  if (hit && hit.expiresAt > now) {
+    return Promise.resolve(hit.value as T);
+  }
+  const pending = worktreeInFlight.get(key);
+  if (pending) return pending as Promise<T>;
+  const promise = loader()
+    .then((value) => {
+      worktreeValueCache.set(key, {
+        expiresAt: Date.now() + WORKTREE_CACHE_TTL_MS,
+        value,
+      });
+      return value;
+    })
+    .finally(() => {
+      worktreeInFlight.delete(key);
+    });
+  worktreeInFlight.set(key, promise);
+  return promise;
+}
+
+function invalidateWorktreeCache(root: string): void {
+  const suffix = `:${root}`;
+  for (const key of Array.from(worktreeValueCache.keys())) {
+    if (key.endsWith(suffix)) worktreeValueCache.delete(key);
+  }
+}
+
+/** 并行工作树同文件碰撞条目（I-024）。 */
+export interface WorktreeOverlap {
+  file: string;
+  worktrees: string[];
+}
+
+/** 单棵工作树的磁盘占用快照（I-005）。 */
+export interface WorktreeUsage {
+  name: string;
+  path: string;
+  branch: string | null;
+  sizeBytes: number;
+  dirty: boolean;
+}
+
+/** 清理过期工作树后的汇总报告（I-005）。 */
+export interface WorktreeCleanupReport {
+  removed: string[];
+  skippedActive: string[];
+  skippedDirty: string[];
+  skippedForeign: string[];
+  reclaimedBytes: number;
+  errors: string[];
+}

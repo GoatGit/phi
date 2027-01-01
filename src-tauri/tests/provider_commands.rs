@@ -445,6 +445,7 @@ command = "say"
                 hermes: false,
                 mcode: false,
                 pi: false,
+                antigravity: false,
             },
             description: None,
             homepage: None,

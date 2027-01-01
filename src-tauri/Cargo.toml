@@ -1,7 +1,7 @@
 [package]
 name = "phi"
-version = "1.3.0"
-description = "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
+version = "2.0.8"
+description = "Multi-bot workbench with a built-in model gateway and local-first multi-device sync"
 authors = ["Jason Young"]
 license = "MIT"
 repository = "https://github.com/GoatGit/phi"
@@ -48,7 +48,7 @@ arboard = "3.6"
 flate2 = "1"
 brotli = "7"
 zstd = "0.13"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "process", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "process", "io-util", "signal"] }
 futures = "0.3"
 async-stream = "0.3"
 bytes = "1.5"
@@ -86,6 +86,8 @@ hmac = "0.12"
 json5 = "0.4"
 json-five = "0.3.1"
 sys-locale = "0.3"
+iroh = "1.7"
+phi-mesh-core = { path = "../crates/phi-mesh-core" }
 tauri-plugin-notification = "=2.3.3"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
@@ -121,6 +123,9 @@ rquickjs = { version = "0.8", features = ["bindgen"] }
 # Keep message verification while accepting that signedness difference.
 objc2 = { version = "0.5", features = ["relax-sign-encoding"] }
 objc2-app-kit = { version = "0.2", features = ["NSColor", "NSWindow", "NSView", "NSButton", "NSControl", "NSResponder", "NSEvent", "NSScreen"] }
+
+[dependencies.cpal]
+version = "0.15"
 
 # dev 构建只用行号表代替完整调试信息：体积大幅缩小（磁盘紧张时的取舍），
 # backtrace 仍带符号和行号，足以定位崩溃；需要完整调试信息时删除本段即可。

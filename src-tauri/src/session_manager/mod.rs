@@ -11,7 +11,9 @@ use std::time::Instant;
 
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
-use providers::{claude, codex, gemini, grokbuild, hermes, mcode, openclaw, opencode, pi, zcode};
+use providers::{
+    antigravity, claude, codex, gemini, grokbuild, hermes, mcode, openclaw, opencode, pi, zcode,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,7 +56,7 @@ pub struct DeleteSessionOutcome {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let (r1, r2, r3, r4, r5, r6, r7, r8, r9) = std::thread::scope(|s| {
+    let (r1, r2, r3, r4, r5, r6, r7, r8, r9, r10) = std::thread::scope(|s| {
         let h1 = s.spawn(codex::scan_sessions);
         let h2 = s.spawn(claude::scan_sessions);
         let h3 = s.spawn(opencode::scan_sessions);
@@ -64,6 +66,7 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
         let h7 = s.spawn(grokbuild::scan_sessions);
         let h8 = s.spawn(pi::scan_sessions);
         let h9 = s.spawn(zcode::scan_sessions);
+        let h10 = s.spawn(antigravity::scan_sessions);
         (
             h1.join().unwrap_or_default(),
             h2.join().unwrap_or_default(),
@@ -74,6 +77,7 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
             h7.join().unwrap_or_default(),
             h8.join().unwrap_or_default(),
             h9.join().unwrap_or_default(),
+            h10.join().unwrap_or_default(),
         )
     });
 
@@ -87,6 +91,7 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
     sessions.extend(r7);
     sessions.extend(r8);
     sessions.extend(r9);
+    sessions.extend(r10);
     sessions.extend(mcode::scan_sessions());
 
     sessions.sort_by(|a, b| {
@@ -101,6 +106,10 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
 pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<SessionMessage>, String> {
     if provider_id == "mcode" {
         return mcode::load_messages(source_path);
+    }
+    // agy 的正文走 ACP 回放，源文件只用来定位会话 id
+    if provider_id == "antigravity" {
+        return antigravity::load_messages(source_path);
     }
     // SQLite sessions use a "sqlite:" prefixed source_path
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {
@@ -216,6 +225,9 @@ fn delete_session_with_roots(
         "grokbuild" => grokbuild::delete_session(&validated_root, &validated_source, session_id),
         "hermes" => hermes::delete_session(&validated_root, &validated_source, session_id),
         "pi" => pi::delete_session(&validated_root, &validated_source, session_id),
+        "antigravity" => {
+            antigravity::delete_session(&validated_root, &validated_source, session_id)
+        }
         _ => Err(format!("Unsupported provider: {provider_id}")),
     }
 }
@@ -231,6 +243,7 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "hermes" => vec![crate::hermes_config::get_hermes_dir().join("sessions")],
         "pi" => pi::session_roots(),
         "zcode" => vec![zcode::zcode_db_dir()],
+        "antigravity" => antigravity::session_roots(),
         _ => return Err(format!("Unsupported provider: {provider_id}")),
     };
 

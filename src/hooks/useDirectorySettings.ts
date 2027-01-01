@@ -5,9 +5,11 @@ import { homeDir, join } from "@tauri-apps/api/path";
 import { settingsApi, type AppId } from "@/lib/api";
 import type { SettingsFormState } from "./useSettingsForm";
 
+// 与 DirectorySettings.tsx 的同名类型保持一致：目录覆盖里不含 claude-desktop、
+// mcode、zcode，以及配置目录固定的 Antigravity。
 export type DirectoryAppId = Exclude<
   AppId,
-  "claude-desktop" | "mcode" | "zcode"
+  "claude-desktop" | "mcode" | "zcode" | "antigravity"
 >;
 type AppDirectoryKey =
   | "claude"

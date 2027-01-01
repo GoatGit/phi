@@ -1,3 +1,5 @@
+import { lazy, Suspense } from "react";
+import { isVisualPanel, type VisualHost } from "./visual/contract";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpRight,
@@ -6,7 +8,7 @@ import {
   PinOff,
   Plus,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { PageHeaderBackButton } from "@/components/shell/PageHeaderBackButton";
 import { Button } from "@/components/ui/button";
@@ -20,7 +22,6 @@ import {
 } from "@/hooks/usePluginCatalog";
 import { commandErrorMessage } from "@/lib/api/plugins";
 import { cn } from "@/lib/utils";
-import { TaskBoardPage } from "@/components/tasks/TaskBoardPage";
 import { LessonsPanel } from "./LessonsPanel";
 import { McpRouterPanel } from "./McpRouterPanel";
 import { PluginDetailPage } from "./PluginDetailPage";
@@ -29,10 +30,12 @@ import { pluginCardPageClass, pluginPageClass } from "./pluginPage";
 import { PluginProtocolPage } from "./PluginProtocolPage";
 import { PrivacyPanel } from "./PrivacyPanel";
 
+const VisualStudio = lazy(() => import("./visual/VisualStudio"));
 // 主页页签用插件 id 不可能出现的字符，避免和某个叫 "home" 的插件撞名。
 const HOME_TAB = "@home";
 
 interface PluginCenterPageProps {
+  visualHost?: VisualHost;
   /** 从别处下钻进来时的返回入口 */
   onBack?: () => void;
   /** 当前打开的插件 id；`null` 表示停在插件中心主页 */
@@ -67,16 +70,12 @@ interface PluginCenterPageProps {
  * 插件主页右上角可以把它钉在侧栏一级导航里，钉住状态只存在本地。
  */
 export function PluginCenterPage({
+  visualHost,
   onBack,
   activePluginId,
   onSelectPlugin,
   pinnedPluginIds,
   onTogglePin,
-  terminalApps,
-  onStartSession,
-  onOpenSession,
-  onOpenWorker,
-  liveSessionIds,
 }: PluginCenterPageProps) {
   const { t } = useTranslation();
   const entries = usePluginCenterEntries();
@@ -99,9 +98,7 @@ export function PluginCenterPage({
   const pinned = activePluginId
     ? pinnedPluginIds.includes(activePluginId)
     : false;
-  // 任务看板是一个要铺满一屏的看板：列内部滚动，页面本身不滚。
-  // 其它插件页是普通文档流，继续交给外层滚动。
-  const fullHeightPage = activePluginId === "task-board";
+  const fullHeightPage = false;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -156,14 +153,7 @@ export function PluginCenterPage({
           className={cn(fullHeightPage && "flex min-h-0 flex-1 flex-col")}
         >
           {activePluginId ? (
-            <PluginPage
-              entry={activeEntry}
-              terminalApps={terminalApps}
-              onStartSession={onStartSession}
-              onOpenSession={onOpenSession}
-              onOpenWorker={onOpenWorker}
-              liveSessionIds={liveSessionIds}
-            />
+            <PluginPage entry={activeEntry} visualHost={visualHost} />
           ) : (
             <PluginHomePage
               entries={entries}
@@ -180,22 +170,10 @@ export function PluginCenterPage({
 /** 插件主页：按 id 分派到具体面板；未知插件给一句可恢复的提示。 */
 function PluginPage({
   entry,
-  terminalApps,
-  onStartSession,
-  onOpenSession,
-  onOpenWorker,
-  liveSessionIds,
+  visualHost,
 }: {
   entry: PluginCenterEntry | null;
-  terminalApps: string[];
-  onStartSession: (
-    root: string,
-    appId: string,
-    argumentsText?: string,
-  ) => Promise<string>;
-  onOpenSession: (appId: string, sessionId: string) => Promise<boolean>;
-  onOpenWorker: (root: string, taskId: string) => Promise<boolean>;
-  liveSessionIds: string[];
+  visualHost?: VisualHost;
 }) {
   const { t } = useTranslation();
   if (!entry) {
@@ -214,16 +192,13 @@ function PluginPage({
   if (entry.kind === "panel" && entry.id === "report-card") {
     return <ReportCardPage embedded />;
   }
-  if (entry.kind === "panel" && entry.id === "task-board") {
+  if (visualHost && isVisualPanel(entry.summary)) {
     return (
-      <TaskBoardPage
-        embedded
-        terminalApps={terminalApps}
-        onStartSession={onStartSession}
-        onOpenSession={onOpenSession}
-        onOpenWorker={onOpenWorker}
-        liveSessionIds={liveSessionIds}
-      />
+      <PluginDetailPage entry={entry}>
+        <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
+          <VisualStudio host={visualHost} />
+        </Suspense>
+      </PluginDetailPage>
     );
   }
   return <PluginDetailPage entry={entry} />;

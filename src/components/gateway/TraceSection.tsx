@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { getAppLabel } from "@/config/appConfig";
 import type { GatewayRequestTrace, GatewayCatalog } from "@/lib/api";
 import type { GatewayTracePage, GatewayMemberStatus } from "@/lib/api/gateway";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight } from "@/components/icons/phiIconSet";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -36,6 +37,7 @@ const KNOWN_OUTCOMES = new Set([
   "rate_limit",
   "upstream_unavailable",
   "request_rejected",
+  "client_closed",
   "timeout",
   "circuit_open",
   "configuration",
@@ -64,9 +66,9 @@ export function TraceSection({
   const [selected, setSelected] = useState<GatewayRequestTrace | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const statuses = new Map(
-    data.members.map((m) => [`${m.supplierId}\0${m.model}`, m]),
+    (data.members ?? []).map((m) => [`${m.supplierId}\0${m.model}`, m]),
   );
-  const visibleTraces = data.traces;
+  const visibleTraces = data.traces ?? [];
   return (
     <section
       className="flex flex-col gap-3"
@@ -141,7 +143,7 @@ export function TraceSection({
             if (!open) setSelected(null);
           }}
         >
-          <DialogContent className="max-h-[85vh] max-w-4xl overflow-y-auto">
+          <DialogContent className="max-h-[85vh] max-w-4xl overflow-hidden">
             <DialogHeader>
               <DialogTitle>{t("gateway.decisions.details")}</DialogTitle>
               <DialogDescription>
@@ -153,7 +155,7 @@ export function TraceSection({
                 })}
               </DialogDescription>
             </DialogHeader>
-            <div className="px-6 pb-6 flex flex-col gap-4">
+            <DialogBody className="flex flex-col gap-4 pb-4">
               <p className="text-xs font-mono break-all">{selected.id}</p>
               <p className="text-xs text-fg-2">
                 {t(
@@ -190,8 +192,8 @@ export function TraceSection({
               ) : (
                 <p>{t("gateway.decisions.legacy")}</p>
               )}
-            </div>
-            <DialogFooter>
+            </DialogBody>
+            <DialogFooter className="border-t border-border">
               <Button variant="outline" onClick={() => setSelected(null)}>
                 {t("common.close")}
               </Button>

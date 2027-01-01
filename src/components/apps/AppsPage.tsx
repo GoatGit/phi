@@ -10,7 +10,7 @@ import {
   Loader2,
   MoreHorizontal,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { providersApi } from "@/lib/api/providers";
 import type { ToolInstallationReport } from "@/lib/api/settings";
 import { type LocalRoutableAppId } from "@/config/appConfig";
@@ -56,6 +56,7 @@ import {
   ROUTE_TOOL_APP_IDS,
   TOOL_APP_IDS,
   TOOL_NAMES,
+  TOOLS_WITHOUT_AUTO_INSTALL,
   toolDisplayName,
   useToolManagement,
   WSL_SHELL_FLAG_OPTIONS,
@@ -80,6 +81,7 @@ const SOURCE_LABEL: Record<string, string> = {
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "route-tool"; tool: ToolName; app: LocalRoutableAppId }
+  | { kind: "custom-cli"; app: "customcli" }
   | { kind: "desktop" }
   | { kind: "observability"; app: "zcode" };
 
@@ -100,6 +102,7 @@ const ROWS: Row[] = [
       app: ROUTE_TOOL_APP_IDS[tool]!,
     }),
   ),
+  { kind: "custom-cli", app: "customcli" },
 ];
 
 function formatCheckedAt(timestamp: number, locale: string): string {
@@ -121,10 +124,16 @@ function formatCheckedAt(timestamp: number, locale: string): string {
 export function AppsPage({
   onBack,
   embedded = false,
+  onOpenApp,
+  hideVisibility = true,
 }: {
   onBack?: () => void;
-  /** 设置在页内标签里打开：不画自己的页头，操作按钮放到内容顶部。 */
+  /** 设置或路由页内标签打开：不画自己的页头，操作按钮放到内容顶部。 */
   embedded?: boolean;
+  /** 点击某个应用进入它的配置首页（侧栏收拢应用后由「路由 → 应用」页签承接）。 */
+  onOpenApp?: (appId: string, routeOnly?: boolean) => void;
+  /** 隐藏「显示在侧栏」开关列（侧栏改为工作区列表后在路由应用页签隐藏）。 */
+  hideVisibility?: boolean;
 } = {}) {
   const { t, i18n } = useTranslation();
   const tools = useToolManagement();
@@ -154,17 +163,29 @@ export function AppsPage({
     );
   };
 
-  const visibilitySwitch = (app: string) => (
-    <Switch
-      size="sm"
-      checked={inSidebar(app)}
-      disabled={!settings}
-      onCheckedChange={(checked) => setInSidebar(app, checked)}
-      aria-label={t("appsPage.showInSidebar", {
-        name: getAppDisplayName(app),
-      })}
-    />
-  );
+  const visibilitySwitch = (app: string) =>
+    hideVisibility ? null : (
+      <Switch
+        size="sm"
+        checked={inSidebar(app)}
+        disabled={!settings}
+        onCheckedChange={(checked) => setInSidebar(app, checked)}
+        aria-label={t("appsPage.showInSidebar", {
+          name: getAppDisplayName(app),
+        })}
+      />
+    );
+
+  const openButton = (app: string, routeOnly = false) =>
+    onOpenApp ? (
+      <Button
+        variant="ghost"
+        size="compact"
+        onClick={() => onOpenApp(app, routeOnly)}
+      >
+        {t("appsPage.openConfig")}
+      </Button>
+    ) : null;
 
   const lastChecked = tools.lastCheckedAt
     ? t("appsPage.lastChecked", {
@@ -242,12 +263,16 @@ export function AppsPage({
           {t("appsPage.columnVersion")}
         </span>
         <span className="w-[104px]" />
-        <span className="flex w-[64px] items-center justify-end gap-0.5">
-          {t("appsPage.columnVisible")}
-          <HelpTip title={t("appsPage.columnVisible")} align="end">
-            {t("appsPage.visibleHelp")}
-          </HelpTip>
-        </span>
+        {!hideVisibility ? (
+          <span className="flex w-[64px] items-center justify-end gap-0.5">
+            {t("appsPage.columnVisible")}
+            <HelpTip title={t("appsPage.columnVisible")} align="end">
+              {t("appsPage.visibleHelp")}
+            </HelpTip>
+          </span>
+        ) : onOpenApp ? (
+          <span className="w-[72px]" />
+        ) : null}
       </div>
 
       <div className="divide-y divide-border overflow-hidden rounded-panel border border-border bg-surface">
@@ -270,6 +295,7 @@ export function AppsPage({
                 </span>
               }
               visibility={visibilitySwitch(row.app)}
+              trailing={hideVisibility ? openButton(row.app, false) : null}
             />
           ) : row.kind === "desktop" ? (
             <AppRow
@@ -293,6 +319,29 @@ export function AppsPage({
                 </span>
               }
               visibility={visibilitySwitch("claude-desktop")}
+              trailing={
+                hideVisibility ? openButton("claude-desktop", false) : null
+              }
+            />
+          ) : row.kind === "custom-cli" ? (
+            <AppRow
+              key="customcli"
+              app="customcli"
+              name={
+                <span className="flex items-center gap-1.5">
+                  {getAppDisplayName("customcli")}
+                  <span className="rounded bg-bg-3 px-1.5 py-0.5 text-[10px] font-medium text-fg-2">
+                    {t("appsPage.routeOnly")}
+                  </span>
+                </span>
+              }
+              version={
+                <span className="text-caption text-fg-2">
+                  ~/.phi/custom-cli.json
+                </span>
+              }
+              visibility={visibilitySwitch("customcli")}
+              trailing={hideVisibility ? openButton("customcli", true) : null}
             />
           ) : row.kind === "route-tool" ? (
             <ToolRow
@@ -303,6 +352,7 @@ export function AppsPage({
               label={getAppDisplayName(row.app)}
               routeOnly
               visibility={visibilitySwitch(row.app)}
+              trailing={hideVisibility ? openButton(row.app, true) : null}
             />
           ) : (
             <ToolRow
@@ -310,6 +360,11 @@ export function AppsPage({
               tool={row.tool}
               tools={tools}
               visibility={visibilitySwitch(TOOL_APP_IDS[row.tool]!)}
+              trailing={
+                hideVisibility
+                  ? openButton(TOOL_APP_IDS[row.tool]!, false)
+                  : null
+              }
             />
           ),
         )}
@@ -399,6 +454,7 @@ function AppRow({
   version,
   action,
   visibility,
+  trailing,
   footer,
 }: {
   app: string;
@@ -407,6 +463,7 @@ function AppRow({
   version?: React.ReactNode;
   action?: React.ReactNode;
   visibility: React.ReactNode;
+  trailing?: React.ReactNode;
   footer?: React.ReactNode;
 }) {
   return (
@@ -425,7 +482,11 @@ function AppRow({
         </div>
         <div className="w-[168px] shrink-0 text-end">{version}</div>
         <div className="flex w-[104px] shrink-0 justify-end">{action}</div>
-        <div className="flex w-[64px] shrink-0 justify-end">{visibility}</div>
+        {visibility ? (
+          <div className="flex w-[64px] shrink-0 justify-end">{visibility}</div>
+        ) : trailing ? (
+          <div className="flex w-[72px] shrink-0 justify-end">{trailing}</div>
+        ) : null}
       </div>
       {footer && <div className="ms-9 mt-2">{footer}</div>}
     </div>
@@ -444,6 +505,7 @@ function ToolRow({
   tool,
   tools,
   visibility,
+  trailing,
   app,
   label,
   routeOnly = false,
@@ -451,6 +513,7 @@ function ToolRow({
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
   visibility: React.ReactNode;
+  trailing?: React.ReactNode;
   /** 行图标的应用 id：核心应用用 TOOL_APP_IDS，路由专用应用用它们的 AppId。 */
   app?: string;
   label?: string;
@@ -470,12 +533,17 @@ function ToolRow({
   const isOutdated = isUpdateAvailable(info?.version, info?.latest_version);
   const broken = Boolean(info?.installed_but_broken);
   const isBusy = tools.busyTools.has(tool);
+  // 上游没有可自动执行的安装脚本的工具（Antigravity CLI）未安装时不提供安装按钮，
+  // 行内改用 installHint 写清楚要用户自己去官网装。
+  const canAutoInstall = !TOOLS_WITHOUT_AUTO_INSTALL.has(tool);
   const action: ToolLifecycleAction | null =
     tools.busyTools.get(tool) ??
     (isVersionLoading || broken
       ? null
       : !info?.version
-        ? "install"
+        ? canAutoInstall
+          ? "install"
+          : null
         : isOutdated
           ? "update"
           : null);
@@ -620,6 +688,7 @@ function ToolRow({
       version={version}
       action={actionButton}
       visibility={visibility}
+      trailing={trailing}
       footer={footer}
     />
   );

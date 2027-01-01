@@ -142,6 +142,44 @@ const GEMINI_GROUPS: AgentArgumentGroup[] = [
   },
 ];
 
+const ANTIGRAVITY_GROUPS: AgentArgumentGroup[] = [
+  {
+    titleKey: "tasks.router.agentArgumentGroupEffort",
+    options: [
+      {
+        tokens: ["--effort", "low"],
+        hintKey: "tasks.router.agentArgumentEffortLow",
+      },
+      {
+        tokens: ["--effort", "medium"],
+        hintKey: "tasks.router.agentArgumentEffortMedium",
+      },
+      {
+        tokens: ["--effort", "high"],
+        hintKey: "tasks.router.agentArgumentEffortHigh",
+      },
+    ],
+  },
+  {
+    titleKey: "tasks.router.agentArgumentGroupSandbox",
+    options: [
+      {
+        tokens: ["--sandbox"],
+        hintKey: "tasks.router.agentArgumentAntigravitySandbox",
+      },
+    ],
+  },
+  {
+    titleKey: "tasks.router.agentArgumentGroupPermission",
+    options: [
+      {
+        tokens: ["--dangerously-skip-permissions"],
+        hintKey: "tasks.router.agentArgumentSkipPermissions",
+      },
+    ],
+  },
+];
+
 const OPENCODE_GROUPS: AgentArgumentGroup[] = [
   {
     titleKey: "tasks.router.agentArgumentGroupPlugin",
@@ -172,6 +210,8 @@ export function agentArgumentGroups(appId: string): AgentArgumentGroup[] {
       return CODEX_GROUPS;
     case "gemini":
       return GEMINI_GROUPS;
+    case "antigravity":
+      return ANTIGRAVITY_GROUPS;
     case "opencode":
       return OPENCODE_GROUPS;
     default:

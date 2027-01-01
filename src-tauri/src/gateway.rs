@@ -254,6 +254,14 @@ fn normalize_group_apps(catalog: &mut Catalog) {
             .collect();
         let mut changed = false;
         for index in 0..catalog.groups.len() {
+            // 内部订阅直连组（phi-subdirect.<app>.<supplier>）只服务创建它的单个应用，
+            // 不能按协议推导扩成全部应用，否则两个应用直连同一订阅时会触发同名冲突。
+            if catalog.groups[index]
+                .id
+                .starts_with(routing::SUB_DIRECT_GROUP_PREFIX)
+            {
+                continue;
+            }
             let members = catalog.groups[index].members.clone();
             let suppliers = &catalog.suppliers;
             let inferred = routing_app_ids()
@@ -271,7 +279,7 @@ fn normalize_group_apps(catalog: &mut Catalog) {
                                 .iter()
                                 .find(|candidate| &candidate.id == supplier)
                                 .is_some_and(|candidate| {
-                                    accept_protocol_for(id, &candidate.endpoint.protocol)
+                                    compatible_supplier(id, &candidate.endpoint)
                                 }),
                             _ => false,
                         })
@@ -341,7 +349,7 @@ fn supplier_direct_settings(
             );
             serde_json::json!({ "env": serde_json::Value::Object(env) })
         }
-        AppType::Gemini => {
+        AppType::Gemini | AppType::Antigravity => {
             let mut env = serde_json::Map::new();
             env.insert(
                 "GOOGLE_GEMINI_BASE_URL".into(),
@@ -357,7 +365,14 @@ fn supplier_direct_settings(
                     serde_json::Value::String(model.clone()),
                 );
             }
-            serde_json::json!({ "env": serde_json::Value::Object(env) })
+            if *app == AppType::Antigravity {
+                serde_json::json!({
+                    "env": serde_json::Value::Object(env),
+                    "modelProvider": crate::antigravity_config::PROVIDER_GEMINI,
+                })
+            } else {
+                serde_json::json!({ "env": serde_json::Value::Object(env) })
+            }
         }
         AppType::Codex | AppType::GrokBuild => {
             let mut settings = serde_json::json!({
@@ -432,6 +447,44 @@ fn valid_endpoint(endpoint: &Endpoint) -> bool {
 fn compatible(app_id: &str, protocol: &str) -> bool {
     accept_protocol_for(app_id, protocol)
 }
+/// 订阅引擎自身支持 OpenAI Chat / Responses / Anthropic / Gemini 原生四协议，
+/// 因此除决策协议（typesafe）外，任何文本应用都可把订阅供应商放进路由组。
+fn compatible_supplier(app_id: &str, endpoint: &Endpoint) -> bool {
+    if subscriptions::subscription_id(&endpoint.base_url).is_some() && !typesafe::is_app(app_id) {
+        return true;
+    }
+    compatible(app_id, &endpoint.protocol)
+}
+fn group_has_compatible_leaf(
+    catalog: &Catalog,
+    group_id: &str,
+    app_id: &str,
+    depth: usize,
+) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let Some(group) = catalog
+        .groups
+        .iter()
+        .find(|g| g.id == group_id && g.enabled)
+    else {
+        return false;
+    };
+    group.members.iter().filter(|m| m.enabled).any(|m| {
+        if let Some(sup_id) = m.supplier_id.as_deref() {
+            catalog
+                .suppliers
+                .iter()
+                .find(|s| s.id == sup_id)
+                .is_some_and(|s| compatible_supplier(app_id, &s.endpoint))
+        } else if let Some(child_id) = m.group_id.as_deref() {
+            group_has_compatible_leaf(catalog, child_id, app_id, depth + 1)
+        } else {
+            false
+        }
+    })
+}
 fn secret_text(s: &str) -> bool {
     !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control)
 }
@@ -487,7 +540,7 @@ fn supplier_from_provider(app_id: &str, provider: &Provider) -> Result<Supplier,
                 _ => "anthropic",
             }
         }
-        "gemini" => "gemini_native",
+        "gemini" | "antigravity" => "gemini_native",
         "opencode" | "openclaw" | "hermes" | "pi" | "mcode" => "openai_chat",
         _ => {
             if crate::proxy::providers::should_convert_codex_responses_to_anthropic(
@@ -534,12 +587,23 @@ async fn fetch_upstream_model_ids(
     if protocol == "systemone" {
         return Ok(Vec::new());
     }
+    // 拉模型列表用的是用户填的 base_url。把 base_url 指向本机模型服务时，请求不能
+    // 被系统代理接管（代理对 loopback 的处置不一，常见是回 502），所以本机地址单独
+    // 用直连客户端；两者都禁止重定向，避免被 30x 带去别处。
     static FETCH_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
-        reqwest::Client::builder()
+        crate::proxy::http_client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("failed to build the model fetch client")
     });
+    static FETCH_DIRECT_CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(|| {
+            crate::proxy::http_client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("failed to build the direct model fetch client")
+        });
     let base = base_url.trim_end_matches('/');
     let url = match protocol {
         "gemini_native" if !base.ends_with("/v1beta") && !base.ends_with("/v1") => {
@@ -550,7 +614,12 @@ async fn fetch_upstream_model_ids(
         }
         _ => format!("{base}/models"),
     };
-    let mut request = FETCH_CLIENT.get(url).timeout(timeout);
+    let fetch_client = if crate::proxy::http_client::is_loopback_url(&url) {
+        &*FETCH_DIRECT_CLIENT
+    } else {
+        &*FETCH_CLIENT
+    };
+    let mut request = fetch_client.get(url).timeout(timeout);
     request = match auth_field {
         "ANTHROPIC_API_KEY" => request.header("x-api-key", api_key),
         "GEMINI_API_KEY" => request.header("x-goog-api-key", api_key),
@@ -871,7 +940,7 @@ impl Database {
                 provider.settings_config["env"]["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] =
                     serde_json::json!("1");
             }
-            "gemini" => {
+            "gemini" | "antigravity" => {
                 provider.settings_config["env"]["GEMINI_MODEL"] = serde_json::json!(entry_model);
             }
             "grokbuild" => {
@@ -1396,7 +1465,7 @@ impl Database {
                     .find(|s| s.id == c.supplier_id)
                     .ok_or_else(|| invalid("gateway.missingSupplier"))?;
                 if !s.models.contains(&c.model)
-                    || !compatible(&p.app_id, &s.endpoint.protocol)
+                    || !compatible_supplier(&p.app_id, &s.endpoint)
                     || !candidates.insert(&c.supplier_id)
                 {
                     return Err(invalid("gateway.invalidCandidate"));
@@ -1501,10 +1570,49 @@ impl Database {
         // 三方应用（`tool = external`）的请求以入口协议的协议身份参与选组，但轨迹要
         // 同时记下它自己的身份：`app_id` 始终是真正被借用的应用身份。
         let uses_external_key = crate::proxy::ledger_observer::has_access_binding();
-        let app_type = uses_external_key.then(|| app_id.to_string());
+        let mut app_type = uses_external_key.then(|| app_id.to_string());
         let catalog = self.gateway_catalog()?;
         let policy = if uses_external_key {
             routing::matched_unbound_policy(&catalog, app_id, model)?
+        } else if app_id == "pi" {
+            let bot_app = crate::proxy::ledger_observer::bot_id()
+                .and_then(|id| {
+                    self.router_settings()
+                        .ok()?
+                        .agents
+                        .into_iter()
+                        .find(|a| a.id == id)
+                        .map(|a| {
+                            a.app_id
+                                .trim()
+                                .parse::<AppType>()
+                                .map(|t| t.as_str().to_string())
+                                .unwrap_or_else(|_| a.app_id.trim().to_string())
+                        })
+                })
+                .filter(|id| !id.is_empty() && id != "pi");
+            if let Some(bot_app_id) = bot_app {
+                if let Some(group) = routing::app_routed_group(&catalog, &bot_app_id) {
+                    if !group_has_compatible_leaf(&catalog, &group.id, "pi", 0) {
+                        return Err(invalid("gateway.invalidCandidate"));
+                    }
+                    let mut policy = routing::group_policy(&catalog, &bot_app_id, &group.id, "")?;
+                    if let Some(conn) = routing::app_connection(&catalog, &bot_app_id) {
+                        policy.id = conn.id.clone();
+                    }
+                    policy.request_model =
+                        match routing::resolve_group_alias(&catalog, &bot_app_id, model) {
+                            Some((_, pinned)) => pinned,
+                            None => model.to_string(),
+                        };
+                    app_type = Some(bot_app_id);
+                    Some(policy)
+                } else {
+                    routing::matched_policy(&catalog, app_id, model)?
+                }
+            } else {
+                routing::matched_policy(&catalog, app_id, model)?
+            }
         } else {
             routing::matched_policy(&catalog, app_id, model)?
         };
@@ -1688,8 +1796,10 @@ impl Database {
                 serde_json::json!({}),
                 None,
             );
+            let is_subscription =
+                subscriptions::subscription_id(&supplier.endpoint.base_url).is_some();
             let (resolved_base, secret) =
-                match subscriptions::resolve(&supplier.endpoint.base_url, secret) {
+                match subscriptions::resolve_for_app(&supplier.endpoint.base_url, secret, app_id) {
                     Ok(value) => value,
                     Err(error) => {
                         log::warn!(
@@ -1701,13 +1811,17 @@ impl Database {
                     }
                 };
             let base = &resolved_base;
-            let protocol = &supplier.endpoint.protocol;
+            let protocol = if is_subscription && matches!(app_id, "gemini" | "antigravity") {
+                "gemini_native"
+            } else {
+                supplier.endpoint.protocol.as_str()
+            };
             let api_key_field: String = match (app_id, secret.auth_field.as_str()) {
                 ("claude" | "claude-desktop" | "codex" | "grokbuild", "ANTHROPIC_API_KEY") => {
                     "ANTHROPIC_API_KEY".to_string()
                 }
                 ("claude" | "claude-desktop", _) => "ANTHROPIC_AUTH_TOKEN".to_string(),
-                ("gemini", _) => "GEMINI_API_KEY".to_string(),
+                ("gemini" | "antigravity", _) => "GEMINI_API_KEY".to_string(),
                 ("typesafe", _) => "TYPESAFE_API_KEY".to_string(),
                 // Chat 入口（OpenCode / Pi …）接 Anthropic 上游时同样要考虑鉴权方式：
                 // x-api-key 的供应商用 Bearer 会 401。
@@ -1717,7 +1831,7 @@ impl Database {
                 _ => "OPENAI_API_KEY".to_string(),
             };
             provider.meta = Some(ProviderMeta {
-                api_format: Some(protocol.clone()),
+                api_format: Some(protocol.to_string()),
                 api_key_field: Some(api_key_field.clone()),
                 ..Default::default()
             });
@@ -1731,7 +1845,7 @@ impl Database {
                     env.insert(api_key_field, serde_json::Value::String(secret.api_key));
                     serde_json::json!({"env": env})
                 }
-                "gemini" => {
+                "gemini" | "antigravity" => {
                     serde_json::json!({"env": {"GOOGLE_GEMINI_BASE_URL": base, "GEMINI_API_KEY": secret.api_key}})
                 }
                 "typesafe" => {
@@ -1824,12 +1938,13 @@ pub fn error_category(error: &crate::proxy::ProxyError) -> &'static str {
             status: 401 | 403, ..
         }
         | AuthError(_) => "authentication",
+        UpstreamError { status: 408, .. } | Timeout(_) | StreamIdleTimeout(_) => "timeout",
+        UpstreamError { status: 499, .. } => "client_closed",
         UpstreamError { status: 429, .. } => "rate_limit",
         UpstreamError {
             status: 500..=599, ..
         } => "upstream_unavailable",
         UpstreamError { .. } | InvalidRequest(_) => "request_rejected",
-        Timeout(_) | StreamIdleTimeout(_) => "timeout",
         AllProvidersCircuitOpen => "circuit_open",
         ConfigError(_) | NoAvailableProvider | NoProvidersConfigured => "configuration",
         _ => "transport",
@@ -2706,6 +2821,71 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_and_gemini_accept_subscription_suppliers_but_reject_plain_chat() {
+        let sub_endpoint = Endpoint {
+            protocol: "openai_chat".into(),
+            base_url: format!("{}antigravity", subscriptions::BASE),
+        };
+        let plain_chat = Endpoint {
+            protocol: "openai_chat".into(),
+            base_url: "https://api.deepseek.com/v1".into(),
+        };
+        assert!(compatible_supplier("antigravity", &sub_endpoint));
+        assert!(compatible_supplier("gemini", &sub_endpoint));
+        assert!(!compatible_supplier("typesafe", &sub_endpoint));
+        assert!(!compatible_supplier("antigravity", &plain_chat));
+        assert!(!compatible_supplier("gemini", &plain_chat));
+
+        let db = memory_db();
+        let mut sub_supplier = test_supplier("sub-agy");
+        sub_supplier.endpoint = sub_endpoint;
+        seed_secret(&db, "sub-agy", "managed-subscription", "OPENAI_API_KEY");
+        let mut catalog = catalog_with(vec![sub_supplier], vec![]);
+        catalog.groups.push(routing::RouteGroup {
+            id: "phi-subdirect.antigravity.sub-agy".into(),
+            name: "Antigravity".into(),
+            enabled: true,
+            app_ids: vec!["antigravity".into()],
+            strategy: routing::Strategy::Ordered,
+            members: vec![routing::GroupMember {
+                id: "phi-subdirect.antigravity.sub-agy.m1".into(),
+                supplier_id: Some("sub-agy".into()),
+                group_id: None,
+                model: "routed-model".into(),
+                enabled: true,
+                weight: 100,
+            }],
+            manual_member_id: None,
+            session_affinity: false,
+            affinity_ttl_seconds: 600,
+            failover: false,
+            max_attempts: 1,
+            streaming_first_byte_timeout: 60,
+            streaming_idle_timeout: 120,
+            non_streaming_timeout: 120,
+            classifier: None,
+            rules: vec![],
+        });
+        db.save_gateway_catalog(catalog)
+            .expect("subscription supplier should be allowed for antigravity");
+
+        let saved = db.gateway_catalog().unwrap();
+        let mut normalized = saved;
+        normalized.groups[0].id = "grp-sub-only".into();
+        normalized.groups[0].members[0].id = "grp-sub-only.m1".into();
+        normalize_group_apps(&mut normalized);
+        assert!(normalized.groups[0]
+            .app_ids
+            .iter()
+            .any(|id| id == "antigravity"));
+        assert!(normalized.groups[0].app_ids.iter().any(|id| id == "gemini"));
+        assert!(!normalized.groups[0]
+            .app_ids
+            .iter()
+            .any(|id| id == "typesafe"));
+    }
+
+    #[test]
     fn catalog_validation_rejects_inconsistent_policies() {
         let db = memory_db();
         let supplier = test_supplier("sup-a");
@@ -3374,6 +3554,32 @@ mod tests {
         assert!(
             err.to_string().contains("invalidSupplier"),
             "unexpected: {err}"
+        );
+    }
+
+    #[test]
+    fn error_category_separates_408_timeout_and_499_client_closed() {
+        use crate::proxy::ProxyError::UpstreamError;
+        assert_eq!(
+            error_category(&UpstreamError {
+                status: 408,
+                body: None
+            }),
+            "timeout"
+        );
+        let c499 = error_category(&UpstreamError {
+            status: 499,
+            body: None,
+        });
+        assert_eq!(c499, "client_closed");
+        assert_ne!(c499, "request_rejected");
+        // 普通 400 仍保持 request_rejected
+        assert_eq!(
+            error_category(&UpstreamError {
+                status: 400,
+                body: None
+            }),
+            "request_rejected"
         );
     }
 }

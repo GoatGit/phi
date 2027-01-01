@@ -78,6 +78,7 @@ export function useSettingsForm(): UseSettingsFormResult {
   );
 
   const initialLanguageRef = useRef<Language>("zh");
+  const dirtyRef = useRef(false);
 
   const readPersistedLanguage = useCallback((): Language => {
     if (typeof window !== "undefined") {
@@ -99,9 +100,9 @@ export function useSettingsForm(): UseSettingsFormResult {
     [i18n],
   );
 
-  // 初始化设置数据
+  // 初始化设置数据（未保存编辑时不被后台 refetch 覆盖）
   useEffect(() => {
-    if (!data) return;
+    if (!data || dirtyRef.current) return;
 
     const normalizedLanguage = normalizeLanguage(
       data.language ?? readPersistedLanguage(),
@@ -126,6 +127,7 @@ export function useSettingsForm(): UseSettingsFormResult {
       grokConfigDir: sanitizeDir(data.grokConfigDir),
       opencodeConfigDir: sanitizeDir(data.opencodeConfigDir),
       openclawConfigDir: sanitizeDir(data.openclawConfigDir),
+      hermesConfigDir: sanitizeDir(data.hermesConfigDir),
       piConfigDir: sanitizeDir(data.piConfigDir),
       language: normalizedLanguage,
     };
@@ -137,6 +139,10 @@ export function useSettingsForm(): UseSettingsFormResult {
 
   const updateSettings = useCallback(
     (updates: Partial<SettingsFormState>) => {
+      dirtyRef.current = true;
+      const normalizedLang = updates.language
+        ? normalizeLanguage(updates.language)
+        : undefined;
       setSettingsState((prev) => {
         const base =
           prev ??
@@ -152,19 +158,15 @@ export function useSettingsForm(): UseSettingsFormResult {
             language: readPersistedLanguage(),
           } as SettingsFormState);
 
-        const next: SettingsFormState = {
+        return {
           ...base,
           ...updates,
+          ...(normalizedLang ? { language: normalizedLang } : {}),
         };
-
-        if (updates.language) {
-          const normalized = normalizeLanguage(updates.language);
-          next.language = normalized;
-          syncLanguage(normalized);
-        }
-
-        return next;
       });
+      if (normalizedLang) {
+        syncLanguage(normalizedLang);
+      }
     },
     [readPersistedLanguage, syncLanguage],
   );
@@ -197,10 +199,12 @@ export function useSettingsForm(): UseSettingsFormResult {
         grokConfigDir: sanitizeDir(serverData.grokConfigDir),
         opencodeConfigDir: sanitizeDir(serverData.opencodeConfigDir),
         openclawConfigDir: sanitizeDir(serverData.openclawConfigDir),
+        hermesConfigDir: sanitizeDir(serverData.hermesConfigDir),
         piConfigDir: sanitizeDir(serverData.piConfigDir),
         language: normalizedLanguage,
       };
 
+      dirtyRef.current = false;
       setSettingsState(normalized);
       syncLanguage(initialLanguageRef.current);
     },

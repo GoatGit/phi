@@ -12,6 +12,7 @@ export const SESSION_APP_IDS = [
   "opencode",
   "hermes",
   "gemini",
+  "antigravity",
   "pi",
   "grokbuild",
   "openclaw",
@@ -29,6 +30,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   claude: ["~/.claude/projects"],
   codex: ["~/.codex/sessions", "~/.codex/archived_sessions"],
   gemini: ["~/.gemini/tmp/<project>/chats"],
+  antigravity: ["~/.gemini/antigravity-cli/conversations"],
   grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
   opencode: ["~/.local/share/opencode"],
   openclaw: ["~/.openclaw/agents/<agent>/sessions"],
@@ -38,9 +40,14 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   zcode: ["~/.zcode/cli/db/db.sqlite"],
 };
 
-/** MiniMax Code 的会话只能在 MiniMax Code 里删（后端也会拒绝）。 */
+/**
+ * MiniMax Code 与 Antigravity 的会话只能在各自的 CLI 里删（后端也会拒绝）：
+ * 它们各自维护一份会话索引，phi 直接删文件会让索引与记录对不上。
+ */
 export const canDeleteSession = (session: SessionMeta) =>
-  Boolean(session.sourcePath) && session.providerId !== "mcode";
+  Boolean(session.sourcePath) &&
+  session.providerId !== "mcode" &&
+  session.providerId !== "antigravity";
 
 export interface SessionProjectGroup {
   key: string;

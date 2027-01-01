@@ -9,13 +9,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+fn clamp_u32(v: u64) -> u32 {
+    u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+fn provided_nonzero(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|value| value.as_u64().is_some_and(|tokens| tokens > 0))
+}
+
 fn openai_cache_read_tokens(usage: &Value) -> u32 {
     // 每环要求「存在且非 0」：显式 0 按未上报处理，链继续向后找（#8041：
     // 部分中转把靠前字段硬编码为桩 0，真值只在低顺位字段）。官方端点同值
     // 非 0 不受影响；真 0 命中时各候选同为 0/缺失，结果不变。
-    fn provided_nonzero(value: Option<&Value>) -> Option<&Value> {
-        value.filter(|value| value.as_u64().is_some_and(|tokens| tokens > 0))
-    }
     provided_nonzero(usage.get("cache_read_input_tokens"))
         .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cached_tokens")))
         .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
@@ -27,16 +32,18 @@ fn openai_cache_read_tokens(usage: &Value) -> u32 {
         // 故命中数直接作 cache_read 即可。
         .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
         .and_then(Value::as_u64)
-        .unwrap_or(0) as u32
+        .map(clamp_u32)
+        .unwrap_or(0)
 }
 
 fn openai_cache_write_tokens(usage: &Value) -> u32 {
-    usage
-        .get("cache_creation_input_tokens")
-        .or_else(|| usage.pointer("/input_tokens_details/cache_write_tokens"))
-        .or_else(|| usage.pointer("/prompt_tokens_details/cache_write_tokens"))
+    provided_nonzero(usage.get("cache_creation_input_tokens"))
+        .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cache_write_tokens")))
+        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cache_write_tokens")))
+        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cache_creation_tokens")))
         .and_then(Value::as_u64)
-        .unwrap_or(0) as u32
+        .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+        .unwrap_or(0)
 }
 
 /// Claude usage 中按 1 小时 TTL 写入的缓存 token（`cache_creation_input_tokens` 的子集）
@@ -44,7 +51,8 @@ pub(crate) fn claude_cache_creation_1h_tokens(usage: &Value) -> u32 {
     usage
         .pointer("/cache_creation/ephemeral_1h_input_tokens")
         .and_then(Value::as_u64)
-        .unwrap_or(0) as u32
+        .map(clamp_u32)
+        .unwrap_or(0)
 }
 
 /// Session 日志 request_id 前缀，与 `session_usage.rs` 中的格式保持一致
@@ -126,16 +134,18 @@ impl TokenUsage {
         let message_id = response_id(body, "id");
 
         Some(Self {
-            input_tokens: usage.get("input_tokens")?.as_u64()? as u32,
-            output_tokens: usage.get("output_tokens")?.as_u64()? as u32,
+            input_tokens: clamp_u32(usage.get("input_tokens")?.as_u64()?),
+            output_tokens: clamp_u32(usage.get("output_tokens")?.as_u64()?),
             cache_read_tokens: usage
                 .get("cache_read_input_tokens")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
+                .map(clamp_u32)
+                .unwrap_or(0),
             cache_creation_tokens: usage
                 .get("cache_creation_input_tokens")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
+                .map(clamp_u32)
+                .unwrap_or(0),
             cache_creation_1h_tokens: claude_cache_creation_1h_tokens(usage),
             model,
             message_id,
@@ -171,18 +181,18 @@ impl TokenUsage {
                             if let Some(input) =
                                 msg_usage.get("input_tokens").and_then(|v| v.as_u64())
                             {
-                                usage.input_tokens = input as u32;
+                                usage.input_tokens = clamp_u32(input);
                             }
                             usage.cache_read_tokens = msg_usage
                                 .get("cache_read_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .unwrap_or(0)
-                                as u32;
+                                .map(clamp_u32)
+                                .unwrap_or(0);
                             usage.cache_creation_tokens = msg_usage
                                 .get("cache_creation_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .unwrap_or(0)
-                                as u32;
+                                .map(clamp_u32)
+                                .unwrap_or(0);
                             usage.cache_creation_1h_tokens =
                                 claude_cache_creation_1h_tokens(msg_usage);
                         }
@@ -193,21 +203,21 @@ impl TokenUsage {
                             if let Some(output) =
                                 delta_usage.get("output_tokens").and_then(|v| v.as_u64())
                             {
-                                usage.output_tokens = output as u32;
+                                usage.output_tokens = clamp_u32(output);
                             }
 
                             let delta_input = delta_usage
                                 .get("input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .map(|v| v as u32);
+                                .map(clamp_u32);
                             let delta_cache_read = delta_usage
                                 .get("cache_read_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .map(|v| v as u32);
+                                .map(clamp_u32);
                             let delta_cache_creation = delta_usage
                                 .get("cache_creation_input_tokens")
                                 .and_then(|v| v.as_u64())
-                                .map(|v| v as u32);
+                                .map(clamp_u32);
 
                             // 部分 Anthropic-compatible SSE provider 会在 message_start 上报完整上下文，
                             // 但在 message_delta 上报修正后的 fresh input。遇到更小的正数 delta input
@@ -297,8 +307,8 @@ impl TokenUsage {
         let cache_write_tokens = openai_cache_write_tokens(usage);
 
         Some(Self {
-            input_tokens: input_tokens? as u32,
-            output_tokens: output_tokens? as u32,
+            input_tokens: clamp_u32(input_tokens?),
+            output_tokens: clamp_u32(output_tokens?),
             cache_read_tokens: cached_tokens,
             cache_creation_tokens: cache_write_tokens,
             cache_creation_1h_tokens: 0,
@@ -335,13 +345,15 @@ impl TokenUsage {
     pub fn from_codex_stream_events_auto(events: &[Value]) -> Option<Self> {
         log::debug!("[Codex] 智能解析流式事件，共 {} 个事件", events.len());
 
-        // 先尝试 Codex Responses API 格式 (response.completed 事件)
+        // 先尝试 Codex Responses API 格式 (response.completed / response.incomplete 事件)
         for event in events {
             if let Some(event_type) = event.get("type").and_then(|v| v.as_str()) {
-                if event_type == "response.completed" {
+                if matches!(event_type, "response.completed" | "response.incomplete") {
                     if let Some(response) = event.get("response") {
-                        log::debug!("[Codex] 找到 response.completed 事件");
-                        return Self::from_codex_response_auto(response);
+                        log::debug!("[Codex] 找到 {event_type} 事件");
+                        if let Some(parsed) = Self::from_codex_response_auto(response) {
+                            return Some(parsed);
+                        }
                     }
                 }
             }
@@ -385,8 +397,8 @@ impl TokenUsage {
             .map(|s| s.to_string());
 
         Some(Self {
-            input_tokens: prompt_tokens as u32,
-            output_tokens: completion_tokens as u32,
+            input_tokens: clamp_u32(prompt_tokens),
+            output_tokens: clamp_u32(completion_tokens),
             cache_read_tokens: cached_tokens,
             cache_creation_tokens: cache_write_tokens,
             cache_creation_1h_tokens: 0,
@@ -403,12 +415,13 @@ impl TokenUsage {
             if let Some(usage) = event.get("usage") {
                 if !usage.is_null() {
                     log::debug!("[Codex] 找到 usage: {usage:?}");
-                    let mut parsed = Self::from_openai_response(event)?;
-                    if parsed.message_id.is_none() {
-                        parsed.message_id =
-                            events.iter().find_map(|chunk| response_id(chunk, "id"));
+                    if let Some(mut parsed) = Self::from_openai_response(event) {
+                        if parsed.message_id.is_none() {
+                            parsed.message_id =
+                                events.iter().find_map(|chunk| response_id(chunk, "id"));
+                        }
+                        return Some(parsed);
                     }
-                    return Some(parsed);
                 }
             }
         }
@@ -425,12 +438,28 @@ impl TokenUsage {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let prompt_tokens = usage.get("promptTokenCount")?.as_u64()? as u32;
-        let total_tokens = usage.get("totalTokenCount")?.as_u64()? as u32;
-
-        // 输出 tokens = 总 tokens - 输入 tokens
-        // 这包含了 candidatesTokenCount + thoughtsTokenCount
-        let output_tokens = total_tokens.saturating_sub(prompt_tokens);
+        let prompt_tokens = usage
+            .get("promptTokenCount")?
+            .as_u64()
+            .map(|v| u32::try_from(v).unwrap_or(u32::MAX))?;
+        let output_tokens =
+            if let Some(total) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
+                u32::try_from(total)
+                    .unwrap_or(u32::MAX)
+                    .saturating_sub(prompt_tokens)
+            } else {
+                let candidates = usage
+                    .get("candidatesTokenCount")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+                    .unwrap_or(0);
+                let thoughts = usage
+                    .get("thoughtsTokenCount")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+                    .unwrap_or(0);
+                candidates.saturating_add(thoughts)
+            };
 
         Some(Self {
             input_tokens: prompt_tokens,
@@ -438,7 +467,8 @@ impl TokenUsage {
             cache_read_tokens: usage
                 .get("cachedContentTokenCount")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
+                .map(clamp_u32)
+                .unwrap_or(0),
             cache_creation_tokens: 0,
             cache_creation_1h_tokens: 0,
             model,
@@ -451,29 +481,32 @@ impl TokenUsage {
     pub fn from_gemini_stream_chunks(chunks: &[Value]) -> Option<Self> {
         let mut total_input = 0u32;
         let mut total_tokens = 0u32;
+        let mut total_candidates = 0u32;
+        let mut total_thoughts = 0u32;
         let mut total_cache_read = 0u32;
         let mut model: Option<String> = None;
         let mut message_id: Option<String> = None;
 
         for chunk in chunks {
             if let Some(usage) = chunk.get("usageMetadata") {
-                // 输入 tokens (通常在所有 chunk 中保持不变)
-                total_input = usage
-                    .get("promptTokenCount")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32;
-
-                // 总 tokens (包含输入 + 输出 + 思考)
-                total_tokens = usage
-                    .get("totalTokenCount")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32;
-
-                // 缓存读取 tokens
-                total_cache_read = usage
+                if let Some(v) = usage.get("promptTokenCount").and_then(|v| v.as_u64()) {
+                    total_input = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage.get("totalTokenCount").and_then(|v| v.as_u64()) {
+                    total_tokens = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage.get("candidatesTokenCount").and_then(|v| v.as_u64()) {
+                    total_candidates = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage.get("thoughtsTokenCount").and_then(|v| v.as_u64()) {
+                    total_thoughts = u32::try_from(v).unwrap_or(u32::MAX);
+                }
+                if let Some(v) = usage
                     .get("cachedContentTokenCount")
                     .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32;
+                {
+                    total_cache_read = u32::try_from(v).unwrap_or(u32::MAX);
+                }
             }
 
             // 提取实际使用的模型名称（modelVersion 字段）
@@ -487,10 +520,14 @@ impl TokenUsage {
             }
         }
 
-        // 输出 tokens = 总 tokens - 输入 tokens
-        let total_output = total_tokens.saturating_sub(total_input);
+        // 输出 tokens = 优先 total - input；缺失 totalTokenCount 时回退 candidates + thoughts。
+        let total_output = if total_tokens > 0 {
+            total_tokens.saturating_sub(total_input)
+        } else {
+            total_candidates.saturating_add(total_thoughts)
+        };
 
-        if total_input > 0 || total_output > 0 {
+        if total_input > 0 || total_output > 0 || total_cache_read > 0 {
             Some(Self {
                 input_tokens: total_input,
                 output_tokens: total_output,

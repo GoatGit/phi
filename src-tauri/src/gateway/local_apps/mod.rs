@@ -32,7 +32,7 @@ pub struct LocalApp {
 }
 
 /// 全部路由专用应用。顺序与前端流程图一致。
-pub const LOCAL_APPS: [LocalApp; 6] = [
+pub const LOCAL_APPS: [LocalApp; 20] = [
     LocalApp {
         id: "commandcode",
         label: "Command Code",
@@ -67,6 +67,90 @@ pub const LOCAL_APPS: [LocalApp; 6] = [
         id: "omo",
         label: "OmO",
         ingress: "/omo",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "cursorcli",
+        label: "Cursor CLI",
+        ingress: "/cursorcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "cline",
+        label: "Cline",
+        ingress: "/cline",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "copilotcli",
+        label: "GitHub Copilot CLI",
+        ingress: "/copilotcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "kirocli",
+        label: "Kiro CLI",
+        ingress: "/kirocli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "goose",
+        label: "Goose",
+        ingress: "/goose",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "aider",
+        label: "Aider",
+        ingress: "/aider",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "qodercli",
+        label: "Qoder CLI",
+        ingress: "/qodercli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "workbuddy",
+        label: "WorkBuddy / CodeBuddy",
+        ingress: "/workbuddy",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "qwencode",
+        label: "Qwen Code",
+        ingress: "/qwencode",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "deepseekcli",
+        label: "DeepSeek Harness",
+        ingress: "/deepseekcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "kilocode",
+        label: "Kilocode",
+        ingress: "/kilocode",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "ampcli",
+        label: "Amp",
+        ingress: "/ampcli",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "auggie",
+        label: "Auggie",
+        ingress: "/auggie",
+        direct_protocol: "openai_chat",
+    },
+    LocalApp {
+        id: "customcli",
+        label: "Custom CLI",
+        ingress: "/customcli",
         direct_protocol: "openai_chat",
     },
 ];
@@ -193,6 +277,62 @@ pub fn plan_in(
         "kimi" => kimi_plan(home, &provider, base_url, api_key, models),
         "atomcode" => atomcode_plan(home, &provider, base_url, api_key, models),
         "omo" => omo_plan(home, &provider, base_url, api_key, models),
+        "cursorcli" => cursorcli_plan(home, &provider, base_url, api_key, models),
+        "cline" => cline_plan(home, &provider, base_url, api_key, models),
+        "copilotcli" => copilotcli_plan(home, &provider, base_url, api_key, models),
+        "kirocli" => kirocli_plan(home, &provider, base_url, api_key, models),
+        "goose" => goose_plan(home, &provider, base_url, api_key, models),
+        "aider" => aider_plan(home, &provider, base_url, api_key, models),
+        "qodercli" => json_provider_plan(
+            home.join(".qoder").join("phi-provider.json"),
+            &provider,
+            base_url,
+            api_key,
+            models,
+        ),
+        "workbuddy" => json_provider_plan(
+            home.join(".codebuddy").join("settings.json"),
+            &provider,
+            base_url,
+            api_key,
+            models,
+        ),
+        "qwencode" => json_provider_plan(
+            home.join(".qwen").join("settings.json"),
+            &provider,
+            base_url,
+            api_key,
+            models,
+        ),
+        "deepseekcli" => json_provider_plan(
+            home.join(".deepseek").join("config.json"),
+            &provider,
+            base_url,
+            api_key,
+            models,
+        ),
+        "kilocode" => json_provider_plan(
+            home.join(".kilocode").join("phi-provider.json"),
+            &provider,
+            base_url,
+            api_key,
+            models,
+        ),
+        "ampcli" => json_provider_plan(
+            config_root(home).join("amp").join("settings.json"),
+            &provider,
+            base_url,
+            api_key,
+            models,
+        ),
+        "auggie" => json_provider_plan(
+            home.join(".augment").join("settings.json"),
+            &provider,
+            base_url,
+            api_key,
+            models,
+        ),
+        "customcli" => customcli_plan(home, &provider, base_url, api_key, models),
         _ => unreachable!("registry and planners match"),
     })
 }
@@ -581,6 +721,430 @@ fn omo_plan(
     }
 }
 
+/// Cursor CLI：写入 `~/.cursor/phi-provider.json` 供应商块（不影响原生 Cursor 登录态）。
+fn cursorcli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".cursor");
+    let path = dir.join("phi-provider.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "name": "PHI",
+                    "baseUrl": base_url,
+                    "apiKey": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["activeModel".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// Cline：写入 `~/.cline/data/globalState.json` 与 `secrets.json`，使用 OpenAI 兼容模式。
+fn cline_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".cline").join("data");
+    let state_path = dir.join("globalState.json");
+    let secrets_path = dir.join("secrets.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: state_path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["phiProviders".into(), provider.into()],
+                value: json!({
+                    "baseUrl": base_url,
+                    "models": models,
+                }),
+            }],
+        }],
+        activate: vec![
+            FilePlan {
+                path: state_path.clone(),
+                format: Format::Json,
+                ops: vec![
+                    Op::Set {
+                        path: vec!["apiProvider".into()],
+                        value: json!("openai"),
+                    },
+                    Op::Set {
+                        path: vec!["openAiBaseUrl".into()],
+                        value: json!(base_url),
+                    },
+                    Op::Set {
+                        path: vec!["openAiModelId".into()],
+                        value: json!(first_model(models)),
+                    },
+                ],
+            },
+            FilePlan {
+                path: secrets_path,
+                format: Format::Json,
+                ops: vec![Op::Set {
+                    path: vec!["openAiApiKey".into()],
+                    value: json!(api_key),
+                }],
+            },
+        ],
+        remove: vec![FilePlan {
+            path: state_path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["phiProviders".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// GitHub Copilot CLI：写入 `~/.copilot/config.json` BYOK OpenAI 兼容供应商配置。
+fn copilotcli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".copilot");
+    let path = dir.join("config.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "type": "openai",
+                    "name": "PHI",
+                    "base_url": base_url,
+                    "api_key": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["provider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["model".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// Kiro CLI：写入 `~/.kiro/settings/cli.json` 供应商块。
+fn kirocli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".kiro").join("settings");
+    let path = dir.join("cli.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "name": "PHI",
+                    "baseUrl": base_url,
+                    "apiKey": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["chat.defaultModel".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// Goose：按 Goose 原生 custom_providers JSON 规范写入 `~/.config/goose/custom_providers/<provider>.json`。
+fn goose_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let path = config_root(home)
+        .join("goose")
+        .join("custom_providers")
+        .join(format!("{provider}.json"));
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["name".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["engine".into()],
+                    value: json!("openai"),
+                },
+                Op::Set {
+                    path: vec!["display_name".into()],
+                    value: json!("PHI"),
+                },
+                Op::Set {
+                    path: vec!["api_key_env".into()],
+                    value: json!("OPENAI_API_KEY"),
+                },
+                Op::Set {
+                    path: vec!["base_url".into()],
+                    value: json!(base_url),
+                },
+                Op::Set {
+                    path: vec!["api_key".into()],
+                    value: json!(api_key),
+                },
+                Op::Set {
+                    path: vec!["models".into()],
+                    value: json!(model_list(models)),
+                },
+            ],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["default_model".into()],
+                value: json!(first_model(models)),
+            }],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![
+                Op::Delete {
+                    path: vec!["base_url".into()],
+                },
+                Op::Delete {
+                    path: vec!["api_key".into()],
+                },
+            ],
+        }],
+    }
+}
+
+/// Aider：写入 `~/.aider/phi-provider.json`（保留用户现有 `~/.aider.conf.yml`）。
+fn aider_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".aider");
+    let path = dir.join("phi-provider.json");
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "openai_api_base": base_url,
+                    "openai_api_key": api_key,
+                    "models": models,
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["model".into()],
+                    value: json!(format!("openai/{}", first_model(models))),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// 通用 JSON 供应商配置写入器（保留用户已有配置，仅写 `providers.<id>` 与激活键）。
+fn json_provider_plan(
+    path: PathBuf,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["providers".into(), provider.into()],
+                value: json!({
+                    "name": "PHI",
+                    "type": "openai",
+                    "base_url": base_url,
+                    "api_key": api_key,
+                    "models": model_list(models),
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![
+                Op::Set {
+                    path: vec!["activeProvider".into()],
+                    value: json!(provider),
+                },
+                Op::Set {
+                    path: vec!["model".into()],
+                    value: json!(first_model(models)),
+                },
+            ],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["providers".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
+/// 通用自定义 CLI（环境变量接入）：写入 `~/.phi/custom-cli.json`，方便 Aider / Goose /
+/// Kiro / Kilocode / Amp / Auggie / Junie 等任意 OpenAI/Anthropic 兼容 CLI 复用本地网关。
+fn customcli_plan(
+    home: &Path,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[String],
+) -> LocalPlan {
+    let dir = home.join(".phi");
+    let path = dir.join("custom-cli.json");
+    let model = first_model(models);
+    LocalPlan {
+        settings: settings_summary(base_url, api_key, models),
+        provider: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["env".into(), provider.into()],
+                value: json!({
+                    "OPENAI_BASE_URL": base_url,
+                    "OPENAI_API_KEY": api_key,
+                    "OPENAI_MODEL": model,
+                    "ANTHROPIC_BASE_URL": base_url.trim_end_matches("/v1"),
+                    "ANTHROPIC_API_KEY": api_key,
+                    "models": models,
+                }),
+            }],
+        }],
+        activate: vec![FilePlan {
+            path: path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["active".into()],
+                value: json!(provider),
+            }],
+        }],
+        remove: vec![FilePlan {
+            path,
+            format: Format::Json,
+            ops: vec![Op::Delete {
+                path: vec!["env".into(), provider.into()],
+            }],
+        }],
+    }
+}
+
 /// 接入前先记下激活键现在的值；退出路由时原样放回。
 pub fn stash(plan: &LocalPlan) -> Result<Vec<SavedValue>, AppError> {
     let mut saved = Vec::new();
@@ -867,5 +1431,58 @@ mod tests {
             json5::from_str(&read(&home.path().join(".commandcode/settings.json"))).unwrap();
         assert!(settings.get("model").is_none());
         assert!(settings.get("modelProvider").is_none());
+    }
+
+    #[test]
+    fn cline_disconnect_preserves_existing_openai_api_key_and_removes_absent_one() {
+        // Case 1: user already had an API key before attaching.
+        let home = Home::new();
+        let secrets_path = home.path().join(".cline/data/secrets.json");
+        std::fs::create_dir_all(secrets_path.parent().unwrap()).unwrap();
+        std::fs::write(&secrets_path, r#"{"openAiApiKey":"user-real-key"}"#).unwrap();
+
+        let plan = plan_in(
+            home.path(),
+            "cline",
+            "http://127.0.0.1:15721/cline/v1",
+            "phi-proxy-key",
+            &models(),
+        )
+        .unwrap();
+        let saved = stash(&plan).unwrap();
+        apply(&plan).unwrap();
+        let during: Value = json5::from_str(&read(&secrets_path)).unwrap();
+        assert_eq!(during["openAiApiKey"], "phi-proxy-key");
+
+        let rm_plan = plan_in(home.path(), "cline", "", "", &[]).unwrap();
+        remove(&rm_plan).unwrap();
+        restore(&saved).unwrap();
+        let after: Value = json5::from_str(&read(&secrets_path)).unwrap();
+        assert_eq!(
+            after["openAiApiKey"], "user-real-key",
+            "existing user openAiApiKey must be restored on disconnect"
+        );
+
+        // Case 2: user had no key before attaching -> disconnect removes proxy key.
+        let empty_home = Home::new();
+        let empty_secrets = empty_home.path().join(".cline/data/secrets.json");
+        let plan2 = plan_in(
+            empty_home.path(),
+            "cline",
+            "http://127.0.0.1:15721/cline/v1",
+            "phi-proxy-key",
+            &models(),
+        )
+        .unwrap();
+        let saved2 = stash(&plan2).unwrap();
+        apply(&plan2).unwrap();
+        let rm_plan2 = plan_in(empty_home.path(), "cline", "", "", &[]).unwrap();
+        remove(&rm_plan2).unwrap();
+        restore(&saved2).unwrap();
+        let after2: Value = json5::from_str(&read(&empty_secrets)).unwrap();
+        assert!(
+            after2.get("openAiApiKey").is_none(),
+            "absent openAiApiKey must be removed on disconnect"
+        );
     }
 }

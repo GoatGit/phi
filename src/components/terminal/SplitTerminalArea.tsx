@@ -130,6 +130,13 @@ export function SplitTerminalArea({
       // 弹窗边缘会留下可见接缝，也会盖住弹窗部分内容。弹窗打开时原生终端
       // 整体退场，关闭后随签名变化一并恢复。菜单 / tooltip 仍走挖洞。
       const modalCover = areaOverlay.dimmed;
+      const paneBounds = Array.from(paneRefs.current.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([id, el]) => {
+          const r = el.getBoundingClientRect();
+          return `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}x${Math.round(r.height)}`;
+        })
+        .join(";");
       const signature = JSON.stringify({
         ids: paneSignature,
         active,
@@ -137,6 +144,7 @@ export function SplitTerminalArea({
         overlay: areaOverlay,
         theme: themeRef.current,
         dark,
+        bounds: paneBounds,
         phases: phasesRef.current.map((s) => `${s.id}:${s.phase}`).join(","),
       });
       if (signature !== lastSignature) {

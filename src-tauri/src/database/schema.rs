@@ -29,6 +29,7 @@ impl Database {
         crate::exit_hook::create_tables(conn)?;
         crate::report_card::create_tables(conn)?;
         crate::super_agent::create_tables(conn)?;
+        crate::bots::create_tables(conn)?;
         // 1. Providers 表
         conn.execute(
             "CREATE TABLE IF NOT EXISTS providers (
@@ -76,7 +77,8 @@ impl Database {
             enabled_opencode BOOLEAN NOT NULL DEFAULT 0,
             enabled_mcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
-            enabled_pi BOOLEAN NOT NULL DEFAULT 0
+            enabled_pi BOOLEAN NOT NULL DEFAULT 0,
+            enabled_antigravity BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -107,6 +109,7 @@ impl Database {
             enabled_opencode BOOLEAN NOT NULL DEFAULT 0,
             enabled_mcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
+            enabled_antigravity BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
             updated_at INTEGER NOT NULL DEFAULT 0
@@ -444,6 +447,7 @@ impl Database {
         );
 
         crate::ledger::create_tables(conn)?;
+        crate::bots::create_tables(conn)?;
         Ok(())
     }
 
@@ -663,6 +667,50 @@ impl Database {
                         Self::migrate_v32_to_v33(conn)?;
                         Self::set_user_version(conn, 33)?;
                     }
+                    33 => {
+                        log::info!(
+                            "迁移数据库从 v33 到 v34（MCP 与 Skills 添加 Antigravity CLI 支持）"
+                        );
+                        for table in ["mcp_servers", "skills"] {
+                            if Self::table_exists(conn, table)? {
+                                Self::add_column_if_missing(
+                                    conn,
+                                    table,
+                                    "enabled_antigravity",
+                                    "BOOLEAN NOT NULL DEFAULT 0",
+                                )?;
+                            }
+                        }
+                        Self::set_user_version(conn, 34)?;
+                    }
+                    34 => {
+                        log::info!(
+                            "迁移数据库从 v34 到 v35（新增全局 Bots 群组、对话线程与消息表）"
+                        );
+                        Self::migrate_v34_to_v35(conn)?;
+                        Self::set_user_version(conn, 35)?;
+                    }
+                    35 => {
+                        log::info!(
+                            "迁移数据库从 v35 到 v36（补齐存量内置 Lead Bot 的默认派发白名单）"
+                        );
+                        Self::migrate_v35_to_v36(conn)?;
+                        Self::set_user_version(conn, 36)?;
+                    }
+                    36 => {
+                        log::info!(
+                            "迁移数据库从 v36 到 v37（新增 task_plans 与 task_plan_steps 编排表）"
+                        );
+                        Self::migrate_v36_to_v37(conn)?;
+                        Self::set_user_version(conn, 37)?;
+                    }
+                    37 => {
+                        log::info!(
+                            "迁移数据库从 v37 到 v38（会话延后/完成列、附件原件快照表、提问去重提醒表）"
+                        );
+                        Self::migrate_v37_to_v38(conn)?;
+                        Self::set_user_version(conn, 38)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -686,6 +734,98 @@ impl Database {
                 Err(e)
             }
         }
+    }
+
+    /// v34 -> v35 迁移：新增全局 Bots 群组、对话线程与消息表
+    fn migrate_v34_to_v35(conn: &Connection) -> Result<(), AppError> {
+        crate::bots::create_tables(conn)
+    }
+
+    /// v35 -> v36 迁移：修复旧版 `ensure_lead_bot` 仅将 `lead` 写入 `agents` 而漏写 `workerApps` 的缺口。
+    /// 仅在升级时执行一次，后续用户在自动调度面板中主动取消勾选 `Lead` 不会被覆盖。
+    fn migrate_v35_to_v36(conn: &Connection) -> Result<(), AppError> {
+        use rusqlite::OptionalExtension;
+
+        if !Self::table_exists(conn, "router_settings")? {
+            return Ok(());
+        }
+        let raw: Option<String> = conn
+            .query_row("SELECT json FROM router_settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| AppError::Database(format!("读取 router_settings 失败: {e}")))?;
+
+        let Some(raw) = raw else {
+            return Ok(());
+        };
+        let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            log::warn!("migrate_v35_to_v36 skipped invalid router_settings json");
+            return Ok(());
+        };
+
+        let has_lead_agent = val
+            .get("agents")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|agents| {
+                agents.iter().any(|a| {
+                    a.get("id").and_then(serde_json::Value::as_str)
+                        == Some(crate::bots::model::LEAD_BOT_ID)
+                })
+            });
+        if !has_lead_agent {
+            return Ok(());
+        }
+
+        let needs_lead_worker = val
+            .get("workerApps")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|apps| {
+                !apps
+                    .iter()
+                    .any(|w| w.as_str() == Some(crate::bots::model::LEAD_BOT_ID))
+            });
+        if !needs_lead_worker {
+            return Ok(());
+        }
+
+        if let Some(apps) = val
+            .get_mut("workerApps")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            apps.insert(
+                0,
+                serde_json::Value::String(crate::bots::model::LEAD_BOT_ID.to_string()),
+            );
+            let updated = serde_json::to_string(&val)
+                .map_err(|e| AppError::Database(format!("序列化 router_settings 失败: {e}")))?;
+            conn.execute(
+                "UPDATE router_settings SET json = ?1 WHERE id = 1",
+                rusqlite::params![updated],
+            )
+            .map_err(|e| AppError::Database(format!("更新 router_settings 失败: {e}")))?;
+        }
+        Ok(())
+    }
+
+    /// v36 -> v37 迁移：新增 Lead 任务编排表（支持单任务/并行/接力/群内门禁/循环周期）。
+    fn migrate_v36_to_v37(conn: &Connection) -> Result<(), AppError> {
+        crate::super_agent::task_plan::create_tables(conn)
+    }
+
+    /// v37 -> v38 迁移：
+    /// - `bot_threads` 补齐 `snoozed_until` / `done_at` / `snooze_notified_at` 注意力管理列；
+    /// - 新增 `bot_attachment_snapshots` 附件原件快照表（#130）；
+    /// - 新增 `router_question_reminders` Worker 已读未答去重提醒表（#128）。
+    fn migrate_v37_to_v38(conn: &Connection) -> Result<(), AppError> {
+        if Self::table_exists(conn, "bot_threads")? {
+            Self::add_column_if_missing(conn, "bot_threads", "snoozed_until", "INTEGER")?;
+            Self::add_column_if_missing(conn, "bot_threads", "done_at", "INTEGER")?;
+            Self::add_column_if_missing(conn, "bot_threads", "snooze_notified_at", "INTEGER")?;
+        }
+        crate::bots::attachments::create_tables(conn)?;
+        crate::super_agent::question_reminders::create_tables(conn)?;
+        Ok(())
     }
 
     /// v0 -> v1 迁移：补齐所有缺失列
@@ -2823,6 +2963,7 @@ impl Database {
             ("glm-5.1", "GLM-5.1", "1.4", "4.4", "0.26", "0"),
             ("glm-5.2", "GLM-5.2", "1.4", "4.4", "0.26", "0"),
             ("glm-5.3", "GLM-5.3", "1.4", "4.4", "0.26", "0"),
+            ("glm-5.4", "GLM-5.4", "1.4", "4.4", "0.26", "0"),
             (
                 "glm-5.3-flash",
                 "GLM-5.3-Flash",
@@ -4667,6 +4808,143 @@ mod tests {
         )?;
         assert_eq!(byte_offset, None, "存量行的字节游标必须为 NULL");
         assert_eq!(fingerprint, None, "存量行的尾部指纹必须为 NULL");
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v33_to_v34_adds_antigravity_columns_to_mcp_and_skills() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE mcp_servers (
+                id TEXT PRIMARY KEY,
+                enabled_codex BOOLEAN NOT NULL DEFAULT 0,
+                enabled_pi BOOLEAN NOT NULL DEFAULT 0
+             );
+             CREATE TABLE skills (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                directory TEXT NOT NULL,
+                enabled_gemini BOOLEAN NOT NULL DEFAULT 0
+             );
+             INSERT INTO mcp_servers (id, enabled_codex, enabled_pi) VALUES ('mcp-1', 1, 1);
+             INSERT INTO skills (id, name, directory, enabled_gemini) VALUES ('sk-1', 'Demo', 'demo', 1);",
+        )?;
+        Database::set_user_version(&conn, 33)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let mcp_row: (bool, bool, bool) = conn.query_row(
+            "SELECT enabled_codex, enabled_pi, enabled_antigravity FROM mcp_servers WHERE id = 'mcp-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(mcp_row, (true, true, false));
+        let skill_row: (bool, bool) = conn.query_row(
+            "SELECT enabled_gemini, enabled_antigravity FROM skills WHERE id = 'sk-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(skill_row, (true, false));
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v34_to_v35_creates_bot_tables_and_indexes() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::set_user_version(&conn, 34)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        assert!(Database::table_exists(&conn, "bot_groups")?);
+        assert!(Database::table_exists(&conn, "bot_threads")?);
+        assert!(Database::table_exists(&conn, "bot_messages")?);
+        // 幂等验证：重复调用 create_tables 不会报错
+        crate::bots::create_tables(&conn)?;
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v35_to_v36_backfills_lead_bot_into_worker_apps_once() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        crate::super_agent::store::create_tables(&conn)?;
+        conn.execute(
+            "INSERT INTO router_settings (id, json) VALUES (1, ?1)",
+            rusqlite::params![
+                r#"{"agents":[{"id":"lead","name":"Lead","appId":"claude"},{"id":"arch","name":"架构师","appId":"claude"}],"workerApps":["arch"]}"#
+            ],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Database::set_user_version(&conn, 35)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let updated: String = conn
+            .query_row("SELECT json FROM router_settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let parsed: serde_json::Value = serde_json::from_str(&updated).expect("valid json");
+        assert_eq!(
+            parsed["workerApps"],
+            serde_json::json!(["lead", "arch"]),
+            "v35->v36 must backfill lead into workerApps"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v36_to_v37_creates_task_plan_tables() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        crate::super_agent::store::create_tables(&conn)?;
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS task_plan_steps; DROP TABLE IF EXISTS task_plans;",
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Database::set_user_version(&conn, 36)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        assert!(Database::table_exists(&conn, "task_plans")?);
+        assert!(Database::table_exists(&conn, "task_plan_steps")?);
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v37_to_v38_adds_attention_columns_and_new_tables() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE bot_threads (
+                id TEXT PRIMARY KEY,
+                target_kind TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                workspace_root TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );
+             INSERT INTO bot_threads VALUES ('thr-1', 'bot', 'lead', 'keep', NULL, 10, 20);",
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Database::set_user_version(&conn, 37)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let row: (String, Option<i64>, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, snoozed_until, done_at, snooze_notified_at
+                 FROM bot_threads WHERE id = 'thr-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        assert_eq!(row, ("keep".to_string(), None, None, None));
+        assert!(Database::table_exists(&conn, "bot_attachment_snapshots")?);
+        assert!(Database::table_exists(&conn, "router_question_reminders")?);
         Ok(())
     }
 }

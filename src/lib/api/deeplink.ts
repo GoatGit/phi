@@ -11,6 +11,7 @@ export interface DeepLinkImportRequest {
     | "claude"
     | "codex"
     | "gemini"
+    | "antigravity"
     | "grokbuild"
     | "opencode"
     | "openclaw"

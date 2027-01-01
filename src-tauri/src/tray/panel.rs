@@ -4,8 +4,8 @@ use super::*;
 use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 pub const WINDOW_ID: &str = "tray-panel";
-const WIDTH: f64 = 440.;
-const HEIGHT: f64 = 520.;
+const WIDTH: f64 = 380.;
+const HEIGHT: f64 = 540.;
 static LAST_BLUR: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 /// Both mouse buttons share one release action; down/hover must not toggle twice.
@@ -450,10 +450,14 @@ pub async fn tray_panel_action(app: tauri::AppHandle, id: String) -> Result<Vec<
     if matches!(
         id.as_str(),
         "show_main"
+            | "lightweight_mode"
             | "nav:settings:general"
             | "nav:settings:apps"
+            | "nav:settings:devices"
             | "nav:page:routingOverview"
             | "nav:page:usage"
+            | "nav:page:inbox"
+            | "nav:page:devices"
     ) || id.starts_with("nav:app:")
         || id.starts_with("nav:needs:")
     {
@@ -608,6 +612,17 @@ pub fn toggle(app: &tauri::AppHandle, rect: tauri::Rect) -> tauri::Result<()> {
             .visible(false)
             .build()?
     };
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        let _ = window.set_effects(
+            EffectsBuilder::new()
+                .effect(Effect::Popover)
+                .state(EffectState::Active)
+                .radius(16.0)
+                .build(),
+        );
+    }
     let initial = rect.position.to_physical::<f64>(window.scale_factor()?);
     let monitor = window
         .monitor_from_point(initial.x, initial.y)?

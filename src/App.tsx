@@ -1,7 +1,5 @@
-import {
-  useTerminalWorkspace,
-  terminalAlive,
-} from "@/components/terminal/useTerminalWorkspace";
+import { recentWorkspaces, recordVisit } from "@/lib/recentWorkspaces";
+import { useTerminalWorkspace } from "@/components/terminal/useTerminalWorkspace";
 import {
   AppTerminalTabs,
   TerminalCloseDialog,
@@ -20,7 +18,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -39,8 +37,9 @@ import {
   Settings2,
   SlidersHorizontal,
   SquareTerminal,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Provider, Settings, VisibleApps } from "@/types";
 import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
@@ -73,16 +72,65 @@ import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { useLastValidValue } from "@/hooks/useLastValidValue";
 import {
   extractErrorMessage,
+  humanizeError,
   translatePiProviderMutationError,
 } from "@/utils/errorUtils";
 import { deepClone } from "@/utils/deepClone";
 import { isLinux, isMac, isWindows } from "@/lib/platform";
 import {
+  useWorkspaces,
+  workspaceBasename,
+  type WorkspaceActivityItem,
+} from "@/hooks/useWorkspaces";
+import { WorkspacePage } from "@/components/workspace/WorkspacePage";
+import { TaskInboxPage } from "@/components/tasks/TaskInboxPage";
+import { GovernanceCenterPage } from "@/components/tasks/GovernanceCenterPage";
+import {
+  subscribeBotStatusChanged,
+  subscribeRouterUpdated,
+  type BotStatusChangedPayload,
+} from "@/lib/routerEvents";
+import { tasksApi } from "@/lib/api/tasks";
+import { useRemoteNodes } from "@/hooks/useRemoteNodes";
+import { DevicesHubPage } from "@/components/net/DevicesHubPage";
+import { RemoteBotChatView } from "@/components/net/RemoteBotChatView";
+import { RemoteGroupChatView } from "@/components/net/RemoteGroupChatView";
+import { RemoteWorkspaceView } from "@/components/net/RemoteWorkspaceView";
+import type {
+  RemoteBotItem,
+  RemoteGroupItem,
+  RemoteWorkspaceItem,
+} from "@/lib/api/net";
+import { useBots } from "@/hooks/useBots";
+import { usePluginSummaries } from "@/hooks/usePluginCatalog";
+import {
+  visualId,
+  isVisualPanel,
+  type VisualHost,
+} from "@/components/plugins/visual/contract";
+import { BotChatPage, stageVisualDraft } from "@/components/bots/BotChatPage";
+import { dispatchComposerFileDrop } from "@/components/bots/taskCommands";
+import { TuiStatusBar } from "@/components/shell/TuiStatusBar";
+import { TuiKeybindLayer } from "@/components/shell/TuiKeybindLayer";
+import { BotEditorDialog } from "@/components/bots/BotEditorDialog";
+import { GroupEditorDialog } from "@/components/bots/GroupEditorDialog";
+import { botsApi, type BotGroup, type ThreadTargetKind } from "@/lib/api/bots";
+import { getLatestNotificationTarget } from "@/lib/agentPresets";
+import type { RouterAgent } from "@/lib/api/superAgent";
+import { sessionsApi } from "@/lib/api/sessions";
+import {
   APP_STORAGE_KEY,
   appPageBelongsTo,
+  botIdFromView,
+  botView,
+  DEFAULT_WORKSPACE_TAB,
+  groupIdFromView,
+  groupView,
   isAppPage,
   pluginIdFromView,
   pluginView,
+  workspaceTabFromView,
+  workspaceView,
   readStoredView,
   sharedFeatureAppOf,
   storeToolboxTab,
@@ -95,6 +143,14 @@ import {
   type View,
 } from "@/lib/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { CommandPalette } from "@/components/shell/CommandPalette";
+import { GoldenFingerProvider } from "@/components/golden-finger/GoldenFingerModal";
+import {
+  formatSendToBotDraft,
+  SEND_TO_BOT_EVENT,
+  stashPendingBotDraft,
+  type SendToBotPayload,
+} from "@/lib/sendToBot";
 import { isSidebarAppId } from "@/components/shell/sidebarApps";
 import { useUpdate } from "@/contexts/UpdateContext";
 import {
@@ -140,6 +196,7 @@ import UsageScriptModal from "@/components/UsageScriptModal";
 import { PROMPT_APP_IDS } from "@/lib/query/prompts";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { PageTabs } from "@/components/ui/page-tabs";
@@ -189,6 +246,7 @@ import {
 import { AppHomePage, type AppHomeTile } from "@/components/app/AppHomePage";
 import { ConfigDirectoryDialog } from "@/components/app/ConfigDirectoryDialog";
 import type { DirectoryAppId } from "@/components/settings/DirectorySettings";
+import { hasDirectoryOverride } from "@/components/settings/DirectorySettings";
 import { SkillsIcon } from "@/components/BrandIcons";
 
 type OpenClawConfigTab = "env" | "tools" | "agents";
@@ -213,10 +271,24 @@ function App() {
   const [activeLocalApp, setActiveLocalApp] =
     useState<LocalRoutableAppId | null>(null);
   // 路由页当前打开「设置应用路由」的应用；保留选中态
-  const [activeRoutingApp, setActiveRoutingApp] = useState<string | null>(null);
+  const [, setActiveRoutingApp] = useState<string | null>(null);
   const [routeAppRequest, setRouteAppRequest] =
     useState<RouteAppRequest | null>(null);
   const [currentView, setCurrentView] = useState<View>(readStoredView);
+  const remoteNodes = useRemoteNodes();
+  const [selectedRemote, setSelectedRemote] = useState<
+    | { kind: "bot"; bot: RemoteBotItem }
+    | { kind: "group"; group: RemoteGroupItem }
+    | { kind: "workspace"; workspace: RemoteWorkspaceItem }
+    | null
+  >(null);
+  const selectedRemoteKey = selectedRemote
+    ? selectedRemote.kind === "bot"
+      ? `bot:${selectedRemote.bot.nodeId}:${selectedRemote.bot.id}`
+      : selectedRemote.kind === "group"
+        ? `grp:${selectedRemote.group.nodeId}:${selectedRemote.group.id}`
+        : `ws:${selectedRemote.workspace.nodeId}:${selectedRemote.workspace.root}`
+    : null;
   // 钉在侧栏一级导航的插件：纯本地偏好，不进后端配置
   const [pinnedPlugins, setPinnedPlugins] =
     useState<string[]>(readPinnedPlugins);
@@ -259,6 +331,141 @@ function App() {
   const [mcpManagementBusy, setMcpManagementBusy] = useState(false);
   const [skillsNavigationBusy, setSkillsNavigationBusy] = useState(false);
   const [promptNavigationBusy, setPromptNavigationBusy] = useState(false);
+  const botsStore = useBots();
+  const [botEditorOpen, setBotEditorOpen] = useState(false);
+  const [editingBot, setEditingBot] = useState<RouterAgent | null>(null);
+  const [groupEditorOpen, setGroupEditorOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<BotGroup | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [tuiHelpOpen, setTuiHelpOpen] = useState(false);
+  const [inboxSummary, setInboxSummary] = useState<{
+    attention: number;
+    failed: number;
+    needsYou: number;
+    running: number;
+  }>({ attention: 0, failed: 0, needsYou: 0, running: 0 });
+  const handleInboxChanged = useCallback((count: number) => {
+    setInboxSummary((prev) =>
+      prev.attention === count ? prev : { ...prev, attention: count },
+    );
+  }, []);
+  const [liveBotStates, setLiveBotStates] = useState<
+    Record<string, BotStatusChangedPayload["state"]>
+  >({});
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    const poll = () => {
+      if (document.hidden) return;
+      void tasksApi
+        .inbox()
+        .then((items) => {
+          if (cancelled) return;
+          let failed = 0;
+          let needsYou = 0;
+          let running = 0;
+          for (const it of items) {
+            const st = it.run?.state ?? "idle";
+            if (st === "failed") failed += 1;
+            else if (st === "needs-you" || it.task.discussionHold) {
+              needsYou += 1;
+            } else if (st === "working" || st === "dispatched") {
+              running += 1;
+            }
+          }
+          const attention = failed + needsYou;
+          setInboxSummary((prev) =>
+            prev.attention === attention &&
+            prev.failed === failed &&
+            prev.needsYou === needsYou &&
+            prev.running === running
+              ? prev
+              : { attention, failed, needsYou, running },
+          );
+        })
+        .catch(() => {});
+    };
+    const init = window.setTimeout(poll, 1200);
+    const timer = window.setInterval(poll, 60_000);
+    const unsubRouter = subscribeRouterUpdated(poll);
+    const unsubBot = subscribeBotStatusChanged((ev) => {
+      const key = `${ev.targetKind}:${ev.targetId}`;
+      setLiveBotStates((prev) => {
+        if (ev.state === "done" || ev.state === "cancelled") {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        }
+        if (prev[key] === ev.state) return prev;
+        return { ...prev, [key]: ev.state };
+      });
+    });
+    const onVisible = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(init);
+      window.clearInterval(timer);
+      unsubRouter();
+      unsubBot();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  const commandPaletteOpenRef = useRef(false);
+  commandPaletteOpenRef.current = commandPaletteOpen;
+  const [preferredBotThreadId, setPreferredBotThreadId] = useState<
+    string | null
+  >(null);
+  const [preferredRemoteThreadId, setPreferredRemoteThreadId] = useState<
+    string | null
+  >(null);
+
+  // 全局 Cmd+K / Ctrl+K 快捷命令面板（防长按抖动、修饰键误触与叠加其他弹窗）
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.isComposing || e.altKey || e.shiftKey) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (
+          !commandPaletteOpenRef.current &&
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const handleOpenMountedBotThread = useCallback(
+    (kind: ThreadTargetKind, targetId: string, threadId: string) => {
+      setPreferredBotThreadId(threadId);
+      setCurrentView(
+        kind === "group" ? groupView(targetId) : botView(targetId),
+      );
+    },
+    [],
+  );
+
+  const handleSummonBotForWorkspace = useCallback(
+    (kind: ThreadTargetKind, targetId: string, workspaceRoot: string) => {
+      void botsApi
+        .createThread(kind, targetId, "", workspaceRoot)
+        .then((created) => {
+          setPreferredBotThreadId(created.id);
+          setCurrentView(
+            kind === "group" ? groupView(targetId) : botView(targetId),
+          );
+        })
+        .catch((err) => toast.error(String(err)));
+    },
+    [],
+  );
 
   useEffect(() => {
     storeView(currentView);
@@ -279,6 +486,20 @@ function App() {
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
+
+  // 原生液态玻璃窗口仅在 Tauri 桌面端的 macOS / Windows 上启用透明透射，
+  // 浏览器预览、测试环境与 Linux 自动保留不透明外壳回退。
+  useEffect(() => {
+    const inTauri =
+      typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (inTauri && (isMac() || isWindows())) {
+      document.documentElement.dataset.liquidGlass = "true";
+      return () => {
+        delete document.documentElement.dataset.liquidGlass;
+      };
+    }
+    delete document.documentElement.dataset.liquidGlass;
+  }, []);
   const visibleApps = useMemo<VisibleApps>(
     () => ({
       ...DEFAULT_VISIBLE_APPS,
@@ -582,7 +803,10 @@ function App() {
     const checkEnvOnStartup = async () => {
       try {
         const allConflicts = await checkAllEnvConflicts();
-        const flatConflicts = Object.values(allConflicts).flat();
+        const flatConflicts =
+          allConflicts && typeof allConflicts === "object"
+            ? Object.values(allConflicts).flat()
+            : [];
 
         if (flatConflicts.length > 0) {
           setEnvConflicts(flatConflicts);
@@ -649,12 +873,14 @@ function App() {
   }, [t, queryClient]);
 
   useEffect(() => {
+    let cancelled = false;
     const checkEnvOnSwitch = async () => {
       try {
         if (activeApp === "mcode") return;
         const conflicts = await checkEnvConflicts(activeApp);
+        if (cancelled) return;
 
-        if (conflicts.length > 0) {
+        if (Array.isArray(conflicts) && conflicts.length > 0) {
           setEnvConflicts((prev) => {
             const existingKeys = new Set(
               prev.map((c) => `${c.varName}:${c.sourcePath}`),
@@ -670,14 +896,18 @@ function App() {
           }
         }
       } catch (error) {
-        console.error(
-          "[App] Failed to check environment conflicts on app switch:",
-          error,
-        );
+        if (!cancelled)
+          console.error(
+            "[App] Failed to check environment conflicts on app switch:",
+            error,
+          );
       }
     };
 
-    checkEnvOnSwitch();
+    void checkEnvOnSwitch();
+    return () => {
+      cancelled = true;
+    };
   }, [activeApp]);
 
   const currentViewRef = useRef(currentView);
@@ -718,11 +948,186 @@ function App() {
     setPendingLeave(() => proceed);
     return true;
   };
+  const [activeWorkspaceTerminalId, setActiveWorkspaceTerminalId] = useState<
+    string | null
+  >(null);
+  const workspaceTerminalActionRef = useRef<
+    ((action: string, id?: string) => boolean) | null
+  >(null);
+  const registerWorkspaceTerminalAction = useCallback(
+    (fn: ((action: string, id?: string) => boolean) | null) => {
+      workspaceTerminalActionRef.current = fn;
+    },
+    [],
+  );
+  const onWorkspaceTerminalTab = currentView === workspaceView("terminal");
   const terminals = useTerminalWorkspace(
     activeApp,
-    isAppPage(currentView),
+    isAppPage(currentView) || onWorkspaceTerminalTab,
     confirmLeave,
+    onWorkspaceTerminalTab
+      ? (action, id) => workspaceTerminalActionRef.current?.(action, id) ?? true
+      : null,
   );
+  const workspaceStore = useWorkspaces(terminals.sessions);
+  const visualAvailable =
+    usePluginSummaries().data?.plugins?.some(
+      (item) => item.enabled && isVisualPanel(item),
+    ) ?? false;
+  useEffect(() => {
+    if (!selectedRemote && !workspaceStore.loading) {
+      recordVisit(
+        workspaceStore.workspaces,
+        workspaceStore.activeRoot,
+        workspaceTabFromView(currentView),
+      );
+    }
+  }, [
+    selectedRemote,
+    workspaceStore.loading,
+    workspaceStore.workspaces,
+    workspaceStore.activeRoot,
+    currentView,
+  ]);
+
+  const selectWorkspace = (root: string) => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(() => selectWorkspace(root))) return;
+    setSelectedRemote(null);
+    closeProviderPanels();
+    setActiveRoutingApp(null);
+    setActiveLocalApp(null);
+    setRouteAppRequest(null);
+    workspaceStore.setActiveRoot(root);
+    // 拍板 A1：点击左侧工作区默认统一落「智能体 / 看板」
+    setCurrentView(workspaceView(DEFAULT_WORKSPACE_TAB));
+  };
+
+  // 原生文件/目录拖入窗口：直接注册为工作区并切换过去
+  const addWorkspaceByPathRef = useRef(workspaceStore.addWorkspaceByPath);
+  addWorkspaceByPathRef.current = workspaceStore.addWorkspaceByPath;
+  const selectWorkspaceRef = useRef(selectWorkspace);
+  selectWorkspaceRef.current = selectWorkspace;
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (disposed || event.payload.type !== "drop") return;
+        const paths = (event.payload.paths ?? []).filter(Boolean);
+        const firstPath = paths[0];
+        if (!firstPath) return;
+        if (
+          document.querySelector(
+            '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+          )
+        )
+          return;
+        const pos = event.payload.position;
+        if (pos && typeof document.elementFromPoint === "function") {
+          const dpr = window.devicePixelRatio || 1;
+          if (
+            document
+              .elementFromPoint(pos.x / dpr, pos.y / dpr)
+              ?.closest?.("[data-bot-chat-pane]") &&
+            dispatchComposerFileDrop(paths)
+          ) {
+            return;
+          }
+        }
+        void addWorkspaceByPathRef
+          .current(firstPath)
+          .then((added) => {
+            if (added && !disposed) {
+              selectWorkspaceRef.current(added.root);
+              toast.success(added.name || added.root);
+            }
+          })
+          .catch((error) => {
+            if (disposed) return;
+            const msg = extractErrorMessage(error);
+            if (msg.includes("invalid-directory")) {
+              toast.error(
+                "请拖入文件夹以添加工作区；如需发送图片或文件，请进入对话页拖入。",
+              );
+              return;
+            }
+            toast.error(humanizeError(error));
+          });
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        // 非桌面测试环境忽略
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const selectWorkspaceActivity = (
+    root: string,
+    item: WorkspaceActivityItem,
+  ) => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(() => selectWorkspaceActivity(root, item))) return;
+    setSelectedRemote(null);
+    closeProviderPanels();
+    setActiveRoutingApp(null);
+    setActiveLocalApp(null);
+    setRouteAppRequest(null);
+    workspaceStore.setActiveRoot(root);
+    if (item.kind === "terminal" && item.sessionId) {
+      setActiveWorkspaceTerminalId(item.sessionId);
+      setCurrentView(workspaceView("terminal"));
+    } else if (item.kind === "review") {
+      setCurrentView(workspaceView("review"));
+    } else {
+      setCurrentView(workspaceView("board"));
+    }
+  };
+
+  const handleAddWorkspaceFromSidebar = async () => {
+    try {
+      const added = await workspaceStore.addWorkspaceByPicker();
+      if (added) {
+        selectWorkspace(added.root);
+      }
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    }
+  };
+
+  const handleRemoveWorkspaceFromSidebar = async (root: string) => {
+    try {
+      const wasActive =
+        workspaceTabFromView(currentViewRef.current) !== null &&
+        workspaceStore.activeRoot === root;
+      await workspaceStore.removeWorkspace(root);
+      if (wasActive) {
+        const remaining = workspaceStore.workspaces.find(
+          (ws) => ws.root !== root,
+        );
+        if (remaining) {
+          workspaceStore.setActiveRoot(remaining.root);
+        } else {
+          setCurrentView("routingOverview");
+        }
+      }
+    } catch (error) {
+      toast.error(extractErrorMessage(error));
+    }
+  };
+
+  const handleRevealWorkspace = (root: string) => {
+    void sessionsApi
+      .revealPath(root)
+      .catch((error) => toast.error(extractErrorMessage(error)));
+  };
 
   /**
    * 进设置页并定位到某个页内标签。普通设置分区只是换标签，不涉及未保存内容；
@@ -732,6 +1137,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => openSettings(section))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
     setRouteAppRequest(null);
@@ -752,6 +1158,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => selectApp(app, page))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
     setRouteAppRequest(null);
@@ -766,6 +1173,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => selectLocalApp(appId))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setRouteAppRequest(null);
     setActiveLocalApp(appId);
@@ -794,6 +1202,7 @@ function App() {
     if (managementBusyRef.current) return;
     if (confirmLeave(() => openPage(page))) return;
     closeProviderPanels();
+    setSelectedRemote(null);
     setActiveRoutingApp(null);
     setActiveLocalApp(null);
     setRouteAppRequest(null);
@@ -812,6 +1221,7 @@ function App() {
 
   useTrayNavigation((navigation) => {
     const navigate = () => {
+      setSelectedRemote(null);
       if (navigation.page) {
         if (navigation.page === "usage") setUsageAppFilter("all");
         setCurrentView(navigation.page);
@@ -834,11 +1244,14 @@ function App() {
         });
       }
     };
-    if (managementBusyRef.current || !confirmLeave(navigate)) navigate();
+    if (managementBusyRef.current) return;
+    if (confirmLeave(navigate)) return;
+    navigate();
   });
 
   // 侧栏、⌘K 进用量统计看全部应用；只有应用页 ⋯ 进来时带应用筛选
   const openPageFromNav = (page: GlobalPage | "settings") => {
+    setSelectedRemote(null);
     setDrillInReturn(null);
     // 「设置」上的绿点说的是 PHI 有新版本，点进去直接到「关于」里的更新按钮
     if (page === "settings" && hasUpdate) {
@@ -860,17 +1273,60 @@ function App() {
     if (target) setCurrentView(target);
   };
 
+  const botsRef = useRef(botsStore.bots);
+  botsRef.current = botsStore.bots;
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.key === ",") {
         event.preventDefault();
         openSettingsRef.current("general");
+        return;
+      }
+      if (mod && event.altKey && event.key === "Enter") {
+        event.preventDefault();
+        const latest = getLatestNotificationTarget();
+        if (!latest) {
+          toast.info("暂无最新通知可直达");
+          return;
+        }
+        if (latest.kind === "bot") {
+          setSelectedRemote(null);
+          if (latest.threadId) setPreferredBotThreadId(latest.threadId);
+          setCurrentView(botView(latest.id));
+        } else if (latest.kind === "group") {
+          setSelectedRemote(null);
+          if (latest.threadId) setPreferredBotThreadId(latest.threadId);
+          setCurrentView(groupView(latest.id));
+        } else if (latest.kind === "review") {
+          selectWorkspaceRef.current(latest.id);
+          setCurrentView(workspaceView("review"));
+        } else {
+          selectWorkspaceRef.current(latest.id);
+        }
       }
     };
 
+    const onSendToBot = (event: Event) => {
+      const detail = (event as CustomEvent<SendToBotPayload>).detail;
+      if (!detail?.title) return;
+      const targetBotId =
+        detail.botId ||
+        botsRef.current.find((b) => b.id === "lead")?.id ||
+        botsRef.current[0]?.id;
+      if (!targetBotId) {
+        toast.info("请先创建一个 Bot");
+        return;
+      }
+      setSelectedRemote(null);
+      stashPendingBotDraft(targetBotId, formatSendToBotDraft(detail));
+      setCurrentView(botView(targetBotId));
+    };
+    window.addEventListener(SEND_TO_BOT_EVENT, onSendToBot);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
+      window.removeEventListener(SEND_TO_BOT_EVENT, onSendToBot);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, []);
@@ -1176,10 +1632,7 @@ function App() {
 
   const handleImportSuccess = async () => {
     try {
-      await queryClient.invalidateQueries({
-        queryKey: ["providers"],
-        refetchType: "all",
-      });
+      await queryClient.invalidateQueries();
       await queryClient.refetchQueries({
         queryKey: ["providers"],
         type: "all",
@@ -1217,14 +1670,6 @@ function App() {
       }
     },
     [queryClient, t],
-  );
-
-  const handleAddSidebarApp = useCallback(
-    (appId: string) => {
-      if (!isSidebarAppId(appId) || sidebarApps.includes(appId)) return;
-      void saveSidebarApps([...sidebarApps, appId]);
-    },
-    [saveSidebarApps, sidebarApps],
   );
 
   const handleRemoveSidebarApp = useCallback(
@@ -1276,6 +1721,24 @@ function App() {
   };
   const activeUsageApp = usageAppOf(activeApp);
 
+  /**
+   * 「配置目录」入口：能改目录的应用弹窗改（写入设置、需要重启）；目录由应用自己固定的
+   * （mcode / zcode / Antigravity）没有可保存的覆盖字段，直接打开那个目录，
+   * 不弹一个改了也不生效的输入框。
+   */
+  const openConfigDirectory = (app: AppId) => {
+    const target = app === "claude-desktop" ? "claude" : app;
+    if (hasDirectoryOverride(target)) {
+      setConfigDirectoryApp(target);
+      return;
+    }
+    void settingsApi.openConfigFolder(target).catch((error: unknown) => {
+      toast.error(t("console.openConfigFolderFailed"), {
+        description: extractErrorMessage(error) || undefined,
+      });
+    });
+  };
+
   const appMenu = (
     <DropdownMenu>
       <HoverTip content={t("common.more")}>
@@ -1322,13 +1785,7 @@ function App() {
           {t("gateway.providers")}
         </DropdownMenuItem>
         {activeApp !== "mcode" && (
-          <DropdownMenuItem
-            onSelect={() =>
-              setConfigDirectoryApp(
-                activeApp === "claude-desktop" ? "claude" : activeApp,
-              )
-            }
-          >
+          <DropdownMenuItem onSelect={() => openConfigDirectory(activeApp)}>
             {t("appPage.configDirectory")}
           </DropdownMenuItem>
         )}
@@ -1710,19 +2167,14 @@ function App() {
         },
       });
     }
-    // 配置目录：claude-desktop 与 Claude 共用目录；mcode 没有目录覆盖
-    const directoryApp: DirectoryAppId | null =
-      activeApp === "claude-desktop"
-        ? "claude"
-        : activeApp === "mcode"
-          ? null
-          : (activeApp as DirectoryAppId);
-    if (directoryApp) {
+    // 配置目录：能改目录的弹窗改，目录固定的（zcode / Antigravity）直接打开目录；
+    // mcode 的目录就是它自己的库目录，不给入口。
+    if (activeApp !== "mcode") {
       tiles.push({
         key: "config",
         label: t("appPage.configDirectory"),
         icon: Settings2,
-        onSelect: () => setConfigDirectoryApp(directoryApp),
+        onSelect: () => openConfigDirectory(activeApp),
       });
     }
     return tiles;
@@ -1867,7 +2319,33 @@ function App() {
     // 两者共用同一个页面，页签高亮与「钉在侧栏」都读同一个视图值。
     const selectPlugin = (pluginId: string | null) =>
       setCurrentView(pluginId ? pluginView(pluginId) : "plugins");
+    const activePluginId = pluginIdFromView(currentView);
     const pluginPageProps = {
+      visualHost:
+        activePluginId === visualId
+          ? ({
+              bots: botsStore.bots.map(({ id, name }) => ({ id, name })),
+              workspaces: workspaceStore.workspaces
+                .filter((ws) => ws.valid && !ws.missing)
+                .map(({ root, name }) => ({ root, name })),
+              async prepareDraft({ botId, root, text, png }, signal) {
+                const filename = "visual-feedback.png";
+                const path = png
+                  ? await botsApi.saveTempAttachment(filename, png)
+                  : null;
+                if (signal.aborted) return;
+                const thread = await botsApi.createThread(
+                  "bot",
+                  botId,
+                  t("visual.title"),
+                  root,
+                );
+                if (signal.aborted) return;
+                stageVisualDraft(thread.id, text, path, filename);
+                handleOpenMountedBotThread("bot", botId, thread.id);
+              },
+            } satisfies VisualHost)
+          : undefined,
       onBack: drillInReturn ? exitDrillIn : undefined,
       onSelectPlugin: selectPlugin,
       pinnedPluginIds: pinnedPlugins,
@@ -1908,7 +2386,6 @@ function App() {
       },
       liveSessionIds: terminals.sessions.map((session) => session.id),
     };
-    const activePluginId = pluginIdFromView(currentView);
     if (activePluginId) {
       return (
         <PluginCenterPage
@@ -1945,7 +2422,380 @@ function App() {
       );
     }
 
+    if (currentView === "devices") {
+      return (
+        <DevicesHubPage
+          remoteNodes={remoteNodes}
+          onSelectRemoteBot={(rb) =>
+            setSelectedRemote({ kind: "bot", bot: rb })
+          }
+          onSelectRemoteGroup={(rg) =>
+            setSelectedRemote({ kind: "group", group: rg })
+          }
+          onSelectRemoteWorkspace={(rws) =>
+            setSelectedRemote({ kind: "workspace", workspace: rws })
+          }
+        />
+      );
+    }
+
+    const activeBotId = botIdFromView(currentView);
+    if (activeBotId) {
+      const targetBot =
+        botsStore.bots.find((b) => b.id === activeBotId) ?? null;
+      if (botsStore.loading && !targetBot) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+            {t("common.loading")}
+          </div>
+        );
+      }
+      return (
+        <BotChatPage
+          key={`bot:${activeBotId}`}
+          targetKind="bot"
+          bot={targetBot}
+          group={null}
+          allBots={botsStore.bots}
+          workspaces={workspaceStore.workspaces}
+          preferredThreadId={preferredBotThreadId}
+          onEditBot={(b) => {
+            setEditingBot(b);
+            setBotEditorOpen(true);
+          }}
+          onEditGroup={(g) => {
+            setEditingGroup(g);
+            setGroupEditorOpen(true);
+          }}
+          onUpdateBotEngine={async (targetBot, nextAppId, nextChatModel) => {
+            await botsStore.saveBot({
+              ...targetBot,
+              appId: nextAppId,
+              model: "",
+              chatModel: nextChatModel ?? null,
+            });
+          }}
+          onOpenWorkspaceBoard={(root) => {
+            workspaceStore.setActiveRoot(root);
+            setCurrentView(workspaceView("board"));
+          }}
+          onOpenWorkspaceTerminal={(root, appId) => {
+            workspaceStore.setActiveRoot(root);
+            void (async () => {
+              try {
+                const session = await terminals.launchSession(
+                  (appId as AppId) || "claude",
+                  root,
+                  "",
+                );
+                setActiveWorkspaceTerminalId(session.id);
+                setCurrentView(workspaceView("terminal"));
+              } catch (err) {
+                toast.error(String(err));
+                setCurrentView(workspaceView("terminal"));
+              }
+            })();
+          }}
+          onOpenWorker={async (root, taskId) => {
+            const opened = await superAgentApi.openWorker(root, taskId);
+            const shown = await terminals.openSession(
+              opened.appId as AppId,
+              opened.sessionId,
+            );
+            if (shown) {
+              workspaceStore.setActiveRoot(root);
+              setActiveWorkspaceTerminalId(opened.sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return shown;
+          }}
+        />
+      );
+    }
+
+    const activeGroupId = groupIdFromView(currentView);
+    if (activeGroupId) {
+      const targetGroup =
+        botsStore.groups.find((g) => g.id === activeGroupId) ?? null;
+      if (botsStore.loading && !targetGroup) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+            {t("common.loading")}
+          </div>
+        );
+      }
+      return (
+        <BotChatPage
+          key={`group:${activeGroupId}`}
+          targetKind="group"
+          bot={null}
+          group={targetGroup}
+          allBots={botsStore.bots}
+          workspaces={workspaceStore.workspaces}
+          preferredThreadId={preferredBotThreadId}
+          onEditBot={(b) => {
+            setEditingBot(b);
+            setBotEditorOpen(true);
+          }}
+          onEditGroup={(g) => {
+            setEditingGroup(g);
+            setGroupEditorOpen(true);
+          }}
+          onUpdateBotEngine={async (targetBot, nextAppId, nextChatModel) => {
+            await botsStore.saveBot({
+              ...targetBot,
+              appId: nextAppId,
+              model: "",
+              chatModel: nextChatModel ?? null,
+            });
+          }}
+          onOpenWorkspaceBoard={(root) => {
+            workspaceStore.setActiveRoot(root);
+            setCurrentView(workspaceView("board"));
+          }}
+          onOpenWorkspaceTerminal={(root, appId) => {
+            workspaceStore.setActiveRoot(root);
+            void (async () => {
+              try {
+                const session = await terminals.launchSession(
+                  (appId as AppId) || "claude",
+                  root,
+                  "",
+                );
+                setActiveWorkspaceTerminalId(session.id);
+                setCurrentView(workspaceView("terminal"));
+              } catch (err) {
+                toast.error(String(err));
+                setCurrentView(workspaceView("terminal"));
+              }
+            })();
+          }}
+          onOpenWorker={async (root, taskId) => {
+            const opened = await superAgentApi.openWorker(root, taskId);
+            const shown = await terminals.openSession(
+              opened.appId as AppId,
+              opened.sessionId,
+            );
+            if (shown) {
+              workspaceStore.setActiveRoot(root);
+              setActiveWorkspaceTerminalId(opened.sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return shown;
+          }}
+        />
+      );
+    }
+
+    const workspaceTab = workspaceTabFromView(currentView);
+    if (workspaceTab) {
+      const activeWs =
+        workspaceStore.activeWorkspace ?? workspaceStore.workspaces[0] ?? null;
+      if (workspaceStore.loading && !activeWs) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-8 text-caption text-fg-3">
+            {t("common.loading")}
+          </div>
+        );
+      }
+      if (!activeWs) {
+        return (
+          <GatewayPage
+            onBack={drillInReturn ? exitDrillIn : undefined}
+            initialPolicyId={gatewayPolicyId}
+            onOpenPolicy={(id) => setGatewayPolicyId(id)}
+            routeAppRequest={routeAppRequest}
+            onRouteAppRequestHandled={() => setRouteAppRequest(null)}
+            onSelectApp={(app) => selectApp(app)}
+            onSelectLocalApp={selectLocalApp}
+          />
+        );
+      }
+      return (
+        <WorkspacePage
+          visualAvailable={visualAvailable}
+          workspace={activeWs}
+          tab={workspaceTab}
+          onTabChange={(nextTab) => setCurrentView(workspaceView(nextTab))}
+          badges={workspaceStore.badgesByRoot[activeWs.root]}
+          terminals={terminals}
+          activeWorkspaceTerminalId={activeWorkspaceTerminalId}
+          onSelectWorkspaceTerminal={setActiveWorkspaceTerminalId}
+          onRegisterTerminalAction={registerWorkspaceTerminalAction}
+          onRevealWorkspace={handleRevealWorkspace}
+          onRemoveWorkspace={(root) =>
+            void handleRemoveWorkspaceFromSidebar(root)
+          }
+          onWorkspacesChanged={() => void workspaceStore.refresh()}
+          onOpenSettingsApps={() => openSettings("apps")}
+          onStartSession={async (root, appId, argumentsText) => {
+            const session = await terminals.launchSession(
+              appId as AppId,
+              root,
+              argumentsText ?? "",
+            );
+            setActiveWorkspaceTerminalId(session.id);
+            setCurrentView(workspaceView("terminal"));
+            return session.id;
+          }}
+          onOpenSession={async (appId, sessionId) => {
+            const opened = await terminals.openSession(
+              appId as AppId,
+              sessionId,
+            );
+            if (opened) {
+              setActiveWorkspaceTerminalId(sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return opened;
+          }}
+          onOpenWorker={async (root, taskId) => {
+            const opened = await superAgentApi.openWorker(root, taskId);
+            const shown = await terminals.openSession(
+              opened.appId as AppId,
+              opened.sessionId,
+            );
+            if (shown) {
+              setActiveWorkspaceTerminalId(opened.sessionId);
+              setCurrentView(workspaceView("terminal"));
+            }
+            return shown;
+          }}
+          liveSessionIds={pluginPageProps.liveSessionIds}
+          allWorkspaces={workspaceStore.workspaces}
+          bots={botsStore.bots}
+          botGroups={botsStore.groups}
+          onEditBot={(b) => {
+            setEditingBot(b);
+            setBotEditorOpen(true);
+          }}
+          onEditGroup={(g) => {
+            setEditingGroup(g);
+            setGroupEditorOpen(true);
+          }}
+          onUpdateBotEngine={async (targetBot, nextAppId, nextChatModel) => {
+            await botsStore.saveBot({
+              ...targetBot,
+              appId: nextAppId,
+              model: "",
+              chatModel: nextChatModel ?? null,
+            });
+          }}
+          onCreateBot={() => {
+            setEditingBot(null);
+            setBotEditorOpen(true);
+          }}
+          onCreateGroup={() => {
+            setEditingGroup(null);
+            setGroupEditorOpen(true);
+          }}
+          onOpenMountedBotThread={handleOpenMountedBotThread}
+          onSummonBotForWorkspace={handleSummonBotForWorkspace}
+        />
+      );
+    }
+
+    const renderCommandCenterHeader = (active: "inbox" | "governance") => (
+      <span
+        role="tablist"
+        aria-label="指挥中心"
+        className="inline-flex items-center gap-1 rounded-control bg-subtle p-0.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={active === "inbox"}
+          onClick={() => openPageFromNav("inbox")}
+          className={
+            active === "inbox"
+              ? "inline-flex items-center gap-1.5 rounded-[5px] bg-surface px-2.5 py-1 text-[12.5px] font-medium text-fg-1 shadow-sm"
+              : "inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12.5px] font-normal text-fg-3 transition-colors hover:text-fg-1"
+          }
+        >
+          <span>收件箱</span>
+          {inboxSummary.attention > 0 && (
+            <span
+              className={
+                inboxSummary.failed > 0
+                  ? "rounded-full bg-danger-soft px-1.5 py-0 text-[10px] font-medium tabular-nums text-danger-text"
+                  : "rounded-full bg-action-soft px-1.5 py-0 text-[10px] font-medium tabular-nums text-action-text"
+              }
+            >
+              {inboxSummary.attention}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={active === "governance"}
+          onClick={() => openPageFromNav("governance")}
+          className={
+            active === "governance"
+              ? "inline-flex items-center gap-1.5 rounded-[5px] bg-surface px-2.5 py-1 text-[12.5px] font-medium text-fg-1 shadow-sm"
+              : "inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[12.5px] font-normal text-fg-3 transition-colors hover:text-fg-1"
+          }
+        >
+          <span>治理中心</span>
+        </button>
+      </span>
+    );
+
     switch (currentView) {
+      case "governance":
+        return (
+          <GovernanceCenterPage
+            headerTitle={renderCommandCenterHeader("governance")}
+          />
+        );
+      case "inbox":
+        return (
+          <TaskInboxPage
+            recent={recentWorkspaces(workspaceStore.workspaces).map(
+              ({ root, tab }) => {
+                const ws = workspaceStore.workspaces.find(
+                  (item) => item.root === root,
+                )!;
+                return { root, tab, name: ws.projectName || ws.name || root };
+              },
+            )}
+            headerTitle={renderCommandCenterHeader("inbox")}
+            remoteNodes={remoteNodes.onlineNodeIds.map((nodeId) => {
+              const name =
+                remoteNodes.bots.find((b) => b.nodeId === nodeId)?.nodeName ??
+                remoteNodes.workspaces.find((w) => w.nodeId === nodeId)
+                  ?.nodeName ??
+                remoteNodes.groups.find((g) => g.nodeId === nodeId)?.nodeName ??
+                nodeId.slice(0, 8);
+              return { nodeId, displayName: name };
+            })}
+            onOpenWorkspace={(root, tab) => {
+              if (managementBusyRef.current) return;
+              setSelectedRemote(null);
+              closeProviderPanels();
+              setActiveRoutingApp(null);
+              setActiveLocalApp(null);
+              setRouteAppRequest(null);
+              workspaceStore.setActiveRoot(root);
+              setCurrentView(workspaceView(tab ?? "board"));
+            }}
+            onOpenRemoteWorkspace={(nodeId, nodeName, root) => {
+              setSelectedRemote({
+                kind: "workspace",
+                workspace: {
+                  nodeId,
+                  nodeName,
+                  root,
+                  name: workspaceBasename(root),
+                  portableKey: `${nodeId}:${root}`,
+                  openTasks: 0,
+                  doneTasks: 0,
+                },
+              });
+            }}
+            onInboxChanged={handleInboxChanged}
+          />
+        );
       case "routingOverview":
         return (
           <GatewayPage
@@ -1954,6 +2804,8 @@ function App() {
             onOpenPolicy={(id) => setGatewayPolicyId(id)}
             routeAppRequest={routeAppRequest}
             onRouteAppRequestHandled={() => setRouteAppRequest(null)}
+            onSelectApp={(app) => selectApp(app)}
+            onSelectLocalApp={selectLocalApp}
           />
         );
       case "plugins":
@@ -1989,227 +2841,485 @@ function App() {
     <WindowControlsContext.Provider
       value={useAppWindowControls ? <WindowControls /> : null}
     >
-      <div className="flex h-screen overflow-hidden bg-app text-fg-1 selection:bg-action/25">
-        <Sidebar
-          activeApp={activeApp}
-          view={currentView}
-          sidebarApps={sidebarApps}
-          onAddSidebarApp={handleAddSidebarApp}
-          onRemoveSidebarApp={handleRemoveSidebarApp}
-          onSelectApp={selectApp}
-          activeRoutingApp={
-            currentView === "routingOverview" ? activeRoutingApp : null
-          }
-          activeLocalApp={activeLocalApp}
-          onSelectLocalApp={selectLocalApp}
-          terminalCounts={Object.fromEntries(
-            terminals.sessions
-              .filter(terminalAlive)
-              .map((session) => [
-                session.appId,
-                terminals.sessions.filter(
-                  (item) => item.appId === session.appId && terminalAlive(item),
-                ).length,
-              ]),
-          )}
-          onSelectPage={openPageFromNav}
-          pinnedPlugins={pinnedPlugins}
-          appsUpdateAvailable={
-            checkToolUpdatesOnStartup && toolUpdatesAvailable
-          }
-        />
-        <main
-          ref={mainScrollRef}
-          id="content-area"
-          className="relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-app"
-        >
-          {showEnvBanner && envConflicts.length > 0 && (
-            <EnvWarningBanner
-              conflicts={envConflicts}
-              onDismiss={() => {
-                setShowEnvBanner(false);
-                sessionStorage.setItem("env_banner_dismissed", "true");
-              }}
-              onDeleted={async () => {
-                try {
-                  const allConflicts = await checkAllEnvConflicts();
-                  const flatConflicts = Object.values(allConflicts).flat();
-                  setEnvConflicts(flatConflicts);
-                  if (flatConflicts.length === 0) {
-                    setShowEnvBanner(false);
-                  }
-                } catch (error) {
-                  console.error(
-                    "[App] Failed to re-check conflicts after deletion:",
-                    error,
-                  );
-                }
-              }}
-            />
-          )}
-          <div
-            key={
-              currentView === "settings"
-                ? "settings"
-                : isAppPage(currentView)
-                  ? "app"
-                  : currentView
-            }
-            className="flex min-h-0 flex-1 flex-col"
-          >
-            {renderContent()}
-          </div>
-        </main>
-      </div>
-      <TerminalCloseDialog workspace={terminals} />
-      <TerminalLaunchDialog workspace={terminals} />
-
-      {configDirectoryApp && (
-        <ConfigDirectoryDialog
-          app={configDirectoryApp as DirectoryAppId}
-          open
-          onOpenChange={(open) => {
-            if (!open) setConfigDirectoryApp(null);
-          }}
-        />
-      )}
-
-      {openclawConfigOpen && (
-        <Dialog open={openclawConfigOpen} onOpenChange={setOpenclawConfigOpen}>
-          <DialogContent
-            variant="fullscreen"
-            zIndex="top"
-            overlayClassName="bg-[hsl(var(--background))] backdrop-blur-0"
-            className="flex flex-col p-0 sm:rounded-none"
-          >
-            <DialogHeader className="border-b border-border">
-              <DialogTitle className="flex items-center gap-2 px-6 py-4 text-page">
-                {t("appPage.openclawConfig")}
-                <span className="text-fg-2">· {APP_DISPLAY_NAME.openclaw}</span>
-              </DialogTitle>
-            </DialogHeader>
-            <div className="shrink-0 px-6 pt-3">
-              <PageTabs
-                size="sm"
-                aria-label={t("appPage.openclawConfig")}
-                idPrefix="openclaw-config"
-                value={openclawConfigTab}
-                onValueChange={setOpenclawConfigTab}
-                items={[
-                  { value: "env", label: t("openclaw.env.title") },
-                  { value: "tools", label: t("openclaw.tools.title") },
-                  { value: "agents", label: t("openclaw.agents.title") },
-                ]}
-              />
-            </div>
-            <div
-              role="tabpanel"
-              aria-labelledby={`openclaw-config-${openclawConfigTab}`}
-              className="min-h-0 flex-1 overflow-y-auto scroll-stable"
-            >
-              {openclawConfigTab === "env" ? (
-                <EnvPanel />
-              ) : openclawConfigTab === "tools" ? (
-                <ToolsPanel />
-              ) : (
-                <AgentsDefaultsPanel />
-              )}
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
-      <AddProviderDialog
-        open={isAddOpen}
-        onOpenChange={setIsAddOpen}
-        appId={activeApp}
-        onSubmit={addProvider}
-        modeView={formModeView}
-      />
-
-      <EditProviderDialog
-        open={Boolean(editingProvider)}
-        provider={effectiveEditingProvider}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingProvider(null);
-          }
-        }}
-        onSubmit={handleEditProvider}
-        appId={activeApp}
-        isProxyTakeover={isCurrentAppTakeoverActive}
-        isCurrent={effectiveEditingProvider?.id === currentProviderId}
-        modeView={formModeView}
-      />
-
-      {effectiveUsageProvider && (
-        <UsageScriptModal
-          key={effectiveUsageProvider.id}
-          provider={effectiveUsageProvider}
-          appId={activeApp}
-          isOpen={Boolean(usageProvider)}
-          onClose={() => setUsageProvider(null)}
-          onSave={(script) => {
-            if (usageProvider) {
-              void saveUsageScript(usageProvider, script);
-            }
-          }}
-        />
-      )}
-
-      <ConfirmDialog
-        isOpen={Boolean(confirmAction)}
-        title={
-          confirmAction?.action === "remove"
-            ? t("confirm.removeProvider")
-            : t("confirm.deleteProvider")
+      <GoldenFingerProvider
+        localWorkspaces={workspaceStore.workspaces}
+        remoteWorkspaces={remoteNodes.workspaces}
+        localBots={botsStore.bots}
+        activeWorkspaceRoot={workspaceStore.activeRoot}
+        activeRemoteWorkspace={
+          selectedRemote?.kind === "workspace"
+            ? {
+                nodeId: selectedRemote.workspace.nodeId,
+                nodeName: selectedRemote.workspace.nodeName,
+                root: selectedRemote.workspace.root,
+              }
+            : null
         }
-        message={confirmActionMessage}
-        // 「移除」只是从应用配置里拿掉、PHI 里还留着，可以再加回去，不用红色
-        variant={confirmAction?.action === "remove" ? "info" : "destructive"}
-        onConfirm={() => void handleConfirmAction()}
-        onCancel={() => setConfirmAction(null)}
-      />
-
-      <ConfirmDialog
-        isOpen={pendingLeave !== null}
-        title={t("common.unsavedLeaveTitle")}
-        message={t("common.unsavedLeaveMessage")}
-        confirmText={t("common.unsavedLeaveConfirm")}
-        cancelText={t("common.unsavedLeaveCancel")}
-        zIndex="top"
-        onConfirm={() => {
-          const proceed = pendingLeave;
-          setPendingLeave(null);
-          discardUnsavedChanges();
-          proceed?.();
-        }}
-        onCancel={() => setPendingLeave(null)}
-      />
-
-      <ConfirmDialog
-        isOpen={launchDashboardOpen}
-        title={t("hermes.webui.launchConfirmTitle")}
-        message={t("hermes.webui.launchConfirmMessage")}
-        confirmText={t("hermes.webui.launchConfirmAction")}
-        variant="info"
-        onConfirm={() => {
-          setLaunchDashboardOpen(false);
-          void (async () => {
-            try {
-              await hermesApi.launchDashboard();
-              toast.success(t("hermes.webui.launching"));
-            } catch (error) {
-              toast.error(t("hermes.webui.launchFailed"), {
-                description: extractErrorMessage(error) || undefined,
-              });
+        onWorkspacesChanged={() => void workspaceStore.refresh()}
+        onOpenWorkspaceBoard={(wsRoot, wsNodeId) => {
+          if (wsNodeId) {
+            const target = remoteNodes.workspaces.find(
+              (r) => r.nodeId === wsNodeId && r.root === wsRoot,
+            );
+            if (target) {
+              setSelectedRemote({ kind: "workspace", workspace: target });
+              return;
             }
-          })();
+            openPageFromNav("inbox");
+            return;
+          }
+          setSelectedRemote(null);
+          workspaceStore.setActiveRoot(wsRoot);
+          setCurrentView(workspaceView("board"));
         }}
-        onCancel={() => setLaunchDashboardOpen(false)}
-      />
+      >
+        <div className="phi-glass-shell flex h-screen flex-col overflow-hidden text-fg-1 selection:bg-action-soft">
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <Sidebar
+              view={currentView}
+              bots={botsStore.bots}
+              botGroups={botsStore.groups}
+              liveBotStates={liveBotStates}
+              remoteBots={remoteNodes.bots}
+              remoteGroups={remoteNodes.groups}
+              remoteWorkspaces={remoteNodes.workspaces}
+              selectedRemoteKey={selectedRemoteKey}
+              onSelectRemoteBot={(rb) =>
+                setSelectedRemote({ kind: "bot", bot: rb })
+              }
+              onSelectRemoteGroup={(rg) =>
+                setSelectedRemote({ kind: "group", group: rg })
+              }
+              onSelectRemoteWorkspace={(rws) =>
+                setSelectedRemote({ kind: "workspace", workspace: rws })
+              }
+              onSelectBot={(id) => {
+                setSelectedRemote(null);
+                setPreferredBotThreadId(null);
+                openPageFromNav(botView(id));
+              }}
+              onSelectGroup={(id) => {
+                setSelectedRemote(null);
+                setPreferredBotThreadId(null);
+                openPageFromNav(groupView(id));
+              }}
+              onCreateBot={() => {
+                setEditingBot(null);
+                setBotEditorOpen(true);
+              }}
+              onEditBot={(b) => {
+                setEditingBot(b);
+                setBotEditorOpen(true);
+              }}
+              onDeleteBot={(id) => {
+                void botsStore
+                  .deleteBot(id)
+                  .then(() => {
+                    if (botIdFromView(currentViewRef.current) === id) {
+                      setCurrentView("routingOverview");
+                    }
+                    toast.success(t("bots.deleted"));
+                  })
+                  .catch((err) => toast.error(String(err)));
+              }}
+              onCreateGroup={() => {
+                setEditingGroup(null);
+                setGroupEditorOpen(true);
+              }}
+              onEditGroup={(g) => {
+                setEditingGroup(g);
+                setGroupEditorOpen(true);
+              }}
+              onDeleteGroup={(id) => {
+                void botsStore
+                  .deleteGroup(id)
+                  .then(() => {
+                    if (groupIdFromView(currentViewRef.current) === id) {
+                      setCurrentView("routingOverview");
+                    }
+                    toast.success(t("bots.groupDeleted"));
+                  })
+                  .catch((err) => toast.error(String(err)));
+              }}
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+              workspaces={workspaceStore.workspaces}
+              activeWorkspaceRoot={workspaceStore.activeRoot}
+              workspaceBadges={workspaceStore.badgesByRoot}
+              workspaceActivities={workspaceStore.activitiesByRoot}
+              onSelectWorkspace={selectWorkspace}
+              onSelectWorkspaceActivity={selectWorkspaceActivity}
+              onSelectWorkspaceThread={(root, thread) => {
+                if (managementBusyRef.current) return;
+                setSelectedRemote(null);
+                closeProviderPanels();
+                setActiveRoutingApp(null);
+                setActiveLocalApp(null);
+                setRouteAppRequest(null);
+                workspaceStore.setActiveRoot(root);
+                setPreferredBotThreadId(thread.id);
+                setCurrentView(
+                  thread.targetKind === "group"
+                    ? groupView(thread.targetId)
+                    : botView(thread.targetId),
+                );
+              }}
+              onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
+              onRemoveWorkspace={(root) =>
+                void handleRemoveWorkspaceFromSidebar(root)
+              }
+              onRevealWorkspace={handleRevealWorkspace}
+              onSelectPage={openPageFromNav}
+              onlineDeviceCount={remoteNodes.onlineNodeIds.length}
+              inboxAttentionCount={inboxSummary.attention}
+              inboxBreakdown={inboxSummary}
+              pinnedPlugins={pinnedPlugins}
+              appsUpdateAvailable={
+                checkToolUpdatesOnStartup && toolUpdatesAvailable
+              }
+            />
+            <main
+              ref={mainScrollRef}
+              id="content-area"
+              className="phi-glass-canvas relative isolate m-2 ms-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]"
+            >
+              {showEnvBanner && envConflicts.length > 0 && (
+                <EnvWarningBanner
+                  conflicts={envConflicts}
+                  onDismiss={() => {
+                    setShowEnvBanner(false);
+                    sessionStorage.setItem("env_banner_dismissed", "true");
+                  }}
+                  onDeleted={async () => {
+                    try {
+                      const allConflicts = await checkAllEnvConflicts();
+                      const flatConflicts =
+                        allConflicts && typeof allConflicts === "object"
+                          ? Object.values(allConflicts).flat()
+                          : [];
+                      setEnvConflicts(flatConflicts);
+                      if (flatConflicts.length === 0) {
+                        setShowEnvBanner(false);
+                      }
+                    } catch (error) {
+                      console.error(
+                        "[App] Failed to re-check conflicts after deletion:",
+                        error,
+                      );
+                    }
+                  }}
+                />
+              )}
+              <div
+                key={
+                  selectedRemoteKey ??
+                  (currentView === "settings"
+                    ? "settings"
+                    : isAppPage(currentView)
+                      ? "app"
+                      : workspaceTabFromView(currentView) !== null
+                        ? "workspace"
+                        : currentView)
+                }
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                {selectedRemote?.kind === "bot" ? (
+                  <RemoteBotChatView
+                    bot={selectedRemote.bot}
+                    remoteWorkspaces={remoteNodes.workspaces}
+                    preferredThreadId={preferredRemoteThreadId}
+                    onConsumedPreferredThread={() =>
+                      setPreferredRemoteThreadId(null)
+                    }
+                  />
+                ) : selectedRemote?.kind === "group" ? (
+                  <RemoteGroupChatView
+                    group={selectedRemote.group}
+                    remoteBots={remoteNodes.bots}
+                    remoteWorkspaces={remoteNodes.workspaces}
+                    preferredThreadId={preferredRemoteThreadId}
+                    onConsumedPreferredThread={() =>
+                      setPreferredRemoteThreadId(null)
+                    }
+                  />
+                ) : selectedRemote?.kind === "workspace" ? (
+                  <RemoteWorkspaceView
+                    workspace={selectedRemote.workspace}
+                    onOpenThread={(th) => {
+                      const nodeId = selectedRemote.workspace.nodeId;
+                      if (th.targetKind === "group") {
+                        const grp = remoteNodes.groups.find(
+                          (g) => g.nodeId === nodeId && g.id === th.targetId,
+                        );
+                        if (!grp) {
+                          toast.error("未找到对应的远端群组");
+                          return;
+                        }
+                        setPreferredRemoteThreadId(th.id);
+                        setSelectedRemote({ kind: "group", group: grp });
+                        return;
+                      }
+                      const bot = remoteNodes.bots.find(
+                        (b) => b.nodeId === nodeId && b.id === th.targetId,
+                      );
+                      if (!bot) {
+                        toast.error("未找到对应的远端 Bot");
+                        return;
+                      }
+                      setPreferredRemoteThreadId(th.id);
+                      setSelectedRemote({ kind: "bot", bot });
+                    }}
+                  />
+                ) : (
+                  renderContent()
+                )}
+              </div>
+            </main>
+          </div>
+          <TuiStatusBar
+            currentView={currentView}
+            selectedRemoteKind={selectedRemote?.kind ?? null}
+            onOpenHelp={() => setTuiHelpOpen(true)}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          />
+        </div>
+        <TuiKeybindLayer
+          helpOpen={tuiHelpOpen}
+          onHelpOpenChange={setTuiHelpOpen}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          currentView={selectedRemoteKey ?? currentView}
+        />
+        <TerminalCloseDialog workspace={terminals} />
+        <TerminalLaunchDialog workspace={terminals} />
 
-      <DeepLinkImportDialog />
-      <FirstRunNoticeDialog />
+        {configDirectoryApp && (
+          <ConfigDirectoryDialog
+            app={configDirectoryApp as DirectoryAppId}
+            open
+            onOpenChange={(open) => {
+              if (!open) setConfigDirectoryApp(null);
+            }}
+          />
+        )}
+
+        {openclawConfigOpen && (
+          <Dialog
+            open={openclawConfigOpen}
+            onOpenChange={setOpenclawConfigOpen}
+          >
+            <DialogContent
+              variant="fullscreen"
+              zIndex="top"
+              overlayClassName="bg-[hsl(var(--background))] backdrop-blur-0"
+              className="flex flex-col p-0 sm:rounded-none"
+            >
+              <DialogHeader className="border-b border-border">
+                <DialogTitle className="flex items-center gap-2 px-6 py-4 text-page">
+                  {t("appPage.openclawConfig")}
+                  <span className="text-fg-2">
+                    · {APP_DISPLAY_NAME.openclaw}
+                  </span>
+                </DialogTitle>
+              </DialogHeader>
+              <div className="shrink-0 px-6 pt-3">
+                <PageTabs
+                  size="sm"
+                  aria-label={t("appPage.openclawConfig")}
+                  idPrefix="openclaw-config"
+                  value={openclawConfigTab}
+                  onValueChange={setOpenclawConfigTab}
+                  items={[
+                    { value: "env", label: t("openclaw.env.title") },
+                    { value: "tools", label: t("openclaw.tools.title") },
+                    { value: "agents", label: t("openclaw.agents.title") },
+                  ]}
+                />
+              </div>
+              <div
+                role="tabpanel"
+                aria-labelledby={`openclaw-config-${openclawConfigTab}`}
+                className="min-h-0 flex-1 overflow-y-auto scroll-stable"
+              >
+                {openclawConfigTab === "env" ? (
+                  <EnvPanel />
+                ) : openclawConfigTab === "tools" ? (
+                  <ToolsPanel />
+                ) : (
+                  <AgentsDefaultsPanel />
+                )}
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
+        <AddProviderDialog
+          open={isAddOpen}
+          onOpenChange={setIsAddOpen}
+          appId={activeApp}
+          onSubmit={addProvider}
+          modeView={formModeView}
+        />
+
+        <EditProviderDialog
+          open={Boolean(editingProvider)}
+          provider={effectiveEditingProvider}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingProvider(null);
+            }
+          }}
+          onSubmit={handleEditProvider}
+          appId={activeApp}
+          isProxyTakeover={isCurrentAppTakeoverActive}
+          isCurrent={effectiveEditingProvider?.id === currentProviderId}
+          modeView={formModeView}
+        />
+
+        {effectiveUsageProvider && (
+          <UsageScriptModal
+            key={effectiveUsageProvider.id}
+            provider={effectiveUsageProvider}
+            appId={activeApp}
+            isOpen={Boolean(usageProvider)}
+            onClose={() => setUsageProvider(null)}
+            onSave={(script) => {
+              if (usageProvider) {
+                void saveUsageScript(usageProvider, script);
+              }
+            }}
+          />
+        )}
+
+        <ConfirmDialog
+          isOpen={Boolean(confirmAction)}
+          title={
+            confirmAction?.action === "remove"
+              ? t("confirm.removeProvider")
+              : t("confirm.deleteProvider")
+          }
+          message={confirmActionMessage}
+          // 「移除」只是从应用配置里拿掉、PHI 里还留着，可以再加回去，不用红色
+          variant={confirmAction?.action === "remove" ? "info" : "destructive"}
+          onConfirm={() => void handleConfirmAction()}
+          onCancel={() => setConfirmAction(null)}
+        />
+
+        <ConfirmDialog
+          isOpen={pendingLeave !== null}
+          title={t("common.unsavedLeaveTitle")}
+          message={t("common.unsavedLeaveMessage")}
+          confirmText={t("common.unsavedLeaveConfirm")}
+          cancelText={t("common.unsavedLeaveCancel")}
+          zIndex="top"
+          onConfirm={() => {
+            const proceed = pendingLeave;
+            setPendingLeave(null);
+            discardUnsavedChanges();
+            proceed?.();
+          }}
+          onCancel={() => setPendingLeave(null)}
+        />
+
+        <ConfirmDialog
+          isOpen={launchDashboardOpen}
+          title={t("hermes.webui.launchConfirmTitle")}
+          message={t("hermes.webui.launchConfirmMessage")}
+          confirmText={t("hermes.webui.launchConfirmAction")}
+          variant="info"
+          onConfirm={() => {
+            setLaunchDashboardOpen(false);
+            void (async () => {
+              try {
+                await hermesApi.launchDashboard();
+                toast.success(t("hermes.webui.launching"));
+              } catch (error) {
+                toast.error(t("hermes.webui.launchFailed"), {
+                  description: extractErrorMessage(error) || undefined,
+                });
+              }
+            })();
+          }}
+          onCancel={() => setLaunchDashboardOpen(false)}
+        />
+
+        <BotEditorDialog
+          open={botEditorOpen}
+          initialBot={editingBot}
+          workspaces={workspaceStore.workspaces}
+          onOpenChange={setBotEditorOpen}
+          onSave={async (draftBot) => {
+            const saved = await botsStore.saveBot(draftBot);
+            const wasCloneOrCreate = saved.id !== editingBot?.id;
+            if (
+              wasCloneOrCreate ||
+              !(
+                editingBot?.id &&
+                workspaceTabFromView(currentViewRef.current) !== null
+              )
+            ) {
+              openPageFromNav(botView(saved.id));
+            }
+            return saved;
+          }}
+        />
+
+        <GroupEditorDialog
+          open={groupEditorOpen}
+          initialGroup={editingGroup}
+          bots={botsStore.bots}
+          workspaces={workspaceStore.workspaces}
+          onOpenChange={setGroupEditorOpen}
+          onSave={async (draftGroup) => {
+            const saved = await botsStore.saveGroup(draftGroup);
+            if (
+              !(
+                editingGroup?.id &&
+                workspaceTabFromView(currentViewRef.current) !== null
+              )
+            ) {
+              openPageFromNav(groupView(saved.id));
+            }
+            return saved;
+          }}
+        />
+
+        <CommandPalette
+          open={commandPaletteOpen}
+          onOpenChange={setCommandPaletteOpen}
+          bots={botsStore.bots}
+          groups={botsStore.groups}
+          workspaces={workspaceStore.workspaces}
+          onSelectBot={(id) => {
+            setPreferredBotThreadId(null);
+            openPageFromNav(botView(id));
+          }}
+          onSelectGroup={(id) => {
+            setPreferredBotThreadId(null);
+            openPageFromNav(groupView(id));
+          }}
+          onSelectMessageHit={(hit) => {
+            setPreferredBotThreadId(hit.threadId);
+            openPageFromNav(
+              hit.targetKind === "group"
+                ? groupView(hit.targetId)
+                : botView(hit.targetId),
+            );
+          }}
+          onSelectWorkspace={selectWorkspace}
+          onCreateBot={() => {
+            setEditingBot(null);
+            setBotEditorOpen(true);
+          }}
+          onCreateGroup={() => {
+            setEditingGroup(null);
+            setGroupEditorOpen(true);
+          }}
+          onAddWorkspace={() => void handleAddWorkspaceFromSidebar()}
+          onSelectPage={openPageFromNav}
+        />
+
+        <DeepLinkImportDialog />
+        <FirstRunNoticeDialog />
+        <WhatsNewNotice />
+      </GoldenFingerProvider>
     </WindowControlsContext.Provider>
   );
 }

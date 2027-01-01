@@ -16,6 +16,7 @@ export interface ReaderContextValue {
   /** 当前高亮词：查找框打开时是查找词，否则是列表搜索词 */
   searchQuery?: string;
   onCopy: (text: string, message: string) => void;
+  onGoldenFinger?: (text: string, isSelection?: boolean) => void;
 }
 
 export const ReaderContext = createContext<ReaderContextValue>({

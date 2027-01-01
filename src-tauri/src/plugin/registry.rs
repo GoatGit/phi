@@ -353,11 +353,11 @@ pub(super) fn session_exit_hook_for_plugin(
 /// 所以「停用」与磁盘插件走同一条路，不需要另一套开关。
 fn builtin_plugins() -> Vec<LoadedPlugin> {
     [
-        ("report-card", "Report card", "report-card", 10),
-        ("task-board", "Super Agent", "task-board", 15),
+        ("report-card", "Report card", 10, true),
+        ("visual-studio", "Visual Studio", 15, false),
     ]
     .into_iter()
-    .map(|(id, name, panel, order)| LoadedPlugin {
+    .map(|(id, name, order, enabled)| LoadedPlugin {
         manifest: PluginManifest {
             id: id.to_string(),
             name: name.to_string(),
@@ -365,15 +365,16 @@ fn builtin_plugins() -> Vec<LoadedPlugin> {
             hooks: vec![PluginHook::Panel],
             kind: PluginKind::Feature,
             panel: Some(PanelDeclaration {
-                entry: panel.to_string(),
+                entry: id.to_string(),
                 title: None,
                 order: Some(order),
             }),
+            enabled_by_default: enabled,
             ..PluginManifest::default()
         },
         dir: PathBuf::new(),
         script: None,
-        enabled: true,
+        enabled,
         builtin: true,
     })
     .collect()
@@ -682,24 +683,40 @@ mod tests {
                     .map(|panel| panel.entry.as_str())
             })
             .collect();
-        assert_eq!(panels, ["report-card", "task-board"]);
+        assert_eq!(panels, ["report-card"]);
         // 功能插件不会进入请求管线
         assert!(registry.active_request_plugins().next().is_none());
 
-        // 停用只影响自己那一个面板，另一张照常挂上
+        // 停用后不再挂出面板，但清单仍在以便插件中心重新启用
         let mut disabled = PluginOverrides::default();
         disabled.set("report-card", false);
-        let registry =
-            PluginRegistry::discover(root.path(), &disabled).with_builtin_plugins(&disabled);
-        assert_eq!(registry.active_panels().count(), 1);
-        assert!(registry.get("task-board").is_some());
-
-        disabled.set("task-board", false);
         let registry =
             PluginRegistry::discover(root.path(), &disabled).with_builtin_plugins(&disabled);
         assert_eq!(registry.active_panels().count(), 0);
         // 停用只是不挂面板，清单还在，插件中心才能重新启用
         assert!(registry.get("report-card").is_some());
+    }
+
+    #[test]
+    fn visual_studio_requires_explicit_activation() {
+        let root = tempfile::tempdir().unwrap();
+        let mut overrides = PluginOverrides::default();
+        for enabled in [false, true, false] {
+            let registry =
+                PluginRegistry::discover(root.path(), &overrides).with_builtin_plugins(&overrides);
+            let plugin = registry.get("visual-studio").unwrap();
+            assert!(plugin.builtin);
+            assert!(plugin.manifest.validate().is_ok());
+            assert_eq!(plugin.enabled, enabled);
+            assert_eq!(
+                registry
+                    .active_panels()
+                    .any(|p| p.manifest.id == "visual-studio"),
+                enabled
+            );
+            assert!(registry.active_request_plugins().next().is_none());
+            overrides.set("visual-studio", !enabled);
+        }
     }
 
     #[test]
@@ -720,7 +737,7 @@ mod tests {
         let plugin = registry.get("report-card").expect("loaded");
         assert!(!plugin.builtin);
         assert_eq!(plugin.manifest.name, "Custom report card");
-        // 自定义的那一张顶掉内置的同 id 面板，另一张内置面板（任务看板）还在
-        assert_eq!(registry.active_panels().count(), 2);
+        // 自定义的那一张顶掉内置的同 id 面板（独立 task-board 已下线，仅保留 report-card）
+        assert_eq!(registry.active_panels().count(), 1);
     }
 }

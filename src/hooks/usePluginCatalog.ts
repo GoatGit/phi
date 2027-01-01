@@ -1,3 +1,4 @@
+import { isVisualPanel } from "@/components/plugins/visual/contract";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -6,12 +7,11 @@ import {
   Blocks,
   BookOpenCheck,
   ClipboardList,
-  Columns3,
   FileCode2,
   HandHeart,
   Network,
   ShieldCheck,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import type { ComponentType } from "react";
 import { pluginsApi, type PluginSummary } from "@/lib/api/plugins";
 
@@ -76,14 +76,6 @@ const CARD_DEFINITIONS: CardDefinition[] = [
     kind: "panel",
   },
   {
-    id: "task-board",
-    titleKey: "pluginCenter.cards.taskBoard.title",
-    descriptionKey: "pluginCenter.cards.taskBoard.description",
-    icon: Columns3,
-    order: 15,
-    kind: "panel",
-  },
-  {
     id: "session-baton",
     titleKey: "pluginCenter.cards.sessionBaton.title",
     descriptionKey: "pluginCenter.cards.sessionBaton.description",
@@ -145,6 +137,8 @@ export function pluginCenterEntries(
   t: TFunction,
 ): PluginCenterEntry[] {
   const remaining = new Map(plugins.map((plugin) => [plugin.id, plugin]));
+  // 独立 Super Agent（task-board）插件已退役，能力全面收归工作区内置看板与全局 Lead Bot
+  remaining.delete("task-board");
 
   const cards: PluginCenterEntry[] = CARD_DEFINITIONS.map((definition) => {
     const summary = remaining.get(definition.id) ?? null;
@@ -166,8 +160,10 @@ export function pluginCenterEntries(
     .sort((left, right) => left.name.localeCompare(right.name))
     .map((summary, index) => ({
       id: summary.id,
-      title: summary.name,
-      description: summary.description,
+      title: isVisualPanel(summary) ? t("visual.title") : summary.name,
+      description: isVisualPanel(summary)
+        ? t("visual.description")
+        : summary.description,
       icon: Blocks,
       order: DISCOVERED_ORDER_BASE + index,
       kind: "plugin" as const,

@@ -123,3 +123,14 @@ section / title / page / metric`）。页面内的层级约定：
 - [ ] 空态是否只有一个主按钮？
 - [ ] 深色模式下 `--*-soft` 是否仍然可读？
 - [ ] 键盘焦点、`aria` 名称、`prefers-reduced-motion` 是否仍然成立？
+
+## 10. 液态玻璃四层表面（macOS / Windows 原生材质）
+
+借鉴 macOS Liquid Glass 与 Orca 桌面材质，桌面外壳按四层景深收敛，全部定义在 `src/index.css`（不增加单页自定义玻璃样式）：
+
+| 层级 | 类名 / Token | 职责与边界 |
+| --- | --- | --- |
+| 1. 通透外壳与侧栏 | `.phi-glass-shell` / `.phi-glass-sidebar` | macOS 通过 `Effect::UnderWindowBackground`（Windows 11 为 `Acrylic`）透出桌面柔和光影；非 Tauri/Linux 或 `prefers-reduced-transparency` 自动回退实底 |
+| 2. 悬浮圆角工作区岛 | `.phi-glass-canvas` / `.phi-glass-header` | `#content-area` 以 `rounded-[14px]` 浮于玻璃外壳之上，配 1px 镜面高光描边与高对比底色，确保正文与 Ghostty 终端清晰可读 |
+| 3. 镜面交互控件 | `.phi-glass-pill` / `.phi-glass-surface` / `.phi-glass-btn-*` | 侧栏选中项、用量胶囊、分段滑块、卡片与按钮统一带 1px 顶部高光线，仍遵守「一屏一处实心色块」与品牌橙克制约束 |
+| 4. 悬浮玻璃弹层 | `.phi-glass-popover` / `.tray-panel` | `Dialog`、`Sheet`、`DropdownMenu`、`Popover`、`Select` 与托盘面板共享 `blur(28px) saturate(190%)` 与深投影 |

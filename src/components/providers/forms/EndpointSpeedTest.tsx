@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Zap, Loader2, Plus, X, AlertCircle, Save } from "lucide-react";
+import {
+  Zap,
+  Loader2,
+  Plus,
+  X,
+  AlertCircle,
+  Save,
+} from "@/components/icons/phiIconSet";
 import type { AppId } from "@/lib/api";
 import { vscodeApi } from "@/lib/api/vscode";
 import { Button } from "@/components/ui/button";
@@ -14,6 +21,7 @@ const ENDPOINT_TIMEOUT_SECS: Record<AppId, number> = {
   claude: 8,
   "claude-desktop": 8,
   gemini: 8,
+  antigravity: 8,
   grokbuild: 12,
   opencode: 8,
   openclaw: 8,
@@ -165,8 +173,8 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
 
             const existing = map.get(sanitized);
             if (existing) {
-              // URL 已存在，更新 isCustom 为 true（因为它在数据库中）
-              existing.isCustom = true;
+              // URL 已存在，返回新对象避免原地 mutate React state
+              map.set(sanitized, { ...existing, isCustom: true });
             } else {
               // URL 不存在，添加新条目
               map.set(sanitized, {

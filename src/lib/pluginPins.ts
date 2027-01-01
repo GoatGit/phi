@@ -15,13 +15,16 @@ export const MAX_PINNED_PLUGINS = 12;
 /**
  * 首次启动时钉在侧栏的插件。
  *
- * 只在本地完全没存过偏好（storage key 不存在）时给一次：用户取消钉住之后
- * 存的是空数组，这个默认值不会再冒出来把侧栏改回去。
+ * 侧栏主体改为工作区列表后，每个工作区自带智能体/看板与审阅入口，因此不再
+ * 默认把 `task-board` 钉在顶部重复占位；用户仍可按需在插件中心手动钉住。
  */
-export const DEFAULT_PINNED_PLUGINS: readonly string[] = ["task-board"];
+export const DEFAULT_PINNED_PLUGINS: readonly string[] = [];
 
 /** 后端插件 id 的字符集；顺手挡住被手改成路径/空白之类的东西。 */
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/** 已退役的独立插件 ID：读取旧本地偏好时自动过滤，不再占侧栏位置。 */
+const RETIRED_PLUGIN_IDS = new Set(["task-board", "mcp-router"]);
 
 function normalize(ids: unknown): string[] {
   if (!Array.isArray(ids)) return [];
@@ -29,6 +32,7 @@ function normalize(ids: unknown): string[] {
   const normalized: string[] = [];
   for (const id of ids) {
     if (typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)) continue;
+    if (RETIRED_PLUGIN_IDS.has(id)) continue;
     if (seen.has(id)) continue;
     seen.add(id);
     normalized.push(id);

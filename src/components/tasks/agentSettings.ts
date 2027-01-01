@@ -41,7 +41,7 @@ export function resolveRouterAgents(
 ): RouterAgent[] {
   if (!settings) return [];
   const explicit = settings.agents ?? [];
-  const legacy = settings.workerApps
+  const legacy = (settings.workerApps ?? [])
     .filter((id) => !explicit.some((agent) => agent.id === id))
     .map((appId) => ({
       ...blankAgent(appId),

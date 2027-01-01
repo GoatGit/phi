@@ -16,6 +16,8 @@ pub struct McpApps {
     #[serde(default)]
     pub gemini: bool,
     #[serde(default)]
+    pub antigravity: bool,
+    #[serde(default)]
     pub grokbuild: bool,
     #[serde(default)]
     pub opencode: bool,
@@ -40,6 +42,7 @@ impl McpApps {
             AppType::Pi => self.pi,
             AppType::ClaudeDesktop => false,
             AppType::Zcode => false, // ZCode 暂不支持 PHI 的 MCP 注入
+            AppType::Antigravity => self.antigravity,
         }
     }
 
@@ -57,6 +60,7 @@ impl McpApps {
             AppType::Pi => self.pi = enabled,
             AppType::ClaudeDesktop => {} // Claude Desktop 3P provider config doesn't support MCP here
             AppType::Zcode => {}         // ZCode 暂不支持 PHI 的 MCP 注入
+            AppType::Antigravity => self.antigravity = enabled,
         }
     }
 
@@ -71,6 +75,9 @@ impl McpApps {
         }
         if self.gemini {
             apps.push(AppType::Gemini);
+        }
+        if self.antigravity {
+            apps.push(AppType::Antigravity);
         }
         if self.grokbuild {
             apps.push(AppType::GrokBuild);
@@ -95,6 +102,7 @@ impl McpApps {
         !self.claude
             && !self.codex
             && !self.gemini
+            && !self.antigravity
             && !self.grokbuild
             && !self.opencode
             && !self.hermes
@@ -114,6 +122,8 @@ pub struct SkillApps {
     pub codex: bool,
     #[serde(default)]
     pub gemini: bool,
+    #[serde(default)]
+    pub antigravity: bool,
     #[serde(default)]
     pub grokbuild: bool,
     #[serde(default)]
@@ -139,6 +149,7 @@ impl SkillApps {
             AppType::OpenClaw => false, // OpenClaw doesn't support Skills
             AppType::ClaudeDesktop => false,
             AppType::Zcode => false, // ZCode 暂不支持 PHI 的 Skills 同步
+            AppType::Antigravity => self.antigravity,
         }
     }
 
@@ -156,6 +167,7 @@ impl SkillApps {
             AppType::OpenClaw => {} // OpenClaw doesn't support Skills, ignore
             AppType::ClaudeDesktop => {} // Claude Desktop 3P profiles don't use PHI skill sync
             AppType::Zcode => {}    // ZCode 暂不支持 PHI 的 Skills 同步
+            AppType::Antigravity => self.antigravity = enabled,
         }
     }
 
@@ -170,6 +182,9 @@ impl SkillApps {
         }
         if self.gemini {
             apps.push(AppType::Gemini);
+        }
+        if self.antigravity {
+            apps.push(AppType::Antigravity);
         }
         if self.grokbuild {
             apps.push(AppType::GrokBuild);
@@ -194,6 +209,7 @@ impl SkillApps {
         !self.claude
             && !self.codex
             && !self.gemini
+            && !self.antigravity
             && !self.grokbuild
             && !self.opencode
             && !self.hermes
@@ -413,6 +429,7 @@ pub enum AppType {
     ClaudeDesktop,
     Codex,
     Gemini,
+    Antigravity,
     GrokBuild,
     OpenCode,
     OpenClaw,
@@ -429,6 +446,7 @@ impl AppType {
             AppType::ClaudeDesktop => "claude-desktop",
             AppType::Codex => "codex",
             AppType::Gemini => "gemini",
+            AppType::Antigravity => "antigravity",
             AppType::GrokBuild => "grokbuild",
             AppType::OpenCode => "opencode",
             AppType::OpenClaw => "openclaw",
@@ -457,6 +475,8 @@ impl AppType {
     }
 
     pub fn supports_local_proxy(&self) -> bool {
+        // Antigravity CLI 经 Attachment::Provider 以「PHI」供应商行接入本地网关
+        // （与 Claude Desktop / OpenCode / Pi / MCode 同路径），不走模式控制器的文件接管。
         matches!(
             self,
             AppType::Claude | AppType::Codex | AppType::Gemini | AppType::GrokBuild
@@ -470,6 +490,7 @@ impl AppType {
             AppType::ClaudeDesktop,
             AppType::Codex,
             AppType::Gemini,
+            AppType::Antigravity,
             AppType::GrokBuild,
             AppType::OpenCode,
             AppType::OpenClaw,
@@ -492,6 +513,7 @@ impl FromStr for AppType {
             "claude-desktop" | "claude_desktop" | "claudedesktop" => Ok(AppType::ClaudeDesktop),
             "codex" => Ok(AppType::Codex),
             "gemini" => Ok(AppType::Gemini),
+            "antigravity" | "agy" | "antigravity-cli" => Ok(AppType::Antigravity),
             "grokbuild" | "grok-build" | "grok_build" | "grok" => Ok(AppType::GrokBuild),
             "opencode" => Ok(AppType::OpenCode),
             "openclaw" => Ok(AppType::OpenClaw),
@@ -501,8 +523,8 @@ impl FromStr for AppType {
             "zcode" => Ok(AppType::Zcode),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, zcode。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, zcode."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, antigravity, grokbuild, opencode, openclaw, hermes, pi, mcode, zcode。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, antigravity, grokbuild, opencode, openclaw, hermes, pi, mcode, zcode."),
             )),
         }
     }
@@ -538,6 +560,7 @@ impl CommonConfigSnippets {
             AppType::ClaudeDesktop => None,
             AppType::Codex => self.codex.as_ref(),
             AppType::Gemini => self.gemini.as_ref(),
+            AppType::Antigravity => None,
             AppType::GrokBuild => None,
             AppType::OpenCode => self.opencode.as_ref(),
             AppType::OpenClaw => self.openclaw.as_ref(),
@@ -553,6 +576,7 @@ impl CommonConfigSnippets {
             AppType::ClaudeDesktop => {}
             AppType::Codex => self.codex = snippet,
             AppType::Gemini => self.gemini = snippet,
+            AppType::Antigravity => {}
             AppType::GrokBuild => {}
             AppType::OpenCode => self.opencode = snippet,
             AppType::OpenClaw => self.openclaw = snippet,
@@ -883,7 +907,7 @@ impl MultiAppConfig {
             AppType::Hermes => &mut config.prompts.hermes.prompts,
             // Pi was added after prompts moved to SQLite. Keeping it out of
             // this legacy config avoids a second, unused prompt state.
-            AppType::Pi | AppType::Mcode => return Ok(false),
+            AppType::Pi | AppType::Mcode | AppType::Antigravity => return Ok(false),
             AppType::Zcode => return Ok(false), // ZCode 是累加式新应用，无旧版 prompts 配置
         };
 
@@ -925,6 +949,7 @@ impl MultiAppConfig {
                 AppType::Codex => &self.mcp.codex.servers,
                 AppType::Gemini => &self.mcp.gemini.servers,
                 AppType::GrokBuild => continue,
+                AppType::Antigravity => continue, // agy 的 MCP 走 `agy mcp`，暂不在此迁移
                 AppType::OpenCode => &self.mcp.opencode.servers,
                 AppType::OpenClaw => continue, // OpenClaw MCP is still in development, skip
                 AppType::Hermes => continue,   // Hermes didn't exist in v3.6.x, skip

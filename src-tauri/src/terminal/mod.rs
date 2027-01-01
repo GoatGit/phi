@@ -1,6 +1,6 @@
 //! Session metadata is backend-owned. Native objects never cross an IPC or
 //! worker-thread boundary. Navigation only changes presentation, not ownership.
-mod launch;
+pub(crate) mod launch;
 #[cfg(target_os = "macos")]
 pub(crate) use launch::{prepare_worker, ExitHookEnv};
 #[cfg(target_os = "macos")]
@@ -83,7 +83,7 @@ pub(crate) fn session_exists(id: &str) -> bool {
 /// 回归用例需要同一个前提，又不想为了它起一个真 PTY。
 #[cfg(test)]
 pub(crate) fn register_test_session(id: &str) {
-    let mut state = registry().lock().unwrap();
+    let mut state = registry().lock().unwrap_or_else(|e| e.into_inner());
     state.sessions.push(Snapshot {
         id: id.to_string(),
         app_id: "claude".into(),
@@ -102,7 +102,7 @@ pub(crate) fn register_test_session(id: &str) {
 /// 找不到会话视为已关，返回 Ok。
 pub(crate) fn close_by_id(id: &str) -> Result<(), String> {
     let generation = {
-        let mut state = registry().lock().unwrap();
+        let mut state = registry().lock().unwrap_or_else(|e| e.into_inner());
         let Some(session) = state.sessions.iter().find(|session| session.id == id) else {
             return Ok(());
         };
@@ -176,7 +176,7 @@ fn unique_title_of(state: &Registry, app_id: &str, base: &str) -> String {
 #[cfg(target_os = "macos")]
 fn transition(id: &str, generation: u32, phase: &str, error: Option<String>) {
     let updated = {
-        let mut registry = registry().lock().unwrap();
+        let mut registry = registry().lock().unwrap_or_else(|e| e.into_inner());
         let Some(session) = registry
             .sessions
             .iter_mut()
@@ -214,7 +214,11 @@ pub fn terminal_capabilities(window: tauri::WebviewWindow) -> Result<Capabilitie
 #[tauri::command]
 pub fn terminal_list(window: tauri::WebviewWindow) -> Result<Vec<Snapshot>, String> {
     authorize(&window)?;
-    Ok(registry().lock().unwrap().sessions.clone())
+    Ok(registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .clone())
 }
 #[tauri::command]
 pub fn terminal_create(
@@ -237,7 +241,7 @@ pub fn terminal_create(
     let theme_config = themes::resolve(theme.as_deref().unwrap_or("auto"), dark)?;
     APP.get_or_init(|| window.app_handle().clone());
     let snapshot = {
-        let mut state = registry().lock().unwrap();
+        let mut state = registry().lock().unwrap_or_else(|e| e.into_inner());
         if state.closing {
             return Err("application-exiting".into());
         }
@@ -278,12 +282,50 @@ pub fn terminal_create(
     begin_start(window, snapshot.clone());
     Ok(snapshot)
 }
+/// Antigravity CLI 的凭据与端点只从进程环境读，所以托管终端启动它时，把当前供应商的
+/// 这两个变量注入子进程；其他应用不注入。
+pub(crate) fn antigravity_launch_env(
+    handle: &tauri::AppHandle,
+    app_id: &str,
+) -> Vec<(String, String)> {
+    if app_id != "antigravity" {
+        return Vec::new();
+    }
+    let state = handle.state::<crate::store::AppState>();
+    let app = crate::app_config::AppType::Antigravity;
+    // 正在用的是哪一行要经 provider_for 取：代理接管时那是路由行，否则才是直连行。
+    let current = match crate::mode::current::provider_for(
+        state.db.as_ref(),
+        &app,
+        crate::mode::current::Purpose::InUse,
+    ) {
+        Ok(current) => current,
+        Err(error) => {
+            log::warn!("读取 antigravity 当前供应商失败，跳过环境注入: {error}");
+            return Vec::new();
+        }
+    };
+    let Some(current) = current else {
+        return Vec::new();
+    };
+    match state.db.get_provider_by_id(&current, "antigravity") {
+        Ok(Some(provider)) => crate::antigravity_config::launch_env(&provider.settings_config),
+        Ok(None) => Vec::new(),
+        Err(error) => {
+            log::warn!("读取 antigravity 当前供应商失败，跳过环境注入: {error}");
+            Vec::new()
+        }
+    }
+}
+
 fn begin_start(window: tauri::WebviewWindow, session: Snapshot) {
     #[cfg(target_os = "macos")]
     {
         let plan_session = session.clone();
+        let handle = window.app_handle().clone();
         begin_start_with(window, session, move || {
             let journal = crate::exit_hook::journal_path();
+            let extra_env = antigravity_launch_env(&handle, &plan_session.app_id);
             // 每个托管会话都记账：接棒的第一手事实是 CLI 自己的退出码。
             launch::prepare_with(
                 &plan_session.app_id,
@@ -293,6 +335,7 @@ fn begin_start(window: tauri::WebviewWindow, session: Snapshot) {
                     terminal_id: &plan_session.id,
                     journal: &journal,
                 }),
+                extra_env,
             )
         });
     }
@@ -332,7 +375,7 @@ where
         };
         let _ = app.run_on_main_thread(move || {
             let (valid, theme) = {
-                let state = registry().lock().unwrap();
+                let state = registry().lock().unwrap_or_else(|e| e.into_inner());
                 let valid = !state.closing
                     && state.sessions.iter().any(|s| {
                         s.id == session.id
@@ -391,7 +434,7 @@ pub(crate) fn open_viewer(
     launch::validate_directory(cwd)?;
     APP.get_or_init(|| app.clone());
     let snapshot = {
-        let mut state = registry().lock().unwrap();
+        let mut state = registry().lock().unwrap_or_else(|e| e.into_inner());
         if state.closing {
             return Err("application-exiting".into());
         }
@@ -453,7 +496,7 @@ pub(crate) fn resume_spawn(
     launch::parse_arguments(arguments)?;
     APP.get_or_init(|| app.clone());
     let snapshot = {
-        let mut state = registry().lock().unwrap();
+        let mut state = registry().lock().unwrap_or_else(|e| e.into_inner());
         if state.closing {
             return Err("application-exiting".into());
         }
@@ -495,7 +538,7 @@ pub fn terminal_restart(
 ) -> Result<Snapshot, String> {
     authorize(&window)?;
     let snapshot = {
-        let mut registry = registry().lock().unwrap();
+        let mut registry = registry().lock().unwrap_or_else(|e| e.into_inner());
         if registry.closing {
             return Err("application-exiting".into());
         }
@@ -528,7 +571,7 @@ pub fn terminal_close(
 ) -> Result<(), String> {
     authorize(&window)?;
     {
-        let mut registry = registry().lock().unwrap();
+        let mut registry = registry().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(session) = registry.sessions.iter().find(|s| s.id == id) {
             if session.generation != generation {
                 return Err("stale-session".into());
@@ -609,7 +652,7 @@ pub fn terminal_present(
         return Err("invalid-terminal-overlays".into());
     }
     {
-        let mut registry = registry().lock().unwrap();
+        let mut registry = registry().lock().unwrap_or_else(|e| e.into_inner());
         registry.theme = Some((p.dark, theme_config.to_owned()));
         if let Some(id) = &p.id {
             if !registry.sessions.iter().any(|s| &s.id == id) {
@@ -649,7 +692,7 @@ pub fn confirm_quit() -> bool {
     true
 }
 pub fn shutdown_main_thread() {
-    registry().lock().unwrap().closing = true;
+    registry().lock().unwrap_or_else(|e| e.into_inner()).closing = true;
     #[cfg(target_os = "macos")]
     native::shutdown();
 }
@@ -658,7 +701,11 @@ pub fn hide_main_thread() {
     native::hide();
 }
 pub fn has_sessions() -> bool {
-    !registry().lock().unwrap().sessions.is_empty()
+    !registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .is_empty()
 }
 pub async fn prepare_restart(app: &tauri::AppHandle) -> Result<bool, String> {
     let (send, receive) = tokio::sync::oneshot::channel();

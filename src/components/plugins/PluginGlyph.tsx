@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/components/icons/phiIconSet";
 import { cn } from "@/lib/utils";
 import { pluginIdentity } from "./pluginIdentity";
 

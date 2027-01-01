@@ -9,7 +9,7 @@ import {
   MoreHorizontal,
   RefreshCw,
   Search,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { ConfirmDialog } from "@/components/ConfirmDialog";

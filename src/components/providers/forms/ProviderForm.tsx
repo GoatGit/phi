@@ -360,6 +360,11 @@ function ProviderFormFull({
 
   const { t } = useTranslation();
   const isEditMode = Boolean(initialData);
+  // Gemini 协议家族：Gemini CLI 与其继任者 Antigravity CLI 共用一套表单与载荷形状
+  // （供应商行都是一个 `env`：端点 + Key + 模型）。差别只在 agy 没有 settings.json
+  // 的「扩展配置」这层，所以载荷里不写 `config`、编辑器也不提供那一栏。
+  const isAntigravity = appId === "antigravity";
+  const isGeminiFamily = appId === "gemini" || isAntigravity;
   const initialCodexOfficialIdentity =
     appId === "codex" && initialData
       ? resolveCodexOfficialIdentity(appId, {
@@ -471,7 +476,7 @@ function ProviderFormFull({
             )
           : appId === "codex"
             ? CODEX_DEFAULT_CONFIG
-            : appId === "gemini"
+            : isGeminiFamily
               ? GEMINI_DEFAULT_CONFIG
               : appId === "opencode"
                 ? OPENCODE_DEFAULT_CONFIG
@@ -882,7 +887,7 @@ function ProviderFormFull({
         id: `codex-${index}`,
         preset,
       }));
-    } else if (appId === "gemini") {
+    } else if (isGeminiFamily) {
       return geminiProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `gemini-${index}`,
         preset,
@@ -993,7 +998,7 @@ function ProviderFormFull({
     resetGeminiConfig,
     envStringToObj,
   } = useGeminiConfigState({
-    initialData: appId === "gemini" ? initialData : undefined,
+    initialData: isGeminiFamily ? initialData : undefined,
   });
 
   const projectGeminiDraft = useCallback(
@@ -1013,10 +1018,10 @@ function ProviderFormFull({
   projectGeminiDraftRef.current = projectGeminiDraft;
 
   useEffect(() => {
-    if (appId === "gemini" && !initialData && selectedPresetId === "custom") {
+    if (isGeminiFamily && !initialData && selectedPresetId === "custom") {
       projectGeminiDraftRef.current({}, {});
     }
-  }, [appId, initialData, selectedPresetId]);
+  }, [isGeminiFamily, initialData, selectedPresetId]);
 
   const updateGeminiEnvField = useCallback(
     (
@@ -1613,7 +1618,7 @@ function ProviderFormFull({
           );
         }
       }
-      if (appId === "gemini") {
+      if (isGeminiFamily) {
         if (!geminiBaseUrl.trim()) {
           issues.push(
             t("providerForm.endpointRequired", {
@@ -1705,14 +1710,16 @@ function ProviderFormFull({
       } catch (err) {
         settingsConfig = values.settingsConfig.trim();
       }
-    } else if (appId === "gemini") {
+    } else if (isGeminiFamily) {
       try {
         const envObj = envStringToObj(geminiEnv);
-        const configObj = geminiConfig.trim() ? JSON.parse(geminiConfig) : {};
-        const combined = {
-          env: envObj,
-          config: configObj,
-        };
+        // agy 没有「扩展配置」这层：只存 env，免得存一份从不写出去的死配置。
+        const combined = isAntigravity
+          ? { env: envObj }
+          : {
+              env: envObj,
+              config: geminiConfig.trim() ? JSON.parse(geminiConfig) : {},
+            };
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
         settingsConfig = values.settingsConfig.trim();
@@ -2130,7 +2137,7 @@ function ProviderFormFull({
         );
         projectCodexDraft(template.auth, template.config);
       }
-      if (appId === "gemini") {
+      if (isGeminiFamily) {
         resetGeminiConfig({}, {});
         projectGeminiDraft({}, {});
       }
@@ -2194,7 +2201,7 @@ function ProviderFormFull({
       return;
     }
 
-    if (appId === "gemini") {
+    if (isGeminiFamily) {
       const preset = entry.preset as GeminiProviderPreset;
       const env = (preset.settingsConfig as any)?.env ?? {};
       const config = (preset.settingsConfig as any)?.config ?? {};
@@ -2717,7 +2724,7 @@ function ProviderFormFull({
             />
           )}
 
-          {appId === "gemini" && (
+          {isGeminiFamily && (
             <GeminiFormFields
               providerId={providerId}
               shouldShowApiKey={shouldShowApiKey(
@@ -2854,9 +2861,10 @@ function ProviderFormFull({
               />
               {settingsConfigErrorField}
             </>
-          ) : appId === "gemini" ? (
+          ) : isGeminiFamily ? (
             <>
               <GeminiConfigEditor
+                variant={isAntigravity ? "antigravity" : "gemini"}
                 envValue={geminiEnv}
                 configValue={geminiConfig}
                 onEnvChange={handleGeminiEnvChange}

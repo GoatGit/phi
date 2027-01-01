@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  Pencil,
+  Plus,
+  Trash2,
+} from "@/components/icons/phiIconSet";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { getAppLabel } from "@/config/appConfig";
 import {
@@ -40,20 +45,15 @@ import {
 interface ResourcePoolSectionProps {
   catalog: GatewayCatalog;
   onOpenPolicy?: (id: string) => void;
-  /** 新建弹窗由页头按钮控制（受控）。 */
-  createOpen: boolean;
-  onCreateOpenChange: (open: boolean) => void;
 }
 
 export function ResourcePoolSection({
   catalog,
   onOpenPolicy,
-  createOpen,
-  onCreateOpenChange,
 }: ResourcePoolSectionProps) {
   const { t } = useTranslation();
   const describeError = useGatewayErrorMessage();
-  const setCreateOpen = onCreateOpenChange;
+  const [createOpen, setCreateOpen] = useState(false);
   const [editorTarget, setEditorTarget] = useState<GatewaySupplier | null>(
     null,
   );
@@ -348,6 +348,11 @@ export function ResourcePoolSection({
           count: deleteTarget
             ? catalog.policies.filter((p) =>
                 p.candidates.some((c) => c.supplierId === deleteTarget.id),
+              ).length +
+              (catalog.groups ?? []).filter(
+                (g) =>
+                  g.members.some((m) => m.supplierId === deleteTarget.id) ||
+                  g.classifier?.supplierId === deleteTarget.id,
               ).length
             : 0,
         })}

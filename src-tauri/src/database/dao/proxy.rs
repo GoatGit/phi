@@ -252,7 +252,7 @@ impl Database {
             match app_type {
                 "claude" => (6, 90, 180, 8, 3, 90, 0.7, 15),
                 "codex" => (3, 60, 120, 4, 2, 60, 0.6, 10),
-                "gemini" => (5, 60, 120, 4, 2, 60, 0.6, 10),
+                "gemini" | "antigravity" => (5, 60, 120, 4, 2, 60, 0.6, 10),
                 "grokbuild" => (3, 60, 120, 4, 2, 60, 0.6, 10),
                 _ => (3, 60, 120, 4, 2, 60, 0.6, 10), // 默认值
             };
@@ -541,8 +541,13 @@ impl Database {
             // 成功：重置失败计数
             (1, 0)
         } else {
-            // 失败：增加失败计数
-            let failures = current.unwrap_or(0) + 1;
+            // 失败：增加失败计数（仅 QueryReturnedNoRows 视为 0，DB 错误向上返回）
+            let prev = match current {
+                Ok(n) => n,
+                Err(rusqlite::Error::QueryReturnedNoRows) => 0,
+                Err(e) => return Err(AppError::Database(e.to_string())),
+            };
+            let failures = prev + 1;
             // 使用传入的阈值而非硬编码
             let healthy = if failures >= failure_threshold { 0 } else { 1 };
             (healthy, failures)

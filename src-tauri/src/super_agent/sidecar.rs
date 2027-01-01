@@ -74,7 +74,7 @@ pub(crate) trait Channel: Send {
 pub(crate) struct StdioChannel {
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
-    stdout: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
 }
 
 impl StdioChannel {
@@ -106,7 +106,7 @@ impl StdioChannel {
         Ok(Self {
             child,
             stdin,
-            stdout: tokio::io::BufReader::new(stdout).lines(),
+            stdout: tokio::io::BufReader::new(stdout),
         })
     }
 }
@@ -131,18 +131,24 @@ impl Channel for StdioChannel {
 
     fn recv<'a>(&'a mut self) -> BoxFuture<'a, Result<Option<String>, String>> {
         Box::pin(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncReadExt};
             loop {
-                match self.stdout.next_line().await {
-                    Ok(Some(line)) => {
-                        if line.trim().is_empty() {
-                            continue; // 空行不是帧，跳过比判协议错更宽容。
-                        }
-                        if line.len() > MAX_LINE {
+                let mut buf = Vec::new();
+                let mut limited = (&mut self.stdout).take((MAX_LINE + 1) as u64);
+                match limited.read_until(b'\n', &mut buf).await {
+                    Ok(0) => return Ok(None),
+                    Ok(_) => {
+                        if buf.len() > MAX_LINE {
                             return Err("frame too large".into());
                         }
-                        return Ok(Some(line));
+                        let line = String::from_utf8(buf)
+                            .map_err(|error| format!("read-utf8: {error}"))?;
+                        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+                        if trimmed.trim().is_empty() {
+                            continue; // 空行不是帧，跳过比判协议错更宽容。
+                        }
+                        return Ok(Some(trimmed.to_string()));
                     }
-                    Ok(None) => return Ok(None),
                     Err(error) => return Err(format!("read: {error}")),
                 }
             }
@@ -176,6 +182,28 @@ enum Inbound {
 #[derive(Deserialize)]
 #[serde(tag = "type")]
 enum DiscussionInbound {
+    #[serde(rename = "discussion.delta")]
+    Delta {
+        #[serde(default)]
+        delta: String,
+        #[serde(rename = "fullText", default)]
+        full_text: String,
+    },
+    #[serde(rename = "discussion.step")]
+    Step {
+        #[serde(rename = "stepIndex", default)]
+        step_index: u64,
+        #[serde(default)]
+        state: String,
+        #[serde(rename = "toolName", default)]
+        tool_name: String,
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(rename = "durationMs", default)]
+        duration_ms: Option<i64>,
+    },
     #[serde(rename = "discussion.reply")]
     Reply {
         #[serde(default)]
@@ -208,11 +236,16 @@ impl ToolError {
 /// sidecar 版 episode。每次 run 起一个新进程：一个进程只服务一次 tick，
 /// 这样上一轮残留的状态（模型上下文、半截工具调用）不会污染下一轮。
 pub(crate) struct SidecarEpisode {
+    bot_id: Option<String>,
     program: String,
     args: Vec<String>,
-    deadline: Duration,
+    deadline: Option<Duration>,
     /// 交给模型的名字。没有它就用确定性策略——网关没起来时也走这条。
     model: Option<String>,
+    /// 推理级别覆盖（`low` / `medium` / `high` / `xhigh` / `max`）。
+    reasoning_effort: Option<String>,
+    /// Bot 对话时允许挂载的 HTTP MCP 连接器列表。为空则保持纯文本讨论（无工具）。
+    mcp_servers: Vec<Value>,
     /// 测试用：不真的起进程。
     factory: Option<Factory>,
 }
@@ -222,13 +255,27 @@ impl SidecarEpisode {
         Self {
             program: program.into(),
             args,
-            deadline,
+            deadline: Some(deadline),
             model: None,
+            reasoning_effort: None,
+            bot_id: None,
+            mcp_servers: Vec::new(),
             factory: None,
         }
     }
 
+    /// 挂载 Bot 授权的 HTTP MCP 连接器工具列表。
+    pub(crate) fn with_mcp_servers(mut self, servers: Vec<Value>) -> Self {
+        self.mcp_servers = servers;
+        self
+    }
+
     /// 指定模型名。真正能不能问成，还要看 phi 的网关是否在监听。
+    pub(crate) fn with_bot(mut self, id: &str) -> Self {
+        self.bot_id = Some(id.to_owned());
+        self
+    }
+
     pub(crate) fn with_model(mut self, model: impl Into<String>) -> Self {
         let model = model.into();
         if !model.trim().is_empty() {
@@ -237,9 +284,24 @@ impl SidecarEpisode {
         self
     }
 
+    /// 指定三方模型推理级别（透传给 sidecar / OpenAI 兼容端点）。
+    pub(crate) fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
+        self.reasoning_effort = effort
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| matches!(e.as_str(), "low" | "medium" | "high" | "xhigh" | "max"));
+        self
+    }
+
     /// 换一个墙钟上限。讨论等在人的面前，比一轮 tick 宽松。
     pub(crate) fn with_deadline(mut self, deadline: Duration) -> Self {
-        self.deadline = deadline;
+        self.deadline = Some(deadline);
+        self
+    }
+
+    /// 取消墙钟上限，允许长任务运行到完成或由用户手动中止。
+    #[allow(dead_code)] // 保留给交互调试/测试场景
+    pub(crate) fn without_deadline(mut self) -> Self {
+        self.deadline = None;
         self
     }
 
@@ -249,12 +311,16 @@ impl SidecarEpisode {
     fn model_channel(&self) -> Option<Value> {
         let model = self.model.as_deref()?;
         let port = crate::proxy::http_client::active_proxy_port()?;
-        Some(json!({
+        let mut channel = json!({
             // pi 的 OpenAI 兼容客户端会把 `/chat/completions` 接在后面。
             "baseUrl": format!("http://127.0.0.1:{port}/pi/v1"),
-            "apiKey": crate::proxy::ingress::token("pi"),
+            "apiKey": self.bot_id.as_deref().map(crate::proxy::ingress::bot_token).unwrap_or_else(||crate::proxy::ingress::token("pi").to_owned()),
             "model": model,
-        }))
+        });
+        if let Some(effort) = self.reasoning_effort.as_deref() {
+            channel["reasoningEffort"] = json!(effort);
+        }
+        Some(channel)
     }
 
     /// 找随包分发的侧车：`phi-node` 与主程序放在一起，episode 脚本放在 resources 里。
@@ -291,9 +357,10 @@ impl SidecarEpisode {
     /// 从环境变量读命令。没配就是 `None`。
     fn from_env() -> Option<Self> {
         let raw = std::env::var(SIDECAR_ENV).ok()?;
-        let mut parts = raw.split_whitespace();
-        let program = parts.next()?.to_string();
-        let args: Vec<String> = parts.map(str::to_string).collect();
+        let parts = shlex::split(&raw)?;
+        let mut iter = parts.into_iter();
+        let program = iter.next()?;
+        let args: Vec<String> = iter.collect();
         Some(Self::new(program, args, DEFAULT_DEADLINE))
     }
 
@@ -302,8 +369,11 @@ impl SidecarEpisode {
         Self {
             program: String::new(),
             args: Vec::new(),
-            deadline,
+            deadline: Some(deadline),
             model: None,
+            reasoning_effort: None,
+            bot_id: None,
+            mcp_servers: Vec::new(),
             factory: Some(factory),
         }
     }
@@ -324,41 +394,81 @@ impl SidecarEpisode {
     /// 与 episode 的区别只有两点：没有工具表，也没有决策产出。讨论阶段 Router
     /// 能做的最多就是回答——这就是「讨论不动手」的实现方式，而不是一句叮嘱。
     pub(crate) async fn chat(&self, system: &str, prompt: &str) -> Result<String, String> {
+        self.chat_with_events(system, prompt, |_, _| {}).await
+    }
+
+    /// 带实时流式回调的对话：在收到 `discussion.delta` / `discussion.step` 帧时立即转发。
+    pub(crate) async fn chat_with_events<F>(
+        &self,
+        system: &str,
+        prompt: &str,
+        mut on_event: F,
+    ) -> Result<String, String>
+    where
+        F: FnMut(&str, Value),
+    {
         let model = self
             .model_channel()
             .ok_or_else(|| "router-gateway-unavailable".to_string())?;
         let mut channel = self.open().await?;
-        let deadline = tokio::time::Instant::now() + self.deadline;
-        let request = json!({
+        let deadline = self.deadline.map(|d| tokio::time::Instant::now() + d);
+        let mut request = json!({
             "type": "discussion.request",
             "id": uuid::Uuid::new_v4().to_string(),
             "system": system,
             "prompt": prompt,
             "model": model,
-            "deadlineMs": self.deadline.as_millis() as u64,
+            "deadlineMs": self.deadline.map(|d| d.as_millis() as u64).unwrap_or(0),
         });
+        if !self.mcp_servers.is_empty() {
+            request["mcpServers"] = Value::Array(self.mcp_servers.clone());
+        }
         if let Err(reason) = send_within(&mut *channel, &request, deadline).await {
             channel.kill();
             return Err(reason);
         }
 
-        // 讨论只回一帧：reply 或 error。侧车说完就退出，不需要循环。
-        let outcome = match recv_within(&mut *channel, deadline).await {
-            Ok(Some(line)) => match serde_json::from_str::<DiscussionInbound>(&line) {
-                Ok(DiscussionInbound::Reply { text }) => {
-                    match text.map(|text| text.trim().to_string()) {
-                        Some(text) if !text.is_empty() => Ok(text),
-                        // 模型一个字都没说：当成失败，不要把空回复写进 timeline。
-                        _ => Err("empty-reply".to_string()),
+        let outcome = loop {
+            match recv_within(&mut *channel, deadline).await {
+                Ok(Some(line)) => match serde_json::from_str::<DiscussionInbound>(&line) {
+                    Ok(DiscussionInbound::Delta { delta, full_text }) => {
+                        on_event("delta", json!({ "delta": delta, "fullText": full_text }));
                     }
-                }
-                Ok(DiscussionInbound::Failed { message }) => {
-                    Err(message.unwrap_or_else(|| "discussion-failed".into()))
-                }
-                Err(error) => Err(format!("protocol: {error}")),
-            },
-            Ok(None) => Err("router-sidecar-exited".into()),
-            Err(reason) => Err(reason),
+                    Ok(DiscussionInbound::Step {
+                        step_index,
+                        state,
+                        tool_name,
+                        summary,
+                        output,
+                        duration_ms,
+                    }) => {
+                        on_event(
+                            "step",
+                            json!({
+                                "stepIndex": step_index,
+                                "state": state,
+                                "toolName": tool_name,
+                                "summary": summary,
+                                "output": output,
+                                "durationMs": duration_ms,
+                            }),
+                        );
+                    }
+                    Ok(DiscussionInbound::Reply { text }) => {
+                        break match text.map(|text| text.trim().to_string()) {
+                            Some(text) if !text.is_empty() => Ok(text),
+                            // 模型一个字都没说：当成失败，不要把空回复写进 timeline。
+                            _ => Err("empty-reply".to_string()),
+                        };
+                    }
+                    Ok(DiscussionInbound::Failed { message }) => {
+                        break Err(message.unwrap_or_else(|| "discussion-failed".into()));
+                    }
+                    Err(error) => break Err(format!("protocol: {error}")),
+                },
+                Ok(None) => break Err("router-sidecar-exited".into()),
+                Err(reason) => break Err(reason),
+            }
         };
         channel.kill();
         outcome
@@ -376,7 +486,7 @@ impl Episode for SidecarEpisode {
             }
             let mut channel = self.open().await.map_err(EpisodeError::Failed)?;
             let mut session = Session::new(&input);
-            let deadline = tokio::time::Instant::now() + self.deadline;
+            let deadline = self.deadline.map(|d| tokio::time::Instant::now() + d);
 
             let mut request = json!({
                 "type": "episode.request",
@@ -407,7 +517,7 @@ impl Episode for SidecarEpisode {
                 "candidates": input.candidates.iter().map(view).collect::<Vec<_>>(),
                 "tools": TOOLS,
             });
-            request["deadlineMs"] = json!(self.deadline.as_millis() as u64);
+            request["deadlineMs"] = json!(self.deadline.map(|d| d.as_millis() as u64).unwrap_or(0));
             if let Some(channel) = self.model_channel() {
                 request["model"] = channel;
             }
@@ -499,8 +609,11 @@ const TIMEOUT: &str = "deadline-exceeded";
 async fn send_within(
     channel: &mut dyn Channel,
     value: &Value,
-    deadline: tokio::time::Instant,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<(), String> {
+    let Some(deadline) = deadline else {
+        return channel.send(value.to_string()).await;
+    };
     let remaining = remaining(deadline)?;
     match tokio::time::timeout(remaining, channel.send(value.to_string())).await {
         Ok(result) => result,
@@ -510,8 +623,11 @@ async fn send_within(
 
 async fn recv_within(
     channel: &mut dyn Channel,
-    deadline: tokio::time::Instant,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<Option<String>, String> {
+    let Some(deadline) = deadline else {
+        return channel.recv().await;
+    };
     let remaining = remaining(deadline)?;
     match tokio::time::timeout(remaining, channel.recv()).await {
         Ok(result) => result,
@@ -542,6 +658,7 @@ fn view(candidate: &Candidate) -> Value {
         "title": candidate.title,
         "status": candidate.status,
         "file": candidate.file,
+        "assignees": candidate.assignees,
         "dependencies": candidate.dependencies,
         "run": run,
     })
@@ -593,13 +710,15 @@ impl<'a> Session<'a> {
     }
 
     async fn call(&mut self, name: &str, args: &Value) -> Result<Value, ToolError> {
-        if self.steps_left == 0 {
-            return Err(ToolError::new(
-                "step-budget-exhausted",
-                "这一步的步数用完了，直接 finish",
-            ));
+        if name != "finish" {
+            if self.steps_left == 0 {
+                return Err(ToolError::new(
+                    "step-budget-exhausted",
+                    "这一步的步数用完了，直接 finish",
+                ));
+            }
+            self.steps_left -= 1;
         }
-        self.steps_left -= 1;
         self.note(name);
 
         match name {
@@ -783,19 +902,50 @@ impl<'a> Session<'a> {
             .get("appId")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::new("bad-args", "缺少 appId"))?;
-        if !self
+        let candidate = self.candidate(args)?;
+        let task_id = candidate.task_id.clone();
+        // workerApps 存的是 Bot id；当模型误把「已指派 Bot 的底层引擎名」（如 antigravity/claude/codex）
+        // 填进 appId 时，仅在卡片本身已明确指派且匹配该 Bot 的底层引擎时归一化回 Bot id。
+        // 绝不猜测未指派卡片的归属，也不放行白名单外的 Bot。
+        let resolved_id = if self
             .input
             .settings
             .worker_apps
             .iter()
             .any(|app| app == app_id)
         {
+            app_id.to_string()
+        } else if let Some(Ok(assigned_id)) = candidate.assignee_agent(self.input.settings) {
+            let matches_engine = self
+                .input
+                .settings
+                .agent(&assigned_id)
+                .is_some_and(|agent| agent.app_id == app_id);
+            if matches_engine
+                && self
+                    .input
+                    .settings
+                    .worker_apps
+                    .iter()
+                    .any(|allowed| allowed == &assigned_id)
+            {
+                assigned_id
+            } else {
+                return Err(ToolError::new(
+                    "gate-denied",
+                    format!(
+                        "{app_id} 不在这一轮允许的智能体里（appId 需传 worker 的 id 字段，如 {assigned_id}，不是底层引擎 app 字段）"
+                    ),
+                ));
+            }
+        } else {
             return Err(ToolError::new(
                 "gate-denied",
-                format!("{app_id} 不在这一轮允许的智能体里"),
+                format!(
+                    "{app_id} 不在这一轮允许的智能体里（appId 需传 worker 的 id 字段，不是底层引擎 app 字段）"
+                ),
             ));
-        }
-        let task_id = self.candidate(args)?.task_id.clone();
+        };
         if self.decisions.iter().any(|d| d.task_id == task_id) {
             return Err(ToolError::new(
                 "gate-denied",
@@ -809,8 +959,8 @@ impl<'a> Session<'a> {
             .trim()
             .to_string();
         self.decisions
-            .push(Decision::dispatch(task_id, app_id, reason));
-        Ok(json!({ "accepted": true }))
+            .push(Decision::dispatch(task_id, &resolved_id, reason));
+        Ok(json!({ "accepted": true, "appId": resolved_id }))
     }
 
     fn ask(&mut self, args: &Value) -> Result<Value, ToolError> {
@@ -1086,6 +1236,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nominate_canonicalizes_engine_name_for_explicitly_assigned_bot() {
+        let mut settings = RouterSettings::default();
+        settings.agents = vec![crate::super_agent::model::RouterAgent {
+            id: "产品经理".into(),
+            name: "产品经理".into(),
+            app_id: "antigravity".into(),
+            ..Default::default()
+        }];
+        settings.worker_apps = vec!["产品经理".into()];
+
+        let mut assigned = candidate("TASK-9", "采集社区动态");
+        assigned.assignees = vec!["产品经理".into()];
+        let candidates = vec![assigned];
+
+        let (episode, sent) = scripted(vec![
+            call(
+                "c1",
+                "nominate_worker",
+                json!({ "taskId": "TASK-9", "appId": "antigravity", "reason": "按指派" }),
+            ),
+            json!({ "type": "episode.done" }),
+        ]);
+        let outcome = episode
+            .run(input(&candidates, &settings))
+            .await
+            .expect("episode");
+
+        let results = tool_results(&sent);
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(results[0]["result"]["appId"], "产品经理");
+        assert_eq!(
+            outcome.decisions.decisions[0].app_id.as_deref(),
+            Some("产品经理")
+        );
+    }
+
+    #[tokio::test]
+    async fn nominate_still_denies_engine_name_when_task_has_no_assignee() {
+        let mut settings = RouterSettings::default();
+        settings.agents = vec![crate::super_agent::model::RouterAgent {
+            id: "产品经理".into(),
+            name: "产品经理".into(),
+            app_id: "antigravity".into(),
+            ..Default::default()
+        }];
+        settings.worker_apps = vec!["产品经理".into()];
+
+        let candidates = vec![candidate("TASK-9", "采集社区动态")];
+        let (episode, sent) = scripted(vec![
+            call(
+                "c1",
+                "nominate_worker",
+                json!({ "taskId": "TASK-9", "appId": "antigravity" }),
+            ),
+            json!({ "type": "episode.done" }),
+        ]);
+        let outcome = episode
+            .run(input(&candidates, &settings))
+            .await
+            .expect("episode");
+
+        let results = tool_results(&sent);
+        assert_eq!(results[0]["ok"], false);
+        assert_eq!(results[0]["error"]["code"], "gate-denied");
+        assert!(outcome.decisions.decisions.is_empty());
+    }
+
+    #[tokio::test]
     async fn no_done_frame_degrades_instead_of_dropping_the_decision() {
         let settings = RouterSettings::default();
         let candidates = vec![candidate("TASK-1", "改个错字")];
@@ -1314,6 +1532,64 @@ mod tests {
             .steps
             .iter()
             .any(|step| step == "sidecar: deadline-exceeded"));
+    }
+
+    #[tokio::test]
+    async fn without_deadline_waits_past_initial_limit_and_sends_zero_deadline_ms() {
+        struct DelayedDone {
+            sent: Arc<Mutex<Vec<Value>>>,
+            replied: bool,
+        }
+        impl Channel for DelayedDone {
+            fn send<'a>(&'a mut self, line: String) -> BoxFuture<'a, Result<(), String>> {
+                Box::pin(async move {
+                    if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                        self.sent.lock().unwrap().push(value);
+                    }
+                    Ok(())
+                })
+            }
+            fn recv<'a>(&'a mut self) -> BoxFuture<'a, Result<Option<String>, String>> {
+                Box::pin(async move {
+                    if self.replied {
+                        return Ok(None);
+                    }
+                    self.replied = true;
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    Ok(Some(
+                        json!({ "type": "episode.done", "note": "ok" }).to_string(),
+                    ))
+                })
+            }
+            fn kill(&mut self) {}
+        }
+
+        let settings = RouterSettings::default();
+        let candidates = vec![candidate("TASK-1", "长任务")];
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let handle = sent.clone();
+        let episode = SidecarEpisode::with_factory(
+            Duration::from_millis(10),
+            Box::new(move || {
+                let sent = handle.clone();
+                Box::pin(async move {
+                    Ok(Box::new(DelayedDone {
+                        sent,
+                        replied: false,
+                    }) as Box<dyn Channel>)
+                })
+            }),
+        )
+        .without_deadline();
+
+        let outcome = episode
+            .run(input(&candidates, &settings))
+            .await
+            .expect("without_deadline should wait for completion");
+
+        assert!(!outcome.decisions.unfinished);
+        let frames = sent.lock().unwrap();
+        assert_eq!(frames[0]["deadlineMs"], json!(0));
     }
 
     /// 找一个能跑侧车的运行时 + 脚本。优先用随包分发的那一对（自带的 node 与打好的

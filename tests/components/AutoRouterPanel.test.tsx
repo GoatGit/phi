@@ -57,6 +57,7 @@ const settings: RouterSettings = {
   controlEnabled: false,
   controlPort: 47600,
   controlToken: "",
+  controlWriteEnabled: false,
   controlWriteLimit: 40,
   memoryEnabled: true,
   memoryLimitChars: 6000,
@@ -534,6 +535,14 @@ describe("AutoRouterPanel — 事件触发规则可配", () => {
     const labels = screen.getByLabelText(zh.tasks.router.events.requireLabels);
     await user.type(labels, "bug, ci");
     const dedupe = screen.getByLabelText(zh.tasks.router.events.dedupe);
+    // 密钥提示必须写后端真的会校验的请求头：这里曾经写成不存在的
+    // x-phi-signature，用户照着提示拼请求永远是 401。
+    expect(screen.getByText(zh.tasks.router.events.secretHint)).toBeTruthy();
+    expect(zh.tasks.router.events.secretHint).toContain("x-hub-signature-256");
+    expect(zh.tasks.router.events.secretHint).not.toContain("x-phi-signature");
+    // 默认值要与后端模型默认值、需求文档 R-EV-3 的 60 分钟一致：这里曾经写成
+    // 360，用户照默认保存，实际去重窗口就是六小时。
+    expect((dedupe as HTMLInputElement).value).toBe("60");
     await user.clear(dedupe);
     await user.type(dedupe, "30");
 

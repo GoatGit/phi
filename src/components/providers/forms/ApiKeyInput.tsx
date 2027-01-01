@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { fieldClass } from "@/components/ui/input";
 import { cn } from "@/lib/utils";

@@ -110,6 +110,13 @@ export const handlers = [
     const body = await withJson<{ settings: unknown }>(request);
     return success(body.settings ?? defaultRouterSettings);
   }),
+  http.post(`${TAURI_ENDPOINT}/bots_list`, () =>
+    success(defaultRouterSettings.agents),
+  ),
+  http.post(`${TAURI_ENDPOINT}/bot_groups_list`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/bot_workspace_status`, () =>
+    success({ isGitRepo: false, branch: null, dirtyCount: 0, openTasks: 0 }),
+  ),
   http.post(`${TAURI_ENDPOINT}/router_plan`, () => success([])),
   // 指派默认成功；组件测试要验守卫时再按需覆盖。
   http.post(`${TAURI_ENDPOINT}/router_assign_task`, async ({ request }) => {
@@ -622,6 +629,65 @@ export const handlers = [
     const { kind } = await withJson<{ kind: string }>(request);
     return success(kind === "user" ? "user profile" : "agent notes");
   }),
+  http.post(`${TAURI_ENDPOINT}/bot_node_identity`, () =>
+    success({
+      nodeId: "node-local-test",
+      displayName: "local-mac",
+      platform: "macos",
+      arch: "aarch64",
+      protocolVersion: 1,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/bot_engine_catalog`, () =>
+    success([
+      {
+        id: "claude",
+        label: "Claude Code",
+        activeModel: "claude-sonnet-4-5",
+        availableModels: ["claude-sonnet-4-5"],
+        configured: true,
+        nodeId: "node-local-test",
+      },
+      {
+        id: "codex",
+        label: "Codex",
+        activeModel: "GLM-5.3-Flash",
+        availableModels: ["GLM-5.3-Flash"],
+        configured: true,
+        nodeId: "node-local-test",
+      },
+      {
+        id: "gemini",
+        label: "Gemini CLI",
+        activeModel: null,
+        availableModels: [],
+        configured: false,
+        nodeId: "node-local-test",
+      },
+      {
+        id: "antigravity",
+        label: "Antigravity",
+        activeModel: null,
+        availableModels: [],
+        configured: false,
+        nodeId: "node-local-test",
+      },
+      {
+        id: "opencode",
+        label: "OpenCode",
+        activeModel: null,
+        availableModels: [],
+        configured: false,
+        nodeId: "node-local-test",
+      },
+    ]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/router_agent_models`, () =>
+    success({
+      models: [],
+      overridable: true,
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory_limits`, () =>
     success({
       memory: 2200,

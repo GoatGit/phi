@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, Info } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 
 interface ConfirmDialogProps {

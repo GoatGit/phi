@@ -26,7 +26,13 @@ export type AppPage = "home" | "providers" | "workspace" | "hermesMemory";
  */
 export const TOOLBOX_VIEW_PREFIX = "toolbox:";
 
-export const TOOLBOX_TABS = ["mcp", "skills", "prompts", "sessions"] as const;
+export const TOOLBOX_TABS = [
+  "mcp",
+  "connectors",
+  "skills",
+  "prompts",
+  "sessions",
+] as const;
 
 export type ToolboxTab = (typeof TOOLBOX_TABS)[number];
 
@@ -62,12 +68,95 @@ export const PLUGIN_VIEW_PREFIX = "plugin:";
 
 export type PluginView = `${typeof PLUGIN_VIEW_PREFIX}${string}`;
 
+/**
+ * 工作区工作台页签：`workspace:<tab>`。
+ *
+ * 点击侧栏某个工作区（目录）后进入该工作区的工作台，默认落在「智能体 / 看板」。
+ * 与 OpenClaw 专属的 `AppPage = "workspace"` 不冲突（这里带 `workspace:` 前缀）。
+ */
+export const WORKSPACE_VIEW_PREFIX = "workspace:";
+
+export const WORKSPACE_TABS = [
+  "chat",
+  "board",
+  "review",
+  "files",
+  "terminal",
+  "sessions",
+] as const;
+
+export type WorkspaceTab = (typeof WORKSPACE_TABS)[number];
+
+export type WorkspaceView = `${typeof WORKSPACE_VIEW_PREFIX}${WorkspaceTab}`;
+
+/** 点击侧栏工作区默认直接进入「对话」工作台，0 门槛开聊并自动挂载当前工作区。 */
+export const DEFAULT_WORKSPACE_TAB: WorkspaceTab = "chat";
+
+export function workspaceView(tab: WorkspaceTab): WorkspaceView {
+  return `${WORKSPACE_VIEW_PREFIX}${tab}`;
+}
+
+export function workspaceTabFromView(
+  view: string | null | undefined,
+): WorkspaceTab | null {
+  if (!view || !view.startsWith(WORKSPACE_VIEW_PREFIX)) return null;
+  const tab = view.slice(WORKSPACE_VIEW_PREFIX.length);
+  return (WORKSPACE_TABS as readonly string[]).includes(tab)
+    ? (tab as WorkspaceTab)
+    : null;
+}
+
+/**
+ * 全局 Bot 与群组对话视图：`bot:<id>` / `group:<id>`。
+ *
+ * 与工作区解耦：点击侧栏任意 Bot 或群组即进入独立原生对话工作台，可按需动态挂载工作区。
+ */
+export const BOT_VIEW_PREFIX = "bot:";
+export const GROUP_VIEW_PREFIX = "group:";
+
+export type BotView = `${typeof BOT_VIEW_PREFIX}${string}`;
+export type GroupView = `${typeof GROUP_VIEW_PREFIX}${string}`;
+
+export function botView(botId: string): BotView {
+  return `${BOT_VIEW_PREFIX}${botId}`;
+}
+
+export function groupView(groupId: string): GroupView {
+  return `${GROUP_VIEW_PREFIX}${groupId}`;
+}
+
+export function botIdFromView(view: string | null | undefined): string | null {
+  if (!view || !view.startsWith(BOT_VIEW_PREFIX)) return null;
+  const id = view.slice(BOT_VIEW_PREFIX.length);
+  return id || null;
+}
+
+export function groupIdFromView(
+  view: string | null | undefined,
+): string | null {
+  if (!view || !view.startsWith(GROUP_VIEW_PREFIX)) return null;
+  const id = view.slice(GROUP_VIEW_PREFIX.length);
+  return id || null;
+}
+
+export function isBotChatView(
+  view: string | null | undefined,
+): view is BotView | GroupView {
+  return botIdFromView(view) !== null || groupIdFromView(view) !== null;
+}
+
 export type GlobalPage =
+  | "inbox"
+  | "governance"
   | "routingOverview"
   | "plugins"
+  | "devices"
   | "usage"
   | ToolboxView
-  | PluginView;
+  | PluginView
+  | WorkspaceView
+  | BotView
+  | GroupView;
 
 export type View = AppPage | GlobalPage | "settings";
 
@@ -89,6 +178,7 @@ export type SettingsSection =
   | "general"
   | "apps"
   | "routing"
+  | "devices"
   | "network"
   | "data"
   | "about";
@@ -97,6 +187,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "general",
   "apps",
   "routing",
+  "devices",
   "network",
   "data",
   "about",
@@ -111,6 +202,7 @@ const DEFAULT_SETTINGS_SECTIONS: SettingsSection[] = [
   "general",
   "apps",
   "routing",
+  "devices",
   "data",
   "about",
 ];
@@ -123,11 +215,10 @@ export function visibleSettingsSections(
 
 const APP_PAGES: AppPage[] = ["home", "providers", "workspace", "hermesMemory"];
 
-const GLOBAL_PAGES: Exclude<GlobalPage, PluginView | ToolboxView>[] = [
-  "routingOverview",
-  "plugins",
-  "usage",
-];
+const GLOBAL_PAGES: Exclude<
+  GlobalPage,
+  PluginView | ToolboxView | WorkspaceView | BotView | GroupView
+>[] = ["inbox", "governance", "routingOverview", "plugins", "devices", "usage"];
 
 export const VIEW_STORAGE_KEY = "phi-last-view";
 export const APP_STORAGE_KEY = "phi-last-app";
@@ -149,8 +240,9 @@ const LEGACY_VIEWS: Record<string, View> = {
   reportCard: pluginView("report-card"),
   // 任务看板同理：旧链接与上次停留的 "tasks" 落到插件中心的任务看板页签。
   tasks: pluginView("task-board"),
-  // 工具箱的四个子菜单收进了同一个页面：旧视图名落到对应的页签。
+  // 工具箱的五个子页收进了同一个页面：旧视图名落到对应的页签。
   mcp: toolboxView("mcp"),
+  connectors: toolboxView("connectors"),
   skills: toolboxView("skills"),
   // 「发现」是 Skills 页签里的二级页签，旧链接只能落到 Skills 页签。
   skillsDiscovery: toolboxView("skills"),
@@ -166,6 +258,8 @@ export function isGlobalPage(view: View): view is GlobalPage {
   return (
     pluginIdFromView(view) !== null ||
     toolboxTabFromView(view) !== null ||
+    workspaceTabFromView(view) !== null ||
+    isBotChatView(view) ||
     (GLOBAL_PAGES as string[]).includes(view)
   );
 }
@@ -180,6 +274,12 @@ export function parseView(value: string | null | undefined): View | null {
   if (toolboxTab) return toolboxView(toolboxTab);
   const pluginId = pluginIdFromView(value);
   if (pluginId) return pluginView(pluginId);
+  const wsTab = workspaceTabFromView(value);
+  if (wsTab) return workspaceView(wsTab);
+  const botId = botIdFromView(value);
+  if (botId) return botView(botId);
+  const groupId = groupIdFromView(value);
+  if (groupId) return groupView(groupId);
   return null;
 }
 
@@ -234,6 +334,25 @@ export function storeToolboxTab(tab: ToolboxTab) {
   }
 }
 
+export const WORKSPACE_ROOT_STORAGE_KEY = "phi-last-workspace";
+
+export function readStoredWorkspaceRoot(): string | null {
+  try {
+    return localStorage.getItem(WORKSPACE_ROOT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function storeWorkspaceRoot(root: string | null) {
+  try {
+    if (root) localStorage.setItem(WORKSPACE_ROOT_STORAGE_KEY, root);
+    else localStorage.removeItem(WORKSPACE_ROOT_STORAGE_KEY);
+  } catch {
+    // 存不了就算了：本次会话内仍保持当前工作区
+  }
+}
+
 /**
  * 旧的设置页签名 → 新的设置分组。
  */
@@ -252,6 +371,7 @@ export function normalizeSettingsSection(
       return "general";
     case "apps":
     case "network":
+    case "devices":
     case "about":
     case "general":
       return tab;

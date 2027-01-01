@@ -6,7 +6,7 @@ import type {
   GatewayRouteGroup,
   GatewayStrategy,
 } from "@/lib/api/gateway";
-import { ChevronDown, Trash2 } from "lucide-react";
+import { ChevronDown, Trash2 } from "@/components/icons/phiIconSet";
 import { SortableGroupList } from "./SortableGroupList";
 import { GatewaySelect } from "./GatewaySelect";
 import {
@@ -30,7 +30,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
-import { GATEWAY_APPS, protocolCompatibleWith } from "./useGatewayCatalog";
+import { GATEWAY_APPS, supplierCompatibleWith } from "./useGatewayCatalog";
 
 const strategies: GatewayStrategy[] = [
   "ordered",
@@ -89,7 +89,12 @@ export function inferGroupApps(
         (s) => s.id === member.supplierId,
       );
       return (
-        !!supplier && protocolCompatibleWith(app, supplier.endpoint.protocol)
+        !!supplier &&
+        supplierCompatibleWith(
+          app,
+          supplier.endpoint.protocol,
+          supplier.endpoint.baseUrl,
+        )
       );
     }),
   );
@@ -235,7 +240,9 @@ export function GroupDialog({
             {t("gateway.groups.editorHint")}
           </DialogDescription>
           {/* 技术 ID 从列表移除后，编辑弹窗成为它的固定查看入口。 */}
-          <p className="font-mono text-xs text-fg-3">group/{draft.id}</p>
+          <p className="font-mono text-xs text-fg-3">
+            {draft.id.startsWith("group-") ? draft.id : `group/${draft.id}`}
+          </p>
         </DialogHeader>
         {(error || validation || stale) && (
           <div

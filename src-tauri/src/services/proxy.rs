@@ -109,8 +109,9 @@ impl ProxyService {
             .get_global_proxy_config()
             .await
             .map_err(|e| format!("获取全局代理配置失败: {e}"))?;
+        let enabled_before = global_config.proxy_enabled;
 
-        if !global_config.proxy_enabled {
+        if !enabled_before {
             global_config.proxy_enabled = true;
             self.db
                 .update_global_proxy_config(global_config.clone())
@@ -119,20 +120,30 @@ impl ProxyService {
         }
 
         // 2. 获取配置
-        let config = self
-            .db
-            .get_proxy_config()
-            .await
-            .map_err(|e| format!("获取代理配置失败: {e}"))?;
+        let config = match self.db.get_proxy_config().await {
+            Ok(c) => c,
+            Err(e) => {
+                if !enabled_before {
+                    global_config.proxy_enabled = false;
+                    let _ = self.db.update_global_proxy_config(global_config).await;
+                }
+                return Err(format!("获取代理配置失败: {e}"));
+            }
+        };
 
         // 3. 若已在运行：确保持久化状态（如需要）并返回当前信息
         if let Some(server) = server_guard.as_ref() {
             let status = server.get_status().await;
             if !status.running {
-                return server
+                let res = server
                     .start()
                     .await
                     .map_err(|error| format!("重启代理服务器失败: {error}"));
+                if res.is_err() && !enabled_before {
+                    global_config.proxy_enabled = false;
+                    let _ = self.db.update_global_proxy_config(global_config).await;
+                }
+                return res;
             }
             return Ok(ProxyServerInfo {
                 address: status.address,
@@ -145,15 +156,25 @@ impl ProxyService {
         // 4. 创建并启动服务器
         let app_handle = self.app_handle.read().await.clone();
         let server = ProxyServer::new(config.clone(), self.db.clone(), app_handle);
-        let info = server
-            .start()
-            .await
-            .map_err(|e| format!("启动代理服务器失败: {e}"))?;
+        let info = match server.start().await {
+            Ok(info) => info,
+            Err(e) => {
+                if !enabled_before {
+                    global_config.proxy_enabled = false;
+                    let _ = self.db.update_global_proxy_config(global_config).await;
+                }
+                return Err(format!("启动代理服务器失败: {e}"));
+            }
+        };
         if let Err(e) = self
             .persist_ephemeral_listen_port_if_needed(&config, info.port)
             .await
         {
             let _ = server.stop().await;
+            if !enabled_before {
+                global_config.proxy_enabled = false;
+                let _ = self.db.update_global_proxy_config(global_config).await;
+            }
             return Err(e);
         }
 

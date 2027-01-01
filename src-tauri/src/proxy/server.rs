@@ -77,8 +77,13 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
     // before hyper parses (and lowercases) the header names.
     let original_cases = {
         let mut peek_buf = vec![0u8; 8192];
-        match stream.peek(&mut peek_buf).await {
-            Ok(n) => {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.peek(&mut peek_buf),
+        )
+        .await
+        {
+            Ok(Ok(n)) => {
                 let cases =
                     super::hyper_client::OriginalHeaderCases::from_raw_bytes(&peek_buf[..n]);
                 log::debug!(
@@ -88,8 +93,12 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
                 );
                 cases
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 log::debug!("[ProxyServer] peek failed (non-fatal): {e}");
+                super::hyper_client::OriginalHeaderCases::default()
+            }
+            Err(_) => {
+                log::debug!("[ProxyServer] peek timed out after 5s");
                 super::hyper_client::OriginalHeaderCases::default()
             }
         }
@@ -117,6 +126,8 @@ async fn serve_connection(stream: tokio::net::TcpStream, app: Router) {
     // `OnUpgrade`，升级提取器直接报 “Connection not upgradable”，连接会被降级成 400。
     // 普通 HTTP/1.1 请求不走升级路径，行为不变。
     let connection = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(std::time::Duration::from_secs(30))
         .preserve_header_case(true)
         .serve_connection(TokioIo::new(stream), service);
     if let Err(e) = connection.with_upgrades().await {
@@ -132,6 +143,7 @@ async fn run_listener(
 ) -> std::io::Result<()> {
     let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(5));
     let mut connections = tokio::task::JoinSet::new();
+    let conn_limit = Arc::new(tokio::sync::Semaphore::new(256));
     let mut accept_errors = 0;
     loop {
         tokio::select! {
@@ -147,7 +159,17 @@ async fn run_listener(
                         continue;
                     }
                 };
-                connections.spawn(serve_connection(stream, app.clone()));
+                // 非阻塞获取并发许可：达上限时立即丢弃新连接，绝不阻塞 heartbeat 或 join_next 回收
+                let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
+                    log::warn!("代理入站连接达到上限（256），已拒绝新连接");
+                    drop(stream);
+                    continue;
+                };
+                let app_cloned = app.clone();
+                connections.spawn(async move {
+                    let _permit = permit;
+                    serve_connection(stream, app_cloned).await;
+                });
             }
         }
     }
@@ -372,7 +394,7 @@ impl ProxyServer {
     }
 
     fn build_router(&self) -> Router {
-        Router::new()
+        let mut router = Router::new()
             // 健康检查
             .route("/health", get(handlers::health_check))
             .route("/status", get(handlers::get_status))
@@ -468,43 +490,7 @@ impl ProxyServer {
                 "/typesafe/v1/systemone",
                 post(handlers::handle_typesafe_systemone),
             )
-            // 路由专用应用：只写应用原生配置指向网关，不进入侧栏的应用管理。
-            .route(
-                "/commandcode/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/crush/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/droid/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/kimi/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/atomcode/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/omo/v1/chat/completions",
-                post(handlers::handle_local_app_chat_completions),
-            )
-            .route(
-                "/commandcode/v1/models",
-                get(handlers::handle_route_app_models),
-            )
-            .route("/crush/v1/models", get(handlers::handle_route_app_models))
-            .route("/droid/v1/models", get(handlers::handle_route_app_models))
-            .route("/kimi/v1/models", get(handlers::handle_route_app_models))
-            .route(
-                "/atomcode/v1/models",
-                get(handlers::handle_route_app_models),
-            )
-            .route("/omo/v1/models", get(handlers::handle_route_app_models))
+            // 路由专用应用：统一从 LOCAL_APPS 单一来源动态注册，避免新增 CLI 路由遗漏 404。
             // OpenAI Responses Compact API (Codex CLI 远程压缩，透传)
             .route(
                 "/responses/compact",
@@ -570,6 +556,24 @@ impl ProxyServer {
             .route("/gemini/v1beta/*path", any(handlers::handle_gemini))
             // Gemini 的 GA 版本也叫 /v1，给原 SDK 留一条出口
             .route("/gemini/v1/*path", any(handlers::handle_gemini))
+            // Antigravity CLI（agy）走 Gemini 原生协议，独立命名空间便于按应用选路与记账
+            .route(
+                "/antigravity/v1beta/*path",
+                any(handlers::handle_antigravity),
+            )
+            .route("/antigravity/v1/*path", any(handlers::handle_antigravity));
+        for app in crate::gateway::local_apps::LOCAL_APPS {
+            router = router
+                .route(
+                    &format!("{}/v1/chat/completions", app.ingress),
+                    post(handlers::handle_local_app_chat_completions),
+                )
+                .route(
+                    &format!("{}/v1/models", app.ingress),
+                    get(handlers::handle_route_app_models),
+                );
+        }
+        router
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(200 * 1024 * 1024))
             .layer(axum::middleware::from_fn_with_state(
@@ -627,9 +631,12 @@ mod tests {
     /// 隔离设备状态（`~/.phi/live-state.json`）的临时 home：mode_state 走全局
     /// DeviceStore，不隔离的话本机真实模式（如 Codex 处于路由组代理）会漏进
     /// 测试，让空目录里的请求 503。Drop 时恢复原值，panic 也不泄漏。
+    ///
+    /// 互斥**不在这里**做。`PHI_TEST_HOME` 是进程级全局，本模块自己的 Mutex 只挡住
+    /// 本模块的测试，挡不住 `proxy::ingress` / `app_config` 这些同样改它的模块；
+    /// 只有 crate 级的 `#[serial]`（与 `database::backup` 一致）才真的是同一把锁。
     struct TestHomeGuard {
         old_test_home: Option<std::ffi::OsString>,
-        _lock: std::sync::MutexGuard<'static, ()>,
     }
 
     impl Drop for TestHomeGuard {
@@ -642,17 +649,10 @@ mod tests {
     }
 
     fn with_test_home() -> TestHomeGuard {
-        use std::sync::{Mutex, OnceLock};
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        let lock = LOCK.get_or_init(|| Mutex::new(()));
-        let _lock = lock.lock().unwrap_or_else(|err| err.into_inner());
         let old_test_home = std::env::var_os("PHI_TEST_HOME");
         let tmp = tempfile::tempdir().expect("create test home");
         std::env::set_var("PHI_TEST_HOME", tmp.path());
-        TestHomeGuard {
-            old_test_home,
-            _lock,
-        }
+        TestHomeGuard { old_test_home }
     }
 
     use super::*;
@@ -661,6 +661,7 @@ mod tests {
     use crate::AppError;
     use axum::http::{header, HeaderMap, StatusCode};
     use serde_json::{json, Value};
+    use serial_test::serial;
     use tokio::sync::Mutex;
 
     #[derive(Debug)]
@@ -698,6 +699,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn responses_get_without_upgrade_is_answered_with_upgrade_required() {
         let _test_home = with_test_home();
         let router = responses_router();
@@ -717,6 +719,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn responses_upgrade_handshake_switches_protocols() {
         let _test_home = with_test_home();
         let _router = responses_router();
@@ -841,6 +844,7 @@ mod tests {
     /// 一轮 `response.create` 要真的走到上游：WS 入站的帧被聚合成 Responses 请求，
     /// 上游的 SSE 再被拆成帧推回连接。这条测试同时盯住“WS 入口和 HTTP 入口共用语义层”。
     #[tokio::test]
+    #[serial]
     async fn responses_websocket_relays_a_turn_to_the_upstream() {
         use tokio::io::AsyncWriteExt;
 
@@ -1017,6 +1021,7 @@ mod tests {
     /// must derive the sibling standalone endpoint instead of having the
     /// standalone path appended to it.
     #[tokio::test]
+    #[serial]
     async fn codex_standalone_endpoints_derive_from_pasted_full_base_url() {
         let _test_home = with_test_home();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
@@ -1181,6 +1186,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn codex_images_generation_aliases_forward_and_record_usage() {
         let _test_home = with_test_home();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
@@ -1393,6 +1399,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn codex_images_edit_aliases_forward_and_record_usage() {
         let _test_home = with_test_home();
         // Real Images API responses carry `input_tokens_details` with text/image
@@ -1621,6 +1628,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn alpha_search_routes_forward_to_canonical_upstream() {
         let _test_home = with_test_home();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));

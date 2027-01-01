@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Plus, Trash2 } from "lucide-react";
+import { Copy, Plus, Trash2 } from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,7 @@ export function RuntimeSettingsSection({
   const backend = settings.workerBackend || "auto";
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle/40 p-2.5">
+    <div className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle p-2.5">
       <span className="text-caption font-medium text-fg-1">
         {t("tasks.router.runtime.title")}
       </span>
@@ -62,7 +62,7 @@ export function RuntimeSettingsSection({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {["auto", "zellij", "terminal"].map((value) => (
+            {["auto", "zellij", "terminal", "process"].map((value) => (
               <SelectItem key={value} value={value}>
                 {t(`tasks.router.runtime.backend_${value}`)}
               </SelectItem>
@@ -94,6 +94,25 @@ export function RuntimeSettingsSection({
 
       {settings.controlEnabled ? (
         <div className="flex flex-col gap-2 pl-1">
+          <label className="flex items-start justify-between gap-3">
+            <span className="min-w-0">
+              <span className="block text-caption font-medium text-fg-1">
+                {t("tasks.router.runtime.controlWrite")}
+              </span>
+              <span className="mt-0.5 block text-caption leading-relaxed text-fg-3">
+                {t("tasks.router.runtime.controlWriteHint")}
+              </span>
+            </span>
+            <Switch
+              checked={settings.controlWriteEnabled}
+              disabled={busy}
+              size="sm"
+              aria-label={t("tasks.router.runtime.controlWrite")}
+              onCheckedChange={(value) =>
+                void patch({ controlWriteEnabled: value })
+              }
+            />
+          </label>
           <div className="flex items-center justify-between gap-3">
             <Label
               htmlFor="router-control-port"
@@ -338,14 +357,14 @@ export function EventTriggerSection({
           agent: agents[0]?.id ?? "",
           title: "[{{reason}}] {{title}}",
           body: "{{url}}",
-          dedupeMinutes: 360,
+          dedupeMinutes: 60,
           requireLabels: [],
         },
       ],
     });
 
   return (
-    <div className="flex flex-col gap-2 rounded-[8px] border border-border bg-subtle/40 p-2.5">
+    <div className="flex flex-col gap-2 rounded-[8px] border border-border bg-subtle p-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-caption font-medium text-fg-1">
           {t("tasks.router.events.title")}

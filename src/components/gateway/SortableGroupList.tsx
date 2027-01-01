@@ -16,7 +16,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical } from "lucide-react";
+import { GripVertical } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 

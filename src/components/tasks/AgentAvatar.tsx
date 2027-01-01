@@ -14,10 +14,19 @@ import avatar13 from "@/assets/bot-avatars/avatar-13.webp";
 import avatar14 from "@/assets/bot-avatars/avatar-14.webp";
 import avatar15 from "@/assets/bot-avatars/avatar-15.webp";
 import avatar16 from "@/assets/bot-avatars/avatar-16.webp";
+import avatar17 from "@/assets/bot-avatars/avatar-17.webp";
+import avatar18 from "@/assets/bot-avatars/avatar-18.webp";
+import avatar19 from "@/assets/bot-avatars/avatar-19.webp";
+import avatar20 from "@/assets/bot-avatars/avatar-20.webp";
+import avatar21 from "@/assets/bot-avatars/avatar-21.webp";
+import avatar22 from "@/assets/bot-avatars/avatar-22.webp";
+import avatar23 from "@/assets/bot-avatars/avatar-23.webp";
+import avatar24 from "@/assets/bot-avatars/avatar-24.webp";
+import avatar25 from "@/assets/bot-avatars/avatar-25.webp";
 import { cn } from "@/lib/utils";
 
 /**
- * 智能体头像：16 张 256×256 人像插画，键名 `avatar-01`…`avatar-16` 与文件名一致。
+ * Bot 头像：25 张 256×256 角色插画，键名 `avatar-01`…`avatar-25` 与文件名一致。
  *
  * 头像只表达「是它」，不表达状态——状态靠徽标。智能体上存的是键名而不是路径，
  * 换文件名等于换一批素材，所以键名一旦有用例或设置引用就不能随便改。
@@ -40,6 +49,15 @@ const AVATAR_SOURCES = [
   avatar14,
   avatar15,
   avatar16,
+  avatar17,
+  avatar18,
+  avatar19,
+  avatar20,
+  avatar21,
+  avatar22,
+  avatar23,
+  avatar24,
+  avatar25,
 ];
 
 /**
@@ -61,9 +79,9 @@ export function isAgentAvatarKey(value: string): boolean {
 }
 
 /**
- * 用 FNV-1a 把 id 折进 16 个头像里。
+ * 用 FNV-1a 把 id 折进 25 个头像里。
  *
- * 没显式选过头像的智能体按这个哈希取脸：同一个 id 重启、改名后都还是同一张，
+ * 没显式选过头像的 Bot 按这个哈希取脸：同一个 id 重启、改名后都还是同一张，
  * 也不依赖名字。
  */
 export function resolveAgentAvatarIndex(agentId: string): number {
@@ -82,7 +100,7 @@ export function resolveAgentAvatarKey(agentId: string): string {
 }
 
 /**
- * 这个人现在用哪张脸：显式选过的优先，否则按 id 派生。
+ * 当前 Bot 使用哪张头像：显式选过的优先，否则按 id 派生。
  *
  * 认不出来的键（老设置、手改过的文件）退回哈希，不显示一个破图。
  */
@@ -102,7 +120,7 @@ export function agentAvatarSource(key: string): string {
 }
 
 interface AgentAvatarProps {
-  /** 稳定的身份：取自智能体 id，不取名字。 */
+  /** 稳定的身份：取自 Bot id，不取名字。 */
   agentId: string;
   /** 显式选过的头像键；空 = 按 id 派生。 */
   avatar?: string | null;
@@ -111,7 +129,7 @@ interface AgentAvatarProps {
   className?: string;
 }
 
-/** 头像本身是装饰：旁边的名称已经把它是谁说清楚了。 */
+/** 默认呈现圆角方形（Squircle）Bot 头像；群组头像堆叠等场景可通过 `className="rounded-full"` 覆盖为圆形。 */
 export function AgentAvatar({
   agentId,
   avatar,
@@ -122,9 +140,8 @@ export function AgentAvatar({
   return (
     <img
       src={agentAvatarSource(key)}
-      // 人像是方的、脸在中间偏上：圆形裁切刚好把背景压掉。
       className={cn(
-        "shrink-0 rounded-full border border-border bg-subtle object-cover",
+        "shrink-0 rounded-[24%] border border-border bg-subtle object-cover",
         className,
       )}
       width={size}

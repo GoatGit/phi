@@ -1,0 +1,33 @@
+{
+  "version": "2.0.5",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增纯 TUI 主题与 h/l/j/k 键盘导航，并精简全站框线",
+      "zh-TW": "新增純 TUI 主題與 h/l/j/k 鍵盤導覽，並精簡全站框線",
+      "en": "Added pure TUI theme, h/l/j/k pane navigation, and flatter borders",
+      "ja": "純 TUI テーマと h/l/j/k キーボード操作を追加し枠線を簡素化"
+    },
+    {
+      "type": "new",
+      "zh": "新增 phi gateway 独立网关与无头 daemon 常驻模式",
+      "zh-TW": "新增 phi gateway 獨立閘道與無頭 daemon 常駐模式",
+      "en": "Added standalone phi gateway CLI and headless daemon gateway mode",
+      "ja": "独立ゲートウェイ phi gateway とヘッドレス常駐モードを追加"
+    },
+    {
+      "type": "improve",
+      "zh": "托盘面板重塑并新增救回/可靠性指标，「设备」更名「多端中心」",
+      "zh-TW": "系統列面板重塑並新增救回/可靠性指標，「裝置」更名「多端中心」",
+      "en": "Redesigned tray with failover/reliability metrics; renamed Devices Hub",
+      "ja": "トレイ刷新と障害救済・信頼性指標を追加、デバイスハブへ改称"
+    },
+    {
+      "type": "fix",
+      "zh": "统一 PhiIcons 图标，修复远端工作区选择与无头写入授权",
+      "zh-TW": "統一 PhiIcons 圖示，修復遠端工作區選擇與無頭寫入授權",
+      "en": "Unified PhiIcons and fixed remote workspace picker and headless writes",
+      "ja": "PhiIcons 統一、遠隔ワークスペース選択とヘッドレス書込を修正"
+    }
+  ]
+}

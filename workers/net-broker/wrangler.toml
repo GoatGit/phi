@@ -1,0 +1,19 @@
+name = "phi-net-broker"
+main = "src/index.ts"
+compatibility_date = "2026-06-01"
+
+routes = [
+  { pattern = "phi-net.semibot.ai", custom_domain = true }
+]
+
+[vars]
+BROKER_ORIGIN = "https://phi-net.semibot.ai"
+PUSH_REQUIRE_SIGNATURE = "true"
+
+[[durable_objects.bindings]]
+name = "PAIRING_HUB"
+class_name = "PairingHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PairingHub"]

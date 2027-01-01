@@ -70,7 +70,12 @@ fn settings(shadow: bool) -> RouterSettings {
 /// 这正是生产里的形状：卡片不在版本里，新检出的工作树天然没有它们。
 fn git_workspace(count: usize, status: &str) -> Workspace {
     let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path().to_string_lossy().into_owned();
+    let root = temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     std::fs::write(temp.path().join("README.md"), "phi\n").expect("write");
     for args in [
         vec!["init", "-q"],
@@ -368,10 +373,16 @@ async fn each_run_gets_its_own_worktree_and_the_card_travels_with_it() {
 
     let spec = dispatcher.dispatched.lock().unwrap()[0].clone();
     let cwd = spec.cwd.clone().expect("worktree cwd");
-    // git 返回的是真实路径（macOS 的 /var 是 /private/var 的软链），先归一化再比。
-    let repo = std::fs::canonicalize(&workspace.root).expect("canonical");
-    let expected = format!("{}/.worktrees/task-1", repo.to_string_lossy());
-    assert_eq!(cwd, expected, "工作树路径要可预期：返工靠它找回同一棵树");
+    // 两边都归一化再比：macOS 的 /var 是 /private/var 的软链；Windows 上 git 给的
+    // 是 `C:/...` 正斜杠，canonicalize 给的是 `\\?\C:\...`，字面不同但指同一棵树。
+    let expected = std::fs::canonicalize(
+        std::path::Path::new(&workspace.root)
+            .join(".worktrees")
+            .join("task-1"),
+    )
+    .expect("canonical expected");
+    let actual = std::fs::canonicalize(&cwd).expect("canonical worktree");
+    assert_eq!(actual, expected, "工作树路径要可预期：返工靠它找回同一棵树");
     assert_eq!(spec.workdir(), cwd);
     assert!(
         std::path::Path::new(&cwd).join(&spec.file).is_file(),
@@ -1190,12 +1201,32 @@ async fn a_worker_that_never_ends_is_stopped_and_retried() {
         .expect("run")
         .expect("row");
     assert_eq!(run.state, RunState::Failed);
-    assert_eq!(run.attempts, 2);
+    assert_eq!(run.attempts, 1, "看门狗结算不能重复扣除派发次数");
+    assert!(run.session_id.is_none());
     assert!(run.detail.expect("detail").contains("没有结束"));
     assert!(report
         .degraded
         .iter()
         .any(|note| note.starts_with("stalled:TASK-1")));
+
+    // 只有真正重新派发，尝试次数才从 1 变成 2。
+    let mut retry = settings(false);
+    retry.cooldown_seconds = 0;
+    run_tick(
+        &workspace.db,
+        retry,
+        &FixedJudge::noul(0.9),
+        &workers,
+        &RuleEpisode,
+    )
+    .await;
+    assert_eq!(workers.count(), 1);
+    let run = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.attempts, 2);
 }
 
 /// 还在跑的 worker 不能被看门狗误伤：上限没到就得继续等。
@@ -1718,6 +1749,249 @@ async fn cleaning_one_worktree_leaves_the_other_run_alone() {
     assert_eq!(cleaned.worktree, None, "清理掉的树不该还写在卡片上");
 }
 
+/// 强制结束（R-LF-4）：不管进程死活，尾巴必须断干净——运行转暂停、会话清空
+/// （否则下一轮 tick 会拿它去探活）、租约放开、工作树连分支一起清掉。
+#[test]
+fn force_end_settles_the_run_and_drops_its_worktree() {
+    let workspace = git_workspace(1, "In Progress");
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    let tasks = crate::tasks::repository::list(&ws).unwrap();
+    let file = tasks
+        .iter()
+        .find(|task| task.id == "TASK-1")
+        .map(|task| task.file.clone())
+        .expect("task");
+    let candidate = Candidate {
+        discussion_hold: false,
+        task_id: "TASK-1".into(),
+        root: workspace.root.clone(),
+        title: "任务 TASK-1".into(),
+        status: "In Progress".into(),
+        file,
+        fingerprint: crate::super_agent::snapshot::task_fingerprint(&workspace.root, "TASK-1")
+            .expect("fingerprint"),
+        dependencies: Vec::new(),
+        schedule: None,
+        assignees: Vec::new(),
+        labels: Vec::new(),
+        session: None,
+        run: None,
+    };
+    let (tree, _) = crate::super_agent::tick::prepare_worktree(&settings(false), &candidate)
+        .expect("worktree")
+        .expect("tree");
+    assert!(std::path::Path::new(&tree).is_dir(), "树先得开出来：{tree}");
+
+    let now = crate::super_agent::store::now_ms();
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Working,
+                worker_app: Some("claude"),
+                session_id: Some("session-1"),
+                attempts: 1,
+                detail: Some("跑着呢"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now,
+        )
+        .expect("run");
+    assert!(
+        workspace
+            .db
+            .acquire_router_lease(&workspace.root, "TASK-1", "tick", now + 60_000)
+            .expect("lease"),
+        "先得拿到租约，才测得出后面有没有放开"
+    );
+
+    crate::super_agent::commands::force_end_settle(&workspace.db, &workspace.root, "TASK-1")
+        .expect("force end");
+
+    let run = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("run")
+        .expect("row");
+    assert_eq!(
+        run.state,
+        RunState::Paused,
+        "强制结束停在暂停，不会自己再派"
+    );
+    assert!(
+        run.session_id.is_none(),
+        "会话要清空：留着下一轮还会拿它去问「还在跑吗」"
+    );
+    assert!(
+        run.detail.as_deref().unwrap_or("").contains("强制结束"),
+        "得写清这是人手动终止的：{:?}",
+        run.detail
+    );
+    assert!(
+        !run.detail.as_deref().unwrap_or("").contains("没清掉"),
+        "树真的拆了，详情不该喊要人处理：{:?}",
+        run.detail
+    );
+    assert!(!std::path::Path::new(&tree).exists(), "树要清掉：{tree}");
+    assert_eq!(
+        crate::tasks::repository::read(&ws, "TASK-1")
+            .unwrap()
+            .task
+            .worktree,
+        None,
+        "卡片上不该还挂着一棵没有的树"
+    );
+    let branches = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&workspace.root)
+        .args(["branch", "--list"])
+        .output()
+        .expect("git branch");
+    let branches = String::from_utf8_lossy(&branches.stdout).into_owned();
+    assert!(!branches.contains("phi/task-1"), "分支也要删：{branches}");
+    assert!(
+        workspace
+            .db
+            .acquire_router_lease(
+                &workspace.root,
+                "TASK-1",
+                "after",
+                crate::super_agent::store::now_ms() + 60_000
+            )
+            .expect("lease"),
+        "租约要放开，否则这张卡再也不会被派"
+    );
+}
+
+/// 树没拆掉时详情不能写「已清理」：卡片上还挂着那棵树，人得知道要手动处理（R-LF-4）。
+#[test]
+fn force_end_says_so_when_the_worktree_survives() {
+    let workspace = git_workspace(1, "In Progress");
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    let card = crate::tasks::repository::read(&ws, "TASK-1").unwrap().task;
+    // 仓外路径：`worktree::remove` 会拒（worktree-foreign-path），正合「拆不掉」的形状。
+    let foreign = if cfg!(windows) {
+        "C:\\elsewhere\\task-1"
+    } else {
+        "/elsewhere/task-1"
+    };
+    crate::tasks::repository::set_worktree(
+        &ws,
+        "TASK-1",
+        "phi/task-1",
+        foreign,
+        1_700_000_000_000,
+        "0123456789abcdef0123456789abcdef01234567",
+        &card.fingerprint,
+    )
+    .expect("set worktree");
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Working,
+                worker_app: Some("claude"),
+                session_id: Some("session-1"),
+                attempts: 1,
+                detail: Some("跑着呢"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            crate::super_agent::store::now_ms(),
+        )
+        .expect("run");
+
+    crate::super_agent::commands::force_end_settle(&workspace.db, &workspace.root, "TASK-1")
+        .expect("force end");
+
+    let run = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("run")
+        .expect("row");
+    assert_eq!(run.state, RunState::Paused, "拆不掉树也得把运行收掉");
+    let detail = run.detail.unwrap_or_default();
+    assert!(
+        detail.contains("没清掉"),
+        "拆不掉就该直说，不能写「已清理」：{detail}"
+    );
+    assert!(
+        !detail.contains("已清理"),
+        "拆不掉却写已清理，等于骗人：{detail}"
+    );
+    assert_eq!(
+        crate::tasks::repository::read(&ws, "TASK-1")
+            .unwrap()
+            .task
+            .worktree
+            .as_deref(),
+        Some(foreign),
+        "没拆掉就留着记录，人才知道去哪儿收拾"
+    );
+}
+
+/// 拆树其实成了、只是卡片上的记录没写回去（拆的过程中卡片被改过，指纹对不上）：
+/// 这种死账要能自己收，不然人会拿着一个不存在的路径去找「没清掉的东西」。
+#[test]
+fn a_stale_worktree_record_for_a_gone_directory_is_cleaned_up() {
+    let workspace = git_workspace(1, "In Progress");
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    let card = crate::tasks::repository::read(&ws, "TASK-1").unwrap().task;
+    let gone = format!("{}/.worktrees/task-1", workspace.root.trim_end_matches('/'));
+    crate::tasks::repository::set_worktree(
+        &ws,
+        "TASK-1",
+        "phi/task-1",
+        &gone,
+        1_700_000_000_000,
+        "0123456789abcdef0123456789abcdef01234567",
+        &card.fingerprint,
+    )
+    .expect("set worktree");
+    assert!(crate::super_agent::worktree::owns_path(
+        &workspace.root,
+        &gone
+    ));
+
+    crate::super_agent::commands::clear_stale_worktree_record(&workspace.root, "TASK-1", true);
+
+    let task = crate::tasks::repository::read(&ws, "TASK-1").unwrap().task;
+    assert_eq!(task.worktree, None, "目录都不在了，记录不该留着当死账");
+    assert_eq!(
+        task.branch.as_deref(),
+        Some("phi/task-1"),
+        "keep_branch 时留分支"
+    );
+}
+
+/// 仓外路径不归我们管：即使目录不存在也不当自己的树处理。
+#[test]
+fn a_path_outside_the_worktrees_directory_is_not_ours() {
+    let workspace = git_workspace(1, "In Progress");
+    let inside = format!("{}/.worktrees/task-1", workspace.root.trim_end_matches('/'));
+    assert!(crate::super_agent::worktree::owns_path(
+        &workspace.root,
+        &inside
+    ));
+    assert!(!crate::super_agent::worktree::owns_path(
+        &workspace.root,
+        "/elsewhere/task-1"
+    ));
+    let escape = format!(
+        "{}/.worktrees/../../../etc",
+        workspace.root.trim_end_matches('/')
+    );
+    assert!(
+        !crate::super_agent::worktree::owns_path(&workspace.root, &escape),
+        "带 .. 的路径不能算自己的"
+    );
+}
+
 // ---------------------------------------------------------------- 审阅队列
 
 /// 一张「跑完了等人决定」的卡：运行态是 needs-you，卡片还停在触发列之后。
@@ -1867,6 +2141,65 @@ async fn parking_a_run_pauses_it_and_empties_the_queue() {
     assert!(crate::super_agent::commands::review_queue(&workspace.db)
         .unwrap()
         .is_empty());
+}
+
+/// 无代码改动 / 无 worktree 且 exit 0 的已完成任务自动收下，不进入审阅队列；
+/// 失败（Failed）与待决（NeedsYou）任务仍保留在审阅队列中。
+#[tokio::test]
+async fn review_queue_skips_clean_done_exit_zero_and_keeps_failed_and_needs_you() {
+    let workspace = workspace(1, "Done");
+    let now = crate::super_agent::store::now_ms();
+    awaiting_review(&workspace, "3f2504e0-4f89-11d3-9a0c-0305e82c3504");
+    assert_eq!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .len(),
+        1,
+        "needs-you run should stay in review queue"
+    );
+
+    workspace
+        .db
+        .set_router_state(
+            &workspace.root,
+            "TASK-1",
+            RunState::Done,
+            Some("worker 退出码 0，任务已移到 Done"),
+            now,
+        )
+        .unwrap();
+    workspace
+        .db
+        .finish_router_run(&workspace.root, "TASK-1", Some(0), None, now)
+        .unwrap();
+    assert!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .is_empty(),
+        "no-worktree done exit 0 should be auto-accepted"
+    );
+
+    workspace
+        .db
+        .set_router_state(
+            &workspace.root,
+            "TASK-1",
+            RunState::Failed,
+            Some("worker 退出码 1"),
+            now + 1,
+        )
+        .unwrap();
+    workspace
+        .db
+        .finish_router_run(&workspace.root, "TASK-1", Some(1), None, now + 1)
+        .unwrap();
+    assert_eq!(
+        crate::super_agent::commands::review_queue(&workspace.db)
+            .unwrap()
+            .len(),
+        1,
+        "failed run should enter review queue"
+    );
 }
 
 /// 改过的批注退回「未发」：否则发出去的是旧文本（R-RV-3）。
@@ -2170,6 +2503,84 @@ async fn an_event_creates_one_card_and_a_repeat_is_deduped() {
             .is_some_and(|detail| detail.contains("branch"))),
         "不匹配的事件要进日志：{logged:?}"
     );
+}
+
+/// 「最新那条要求修改」按 id 算，不靠数组顺序。
+#[test]
+fn the_newest_change_request_wins_regardless_of_array_order() {
+    use crate::super_agent::event::{latest_change_request, ReviewRequest};
+    let review = |id: u64| ReviewRequest {
+        id,
+        author: format!("u{id}"),
+        body: format!("第 {id} 次要求修改"),
+    };
+
+    // 接口现在是从旧到新，将来要是反着给，结果也不能变。
+    let ascending = vec![review(100), review(200), review(300)];
+    let descending = vec![review(300), review(200), review(100)];
+    assert_eq!(
+        latest_change_request(&ascending).map(|item| item.id),
+        Some(300)
+    );
+    assert_eq!(
+        latest_change_request(&descending).map(|item| item.id),
+        Some(300)
+    );
+    assert!(latest_change_request(&[]).is_none());
+}
+
+/// PR 编号前缀不能误命中：`/pull/7` 是 `/pull/71` 的前缀。
+#[test]
+fn a_link_only_matches_its_own_number() {
+    use crate::super_agent::event::body_mentions_link;
+    let link = "https://github.com/o/n/pull/7";
+
+    assert!(body_mentions_link(&format!("检查挂了\n{link}\n"), link));
+    assert!(
+        body_mentions_link(&format!("{link}/files"), link),
+        "带后缀算同一条"
+    );
+    assert!(body_mentions_link(&format!("{link}?diff=1"), link));
+    assert!(
+        !body_mentions_link("https://github.com/o/n/pull/71", link),
+        "71 的正文不能算它在讲 7"
+    );
+    assert!(
+        !body_mentions_link("https://github.com/o/n/pull/70 和 7", link),
+        "单独的 7 不是链接"
+    );
+    // 先出现前缀命中、后面才是真命中：循环要继续找下去，不能一看是 71 就放弃整段。
+    assert!(body_mentions_link(
+        &format!("https://github.com/o/n/pull/71 复现了\n{link}"),
+        link
+    ));
+}
+
+/// 71 号 PR 未完成的卡不能被 7 号 PR 的事件复用（正文里写着 71 的链接）。
+#[tokio::test]
+async fn a_longer_pull_number_is_not_reused_for_a_shorter_one() {
+    let workspace = workspace(0, "In Progress");
+    let trigger = trigger_for(&workspace, "");
+    let now = crate::super_agent::store::now_ms();
+
+    let mut neighbor = webhook_event();
+    neighbor.number = 71;
+    neighbor.url = "https://github.com/o/n/pull/71".into();
+    neighbor.fingerprint = "pr:71:checks:abc".into();
+    let created = crate::super_agent::event::handle(&workspace.db, &trigger, &neighbor, now);
+    assert_eq!(created.action, "created");
+
+    let mut mine = webhook_event();
+    mine.fingerprint = "pr:7:checks:def".into();
+    let outcome = crate::super_agent::event::handle(&workspace.db, &trigger, &mine, now + 1000);
+    assert_eq!(
+        outcome.action, "created",
+        "7 号 PR 不该被追加到 71 号 PR 的卡上"
+    );
+    assert_ne!(outcome.task_id, created.task_id);
+
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    assert_eq!(crate::tasks::repository::list(&ws).unwrap().len(), 2);
 }
 
 /// 列名写错时只记日志、不建卡（R-EV-4）。
@@ -2882,6 +3293,208 @@ async fn a_long_wait_for_you_eventually_runs_again() {
     assert_eq!(dispatcher.count(), 1, "超时后应当真的重新派发一次");
 }
 
+/// 僵尸 `queued`（卡片已完成 Done）：巡检应自动收口为 Idle 并释放租约。
+#[tokio::test]
+async fn queued_run_on_done_card_is_settled_to_idle() {
+    let workspace = workspace(1, "Done");
+    let now = crate::super_agent::store::now_ms();
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Queued,
+                worker_app: Some("claude"),
+                session_id: Some("stale-session"),
+                attempts: 2,
+                detail: Some("批量重新排队"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now - 60_000,
+        )
+        .expect("run");
+    workspace
+        .db
+        .acquire_router_lease(&workspace.root, "TASK-1", "stale-holder", now + 60_000)
+        .expect("lease");
+
+    let dispatcher = RecordingDispatcher::default();
+    let report = run_tick(
+        &workspace.db,
+        settings(false),
+        &FixedJudge::noul(0.9),
+        &dispatcher,
+        &RuleEpisode,
+    )
+    .await;
+
+    assert_eq!(dispatcher.count(), 0, "已完成卡片绝不能被派发");
+    assert!(
+        report
+            .degraded
+            .iter()
+            .any(|note| note == "settled-queued-done:TASK-1"),
+        "清理残留排队态必须记录到 degraded：{:?}",
+        report.degraded
+    );
+    let after = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::Idle);
+    assert!(after
+        .detail
+        .as_deref()
+        .is_some_and(|d| d.contains("卡片已完成")));
+    assert!(
+        workspace
+            .db
+            .acquire_router_lease(&workspace.root, "TASK-1", "next-holder", now + 60_000)
+            .expect("lease re-acquire"),
+        "残留租约应已被释放"
+    );
+}
+
+/// 僵尸 `queued`（位于触发列但 attempts 已耗尽上限）：巡检应升级为 NeedsYou，避免静默永久卡死。
+#[tokio::test]
+async fn queued_run_with_exhausted_attempts_escalates_to_needs_you() {
+    let workspace = workspace(1, "In Progress");
+    let now = crate::super_agent::store::now_ms();
+    let mut config = settings(false);
+    config.max_attempts = 3;
+    workspace
+        .db
+        .put_router_run(
+            &workspace.root,
+            "TASK-1",
+            RunWrite {
+                state: RunState::Queued,
+                worker_app: Some("claude"),
+                session_id: None,
+                attempts: 3,
+                detail: Some("批量重新排队"),
+                card_fingerprint: None,
+                shadow: false,
+            },
+            now - 60_000,
+        )
+        .expect("run");
+
+    let dispatcher = RecordingDispatcher::default();
+    let report = run_tick(
+        &workspace.db,
+        config,
+        &FixedJudge::noul(0.9),
+        &dispatcher,
+        &RuleEpisode,
+    )
+    .await;
+
+    assert_eq!(dispatcher.count(), 0, "耗尽尝试上限的任务不应再次派发");
+    assert!(
+        report.needs_you.iter().any(|id| id == "TASK-1"),
+        "应进入 needs_you 提醒用户：{:?}",
+        report.needs_you
+    );
+    assert!(
+        report
+            .degraded
+            .iter()
+            .any(|note| note == "queued-exhausted:TASK-1"),
+        "应记录 queued-exhausted 降级信息：{:?}",
+        report.degraded
+    );
+    let after = workspace
+        .db
+        .router_run(&workspace.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::NeedsYou);
+    assert!(after.detail.as_deref().is_some_and(|d| d.contains("3/3")));
+}
+
+/// 批量重排：拒绝 Done 与非触发列卡片；对触发列卡片重置 attempts、清 session_id 并释放租约。
+#[test]
+fn batch_requeue_rejects_done_and_off_column_and_resets_attempts() {
+    let done_ws = workspace(1, "Done");
+    let todo_ws = workspace(1, "To Do");
+    let active_ws = workspace(1, "In Progress");
+    let now = crate::super_agent::store::now_ms();
+    done_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+    todo_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+    active_ws
+        .db
+        .save_router_settings(&settings(false))
+        .expect("s");
+
+    for ws in [&done_ws, &todo_ws, &active_ws] {
+        ws.db
+            .put_router_run(
+                &ws.root,
+                "TASK-1",
+                RunWrite {
+                    state: RunState::Failed,
+                    worker_app: Some("claude"),
+                    session_id: Some("old-session"),
+                    attempts: 3,
+                    detail: Some("old error"),
+                    card_fingerprint: None,
+                    shadow: false,
+                },
+                now - 60_000,
+            )
+            .expect("run");
+        ws.db
+            .acquire_router_lease(&ws.root, "TASK-1", "stale-holder", now + 60_000)
+            .expect("lease");
+    }
+
+    let err_done =
+        crate::super_agent::commands::requeue_for_batch(&done_ws.db, &done_ws.root, "TASK-1", now)
+            .expect_err("done must be rejected");
+    assert!(err_done.contains("Done"), "got: {err_done}");
+
+    let err_todo =
+        crate::super_agent::commands::requeue_for_batch(&todo_ws.db, &todo_ws.root, "TASK-1", now)
+            .expect_err("off-column must be rejected");
+    assert!(err_todo.contains("不在触发列"), "got: {err_todo}");
+
+    let wake = crate::super_agent::commands::requeue_for_batch(
+        &active_ws.db,
+        &active_ws.root,
+        "TASK-1",
+        now,
+    )
+    .expect("in-progress should requeue");
+    assert!(wake);
+
+    let after = active_ws
+        .db
+        .router_run(&active_ws.root, "TASK-1")
+        .expect("query")
+        .expect("exists");
+    assert_eq!(after.state, RunState::Queued);
+    assert_eq!(after.attempts, 0, "重排必须重置 attempts");
+    assert_eq!(after.session_id, None, "重排必须清掉旧 session_id");
+    assert_eq!(after.detail.as_deref(), Some("批量重新排队"));
+    assert!(
+        active_ws
+            .db
+            .acquire_router_lease(&active_ws.root, "TASK-1", "next-holder", now + 60_000)
+            .expect("lease re-acquire"),
+        "重排必须释放旧租约"
+    );
+}
+
 /// 时限没到就继续等人：没人回话不等于可以自作主张。
 #[tokio::test]
 async fn a_fresh_wait_for_you_is_left_alone() {
@@ -3387,6 +4000,8 @@ fn the_argument_allow_list_matches_the_picker() {
         ("codex", vec!["--dangerously-bypass-approvals-and-sandbox"]),
         ("gemini", vec!["--sandbox", "--skip-trust"]),
         ("gemini", vec!["--yolo"]),
+        ("antigravity", vec!["--effort", "high", "--sandbox"]),
+        ("antigravity", vec!["--dangerously-skip-permissions"]),
         ("opencode", vec!["--pure", "--auto"]),
     ] {
         assert!(
@@ -3486,12 +4101,12 @@ fn an_agent_avatar_must_be_one_of_the_shipped_keys() {
     // 没选过：空串合法，前端按 id 派生一张。
     assert!(settings.validate_agents().is_ok());
 
-    settings.agents[0].avatar = "avatar-16".into();
+    settings.agents[0].avatar = "avatar-25".into();
     assert!(settings.validate_agents().is_ok());
 
     for bad in [
         "avatar-00",
-        "avatar-17",
+        "avatar-26",
         // 非规范写法：界面上只有 `avatar-07` 这一个键。
         "avatar-7",
         "avatar16",
@@ -3529,7 +4144,7 @@ fn a_router_avatar_must_be_one_of_the_shipped_keys() {
     settings.router_avatar = "avatar-09".into();
     assert!(settings.validate_agents().is_ok());
 
-    for bad in ["avatar-00", "avatar-17", "avatar-9", "avatar16", "router"] {
+    for bad in ["avatar-00", "avatar-26", "avatar-9", "avatar16", "router"] {
         settings.router_avatar = bad.into();
         assert_eq!(
             settings.validate_agents(),
@@ -4268,6 +4883,92 @@ fn two_completed_cards_are_not_a_suggestion() {
     assert!(crate::super_agent::proposals::propose(&db, &RouterSettings::default()).is_empty());
 }
 
+/// 新提炼卡片从 To Do 挪进触发列后指纹会更新；`prepare_worktree` 必须收到挪列后的新指纹，
+/// 否则 `set_worktree` 会因 `stale-fingerprint` 失败并把自动启动的新卡直接踢回待办。
+#[test]
+fn prepare_worktree_after_status_move_requires_synced_candidate_fingerprint() {
+    let cfg = settings(false);
+
+    // 1) 反例：挪列后未同步 candidate.fingerprint 时，prepare_worktree 必然因 stale-fingerprint 失败
+    {
+        let ws = git_workspace(1, "To Do");
+        let stale_candidate =
+            tick::resolve_task(&ws.db, Some(&ws.root), "TASK-1").expect("resolve");
+        let opened = document::open(std::path::Path::new(&ws.root)).expect("open");
+        let moved = repository::set_status(
+            &opened,
+            "TASK-1",
+            &cfg.trigger_status,
+            &stale_candidate.fingerprint,
+        )
+        .expect("move to trigger status");
+        assert_ne!(moved.task.fingerprint, stale_candidate.fingerprint);
+        let stale_err = tick::prepare_worktree(&cfg, &stale_candidate)
+            .expect_err("stale fingerprint must be rejected");
+        assert!(stale_err.contains("stale-fingerprint"), "{stale_err}");
+    }
+
+    // 2) 正例：挪列后同步 candidate.fingerprint（对齐 start_task_locked），首次开树即成功写回卡片
+    {
+        let ws = git_workspace(1, "To Do");
+        let mut candidate = tick::resolve_task(&ws.db, Some(&ws.root), "TASK-1").expect("resolve");
+        let opened = document::open(std::path::Path::new(&ws.root)).expect("open");
+        let moved = repository::set_status(
+            &opened,
+            "TASK-1",
+            &cfg.trigger_status,
+            &candidate.fingerprint,
+        )
+        .expect("move to trigger status");
+        candidate.fingerprint = moved.task.fingerprint.clone();
+        candidate.status = moved.task.status;
+        candidate.discussion_hold = false;
+
+        let (tree_path, after_wt_fp) = tick::prepare_worktree(&cfg, &candidate)
+            .expect("prepare_worktree with synced fingerprint")
+            .expect("worktree created");
+        assert!(std::path::Path::new(&tree_path).is_dir());
+        assert_ne!(after_wt_fp, moved.task.fingerprint);
+    }
+}
+
+/// 已在 `agents` 注册但未放入 `worker_apps` 的 Bot 必须报 `agent-disabled:<id>:<name>`，
+/// 与根本不存在的 `unknown-assignee:<id>` 区分开。
+#[test]
+fn preferred_agent_distinguishes_disabled_bot_from_unknown_assignee() {
+    let mut cfg = settings(false);
+    cfg.agents = vec![
+        RouterAgent {
+            id: "lead".into(),
+            name: "Lead".into(),
+            app_id: "claude".into(),
+            ..Default::default()
+        },
+        agent("architect", "claude"),
+    ];
+    cfg.worker_apps = vec!["architect".into()];
+
+    let disabled_card = Candidate {
+        task_id: "TASK-2".into(),
+        assignees: vec!["lead".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::super_agent::commands::preferred_agent(&disabled_card, &cfg),
+        Err("agent-disabled:lead:Lead".to_string())
+    );
+
+    let unknown_card = Candidate {
+        task_id: "TASK-3".into(),
+        assignees: vec!["ghost".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::super_agent::commands::preferred_agent(&unknown_card, &cfg),
+        Err("unknown-assignee:ghost".to_string())
+    );
+}
+
 fn agent(id: &str, app: &str) -> RouterAgent {
     RouterAgent {
         id: id.into(),
@@ -4284,4 +4985,163 @@ fn assign_on(workspace: &Workspace, ids: &[&str]) {
     let values: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
     repository::set_assignees(&opened, "TASK-1", &values, &detail.task.fingerprint)
         .expect("assign");
+}
+
+#[tokio::test]
+async fn skipped_delivery_does_not_block_corrected_ci_event() {
+    let workspace = workspace(0, "In Progress");
+    let mut trigger = trigger_for(&workspace, "");
+    let event = webhook_event();
+    let now = crate::super_agent::store::now_ms();
+    let deliver = |rule: &crate::super_agent::model::EventTrigger, time| {
+        crate::super_agent::event::handle(&workspace.db, rule, &event, time).action
+    };
+    trigger.branch = "main".into();
+    assert_eq!(deliver(&trigger, now), "skipped");
+    trigger.branch = event.branch.clone();
+    assert_eq!(deliver(&trigger, now + 1), "created");
+    assert_eq!(deliver(&trigger, now + 2), "duplicate");
+}
+
+#[test]
+fn concurrent_webhook_replays_create_one_task() {
+    let workspace = workspace(0, "In Progress");
+    let rule = &trigger_for(&workspace, "");
+    let db = &workspace.db;
+    let now = crate::super_agent::store::now_ms();
+    let barrier = &std::sync::Barrier::new(10);
+    let actions = std::thread::scope(|scope| {
+        let deliver = move || {
+            barrier.wait();
+            (0..10)
+                .map(|_| crate::super_agent::event::handle(db, rule, &webhook_event(), now).action)
+                .collect::<Vec<_>>()
+        };
+        let threads: Vec<_> = (0..10).map(|_| scope.spawn(deliver)).collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(actions.iter().filter(|a| *a == "created").count(), 1);
+    assert_eq!(actions.iter().filter(|a| *a == "duplicate").count(), 99);
+}
+
+#[test]
+fn review_repair_verifies_head_and_resumes_only_once() {
+    use crate::super_agent::{
+        commands::{repair_check, RepairRequest},
+        model::{RunEvidence, VerifyCommand},
+        worktree,
+    };
+    let w = git_workspace(1, "In Progress");
+    let session = "3f2504e0-4f89-11d3-9a0c-0305e82c3505";
+    awaiting_review(&w, session);
+    let ws = crate::tasks::document::open(std::path::Path::new(&w.root)).unwrap();
+    let tree = worktree::ensure(&w.root, "TASK-1").unwrap().unwrap();
+    let current = repository::read(&ws, "TASK-1").unwrap();
+    repository::set_worktree(
+        &ws,
+        "TASK-1",
+        &tree.branch,
+        &tree.path,
+        1,
+        &tree.base,
+        &current.task.fingerprint,
+    )
+    .unwrap();
+    w.db.finish_router_run(
+        &w.root,
+        "TASK-1",
+        Some(1),
+        Some(&RunEvidence {
+            reported: true,
+            commands: vec![VerifyCommand {
+                command: "untrusted-command".into(),
+                status: "fail".into(),
+                note: "untrusted-output".into(),
+            }],
+        }),
+        2,
+    )
+    .unwrap();
+    let item = crate::super_agent::commands::review_queue(&w.db)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut r:RepairRequest=serde_json::from_value(serde_json::json!({
+     "root":w.root,"taskId":"TASK-1","sessionId":session,"updatedAt":item.updated_at,"head":"0".repeat(40),"check":0
+    })).unwrap();
+    assert!(repair_check(&w.db, &r).is_err());
+    r.target.head = item.repair_head.unwrap();
+    repair_check(&w.db, &r).unwrap();
+    assert!(repair_check(&w.db, &r).is_err());
+    let run = w.db.router_run(&w.root, "TASK-1").unwrap().unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.session_id.as_deref(), Some(session));
+    let card = repository::read(&ws, "TASK-1").unwrap().body;
+    assert!(card.contains(&r.target.head));
+    assert!(!card.contains("untrusted-"));
+}
+
+#[test]
+fn pr_repair_rejects_resolved_and_replayed_nodes_without_local_failures() {
+    use super::{
+        commands::{apply_pr_repair, PrSelection, RepairTarget},
+        pr_repair::{Finding, Report},
+        worktree,
+    };
+    let w = git_workspace(1, "In Progress");
+    let session = "3f2504e0-4f89-11d3-9a0c-0305e82c3505";
+    awaiting_review(&w, session);
+    let ws = crate::tasks::document::open(std::path::Path::new(&w.root)).unwrap();
+    let tree = worktree::ensure(&w.root, "TASK-1").unwrap().unwrap();
+    let current = repository::read(&ws, "TASK-1").unwrap();
+    repository::set_worktree(
+        &ws,
+        "TASK-1",
+        &tree.branch,
+        &tree.path,
+        1,
+        &tree.base,
+        &current.task.fingerprint,
+    )
+    .unwrap();
+    let item = super::commands::review_queue(&w.db).unwrap().pop().unwrap();
+    let target = RepairTarget {
+        root: w.root.clone(),
+        task_id: "TASK-1".into(),
+        session_id: session.into(),
+        updated_at: item.updated_at,
+        head: item.repair_head.unwrap(),
+    };
+    let selection: PrSelection =
+        serde_json::from_value(serde_json::json!({"number":42,"id":"check_1"})).unwrap();
+    let report = |number| Report {
+        number,
+        findings: vec![Finding {
+            id: "check_1".into(),
+            thread: false,
+            label: "untrusted-message".into(),
+        }],
+    };
+    assert!(apply_pr_repair(&w.db, &target, &selection, report(43)).is_err());
+    assert!(apply_pr_repair(
+        &w.db,
+        &target,
+        &selection,
+        Report {
+            number: 42,
+            findings: vec![]
+        }
+    )
+    .is_err());
+    assert_eq!(repository::read(&ws, "TASK-1").unwrap().body, current.body);
+    apply_pr_repair(&w.db, &target, &selection, report(42)).unwrap();
+    assert!(apply_pr_repair(&w.db, &target, &selection, report(42)).is_err());
+    let body = repository::read(&ws, "TASK-1").unwrap().body;
+    assert!(body.contains("check_1") && !body.contains("untrusted-message"));
+    let run = w.db.router_run(&w.root, "TASK-1").unwrap().unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.session_id.as_deref(), Some(session));
 }

@@ -68,6 +68,7 @@ export function protocolCompatibleWith(app: string, protocol: string): boolean {
     ],
     codex: ["anthropic", "openai_chat", "openai_responses"],
     gemini: ["gemini_native"],
+    antigravity: ["gemini_native"],
     grokbuild: ["anthropic", "openai_chat", "openai_responses"],
     // 累加式应用经本地 Chat 入口接入：Chat 直接送达，Responses / Anthropic
     // 由网关的 Responses 中转转换（Gemini 原生没有对应转换器）。
@@ -80,6 +81,21 @@ export function protocolCompatibleWith(app: string, protocol: string): boolean {
     typesafe: ["systemone"],
   };
   return allowed[app]?.includes(protocol) ?? false;
+}
+
+/**
+ * 与后端 gateway::compatible_supplier() 对齐：订阅供应商经本地订阅引擎
+ * 支持 Chat / Responses / Anthropic / Gemini 原生四协议，除决策协议外均可入组。
+ */
+export function supplierCompatibleWith(
+  app: string,
+  protocol: string,
+  baseUrl?: string,
+): boolean {
+  if (subscriptionIdFromBase(baseUrl) && app !== "typesafe") {
+    return true;
+  }
+  return protocolCompatibleWith(app, protocol);
 }
 
 /**
@@ -102,6 +118,7 @@ export function supplierDirectCompatible(
     codex: "openai_responses",
     grokbuild: "openai_responses",
     gemini: "gemini_native",
+    antigravity: "gemini_native",
     opencode: "openai_chat",
     openclaw: "openai_chat",
     hermes: "openai_chat",

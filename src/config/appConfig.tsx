@@ -21,6 +21,7 @@ export const APP_IDS: AppId[] = [
   "claude-desktop",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "openclaw",
@@ -31,14 +32,15 @@ export const APP_IDS: AppId[] = [
 ];
 
 /**
- * 默认只显示三个核心 CLI；其余应用（含 coexist 模式的五个）在
- * 设置 → 通用 → 侧栏应用入口 里手动开启。老用户已保存的 visibleApps 不受影响。
+ * 默认展示全部 12 个内建主入口（其余 20 个可路由工具通过本地网关接入）。
+ * 老用户已保存的 visibleApps 不受影响。
  */
 export const DEFAULT_VISIBLE_APPS: VisibleApps = {
   claude: true,
   "claude-desktop": true,
   codex: true,
   gemini: true,
+  antigravity: true,
   grokbuild: true,
   opencode: true,
   openclaw: true,
@@ -53,6 +55,7 @@ export const SKILLS_APP_IDS: AppId[] = [
   "claude",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "hermes",
@@ -88,7 +91,21 @@ export type LocalRoutableAppId =
   | "droid"
   | "kimi"
   | "atomcode"
-  | "omo";
+  | "omo"
+  | "cursorcli"
+  | "cline"
+  | "copilotcli"
+  | "kirocli"
+  | "goose"
+  | "aider"
+  | "qodercli"
+  | "workbuddy"
+  | "qwencode"
+  | "deepseekcli"
+  | "kilocode"
+  | "ampcli"
+  | "auggie"
+  | "customcli";
 
 export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "commandcode",
@@ -97,6 +114,20 @@ export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "kimi",
   "atomcode",
   "omo",
+  "cursorcli",
+  "cline",
+  "copilotcli",
+  "kirocli",
+  "goose",
+  "aider",
+  "qodercli",
+  "workbuddy",
+  "qwencode",
+  "deepseekcli",
+  "kilocode",
+  "ampcli",
+  "auggie",
+  "customcli",
 ];
 
 export function isLocalRoutableAppId(
@@ -112,6 +143,7 @@ export function isLocalRoutableAppId(
 export type RoutableAppId =
   | ProxyAppId
   | "claude-desktop"
+  | "antigravity"
   | "opencode"
   | "openclaw"
   | "hermes"
@@ -125,6 +157,7 @@ export const ROUTABLE_APP_IDS: RoutableAppId[] = [
   "claude-desktop",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "openclaw",
@@ -143,6 +176,20 @@ export const LOCAL_ROUTABLE_APP_LABELS: Record<string, string> = {
   kimi: "Kimi Code",
   atomcode: "AtomCode",
   omo: "OmO",
+  cursorcli: "Cursor CLI",
+  cline: "Cline",
+  copilotcli: "GitHub Copilot CLI",
+  kirocli: "Kiro CLI",
+  goose: "Goose",
+  aider: "Aider",
+  qodercli: "Qoder CLI",
+  workbuddy: "WorkBuddy / CodeBuddy",
+  qwencode: "Qwen Code",
+  deepseekcli: "DeepSeek Harness",
+  kilocode: "Kilocode",
+  ampcli: "Amp",
+  auggie: "Auggie",
+  customcli: "Custom CLI",
   typesafe: "System One",
 };
 
@@ -154,6 +201,20 @@ export const LOCAL_ROUTABLE_APP_ICONS: Record<LocalRoutableAppId, string> = {
   kimi: "kimi",
   atomcode: "atomcode",
   omo: "omo",
+  cursorcli: "cursor",
+  cline: "cline",
+  copilotcli: "githubcopilot",
+  kirocli: "kiro",
+  goose: "goose",
+  aider: "aider",
+  qodercli: "qoder",
+  workbuddy: "workbuddy",
+  qwencode: "qwen",
+  deepseekcli: "deepseek",
+  kilocode: "kilocode",
+  ampcli: "amp",
+  auggie: "auggie",
+  customcli: "terminal",
 };
 
 export function isRoutableAppId(appId: string): appId is RoutableAppId {
@@ -202,12 +263,13 @@ export function usesEditorView(appId: AppId): boolean {
   return EDITOR_VIEW_APP_IDS.includes(appId);
 }
 
-/** Claude Desktop、OpenClaw 不由 PHI 管理 MCP；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`） */
+/** Claude Desktop、OpenClaw 不由 PHI 管理 MCP；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`），Antigravity CLI 走 `~/.gemini/config/mcp_config.json` */
 export type McpAppId = Exclude<AppId, "claude-desktop" | "openclaw">;
 export const MCP_APP_IDS: McpAppId[] = [
   "claude",
   "codex",
   "gemini",
+  "antigravity",
   "grokbuild",
   "opencode",
   "hermes",
@@ -251,6 +313,22 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
       "bg-blue-500/10 ring-1 ring-blue-500/20 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400",
     badgeClass:
       "bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 border-0 gap-1.5",
+  },
+  // Antigravity CLI 是 Gemini CLI 的继任者，图标用它与众不同的配色，避免与 Gemini 混淆。
+  antigravity: {
+    label: "Antigravity CLI",
+    icon: (
+      <ProviderIcon
+        icon="antigravity"
+        name="Antigravity CLI"
+        size={14}
+        showFallback={false}
+      />
+    ),
+    activeClass:
+      "bg-teal-500/10 ring-1 ring-teal-500/20 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300",
+    badgeClass:
+      "bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 border-0 gap-1.5",
   },
   grokbuild: {
     label: "Grok Build",

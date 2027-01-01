@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Input } from "@/components/ui/input";
-import { Download, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "@/components/icons/phiIconSet";
 import type { FetchedModel } from "@/lib/api/model-fetch";
 import { ModelDropdown } from "./ModelDropdown";
 

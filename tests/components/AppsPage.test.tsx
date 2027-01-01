@@ -332,7 +332,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     const { AppsPage } = await import("@/components/apps/AppsPage");
     const view = mountApps(AppsPage);
     await waitFor(() =>
-      expect(mocks.getToolVersions).toHaveBeenCalledTimes(15),
+      expect(mocks.getToolVersions).toHaveBeenCalledTimes(29),
     );
     view.unmount();
     const remounted = await renderApps();
@@ -345,6 +345,31 @@ describe("AppsPage concurrent CLI upgrades", () => {
     remounted.unmount();
     await renderApps();
     expect(isReady("Claude Code")).toBe(true);
+  });
+
+  it("antigravity row has no install button and upgrades through agy update", async () => {
+    // 未安装：上游没有可脚本化的安装方式，不给会失败的空按钮（安装提示文案走 i18n
+    // 的 appsPage.installHint.agy，测试环境未加载语包，故这里只断言“没有按钮 + 未安装态”）。
+    missing.add("agy");
+    await renderApps();
+    const notInstalled = card("Antigravity CLI");
+    expect(
+      notInstalled.queryByRole("button", { name: /settings\.toolInstall/ }),
+    ).toBeNull();
+    expect(notInstalled.getByText("common.notInstalled")).toBeInTheDocument();
+  });
+
+  it("updates antigravity through its own anchored command", async () => {
+    outdated.add("agy");
+    await renderApps();
+    fireEvent.click(updateButton("Antigravity CLI"));
+    await waitFor(() => expect(isReady("Antigravity CLI")).toBe(true));
+    expect(mocks.probeToolInstallations).toHaveBeenCalledWith(["agy"]);
+    expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+      ["agy"],
+      "update",
+      expect.anything(),
+    );
   });
 
   it("preserves WSL execution and refresh parameters when confirming a mixed batch after remount", async () => {
@@ -871,7 +896,7 @@ describe("AppsPage route-only apps", () => {
     );
   });
 
-  it("lists the new route-only apps with install actions and a sidebar switch", async () => {
+  it("lists the new route-only apps with install actions", async () => {
     vi.resetModules();
     missing.add("command-code");
     await renderApps();
@@ -882,25 +907,41 @@ describe("AppsPage route-only apps", () => {
       row.getByRole("button", { name: "settings.toolInstall" }),
     ).toBeEnabled();
     expect(
-      row.getByRole("switch", { name: /appsPage\.showInSidebar/ }),
-    ).toBeInTheDocument();
-    for (const name of ["Crush", "Droid", "Kimi Code", "AtomCode", "OmO"]) {
+      row.queryByRole("switch", { name: /appsPage\.showInSidebar/ }),
+    ).not.toBeInTheDocument();
+    for (const name of [
+      "Crush",
+      "Droid",
+      "Kimi Code",
+      "AtomCode",
+      "OmO",
+      "Cursor CLI",
+      "Cline",
+      "GitHub Copilot CLI",
+      "Kiro CLI",
+      "Goose",
+      "Aider",
+      "Qoder CLI",
+      "WorkBuddy / CodeBuddy",
+      "Qwen Code",
+      "DeepSeek Harness",
+      "Kilocode",
+      "Amp",
+      "Auggie",
+      "Custom CLI",
+    ]) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
   });
 });
 
 describe("AppsPage visibility column", () => {
-  it("renders the sidebar visibility switches small with the action color", async () => {
+  it("hides the obsolete sidebar visibility switches by default", async () => {
     vi.resetModules();
     await renderApps();
-    const switches = screen.getAllByRole("switch", {
-      name: /appsPage\.showInSidebar/,
-    });
-    expect(switches.length).toBeGreaterThan(0);
-    for (const element of switches) {
-      expect(element).toHaveAttribute("data-size", "sm");
-      expect(element).not.toHaveAttribute("data-tone");
-    }
+    expect(
+      screen.queryByRole("switch", { name: /appsPage\.showInSidebar/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("appsPage.columnVisible")).not.toBeInTheDocument();
   });
 });

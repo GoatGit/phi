@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { FolderOpen, Loader2 } from "lucide-react";
+import { FolderOpen, Loader2 } from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import {
@@ -28,6 +28,7 @@ import { DirectoryInput } from "@/components/settings/DirectorySettings";
 import { ImportExportSection } from "@/components/settings/ImportExportSection";
 import { BackupListSection } from "@/components/settings/BackupListSection";
 import { AboutSection } from "@/components/settings/AboutSection";
+import { DevicesSection } from "@/components/settings/DevicesSection";
 import { RoutingSection } from "@/components/settings/sections/RoutingSection";
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
@@ -98,6 +99,7 @@ export function SettingsPage({
     errorMessage,
     backupId,
     isImporting,
+    isExporting,
     selectImportFile,
     importConfig,
     exportConfig,
@@ -215,6 +217,10 @@ export function SettingsPage({
   );
 
   const isBusy = useMemo(() => isLoading && !settings, [isLoading, settings]);
+  const isError = !isLoading && !settings;
+  const refetch = () => {
+    window.location.reload();
+  };
 
   const appConfigDirty =
     (appConfigDir?.trim() || undefined) !==
@@ -302,6 +308,7 @@ export function SettingsPage({
                   errorMessage={errorMessage}
                   backupId={backupId}
                   isImporting={isImporting}
+                  isExporting={isExporting}
                   onSelectFile={selectImportFile}
                   onImport={importConfig}
                   onExport={exportConfig}
@@ -347,8 +354,20 @@ export function SettingsPage({
             </SettingsBlock>
           </>
         );
+      case "devices":
+        return (
+          <SettingsBlock title={t("settings.sections.devices")}>
+            <DevicesSection />
+          </SettingsBlock>
+        );
       case "about":
-        return <AboutSection isPortable={isPortable} />;
+        return (
+          <AboutSection
+            isPortable={isPortable}
+            autoDownloadUpdates={settings.autoDownloadUpdates ?? true}
+            onAutoSave={handleAutoSave}
+          />
+        );
     }
   };
 
@@ -400,6 +419,15 @@ export function SettingsPage({
           ) : isBusy ? (
             <div className="flex h-full items-center justify-center py-24">
               <Loader2 className="h-8 w-8 animate-spin text-fg-3" />
+            </div>
+          ) : isError ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
+              <p className="m-0 text-body text-fg-2">
+                {t("settings.loadFailed", { defaultValue: "设置加载失败" })}
+              </p>
+              <Button variant="outline" size="compact" onClick={refetch}>
+                {t("common.retry", { defaultValue: "重试" })}
+              </Button>
             </div>
           ) : (
             <SettingsBody>{renderSection()}</SettingsBody>

@@ -1,0 +1,33 @@
+{
+  "version": "2.0.2",
+  "items": [
+    {
+      "type": "new",
+      "zh": "桌面端支持原生语音输入转文字，内置双线路免费额度与自有 API 回退",
+      "zh-TW": "桌面端支援原生語音輸入轉文字，內建雙線路免費額度與自有 API 回退",
+      "en": "Native desktop voice-to-text input with free dual-region quota and custom API fallback",
+      "ja": "デスクトップでネイティブ音声入力に対応。無料枠終了後は独自APIへ切替可能"
+    },
+    {
+      "type": "new",
+      "zh": "文件预览支持 MD、HTML、CSV、Office、PDF 与全语言代码高亮",
+      "zh-TW": "檔案預覽支援 MD、HTML、CSV、Office、PDF 與全語言程式碼高亮",
+      "en": "Preview Markdown, HTML, CSV, Office, PDF, media, and syntax-highlighted code",
+      "ja": "MD・HTML・CSV・Office・PDF・メディア表示と多言語コード強調に対応"
+    },
+    {
+      "type": "improve",
+      "zh": "优化侧栏网格、页头与弹窗动效；Antigravity 自动探测本机模型",
+      "zh-TW": "優化側欄網格、頁首與彈窗動效；Antigravity 自動偵測本機模型",
+      "en": "Refined sidebar grid, header sizes, and dialog motion; Antigravity lists local models",
+      "ja": "側欄整列・ヘッダー文字・モーダル動作を改善。Antigravityモデル自動検出"
+    },
+    {
+      "type": "fix",
+      "zh": "修复多应用直连同一订阅的路由组名冲突，清理重复按钮",
+      "zh-TW": "修復多應用直連同一訂閱的路由組名衝突，清理重複按鈕",
+      "en": "Fixed duplicate alias conflicts for shared subscription direct links and pruned controls",
+      "ja": "同一サブスク直結時のルートグループ名衝突を修正し、重複操作を整理"
+    }
+  ]
+}

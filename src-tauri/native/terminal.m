@@ -114,8 +114,55 @@ static void confirmClipboard(void *userdata, const char *text, void *request,
                         NSLocalizedString(@"Allow", nil));
   if (view.surface) ghostty_surface_complete_clipboard_request(view.surface, allowed ? text : "", request, true);
 }
+static BOOL capturingGoldenFinger = NO;
+static void *capturingGoldenFingerTarget = NULL;
+static NSString *capturedGoldenFingerText = nil;
+
+static NSString *decodeUTF8Lossy(const char *text) {
+  if (!text) return @"";
+  NSString *strict = [NSString stringWithUTF8String:text];
+  if (strict) return strict;
+  // 容错解码：仅替换非法 UTF-8 字节序列为 U+FFFD，避免单个坏字节把整段中文选区退化成 Latin-1 乱码。
+  const uint8_t *bytes = (const uint8_t *)text;
+  size_t len = strlen(text);
+  NSMutableData *out = [NSMutableData dataWithCapacity:len + 16];
+  static const uint8_t kReplacement[3] = {0xEF, 0xBF, 0xBD};
+  size_t i = 0;
+  while (i < len) {
+    uint8_t b0 = bytes[i];
+    if (b0 < 0x80) {
+      [out appendBytes:&b0 length:1];
+      i += 1;
+    } else if ((b0 & 0xE0) == 0xC0 && i + 1 < len && (bytes[i + 1] & 0xC0) == 0x80 && b0 >= 0xC2) {
+      [out appendBytes:bytes + i length:2];
+      i += 2;
+    } else if ((b0 & 0xF0) == 0xE0 && i + 2 < len &&
+               (bytes[i + 1] & 0xC0) == 0x80 && (bytes[i + 2] & 0xC0) == 0x80 &&
+               !(b0 == 0xE0 && bytes[i + 1] < 0xA0) &&
+               !(b0 == 0xED && bytes[i + 1] >= 0xA0)) {
+      [out appendBytes:bytes + i length:3];
+      i += 3;
+    } else if ((b0 & 0xF8) == 0xF0 && i + 3 < len &&
+               (bytes[i + 1] & 0xC0) == 0x80 && (bytes[i + 2] & 0xC0) == 0x80 && (bytes[i + 3] & 0xC0) == 0x80 &&
+               !(b0 == 0xF0 && bytes[i + 1] < 0x90) &&
+               !(b0 == 0xF4 && bytes[i + 1] >= 0x90) && b0 <= 0xF4) {
+      [out appendBytes:bytes + i length:4];
+      i += 4;
+    } else {
+      [out appendBytes:kReplacement length:3];
+      i += 1;
+    }
+  }
+  return [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] ?: @"";
+}
+
 static void writeClipboard(void *userdata, const char *text, ghostty_clipboard_e location, bool ask) {
-  (void)userdata;
+  if (capturingGoldenFinger &&
+      userdata == capturingGoldenFingerTarget &&
+      location == GHOSTTY_CLIPBOARD_STANDARD) {
+    capturedGoldenFingerText = decodeUTF8Lossy(text);
+    return;
+  }
   if (location != GHOSTTY_CLIPBOARD_STANDARD) return;
   if (ask && !confirm(NSLocalizedString(@"Replace clipboard contents?", nil),
       NSLocalizedString(@"The terminal application wants to write to the clipboard.", nil),
@@ -251,13 +298,48 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
   BOOL handled = ghostty_surface_key(_surface, key);
   TRACE(@"sendKey textLength=%lu handled=%d", (unsigned long)text.length, handled);
 }
+- (BOOL)tryPasteClipboardImage {
+  if (!_surface) return NO;
+  NSPasteboard *pb = NSPasteboard.generalPasteboard;
+  NSString *existingText = [pb stringForType:NSPasteboardTypeString];
+  if (existingText.length > 0) return NO;
+  NSData *pngData = [pb dataForType:NSPasteboardTypePNG];
+  if (!pngData.length) {
+    NSData *tiffData = [pb dataForType:NSPasteboardTypeTIFF];
+    if (tiffData.length) {
+      NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiffData];
+      if (rep) pngData = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    }
+  }
+  const NSUInteger maxBytes = 10 * 1024 * 1024;
+  if (!pngData.length || pngData.length > maxBytes) return NO;
+  NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"phi-attachments"];
+  NSError *dirErr = nil;
+  if (![[NSFileManager defaultManager] createDirectoryAtPath:dir
+                               withIntermediateDirectories:YES
+                                                attributes:nil
+                                                     error:&dirErr]) {
+    return NO;
+  }
+  unsigned long long ms = (unsigned long long)([NSDate.date timeIntervalSince1970] * 1000.0);
+  NSString *suffix = [[NSUUID UUID].UUIDString substringToIndex:8].lowercaseString;
+  NSString *filename = [NSString stringWithFormat:@"paste-%llu-%@.png", ms, suffix];
+  NSString *path = [dir stringByAppendingPathComponent:filename];
+  if (![pngData writeToFile:path options:NSDataWritingAtomic error:nil]) return NO;
+  NSString *escaped = [path stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"];
+  NSString *quoted = [NSString stringWithFormat:@"'%@' ", escaped];
+  const char *utf8 = quoted.UTF8String;
+  if (utf8) ghostty_surface_text(_surface, utf8, strlen(utf8));
+  return YES;
+}
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
   if (self.window.firstResponder != self) return NO;
   if (!(event.modifierFlags & NSEventModifierFlagCommand)) return NO;
   bool alt = (event.modifierFlags & NSEventModifierFlagOption) != 0;
   bool shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
   NSString *key = event.charactersIgnoringModifiers.lowercaseString;
-  if ([key isEqual:@"t"]) { report(self, "new"); return YES; }
+  if (!shift && !alt && [key isEqual:@"t"]) { report(self, "new"); return YES; }
+  if (shift && !alt && [key isEqual:@"t"]) { [self triggerGoldenFinger]; return YES; }
   if ([key isEqual:@"w"]) { report(self, "close"); return YES; }
   if ([key isEqual:@"q"]) { report(self, "quit"); return YES; }
   if (shift && (event.keyCode == 33 || event.keyCode == 30)) {
@@ -274,8 +356,82 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
     report(self, event.keyCode == 33 ? "pane-previous" : "pane-next"); return YES;
   }
   if ([key isEqual:@"c"]) { if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17); return YES; }
-  if ([key isEqual:@"v"]) { if (_surface) ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20); return YES; }
+  if ([key isEqual:@"v"]) {
+    if (![self tryPasteClipboardImage] && _surface) {
+      ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20);
+    }
+    return YES;
+  }
+  if ([key isEqual:@"a"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "select_all", 10); return YES; }
+  if ([key isEqual:@"k"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "clear_screen", 12); return YES; }
+  if (([key isEqual:@"="] || [key isEqual:@"+"]) && !alt) { if (_surface) ghostty_surface_binding_action(_surface, "increase_font_size:1", 20); return YES; }
+  if ([key isEqual:@"-"] && !alt) { if (_surface) ghostty_surface_binding_action(_surface, "decrease_font_size:1", 20); return YES; }
+  if ([key isEqual:@"0"] && !alt && !shift) { if (_surface) ghostty_surface_binding_action(_surface, "reset_font_size", 15); return YES; }
   [self keyDown:event]; return YES;
+}
+- (void)ctxCopy:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17); }
+- (void)ctxPaste:(id)sender {
+  (void)sender;
+  if (![self tryPasteClipboardImage] && _surface) {
+    ghostty_surface_binding_action(_surface, "paste_from_clipboard", 20);
+  }
+}
+- (void)ctxSelectAll:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "select_all", 10); }
+- (void)ctxClear:(id)sender { (void)sender; if (_surface) ghostty_surface_binding_action(_surface, "clear_screen", 12); }
+- (void)ctxSplitRight:(id)sender { (void)sender; report(self, "split:right"); }
+- (void)ctxSplitDown:(id)sender { (void)sender; report(self, "split:down"); }
+- (void)triggerGoldenFinger {
+  capturingGoldenFinger = YES;
+  capturingGoldenFingerTarget = (__bridge void *)self;
+  capturedGoldenFingerText = nil;
+  if (_surface) ghostty_surface_binding_action(_surface, "copy_to_clipboard", 17);
+  capturingGoldenFinger = NO;
+  capturingGoldenFingerTarget = NULL;
+  NSString *sel = capturedGoldenFingerText;
+  capturedGoldenFingerText = nil;
+  if (sel.length > 0) {
+    NSString *clipped = sel;
+    if (sel.length > 18000) {
+      NSUInteger rawStart = sel.length - 18000;
+      NSRange seqRange = [sel rangeOfComposedCharacterSequenceAtIndex:rawStart];
+      clipped = [sel substringFromIndex:seqRange.location];
+    }
+    NSString *msg = [NSString stringWithFormat:@"golden-finger:selection:%@", clipped];
+    report(self, [msg UTF8String]);
+  } else {
+    report(self, "golden-finger:empty");
+  }
+}
+- (void)ctxGoldenFinger:(id)sender { (void)sender; [self triggerGoldenFinger]; }
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+  (void)event;
+  if (!_surface || self.inputBlocked || self.hidden) return nil;
+  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Terminal"];
+  NSMenuItem *gfItem = [[NSMenuItem alloc] initWithTitle:@"金手指：提炼为任务" action:@selector(ctxGoldenFinger:) keyEquivalent:@"T"];
+  gfItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  gfItem.target = self;
+  [menu addItem:gfItem];
+  [menu addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *copyItem = [[NSMenuItem alloc] initWithTitle:@"Copy" action:@selector(ctxCopy:) keyEquivalent:@"c"];
+  copyItem.target = self;
+  NSMenuItem *pasteItem = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(ctxPaste:) keyEquivalent:@"v"];
+  pasteItem.target = self;
+  NSMenuItem *selectAllItem = [[NSMenuItem alloc] initWithTitle:@"Select All" action:@selector(ctxSelectAll:) keyEquivalent:@"a"];
+  selectAllItem.target = self;
+  NSMenuItem *clearItem = [[NSMenuItem alloc] initWithTitle:@"Clear" action:@selector(ctxClear:) keyEquivalent:@"k"];
+  clearItem.target = self;
+  NSMenuItem *splitR = [[NSMenuItem alloc] initWithTitle:@"Split Right" action:@selector(ctxSplitRight:) keyEquivalent:@""];
+  splitR.target = self;
+  NSMenuItem *splitD = [[NSMenuItem alloc] initWithTitle:@"Split Down" action:@selector(ctxSplitDown:) keyEquivalent:@""];
+  splitD.target = self;
+  [menu addItem:copyItem];
+  [menu addItem:pasteItem];
+  [menu addItem:selectAllItem];
+  [menu addItem:clearItem];
+  [menu addItem:[NSMenuItem separatorItem]];
+  [menu addItem:splitR];
+  [menu addItem:splitD];
+  return menu;
 }
 - (void)keyDown:(NSEvent *)event {
   TRACE(@"keyDown hidden=%d blocked=%d firstResponder=%d",
@@ -318,7 +474,15 @@ static ghostty_input_mods_e modifiers(NSEventModifierFlags flags) {
 }
 - (void)mouseDown:(NSEvent *)event { [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_LEFT]; }
 - (void)mouseUp:(NSEvent *)event { [self mouseButton:event pressed:NO button:GHOSTTY_MOUSE_LEFT]; }
-- (void)rightMouseDown:(NSEvent *)event { [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_RIGHT]; }
+- (void)rightMouseDown:(NSEvent *)event {
+  // 右键弹出终端上下文菜单（Copy/Paste/Select All/Clear/Split）
+  NSMenu *menu = [self menuForEvent:event];
+  if (menu) {
+    [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+    return;
+  }
+  [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_RIGHT];
+}
 - (void)rightMouseUp:(NSEvent *)event { [self mouseButton:event pressed:NO button:GHOSTTY_MOUSE_RIGHT]; }
 - (void)otherMouseDown:(NSEvent *)event { [self mouseButton:event pressed:YES button:GHOSTTY_MOUSE_MIDDLE]; }
 - (void)otherMouseUp:(NSEvent *)event { [self mouseButton:event pressed:NO button:GHOSTTY_MOUSE_MIDDLE]; }

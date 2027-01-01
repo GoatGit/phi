@@ -7,7 +7,14 @@ import React, {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { Calendar, Trash2, Plus, Search, X, FolderOpen } from "lucide-react";
+import {
+  Calendar,
+  Trash2,
+  Plus,
+  Search,
+  X,
+  FolderOpen,
+} from "@/components/icons/phiIconSet";
 import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -45,6 +52,8 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
   onClose,
 }) => {
   const { t } = useTranslation();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const searchSeqRef = useRef(0);
 
   // List state
   const [files, setFiles] = useState<DailyMemoryFileInfo[]>([]);
@@ -98,15 +107,20 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
         setSearching(false);
         return;
       }
+      const seq = ++searchSeqRef.current;
       setSearching(true);
       try {
         const results = await workspaceApi.searchDailyMemoryFiles(query.trim());
+        if (seq !== searchSeqRef.current) return;
         setSearchResults(results);
       } catch (err) {
+        if (seq !== searchSeqRef.current) return;
         console.error("Failed to search daily memory files:", err);
         toast.error(t("workspace.dailyMemory.searchFailed"));
       } finally {
-        setSearching(false);
+        if (seq === searchSeqRef.current) {
+          setSearching(false);
+        }
       }
     },
     [t],
@@ -151,7 +165,10 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
     if (!isOpen || editingFile) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // 仅在焦点位于每日记忆面板内部时拦截 Cmd/Ctrl+F，避免劫持页面其他区域查找
       if ((e.metaKey || e.ctrlKey) && e.key === "f") {
+        const root = panelRef.current;
+        if (!root || !root.contains(document.activeElement)) return;
         e.preventDefault();
         if (!isSearchOpen) {
           openSearch();
@@ -179,39 +196,51 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
   }, []);
 
   // Load file list
+  const listSeqRef = useRef(0);
+  const openSeqRef = useRef(0);
+
   const loadFiles = useCallback(async () => {
+    const seq = ++listSeqRef.current;
     setLoadingList(true);
     try {
       const list = await workspaceApi.listDailyMemoryFiles();
+      if (seq !== listSeqRef.current) return;
       setFiles(list);
     } catch (err) {
+      if (seq !== listSeqRef.current) return;
       console.error("Failed to load daily memory files:", err);
       toast.error(t("workspace.dailyMemory.loadFailed"));
     } finally {
-      setLoadingList(false);
+      if (seq === listSeqRef.current) setLoadingList(false);
     }
   }, [t]);
 
   useEffect(() => {
     if (isOpen) {
       void loadFiles();
+    } else {
+      listSeqRef.current += 1;
+      openSeqRef.current += 1;
     }
   }, [isOpen, loadFiles]);
 
   // Open file for editing
   const openFile = useCallback(
     async (filename: string) => {
+      const seq = ++openSeqRef.current;
       setLoadingContent(true);
       setEditingFile(filename);
       try {
         const data = await workspaceApi.readDailyMemoryFile(filename);
+        if (seq !== openSeqRef.current) return;
         setContent(data ?? "");
       } catch (err) {
+        if (seq !== openSeqRef.current) return;
         console.error("Failed to read daily memory file:", err);
         toast.error(t("workspace.dailyMemory.loadFailed"));
         setEditingFile(null);
       } finally {
-        setLoadingContent(false);
+        if (seq === openSeqRef.current) setLoadingContent(false);
       }
     },
     [t],
@@ -227,6 +256,9 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
       await openFile(filename);
       return;
     }
+    // Cancel any in-flight openFile so it cannot overwrite the new draft
+    openSeqRef.current += 1;
+    setLoadingContent(false);
     // Open editor with empty content — no file created until user saves
     setEditingFile(filename);
     setContent("");
@@ -350,7 +382,7 @@ const DailyMemoryPanel: React.FC<DailyMemoryPanelProps> = ({
         title={t("workspace.dailyMemory.title")}
         onClose={handleClose}
       >
-        <div className="space-y-4">
+        <div ref={panelRef} className="space-y-4">
           {/* Header with path, search, and create button */}
           <div className="flex items-center justify-between gap-2">
             <HoverTip content={t("workspace.openDirectory")}>

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { FileText, FolderOpen } from "lucide-react";
+import { FileText, FolderOpen } from "@/components/icons/phiIconSet";
 import { memo, useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 

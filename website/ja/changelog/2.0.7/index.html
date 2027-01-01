@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#fffdfa">
+  <title>2.0.7 — 変更履歴 — PHI</title>
+  <meta name="description" content="PHI の各リリースでの変更点：新機能、改善、修正。">
+  <link rel="canonical" href="https://usephi.dev/ja/changelog/2.0.7/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/changelog/2.0.7/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/changelog/2.0.7/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/changelog/2.0.7/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/changelog/2.0.7/">
+  <meta property="og:title" content="2.0.7 — 変更履歴 — PHI">
+  <meta property="og:description" content="PHI の各リリースでの変更点：新機能、改善、修正。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usephi.dev/ja/changelog/2.0.7/">
+  <meta property="og:locale" content="ja_JP">
+  <link rel="icon" type="image/svg+xml" href="/assets/phi-app.svg">
+  <link rel="stylesheet" href="/css/style.css?v=flow-5">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へスキップ</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/ja/" aria-label="PHI ホーム"><img src="/assets/phi-app.svg" width="34" height="34" alt=""><span>PHI</span></a>
+      <nav class="language-switch" aria-label="言語を選択">
+        <select aria-label="言語を選択" onchange="switch (this.value) { case &quot;https://usephi.dev/changelog/2.0.7/&quot;: window.location.assign(&quot;https://usephi.dev/changelog/2.0.7/&quot;); break; case &quot;https://usephi.dev/en/changelog/2.0.7/&quot;: window.location.assign(&quot;https://usephi.dev/en/changelog/2.0.7/&quot;); break; case &quot;https://usephi.dev/ja/changelog/2.0.7/&quot;: window.location.assign(&quot;https://usephi.dev/ja/changelog/2.0.7/&quot;); break; }">
+          <option value="https://usephi.dev/changelog/2.0.7/" lang="zh-CN">中文</option>
+          <option value="https://usephi.dev/en/changelog/2.0.7/" lang="en">English</option>
+          <option value="https://usephi.dev/ja/changelog/2.0.7/" lang="ja" selected>日本語</option>
+        </select>
+        <noscript>
+          <a href="https://usephi.dev/changelog/2.0.7/" lang="zh-CN" hreflang="zh-CN">中文</a>
+          <a href="https://usephi.dev/en/changelog/2.0.7/" lang="en" hreflang="en">English</a>
+          <a href="https://usephi.dev/ja/changelog/2.0.7/" lang="ja" hreflang="ja" aria-current="page">日本語</a>
+        </noscript>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="changelog">
+    <section class="chapter wrap" aria-labelledby="version-title">
+      <div class="chapter-intro">
+        <p class="changelog-kicker">変更履歴</p>
+        <h1 id="version-title">2.0.7</h1>
+        <time class="changelog-date" datetime="2026-12-27">2026-12-27</time>
+      </div>
+      <ul class="changelog-items">
+
+          <li>ローカルモデルゲートウェイを強化：リクエスト展開上限（413）、不正 JSON の 400 返却、Anthropic→Chat の二重キャッシュ控除と切断誤終了の修正、一時的 DB エラー後の台帳自動復旧、Open 状態の冷却延長防止、LeastUsed 単一時刻ソート、WebSocket 検証と上限、7 ファイルでの &quot;error&quot;: null 誤判定修正。</li>
+          <li>セキュリティと安定性を強化：秘密鍵のアトミック 0600 作成、OAuth コールバックの HTML エスケープと state 先行検証、DCR/ブラウザ URL 検証、Bot メモリ圧縮の実パス修正、fs.write 危険パス遮断、受信ストリーム同時数制限、Codex 静默後分岐ロールアウトの同期対応。</li>
+          <li>フロントエンドの不具合修正：トレイ遷移ロック反転、SQL 全量インポート後のキャッシュ更新、プロバイダー取得エラー時のキャッシュ保持、残高フォールバック分離、全 useUsage* での enabled 対応、音声録音競合/解放漏れ、分割閉鎖の部分失敗、IME/Ctrl+\ ショートカット競合を修正。</li>
+          <li>UI と訴求表現を改善：12 コンポーネントの無効クラスと var()/opacity を整理、TUI の &#x27;/&#x27; 検索を多言語対応、コマンドパレットにデバイスハブと利用状況を追加、受信箱トーストにタイトル表示、信頼性スコアカードと本文なし P2P 制御面を訴求し、UpdateReadyDialog の不足翻訳を追加。</li>
+          <li>Node 24 で失敗していた sidecar テストスクリプト、.worktrees シンボリックリンク保護、control ensure_allowed の fail-closed 化、タイマーの MissedTickBehavior::Skip、ログフィルタ拡張を実施。</li>
+      </ul>
+      <p class="changelog-back"><a href="../">← すべてのバージョン</a> · <a href="../2.0.8/">2.0.8 →</a></p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div class="footer-main">
+      <a class="brand" href="/ja/" aria-label="PHI ホーム"><img src="/assets/phi-app.svg" width="26" height="26" alt=""><span>PHI</span></a>
+      <div class="footer-links"><a href="https://github.com/GoatGit/phi">ソースの変更履歴を読む</a><a href="https://github.com/GoatGit/phi/releases/latest">Releases</a></div>
+    </div>
+    <p class="credits">項目ごとの履歴はリポジトリの CHANGELOG にもあります。</p>
+  </footer>
+</body>
+</html>

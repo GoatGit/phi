@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import type { ToolCallBlock } from "@/types";
@@ -12,6 +12,7 @@ import { highlightText } from "../utils";
 export type DiffLine =
   | { type: "file"; path: string }
   | { type: "gap" }
+  | { type: "meta"; text: string }
   | {
       type: "add" | "del" | "context";
       text: string;
@@ -52,9 +53,15 @@ export const parseDiff = (text: string): DiffLine[] => {
         (raw.startsWith("index ") && hunks === 0) ||
         fileHeaderOld ||
         raw.startsWith("*** Begin Patch") ||
-        raw.startsWith("*** End Patch") ||
-        raw.startsWith("\\ No newline")
+        raw.startsWith("*** End Patch")
       ) {
+        return;
+      }
+      if (raw.startsWith("\\ No newline")) {
+        lines.push({
+          type: "meta",
+          text: "无文件尾换行符 (No newline at end of file)",
+        });
         return;
       }
       if (fileHeaderNew) {
@@ -209,7 +216,94 @@ export interface SessionDiffProps {
 const annotationKey = (path: string, side: string, line: number) =>
   `${path}:${side}:${line}`;
 
-/** unified diff 渲染：只读、横向滚动、最高 480px */
+const DIFF_VIEW_MODE_KEY = "phi-diff-view-mode";
+
+export type DiffViewMode = "unified" | "split";
+
+export type SplitDiffRow =
+  | { type: "file"; path: string }
+  | { type: "gap" }
+  | { type: "meta"; text: string }
+  | {
+      type: "pair";
+      path: string;
+      left?: { type: "del" | "context"; text: string; lineNo?: number };
+      right?: { type: "add" | "context"; text: string; lineNo?: number };
+    };
+
+/** 将 unified diff 行配对为分栏视图行：连续的 del/add 块按顺序左右对齐。 */
+export function pairSplitRows(lines: DiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let currentPath = "";
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.type === "file") {
+      currentPath = line.path;
+      rows.push({ type: "file", path: line.path });
+      i += 1;
+      continue;
+    }
+    if (line.type === "gap") {
+      rows.push({ type: "gap" });
+      i += 1;
+      continue;
+    }
+    if (line.type === "meta") {
+      rows.push({ type: "meta", text: line.text });
+      i += 1;
+      continue;
+    }
+    if (line.type === "context") {
+      rows.push({
+        type: "pair",
+        path: currentPath,
+        left: { type: "context", text: line.text, lineNo: line.oldNo },
+        right: { type: "context", text: line.text, lineNo: line.newNo },
+      });
+      i += 1;
+      continue;
+    }
+    const dels: Array<{ type: "del"; text: string; oldNo?: number }> = [];
+    const adds: Array<{ type: "add"; text: string; newNo?: number }> = [];
+    while (i < lines.length) {
+      const cur = lines[i];
+      if (cur.type !== "del") break;
+      dels.push({ type: "del", text: cur.text, oldNo: cur.oldNo });
+      i += 1;
+    }
+    while (i < lines.length) {
+      const cur = lines[i];
+      if (cur.type !== "add") break;
+      adds.push({ type: "add", text: cur.text, newNo: cur.newNo });
+      i += 1;
+    }
+    const max = Math.max(dels.length, adds.length);
+    for (let k = 0; k < max; k += 1) {
+      const d = dels[k];
+      const a = adds[k];
+      rows.push({
+        type: "pair",
+        path: currentPath,
+        left: d ? { type: "del", text: d.text, lineNo: d.oldNo } : undefined,
+        right: a ? { type: "add", text: a.text, lineNo: a.newNo } : undefined,
+      });
+    }
+  }
+  return rows;
+}
+
+function readStoredDiffMode(): DiffViewMode {
+  try {
+    return localStorage.getItem(DIFF_VIEW_MODE_KEY) === "split"
+      ? "split"
+      : "unified";
+  } catch {
+    return "unified";
+  }
+}
+
+/** unified / split diff 渲染：支持行号、批注点击与「统一 / 分栏」切换 */
 export const SessionDiff = memo(function SessionDiff({
   text,
   searchQuery,
@@ -218,119 +312,295 @@ export const SessionDiff = memo(function SessionDiff({
   onLineClick,
   annotatedLines,
 }: SessionDiffProps) {
+  const [viewMode, setViewMode] = useState<DiffViewMode>(readStoredDiffMode);
   const lines = useMemo(() => parseDiff(text), [text]);
+  const splitRows = useMemo(
+    () => (viewMode === "split" ? pairSplitRows(lines) : []),
+    [lines, viewMode],
+  );
   const hasNumbers = lines.some(
     (line) =>
       (line.type === "add" || line.type === "del" || line.type === "context") &&
       (line.oldNo !== undefined || line.newNo !== undefined),
   );
 
+  const switchMode = (next: DiffViewMode) => {
+    setViewMode(next);
+    try {
+      localStorage.setItem(DIFF_VIEW_MODE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <div
-      tabIndex={0}
       className={cn(
-        "max-h-[480px] overflow-auto rounded-[8px] border border-border bg-surface font-mono text-caption outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex max-h-[480px] flex-col overflow-hidden rounded-[8px] border border-border bg-surface font-mono text-caption",
         className,
       )}
     >
-      <div className="min-w-max py-1">
-        {lines.map((line, index, all) => {
-          if (line.type === "file") {
-            return (
-              <div
-                key={index}
-                className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
-              >
-                {formatPath ? formatPath(line.path) : line.path}
-              </div>
-            );
-          }
-          if (line.type === "gap") {
-            return (
-              <div
-                key={index}
-                aria-hidden
-                className="select-none px-3 leading-5 text-fg-3"
-              >
-                ⋮
-              </div>
-            );
-          }
-          // 行号跟着补丁里的文件小节走：补丁是多个文件拼起来的，
-          // 只认「最近一个文件标题」才知道这一行属于哪个文件。
-          const path = (() => {
-            for (let cursor = index; cursor >= 0; cursor -= 1) {
-              const candidate = all[cursor];
-              if (candidate?.type === "file") return candidate.path;
-            }
-            return "";
-          })();
-          const side = line.type === "del" ? "old" : "new";
-          const number = side === "old" ? line.oldNo : line.newNo;
-          const clickable =
-            Boolean(onLineClick) && path !== "" && number !== undefined;
-          const annotated =
-            annotatedLines !== undefined &&
-            number !== undefined &&
-            annotatedLines.has(annotationKey(path, side, number));
-          return (
-            <div
-              key={index}
-              role={clickable ? "button" : undefined}
-              tabIndex={clickable ? 0 : undefined}
-              onClick={
-                clickable
-                  ? () => onLineClick?.({ path, line: number!, side })
-                  : undefined
+      <div className="flex shrink-0 items-center justify-end gap-1 border-b border-border bg-subtle px-2 py-1 font-sans">
+        {(
+          [
+            { id: "unified", label: "统一" },
+            { id: "split", label: "分栏" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => switchMode(item.id)}
+            className={cn(
+              "rounded px-2 py-0.5 text-[11px] transition-colors",
+              viewMode === item.id
+                ? "bg-surface font-medium text-fg-1 shadow-v7-xs"
+                : "text-fg-3 hover:text-fg-1",
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <div
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {viewMode === "split" ? (
+          <div className="min-w-[680px] py-1">
+            {splitRows.map((row, index) => {
+              if (row.type === "file") {
+                return (
+                  <div
+                    key={index}
+                    className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
+                  >
+                    {formatPath ? formatPath(row.path) : row.path}
+                  </div>
+                );
               }
-              onKeyDown={
-                clickable
-                  ? (event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onLineClick?.({ path, line: number!, side });
-                      }
+              if (row.type === "gap") {
+                return (
+                  <div
+                    key={index}
+                    aria-hidden
+                    className="select-none px-3 leading-5 text-fg-3"
+                  >
+                    ⋮
+                  </div>
+                );
+              }
+              if (row.type === "meta") {
+                return (
+                  <div
+                    key={index}
+                    className="select-none bg-subtle px-3 py-0.5 text-[10.5px] italic text-fg-3"
+                  >
+                    {row.text}
+                  </div>
+                );
+              }
+              const renderCell = (
+                cell:
+                  | {
+                      type: "del" | "add" | "context";
+                      text: string;
+                      lineNo?: number;
                     }
-                  : undefined
+                  | undefined,
+                side: "old" | "new",
+              ) => {
+                const clickable =
+                  Boolean(onLineClick) &&
+                  Boolean(cell) &&
+                  row.path !== "" &&
+                  cell?.lineNo !== undefined;
+                const annotated =
+                  annotatedLines !== undefined &&
+                  cell?.lineNo !== undefined &&
+                  annotatedLines.has(
+                    annotationKey(row.path, side, cell.lineNo),
+                  );
+                return (
+                  <div
+                    role={clickable ? "button" : undefined}
+                    tabIndex={clickable ? 0 : undefined}
+                    onClick={
+                      clickable && cell?.lineNo !== undefined
+                        ? () =>
+                            onLineClick?.({
+                              path: row.path,
+                              line: cell.lineNo!,
+                              side,
+                            })
+                        : undefined
+                    }
+                    onKeyDown={
+                      clickable && cell?.lineNo !== undefined
+                        ? (event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              onLineClick?.({
+                                path: row.path,
+                                line: cell.lineNo!,
+                                side,
+                              });
+                            }
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      "flex min-w-0 flex-1 leading-5",
+                      cell ? ROW_TONE[cell.type] : "bg-subtle",
+                      side === "old" && "border-e border-border/60",
+                      clickable && "cursor-pointer hover:bg-subtle",
+                      annotated && "ring-1 ring-inset ring-ring",
+                    )}
+                  >
+                    {hasNumbers && (
+                      <span className="w-9 shrink-0 select-none pe-1.5 text-right tabular-nums text-fg-3">
+                        {cell?.lineNo ?? ""}
+                      </span>
+                    )}
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "w-4 shrink-0 select-none text-center",
+                        cell?.type === "add" && "text-success-text",
+                        cell?.type === "del" && "text-danger-text",
+                      )}
+                    >
+                      {cell ? SIGN[cell.type] : ""}
+                    </span>
+                    <span className="min-w-0 flex-1 overflow-x-auto whitespace-pre pe-2 text-fg-1">
+                      {cell
+                        ? searchQuery
+                          ? highlightText(cell.text, searchQuery)
+                          : cell.text
+                        : ""}
+                    </span>
+                  </div>
+                );
+              };
+              return (
+                <div key={index} className="grid grid-cols-2">
+                  {renderCell(row.left, "old")}
+                  {renderCell(row.right, "new")}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="min-w-max py-1">
+            {lines.map((line, index, all) => {
+              if (line.type === "file") {
+                return (
+                  <div
+                    key={index}
+                    className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
+                  >
+                    {formatPath ? formatPath(line.path) : line.path}
+                  </div>
+                );
               }
-              className={cn(
-                "flex leading-5",
-                ROW_TONE[line.type],
-                clickable && "cursor-pointer hover:bg-subtle",
-                annotated && "ring-1 ring-inset ring-ring",
-              )}
-            >
-              {hasNumbers && (
-                <>
-                  <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
-                    {line.type === "add" ? "" : (line.oldNo ?? "")}
+              if (line.type === "gap") {
+                return (
+                  <div
+                    key={index}
+                    aria-hidden
+                    className="select-none px-3 leading-5 text-fg-3"
+                  >
+                    ⋮
+                  </div>
+                );
+              }
+              if (line.type === "meta") {
+                return (
+                  <div
+                    key={index}
+                    className="select-none bg-subtle px-3 py-0.5 text-[10.5px] italic text-fg-3"
+                  >
+                    {line.text}
+                  </div>
+                );
+              }
+              // 行号跟着补丁里的文件小节走：补丁是多个文件拼起来的，
+              // 只认「最近一个文件标题」才知道这一行属于哪个文件。
+              const path = (() => {
+                for (let cursor = index; cursor >= 0; cursor -= 1) {
+                  const candidate = all[cursor];
+                  if (candidate?.type === "file") return candidate.path;
+                }
+                return "";
+              })();
+              const side = line.type === "del" ? "old" : "new";
+              const number = side === "old" ? line.oldNo : line.newNo;
+              const clickable =
+                Boolean(onLineClick) && path !== "" && number !== undefined;
+              const annotated =
+                annotatedLines !== undefined &&
+                number !== undefined &&
+                annotatedLines.has(annotationKey(path, side, number));
+              return (
+                <div
+                  key={index}
+                  role={clickable ? "button" : undefined}
+                  tabIndex={clickable ? 0 : undefined}
+                  onClick={
+                    clickable
+                      ? () => onLineClick?.({ path, line: number!, side })
+                      : undefined
+                  }
+                  onKeyDown={
+                    clickable
+                      ? (event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            onLineClick?.({ path, line: number!, side });
+                          }
+                        }
+                      : undefined
+                  }
+                  className={cn(
+                    "flex leading-5",
+                    ROW_TONE[line.type],
+                    clickable && "cursor-pointer hover:bg-subtle",
+                    annotated && "ring-1 ring-inset ring-ring",
+                  )}
+                >
+                  {hasNumbers && (
+                    <>
+                      <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
+                        {line.type === "add" ? "" : (line.oldNo ?? "")}
+                      </span>
+                      <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
+                        {line.type === "del" ? "" : (line.newNo ?? "")}
+                      </span>
+                    </>
+                  )}
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "w-5 shrink-0 select-none text-center",
+                      line.type === "add" && "text-success-text",
+                      line.type === "del" && "text-danger-text",
+                    )}
+                  >
+                    {SIGN[line.type]}
                   </span>
-                  <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
-                    {line.type === "del" ? "" : (line.newNo ?? "")}
+                  <span className="sr-only">
+                    {line.type === "add" ? "+" : line.type === "del" ? "-" : ""}
                   </span>
-                </>
-              )}
-              <span
-                aria-hidden
-                className={cn(
-                  "w-5 shrink-0 select-none text-center",
-                  line.type === "add" && "text-success-text",
-                  line.type === "del" && "text-danger-text",
-                )}
-              >
-                {SIGN[line.type]}
-              </span>
-              <span className="sr-only">
-                {line.type === "add" ? "+" : line.type === "del" ? "-" : ""}
-              </span>
-              <span className="whitespace-pre pe-3 text-fg-1">
-                {searchQuery
-                  ? highlightText(line.text, searchQuery)
-                  : line.text}
-              </span>
-            </div>
-          );
-        })}
+                  <span className="whitespace-pre pe-3 text-fg-1">
+                    {searchQuery
+                      ? highlightText(line.text, searchQuery)
+                      : line.text}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

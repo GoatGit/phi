@@ -1,0 +1,33 @@
+{
+  "version": "2.0.3",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增跨机任务收件箱，聚合本机与在线远端待办与执行状态",
+      "zh-TW": "新增跨機任務收件匣，聚合本機與在線遠端待辦與執行狀態",
+      "en": "Added cross-machine task inbox aggregating local and online remote tasks",
+      "ja": "ローカルとオンライン遠隔ノードのタスクを集約する受信箱を追加"
+    },
+    {
+      "type": "new",
+      "zh": "会话支持智能提炼为任务卡，右键三项菜单与作答即解锁执行",
+      "zh-TW": "對話支援智慧提煉為任務卡，右鍵三項選單與作答即解鎖執行",
+      "en": "Smart task distillation in chat with 3-item menu and Q&A auto-start",
+      "ja": "会話からタスクを要約作成し、回答完了で自動実行を解放"
+    },
+    {
+      "type": "improve",
+      "zh": "补齐远端节点工作区对话、审阅合并、流式步骤与记忆查看",
+      "zh-TW": "補齊遠端節點工作區對話、審閱合併、串流步驟與記憶檢視",
+      "en": "Remote parity for workspace chat, review merge, steps, and memory view",
+      "ja": "遠隔ノードで会話・差分マージ・手順表示・記憶確認に対応"
+    },
+    {
+      "type": "fix",
+      "zh": "加固远端写入沙箱与并发锁，修复切换竞态、超时与冷启动角标",
+      "zh-TW": "加固遠端寫入沙箱與併發鎖，修復切換競態、逾時與冷啟動角標",
+      "en": "Hardened remote sandbox and locks; fixed switch races and inbox badge",
+      "ja": "遠隔書込保護と排他制御を強化し、切替競合と起動時件数を修正"
+    }
+  ]
+}

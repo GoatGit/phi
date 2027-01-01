@@ -350,6 +350,18 @@ pub fn create(workspace: &Workspace, input: &NewTask) -> Result<TaskDetail, Stri
         // 它不占执行槽位、不派 worker、不产出交付物。
         text.push_str(&format!("phi_kind: {}\n", KIND_DISCUSSION));
     }
+    if let Some(question) = input
+        .discussion_question
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
+        let single_line = question.replace(['\r', '\n'], "；");
+        text.push_str(&format!(
+            "phi_discussion_question: {}\n",
+            scalar(&single_line)
+        ));
+    }
     text.push_str(&format!("id: {id}\n"));
     text.push_str(&format!("title: {}\n", scalar(title)));
     text.push_str(&format!("status: {}\n", scalar(&status)));
@@ -1315,21 +1327,24 @@ mod tests {
         let (_temp, workspace) = workspace();
         write_task(&workspace, "task-1 - First-task.md", SAMPLE);
         let detail = read(&workspace, "task-1").expect("read");
+        // Windows 上 "/repo/..." 有根无盘符，`is_absolute()` 为假；按平台给一个真绝对路径。
+        let worktree = if cfg!(windows) {
+            "C:\\repo\\.worktrees\\task-1"
+        } else {
+            "/repo/.worktrees/task-1"
+        };
         let written = set_worktree(
             &workspace,
             "task-1",
             "phi/task-1",
-            "/repo/.worktrees/task-1",
+            worktree,
             1_700_000_000_000,
             "0123456789abcdef0123456789abcdef01234567",
             &detail.task.fingerprint,
         )
         .expect("set");
         assert_eq!(written.task.branch.as_deref(), Some("phi/task-1"));
-        assert_eq!(
-            written.task.worktree.as_deref(),
-            Some("/repo/.worktrees/task-1")
-        );
+        assert_eq!(written.task.worktree.as_deref(), Some(worktree));
         assert_eq!(written.task.worktree_at, Some(1_700_000_000_000));
         assert_eq!(
             written.task.base.as_deref(),

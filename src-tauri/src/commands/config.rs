@@ -90,6 +90,15 @@ pub async fn get_config_status(
 
             Ok(ConfigStatus { exists, path })
         }
+        AppType::Antigravity => {
+            let settings_path = crate::antigravity_config::get_antigravity_settings_path();
+            Ok(ConfigStatus {
+                exists: settings_path.exists(),
+                path: crate::antigravity_config::get_antigravity_dir()
+                    .to_string_lossy()
+                    .to_string(),
+            })
+        }
         AppType::Gemini => {
             let env_path = crate::gemini_config::get_gemini_env_path();
             let exists = env_path.exists();
@@ -147,7 +156,10 @@ pub async fn get_config_status(
             let file = crate::mcode_config::config_path();
             Ok(ConfigStatus {
                 exists: file.exists(),
-                path: file.parent().unwrap().to_string_lossy().into_owned(),
+                path: file
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
             })
         }
         AppType::Pi => {
@@ -188,6 +200,7 @@ pub async fn get_config_dir(app: String) -> Result<String, String> {
             .unwrap()
             .to_path_buf(),
         AppType::Zcode => crate::services::session_usage_zcode::get_zcode_db_dir(),
+        AppType::Antigravity => crate::antigravity_config::get_antigravity_dir(),
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -212,6 +225,7 @@ pub async fn open_config_folder(handle: AppHandle, app: String) -> Result<bool, 
             .unwrap()
             .to_path_buf(),
         AppType::Zcode => crate::services::session_usage_zcode::get_zcode_db_dir(),
+        AppType::Antigravity => crate::antigravity_config::get_antigravity_dir(),
     };
 
     if !config_dir.exists() {
@@ -235,15 +249,16 @@ pub async fn pick_directory(
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty());
 
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut builder = app.dialog().file();
-        if let Some(path) = initial {
-            builder = builder.set_directory(path);
-        }
-        builder.blocking_pick_folder()
-    })
-    .await
-    .map_err(|e| format!("弹出目录选择器失败: {e}"))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut builder = app.dialog().file();
+    if let Some(path) = initial {
+        builder = builder.set_directory(path);
+    }
+    // 使用异步回调 API，由 tauri-plugin-dialog 在主线程弹出 NSOpenPanel，避免后台线程崩溃
+    builder.pick_folder(move |folder| {
+        let _ = tx.send(folder);
+    });
+    let result = rx.await.map_err(|e| format!("弹出目录选择器失败: {e}"))?;
 
     match result {
         Some(file_path) => {

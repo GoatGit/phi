@@ -10,7 +10,10 @@ import type { SessionAppId } from "../utils";
  */
 
 export type ReaderStyleId =
-  | Extract<SessionAppId, "claude" | "codex" | "gemini" | "opencode" | "pi">
+  | Extract<
+      SessionAppId,
+      "claude" | "codex" | "gemini" | "antigravity" | "opencode" | "pi"
+    >
   | "generic";
 
 export interface AgentReaderStyle {
@@ -136,6 +139,37 @@ const gemini: AgentReaderStyle = {
   monoTitles: true,
 };
 
+const antigravity: AgentReaderStyle = {
+  id: "antigravity",
+  accentVar: "--agent-antigravity",
+  assistantGlyph: "✦",
+  userGlyph: ">",
+  step: { success: "✓", error: "x", pending: "o", interrupted: "-" },
+  resultFrame: "tree",
+  resultConnector: "└",
+  thinkingGlyph: "✦",
+  thinkingLabelKey: "sessionManager.reader.thinking.antigravity",
+  titleFormat: "verb",
+  verbs: {
+    shell: verbKey("run"),
+    read: verbKey("read"),
+    search: verbKey("search"),
+    edit: verbKey("edit"),
+    write: verbKey("write"),
+    web: verbKey("web"),
+    mcp: verbKey("mcp"),
+    agent: verbKey("agent"),
+    ask: verbKey("ask"),
+    todo: verbKey("todo"),
+    other: verbKey("other"),
+  },
+  merge: { readSearchRuns: false, mcpSameServerRuns: false },
+  showDiffCounts: true,
+  showStepCost: false,
+  showExitCode: "nonzero",
+  monoTitles: true,
+};
+
 const opencode: AgentReaderStyle = {
   id: "opencode",
   accentVar: "--agent-opencode",
@@ -225,7 +259,7 @@ const generic: AgentReaderStyle = {
 
 export const AGENT_READER_STYLES: Readonly<
   Record<ReaderStyleId, AgentReaderStyle>
-> = { claude, codex, gemini, opencode, pi, generic };
+> = { claude, codex, gemini, antigravity, opencode, pi, generic };
 
 /** 按会话来源取风格；没有专属配置的来源映射到 generic */
 export const getAgentReaderStyle = (

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
-import { Sparkles } from "lucide-react";
+import { Sparkles } from "@/components/icons/phiIconSet";
 import {
   Dialog,
   DialogContent,
@@ -77,9 +77,7 @@ export function NewLayoutDialog() {
     setClosed(true);
     if (!settings) return;
     try {
-      // 更新摘要一并记成已看，不再接着弹第二个。看到这里的是从 3.x 升上来的用户，
-      // 之前没有记录，摘要本来也只会显示当前这一版；那几条是相对上一个 4.x 预览版
-      // 的改动，对他们不如这个弹窗和「查看更新说明」（正式版页面是 4.0 完整说明）有用。
+      // 更新摘要一并记成已看，不再接着弹第二个（仅供早期布局升级用户一次性确认）。
       const version = await getVersion().catch(() => undefined);
       await settingsApi.save({
         ...settings,

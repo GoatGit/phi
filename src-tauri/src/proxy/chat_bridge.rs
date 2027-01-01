@@ -1029,7 +1029,7 @@ pub async fn handle(state: ProxyState, request: Request) -> Result<Response, Pro
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| s.contains("text/event-stream"));
+        .is_some_and(|s| s.to_ascii_lowercase().contains("text/event-stream"));
     let (mut parts, body) = response.into_parts();
     parts.headers.remove("content-length");
     parts.headers.remove("content-encoding");

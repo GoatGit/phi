@@ -14,10 +14,12 @@
 //! - [`TerminalWorker`]：旧路径，直接开 phi 自己的托管终端。zellij 不在
 //!   （没随包带上、也没装）时用它，行为与以前一致。
 
+mod process;
 mod terminal;
 #[cfg(target_os = "macos")]
 mod zellij;
 
+pub(crate) use process::ProcessWorker;
 pub(crate) use terminal::TerminalWorker;
 #[cfg(target_os = "macos")]
 pub(crate) use zellij::ZellijWorkers;
@@ -152,8 +154,11 @@ impl Workers {
 
 impl WorkerRuntime for Workers {
     fn dispatch(&self, spec: &DispatchSpec) -> Result<DispatchOutcome, String> {
-        // 后端偏好（R-LF-1）：`terminal` 是人明确选的「关窗口就结束」，不再往后探测；
-        // 其余情况都是「有 zellij 就用它」，区别只在降级时说不说出去。
+        // 后端偏好（R-LF-1 / G5）：
+        // - `process`：显式使用全平台无头子进程后端；
+        // - `terminal`：显式使用 macOS 托管终端；
+        // - `auto` / `zellij`：有 zellij 优先用 zellij；不可用时 macOS 退回托管终端，
+        //   非 macOS 退回无头子进程后端（让 Linux / Windows 也能真正跑起 Super Agent）。
         let preference = self
             .app
             .state::<crate::store::AppState>()
@@ -161,21 +166,31 @@ impl WorkerRuntime for Workers {
             .router_settings()
             .map(|settings| settings.worker_backend)
             .unwrap_or_else(|_| crate::super_agent::model::WORKER_BACKEND_AUTO.into());
+        if preference == crate::super_agent::model::WORKER_BACKEND_PROCESS {
+            return ProcessWorker::new(self.app.clone()).dispatch(spec);
+        }
         if preference == crate::super_agent::model::WORKER_BACKEND_TERMINAL {
             return TerminalWorker::new(self.app.clone()).dispatch(spec);
         }
         if let Some(zellij) = self.zellij() {
             return zellij.dispatch(spec);
         }
-        // 走到这里说明 zellij 不可用。用户选了 `zellij` 就必须把原因说出去（R-LF-5）：
-        // 他特意选的是「能活过应用重启」，得到的却是相反的东西。
+        if cfg!(target_os = "macos") {
+            log::warn!(
+                "router: zellij 不可用，worker 退回托管终端（应用退出即结束，偏好 {}）",
+                preference
+            );
+            let mut outcome = TerminalWorker::new(self.app.clone()).dispatch(spec)?;
+            if preference == crate::super_agent::model::WORKER_BACKEND_ZELLIJ {
+                outcome.degraded = Some("zellij-unavailable".into());
+            }
+            return Ok(outcome);
+        }
         log::warn!(
-            "router: zellij 不可用，worker 退回托管终端（应用退出即结束，偏好 {}）",
+            "router: 当前平台无 zellij/托管终端，worker 使用跨平台无头子进程后端（偏好 {}）",
             preference
         );
-        let mut outcome = TerminalWorker::new(self.app.clone()).dispatch(spec)?;
-        // 只有「特意选了 zellij」才记降级（R-LF-5）：`auto` 本来就是「哪个能用用哪个」」，
-        // 那不是降级，写成降级会让人以为出了事。
+        let mut outcome = ProcessWorker::new(self.app.clone()).dispatch(spec)?;
         if preference == crate::super_agent::model::WORKER_BACKEND_ZELLIJ {
             outcome.degraded = Some("zellij-unavailable".into());
         }
@@ -191,6 +206,7 @@ impl WorkerRuntime for Workers {
             Some(WorkerBackend::Terminal) => {
                 TerminalWorker::new(self.app.clone()).cancel(session_id)
             }
+            Some(WorkerBackend::Process) => ProcessWorker::new(self.app.clone()).cancel(session_id),
             // 升级前派发的 worker 没有归属记录：交给托管终端，找不到就当已停。
             None => TerminalWorker::new(self.app.clone()).cancel(session_id),
         }
@@ -206,6 +222,7 @@ impl WorkerRuntime for Workers {
             Some(WorkerBackend::Terminal) => {
                 TerminalWorker::new(self.app.clone()).probe(session_id)
             }
+            Some(WorkerBackend::Process) => ProcessWorker::new(self.app.clone()).probe(session_id),
             None => {
                 // 没有归属记录：可能是升级前派发的托管终端会话。
                 if crate::terminal::session_exists(session_id) {
@@ -223,9 +240,8 @@ impl WorkerRuntime for Workers {
                 Some(zellij) => zellij.viewer(session_id),
                 None => Err("zellij-missing".into()),
             },
-            // 托管终端本身就是查看器：前端直接打开那个会话。
-            Some(WorkerBackend::Terminal) => Ok(None),
-            None => Ok(None),
+            // 托管终端本身就是查看器；无头子进程无交互窗格，日志落在 worker-logs。
+            Some(WorkerBackend::Terminal) | Some(WorkerBackend::Process) | None => Ok(None),
         }
     }
 }

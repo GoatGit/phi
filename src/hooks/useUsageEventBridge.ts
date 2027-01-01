@@ -20,16 +20,20 @@ export function useUsageEventBridge() {
     let disposed = false;
 
     (async () => {
-      const off = await listen("usage-log-recorded", () => {
-        // invalidate 整个 usage 命名空间：summary / trends / providerStats /
-        // modelStats / logs 全部跟着重拉
-        queryClient.invalidateQueries({ queryKey: usageKeys.all });
-      });
+      try {
+        const off = await listen("usage-log-recorded", () => {
+          // invalidate 整个 usage 命名空间：summary / trends / providerStats /
+          // modelStats / logs 全部跟着重拉
+          queryClient.invalidateQueries({ queryKey: usageKeys.all });
+        });
 
-      if (disposed) {
-        off();
-      } else {
-        unlisten = off;
+        if (disposed) {
+          off();
+        } else {
+          unlisten = off;
+        }
+      } catch {
+        // 非 Tauri 环境或监听注册失败时静默降级到轮询
       }
     })();
 

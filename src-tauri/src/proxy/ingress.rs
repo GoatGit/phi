@@ -12,10 +12,11 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
-const APPS: [&str; 17] = [
+const APPS: [&str; 32] = [
     "claude",
     "codex",
     "gemini",
+    "antigravity",
     "grokbuild",
     "claude-desktop",
     "opencode",
@@ -30,6 +31,20 @@ const APPS: [&str; 17] = [
     "kimi",
     "atomcode",
     "omo",
+    "cursorcli",
+    "cline",
+    "copilotcli",
+    "kirocli",
+    "goose",
+    "aider",
+    "qodercli",
+    "workbuddy",
+    "qwencode",
+    "deepseekcli",
+    "kilocode",
+    "ampcli",
+    "auggie",
+    "customcli",
     // System One 虚拟应用：只经 /typesafe/v1/systemone 进入决策组。
     "typesafe",
 ];
@@ -51,6 +66,17 @@ fn generate(app: &str) -> String {
 
 fn token_path() -> std::path::PathBuf {
     crate::config::get_app_config_dir().join(TOKEN_FILE)
+}
+
+/// Read-only token lookup for CLI diagnostics. Never generates or rewrites the token file.
+pub(crate) fn try_read_token(app: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(token_path()).ok()?;
+    let stored: std::collections::HashMap<String, String> = serde_json::from_str(&raw).ok()?;
+    let prefix = format!("phi-local-v1:{app}:");
+    stored
+        .get(app)
+        .filter(|value| value.starts_with(&prefix))
+        .cloned()
 }
 
 /// Reads the stored identities, keeping the ones that still look like our own and
@@ -104,7 +130,11 @@ fn store_tokens(tokens: &[String]) {
 /// The file grants local gateway access, so it is owner-only and replaced atomically.
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let temporary = path.with_extension("json.tmp");
+    let temporary = path.with_extension(format!(
+        "json.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -129,6 +159,82 @@ pub fn token(app: &str) -> &'static str {
             &TOKENS[0]
         }
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct BotIdentity(pub String);
+
+const BOT_PREFIX: &str = "phi-local-v1:pi:bot:";
+const BOT_LIFETIME: i64 = 15 * 60;
+
+fn bot_signing_key() -> &'static [u8; 32] {
+    static KEY: std::sync::LazyLock<[u8; 32]> = std::sync::LazyLock::new(|| {
+        let mut bytes = [0u8; 32];
+        bytes[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        bytes[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        bytes
+    });
+    &KEY
+}
+
+pub(crate) fn bot_token(id: &str) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let expiry = chrono::Utc::now().timestamp() + BOT_LIFETIME;
+    let payload = format!("{BOT_PREFIX}{expiry}:{}", URL_SAFE_NO_PAD.encode(id));
+    let mut mac = Hmac::<Sha256>::new_from_slice(bot_signing_key()).expect("HMAC accepts any key");
+    mac.update(payload.as_bytes());
+    format!(
+        "{payload}:{}",
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    )
+}
+
+fn verified_bot(local: &str, now: i64) -> Option<BotIdentity> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    if !local.starts_with(BOT_PREFIX) || local.len() > 512 {
+        return None;
+    }
+    let (payload, tag) = local.rsplit_once(':')?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(bot_signing_key()).ok()?;
+    mac.update(payload.as_bytes());
+    mac.verify_slice(&URL_SAFE_NO_PAD.decode(tag).ok()?).ok()?;
+    let (expiry, id) = payload.strip_prefix(BOT_PREFIX)?.split_once(':')?;
+    let expiry = expiry.parse::<i64>().ok()?;
+    if expiry <= now || expiry > now + BOT_LIFETIME + 5 {
+        return None;
+    }
+    let id = String::from_utf8(URL_SAFE_NO_PAD.decode(id).ok()?).ok()?;
+    (!id.is_empty() && id.len() <= 252 && !id.chars().any(char::is_control))
+        .then_some(BotIdentity(id))
+}
+
+#[test]
+fn bot_credential_expires_and_cannot_be_relabelled() {
+    let value = bot_token("scheduler");
+    let now = chrono::Utc::now().timestamp();
+    assert_eq!(verified_bot(&value, now).unwrap().0, "scheduler");
+    assert!(verified_bot(&value, now + BOT_LIFETIME).is_none());
+    assert!(verified_bot(&value.replace("c2NoZWR1bGVy", "d29ya2Vy"), now).is_none());
+    assert!(verified_bot(token("pi"), now).is_none());
+}
+
+#[test]
+fn bot_credential_cannot_be_forged_with_pi_token() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let now = chrono::Utc::now().timestamp();
+    let payload = format!(
+        "{BOT_PREFIX}{}:{}",
+        now + 60,
+        URL_SAFE_NO_PAD.encode("admin")
+    );
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(token("pi").as_bytes()).expect("HMAC accepts any key");
+    mac.update(payload.as_bytes());
+    let forged = format!(
+        "{payload}:{}",
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    );
+    assert!(verified_bot(&forged, now).is_none());
 }
 
 pub fn is_local_credential(value: &str) -> bool {
@@ -185,6 +291,8 @@ fn permitted(app: &str, path: &str) -> bool {
         "claude-desktop"
     } else if path.starts_with("/grokbuild/") {
         "grokbuild"
+    } else if path.starts_with("/antigravity/") {
+        "antigravity"
     } else if path.starts_with("/gemini/") || path.starts_with("/v1beta/") {
         "gemini"
     } else if path.starts_with("/opencode/") {
@@ -247,6 +355,16 @@ pub fn external_app(path: &str) -> Option<&'static str> {
     None
 }
 
+fn extract_bearer_token(header_value: &str) -> Option<&str> {
+    let mut parts = header_value.split_ascii_whitespace();
+    let scheme = parts.next()?;
+    let cred = parts.next()?;
+    if !scheme.eq_ignore_ascii_case("bearer") || parts.next().is_some() {
+        return None;
+    }
+    Some(cred)
+}
+
 #[cfg(test)]
 pub async fn authenticate(request: Request, next: Next) -> Response {
     authenticate_inner(None, request, next).await
@@ -304,7 +422,8 @@ async fn authenticate_inner(
         .filter_map(|name| {
             let value = headers.get(*name)?.to_str().ok()?;
             if *name == "authorization" {
-                value.strip_prefix("Bearer ")
+                let (scheme, cred) = value.split_once(' ')?;
+                scheme.eq_ignore_ascii_case("bearer").then_some(cred)
             } else {
                 Some(value)
             }
@@ -328,15 +447,21 @@ async fn authenticate_inner(
         }
         _ => return reject(),
     };
+    let bot = verified_bot(local, chrono::Utc::now().timestamp())
+        .filter(|_| permitted("pi", request.uri().path()));
     let local_app = APPS
         .iter()
         .find(|app| equal(token(app), local) && permitted(app, request.uri().path()))
-        .copied();
+        .copied()
+        .or_else(|| bot.as_ref().map(|_| "pi"));
     let binding = if local_app.is_none() {
         db.and_then(|db| db.authenticate_binding(local).ok().flatten())
     } else {
         None
     };
+    let binding_verifier = binding
+        .is_some()
+        .then(|| BindingVerifier(crate::access::binding_verifier(local)));
     let app = if let Some(app) = local_app {
         Some(app)
     } else if let Some(binding) = binding.as_ref() {
@@ -357,7 +482,7 @@ async fn authenticate_inner(
         && headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
+            .and_then(extract_bearer_token)
             .is_some_and(is_local_credential)
     {
         return reject();
@@ -371,9 +496,18 @@ async fn authenticate_inner(
         }
     }
     // Discovery is bound to the authenticated client, never its self-reported UA.
+    if let Some(bot) = bot {
+        request.extensions_mut().insert(bot);
+    }
+    if let Some(verifier) = binding_verifier {
+        request.extensions_mut().insert(verifier);
+    }
     request.extensions_mut().insert(Identity { app, binding });
     next.run(request).await
 }
+
+#[derive(Clone)]
+pub(crate) struct BindingVerifier(pub(crate) String);
 
 #[derive(Clone)]
 pub struct Identity {
@@ -439,7 +573,30 @@ mod tests {
 
     use super::*;
     use axum::{body::Body, http::Request as HttpRequest, routing::any, Router};
+    use serial_test::serial;
     use tower::Service;
+
+    #[tokio::test]
+    async fn bot_identity_is_scoped_to_pi_and_credentials_are_stripped() {
+        let mut router = Router::new()
+            .fallback(any(|req: Request| async move {
+                assert!(!req.headers().contains_key("authorization"));
+                assert_eq!(req.extensions().get::<BotIdentity>().unwrap().0, "review");
+                StatusCode::OK
+            }))
+            .layer(axum::middleware::from_fn(authenticate));
+        for (path, status) in [
+            ("/pi/v1/chat/completions", StatusCode::OK),
+            ("/claude/v1/messages", StatusCode::UNAUTHORIZED),
+        ] {
+            let req = HttpRequest::builder()
+                .uri(path)
+                .header("authorization", format!("Bearer {}", bot_token("review")))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(router.call(req).await.unwrap().status(), status);
+        }
+    }
 
     #[tokio::test]
     async fn authentication_precedes_body_reads_and_strips_only_local_credentials() {
@@ -584,6 +741,7 @@ mod tests {
         }
     }
     #[test]
+    #[serial]
     fn stored_tokens_survive_a_restart_and_stay_owner_only() {
         let home = std::env::temp_dir().join(format!("phi-tokens-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&home).unwrap();
@@ -619,9 +777,43 @@ mod tests {
         assert!(!equal(token("claude"), token("codex")));
         assert!(!permitted("claude", "/v1/responses"));
         assert!(!permitted("codex", "/gemini/v1beta/models"));
+        assert!(permitted(
+            "antigravity",
+            "/antigravity/v1beta/models/gemini-2.5-pro:generateContent"
+        ));
+        assert!(!permitted("gemini", "/antigravity/v1beta/models"));
+        assert!(!permitted("antigravity", "/gemini/v1beta/models"));
         // System One 只有自己的决策入口，不能借道聊天路径。
         assert!(permitted("typesafe", "/typesafe/v1/systemone"));
         assert!(!permitted("typesafe", "/v1/responses"));
         assert!(!permitted("codex", "/typesafe/v1/systemone"));
+    }
+
+    #[test]
+    fn authorization_bearer_parser_handles_case_and_whitespace() {
+        let local = token("claude");
+        for header in [
+            format!("Bearer {local}"),
+            format!("bearer {local}"),
+            format!("BEARER  {local}"),
+            format!("Bearer\t{local}"),
+            format!("Bearer {local}  "),
+        ] {
+            assert!(
+                extract_bearer_token(&header).is_some_and(is_local_credential),
+                "expected {header:?} to be recognized as local credential"
+            );
+        }
+        for rejected in [
+            "Bearer".to_string(),
+            format!("Basic {local}"),
+            format!("Bearer {local} extra"),
+            format!("Token {local}"),
+        ] {
+            assert!(
+                !extract_bearer_token(&rejected).is_some_and(is_local_credential),
+                "expected {rejected:?} to be rejected"
+            );
+        }
     }
 }

@@ -142,7 +142,7 @@ impl ProxyResponse {
     /// Check if the response is an SSE stream.
     pub fn is_sse(&self) -> bool {
         self.content_type()
-            .map(|ct| ct.contains("text/event-stream"))
+            .map(|ct| ct.to_ascii_lowercase().contains("text/event-stream"))
             .unwrap_or(false)
     }
 
@@ -295,8 +295,10 @@ pub async fn send_request(
         match result {
             Ok(resp) => return Ok(resp),
             Err(e) => {
-                if proxy_url.is_some() {
-                    // Don't bypass configured proxy with direct connect fallback
+                if proxy_url.is_some()
+                    || !(method == http::Method::GET || method == http::Method::HEAD)
+                {
+                    // Don't bypass configured proxy or silently replay non-idempotent POST requests
                     return Err(e);
                 }
                 log::warn!("[HyperClient] Raw write failed, falling back to hyper-util: {e}");
@@ -526,17 +528,45 @@ async fn connect_via_proxy(
         .await
         .map_err(|e| ProxyError::ForwardFailed(format!("CONNECT flush failed: {e}")))?;
 
+    const MAX_CONNECT_LINE_BYTES: usize = 8 * 1024;
+    const MAX_CONNECT_HEADERS: usize = 128;
+
+    async fn read_connect_line<R: tokio::io::AsyncBufRead + Unpin>(
+        reader: &mut R,
+    ) -> Result<String, ProxyError> {
+        let mut buf = Vec::new();
+        loop {
+            let chunk = reader
+                .fill_buf()
+                .await
+                .map_err(|e| ProxyError::ForwardFailed(format!("CONNECT read failed: {e}")))?;
+            if chunk.is_empty() {
+                break;
+            }
+            let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+                Some(p) => (p + 1, true),
+                None => (chunk.len(), false),
+            };
+            if buf.len() + take > MAX_CONNECT_LINE_BYTES {
+                return Err(ProxyError::ForwardFailed(
+                    "CONNECT response line too long".into(),
+                ));
+            }
+            buf.extend_from_slice(&chunk[..take]);
+            reader.consume(take);
+            if done {
+                break;
+            }
+        }
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    }
+
     // Read the proxy's response status line
     let mut reader = BufReader::new(&mut stream);
-    let mut status_line = String::new();
-    reader
-        .read_line(&mut status_line)
-        .await
-        .map_err(|e| ProxyError::ForwardFailed(format!("CONNECT read failed: {e}")))?;
-
-    // Expect "HTTP/1.1 200 ..." or "HTTP/1.0 200 ..."
-    if !status_line.contains(" 200 ") {
-        if status_line.contains(" 407 ") {
+    let status_line = read_connect_line(&mut reader).await?;
+    let status_code = status_line.split_whitespace().nth(1);
+    if status_code != Some("200") {
+        if status_code == Some("407") {
             return Err(ProxyError::AuthError(format!(
                 "Proxy authentication required (407): {}",
                 status_line.trim()
@@ -549,12 +579,13 @@ async fn connect_via_proxy(
     }
 
     // Drain remaining response headers (until empty line)
-    loop {
-        let mut line = String::new();
-        reader
-            .read_line(&mut line)
-            .await
-            .map_err(|e| ProxyError::ForwardFailed(format!("CONNECT header read: {e}")))?;
+    for header_idx in 0..=MAX_CONNECT_HEADERS {
+        if header_idx == MAX_CONNECT_HEADERS {
+            return Err(ProxyError::ForwardFailed(
+                "CONNECT response too many headers".into(),
+            ));
+        }
+        let line = read_connect_line(&mut reader).await?;
         if line.trim().is_empty() {
             break;
         }

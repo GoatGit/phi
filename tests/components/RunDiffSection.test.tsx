@@ -15,11 +15,16 @@ vi.mock("@/lib/api/superAgent", async (origin) => {
   const actual = await origin<typeof import("@/lib/api/superAgent")>();
   return {
     ...actual,
-    superAgentApi: { ...actual.superAgentApi, runDiff: vi.fn() },
+    superAgentApi: {
+      ...actual.superAgentApi,
+      runDiff: vi.fn(),
+      reviewFile: vi.fn(),
+    },
   };
 });
 
 const runDiff = vi.mocked(superAgentApi.runDiff);
+const reviewFile = vi.mocked(superAgentApi.reviewFile);
 
 const diff = (over: Partial<RunDiff> = {}): RunDiff => ({
   base: "0123456",
@@ -38,6 +43,7 @@ const diff = (over: Partial<RunDiff> = {}): RunDiff => ({
 describe("RunDiffSection — 这次运行改了什么", () => {
   beforeEach(() => {
     runDiff.mockReset();
+    reviewFile.mockReset();
   });
 
   it("列出改了哪些文件、各增减多少，新文件单独标出来", async () => {
@@ -114,5 +120,54 @@ describe("RunDiffSection — 这次运行改了什么", () => {
     );
     expect(container.textContent).toBe("");
     expect(runDiff).not.toHaveBeenCalled();
+  });
+
+  it("点击变更文件名可展开只读上下文并在上下文行上留批注", async () => {
+    const user = userEvent.setup();
+    const onAddNote = vi.fn();
+    runDiff.mockResolvedValue(diff());
+    reviewFile.mockResolvedValue({
+      path: "src/a.ts",
+      startLine: 1,
+      totalLines: 2,
+      lines: ["const first = 1;", "const second = 2;"],
+      truncated: false,
+      binary: false,
+    });
+
+    render(
+      <RunDiffSection
+        root="/repo"
+        taskId="TASK-1"
+        fingerprint="f1"
+        notes={[]}
+        onAddNote={onAddNote}
+      />,
+    );
+
+    const fileBtn = await screen.findByRole("button", { name: "src/a.ts" });
+    await user.click(fileBtn);
+
+    expect(reviewFile).toHaveBeenCalledWith(
+      "/repo",
+      "TASK-1",
+      "src/a.ts",
+      1,
+      200,
+    );
+    const secondLine = await screen.findByText("const second = 2;");
+    await user.click(secondLine);
+
+    const input = await screen.findByPlaceholderText(
+      zh.tasks.review.notePlaceholder,
+    );
+    await user.type(input, "这里补个空值判断");
+    await user.click(
+      screen.getByRole("button", { name: zh.tasks.review.noteSave }),
+    );
+    expect(onAddNote).toHaveBeenCalledWith(
+      { path: "src/a.ts", line: 2, side: "new" },
+      "这里补个空值判断",
+    );
   });
 });

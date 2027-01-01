@@ -25,10 +25,10 @@ pub const AGENT_CONSTRAINTS_LIMIT: usize = 8;
 /// 「完工自查」最多几条。
 pub const AGENT_EVIDENCE_LIMIT: usize = 8;
 
-/// 可选头像的数量，与前端 `src/assets/bot-avatars/avatar-01…16.webp` 一一对应。
+/// 可选头像的数量，与前端 `src/assets/bot-avatars/avatar-01…25.webp` 一一对应。
 ///
 /// 设置里存的是键名（`avatar-07`），不是路径：换文件名等于换一批素材，键名不能随便改。
-pub const AGENT_AVATAR_COUNT: usize = 16;
+pub const AGENT_AVATAR_COUNT: usize = 25;
 
 /// 一次 tick 最多走过的候选任务数（超过就交给注意力分桶收窄）。
 pub const DEFAULT_ATTENTION_THRESHOLD: usize = 8;
@@ -43,12 +43,14 @@ pub const MIN_MONITOR_SECONDS: i64 = 15;
 /// 「等你看」多久没人处理就自动继续（秒）。
 pub const DEFAULT_NEEDS_YOU_SECONDS: i64 = 3600;
 
-/// worker 后端（R-LF-1）。
+/// worker 后端（R-LF-1 / G5）。
 pub const WORKER_BACKEND_AUTO: &str = "auto";
-/// 只有 zellij：不可用时如实报错，不偷偷降级。
+/// 只有 zellij：不可用时如实报错或显式降级。
 pub const WORKER_BACKEND_ZELLIJ: &str = "zellij";
-/// 只有托管终端：关窗口就结束，这是老行为。
+/// 只有托管终端：关窗口就结束，仅 macOS。
 pub const WORKER_BACKEND_TERMINAL: &str = "terminal";
+/// 全平台无头子进程后端：零外部依赖，日志落盘、退出码直写 journal。
+pub const WORKER_BACKEND_PROCESS: &str = "process";
 
 /// 控制面默认端口（R-CT-1）。只监听 127.0.0.1。
 pub const DEFAULT_CONTROL_PORT: u16 = 47824;
@@ -86,12 +88,20 @@ pub struct AgentCompletion {
 ///
 /// 前六个字段回答「怎么启动」，后面五段回答「它是谁、负责什么、怎样算完成」。
 /// 五个新段全为空时 [`RouterAgent::harness`] 返回空串，派发退回老行为。
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_bot_pinned() -> bool {
+    true
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RouterAgent {
     pub id: String,
     pub name: String,
-    /// 选过的头像键（`avatar-01`…`avatar-16`）。
+    /// 选过的头像键（`avatar-01`…`avatar-25`）。
     ///
     /// 空 = 没选过，前端按 id 哈希派生一张，所以老设置不需要迁移。它只影响显示，
     /// 不参与编译 harness，也不进派发参数。
@@ -114,6 +124,64 @@ pub struct RouterAgent {
     pub constraints: Vec<String>,
     /// 怎样才算完成。
     pub completion: AgentCompletion,
+    /// 是否在左侧栏 Bots 区块常驻展示（默认 true，向后兼容既有设置）。
+    #[serde(default = "default_bot_pinned")]
+    pub pinned: bool,
+    /// 新建对话时可选默认挂载的工作区根路径（None = 全局不挂载）。
+    #[serde(default)]
+    pub default_workspace: Option<String>,
+    /// Bot 级连接器权限：`None` 表示允许全部已连接连接器；`Some([])` 表示禁用全部；
+    /// `Some([...])` 表示仅允许清单中的连接器 id。
+    #[serde(default)]
+    pub allowed_connector_ids: Option<Vec<String>>,
+    /// 对话输入框显式指定的模型覆盖（`None` = 跟随底层引擎默认）。
+    /// 与已弃用的 `model` 字段分离，不影响任务派发不变量。
+    #[serde(default)]
+    pub chat_model: Option<String>,
+    /// 对话推理级别覆盖（`None` = 跟随模型默认；支持 `low` / `medium` / `high` / `xhigh` / `max`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    /// 层级协作上报权限硬策略：是否允许直接向用户发起 Needs You（默认 `true` 向后兼容）。
+    /// 为 `false` 时，底层 Worker 遇阻只能上报 Lead Bot，由群主汇总后再找用户拍板。
+    #[serde(default = "default_true")]
+    pub can_escalate_to_user: bool,
+    /// 直答模式（`I-084`）：为 `true` 时 Bot 直接在对话中作答，不派发子任务、不生成任务卡、
+    /// 不把轻量问答升级为任务追踪流程（默认 `false` 向后兼容）。
+    #[serde(default)]
+    pub direct_reply_only: bool,
+    /// Bot 级技能权限（`I-041`）：`None` = 继承全部已装技能；`Some([])` = 禁用全部；
+    /// `Some([...])` = 仅允许清单内技能，防止非开发 Bot 被编程技能污染上下文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_skill_ids: Option<Vec<String>>,
+}
+
+impl Default for RouterAgent {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            avatar: String::new(),
+            description: String::new(),
+            app_id: String::new(),
+            prompt: String::new(),
+            model: String::new(),
+            arguments: Vec::new(),
+            outcome: String::new(),
+            boundary: String::new(),
+            ask_user_when: Vec::new(),
+            steps: Vec::new(),
+            constraints: Vec::new(),
+            completion: AgentCompletion::default(),
+            pinned: true,
+            default_workspace: None,
+            allowed_connector_ids: None,
+            chat_model: None,
+            reasoning_effort: None,
+            can_escalate_to_user: true,
+            direct_reply_only: false,
+            allowed_skill_ids: None,
+        }
+    }
 }
 
 /// Router 的开关、配额与阈值。整份存进 `router_settings` 一行 JSON。
@@ -145,7 +213,7 @@ pub struct RouterSettings {
     /// 升级后不需要重新配置，也不会因为智能体列表为空而停派。
     pub worker_apps: Vec<String>,
     pub agents: Vec<RouterAgent>,
-    /// Router 自己的头像键（`avatar-01`…`avatar-16`），空 = 按固定 id 派生一张。
+    /// Router 自己的头像键（`avatar-01`…`avatar-25`），空 = 按固定 id 派生一张。
     ///
     /// 它不是智能体：只决定讨论区那一行画哪张脸，不进派发、不进允许名单。
     pub router_avatar: String,
@@ -189,6 +257,14 @@ pub struct RouterSettings {
     /// 取值是 phi 网关认的模型名；界面上给的是路由组别名 `group/<组名>`，
     /// 由网关展开成组内成员。没配、或网关没在监听，就退回规则版。
     pub episode_model: String,
+    /// 后台自动化单轮 episode 步数上限（`I-001`）。`None` = 使用默认值（`EPISODE_STEPS`），
+    /// 有效值钳位到 `1..=24`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_max_steps: Option<usize>,
+    /// 后台自动化日费用熔断阈值（美元，`I-001`）。`None` 或 `<= 0` = 不启用美元熔断；
+    /// 达到或超过时自动关闭本轮判官/模型调用，退回零成本确定性规则。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_cost_budget_usd: Option<f64>,
     /// worker 后端（R-LF-1）：`auto` / `zellij` / `terminal`。
     ///
     /// `auto` 是有 zellij 就用它、没有就退回托管终端；`zellij` 是「必须是它」，
@@ -203,6 +279,13 @@ pub struct RouterSettings {
     /// 控制面令牌。为空时首次启动生成一个并落盘；它的作用是不让同机的别的进程
     /// 随手就能派活，不是多用户权限体系。
     pub control_token: String,
+    /// 是否放开控制面的写入口（R-CT-5）。
+    ///
+    /// 读与写分两个开关：`control_enabled` 管「端口开不开」，这一项管「开着的端口
+    /// 上能不能建卡、改状态、发批注、起停运行」。默认关闭——脚本与 CI 先用只读的
+    /// `phi task list` / `phi run status`，要写就显式打开，不给「顺手把写入口
+    /// 开着」留默认值。
+    pub control_write_enabled: bool,
     /// 单个智能体在一次运行内的写操作上限（R-CT-6）。0 表示不限。
     pub control_write_limit: usize,
     /// 每个智能体在这个仓库里的长期记忆是否启用（R-MEM）。
@@ -223,9 +306,9 @@ impl Default for RouterSettings {
             shadow: true,
             trigger_status: "In Progress".into(),
             concurrency: 2,
-            dispatches_per_tick: 2,
-            dispatches_per_day: 40,
-            judge_calls_per_day: 200,
+            dispatches_per_tick: 4,
+            dispatches_per_day: 200,
+            judge_calls_per_day: 400,
             attention_threshold: DEFAULT_ATTENTION_THRESHOLD,
             agents: Vec::new(),
             router_avatar: String::new(),
@@ -243,11 +326,15 @@ impl Default for RouterSettings {
             worktree_delete_branch_on_failure: true,
             // 默认不用模型：先把确定性路径跑稳，模型是后来加上去的。
             episode_model: String::new(),
+            episode_max_steps: None,
+            daily_cost_budget_usd: None,
             // 打包态默认就用 zellij（R-LF-1 的拍板结论），没有它时自动退回托管终端。
             worker_backend: WORKER_BACKEND_AUTO.into(),
             control_enabled: false,
             control_port: DEFAULT_CONTROL_PORT,
             control_token: String::new(),
+            // 写入口默认关闭：读工具照常可用，要写就得显式打开（R-CT-5）。
+            control_write_enabled: false,
             control_write_limit: DEFAULT_CONTROL_WRITE_LIMIT,
             memory_enabled: true,
             memory_limit_chars: DEFAULT_MEMORY_LIMIT_CHARS,
@@ -402,6 +489,25 @@ impl RouterSettings {
                         ..Default::default()
                     })
             })
+    }
+
+    /// 计算本轮 episode 实际允许的最大步数（钳位到 `1..=24`，默认退回 `default_steps`）。
+    pub fn effective_episode_steps(&self, default_steps: usize) -> usize {
+        self.episode_max_steps
+            .filter(|&n| n > 0)
+            .map(|n| n.clamp(1, 24))
+            .unwrap_or(default_steps)
+    }
+
+    /// 判断当日费用是否已触发 `I-001` 熔断（对 `None` / `<= 0` / `NaN` / `Infinity` 安全放行）。
+    pub fn daily_cost_budget_exceeded(&self, spent_usd: f64) -> bool {
+        let Some(budget) = self.daily_cost_budget_usd else {
+            return false;
+        };
+        if !budget.is_finite() || budget <= 0.0 || !spent_usd.is_finite() {
+            return false;
+        }
+        spent_usd >= budget
     }
 
     /// 把运行记录里的 `worker_app` 认回一个智能体 id。
@@ -891,24 +997,63 @@ pub fn task_prompt(file: &str) -> String {
 /// 卡片里表示「我停下来等人回话」的那一行的开头。
 pub const NEEDS_HUMAN_MARKER: &str = "需要你决定：";
 
+/// 推进 CommonMark 围栏代码块状态；返回该行是否属于围栏开/闭行或处于围栏内部。
+pub(crate) fn fence_step(line: &str, fence: &mut Option<(char, usize)>) -> bool {
+    let trimmed = line.trim_start();
+    if let Some(ch @ ('`' | '~')) = trimmed.chars().next() {
+        let len = trimmed.chars().take_while(|&c| c == ch).count();
+        if len >= 3 {
+            let rest = &trimmed[len..];
+            match *fence {
+                None => {
+                    if ch == '~' || !rest.contains('`') {
+                        *fence = Some((ch, len));
+                    }
+                    return true;
+                }
+                Some((open_ch, open_len)) => {
+                    if open_ch == ch && len >= open_len && rest.trim().is_empty() {
+                        *fence = None;
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+    fence.is_some()
+}
+
 /// 从卡片正文里找出 worker 留下的问题。
 ///
-/// 只认以标记开头的那一行，且只要标记之后的内容：这一行是给人读的问题，也是
-/// 结算时判断「该等还是该重派」的依据。多行只取第一行——它就是 worker 最想说的那句。
+/// 只认围栏代码块与引用块之外、以标记开头的那一行，且只要标记之后的内容。
 pub fn human_question(body: &str) -> Option<String> {
-    body.lines().find_map(|line| {
-        let line = line.trim().trim_start_matches(['*', '-', '>']).trim();
-        let question = line.strip_prefix(NEEDS_HUMAN_MARKER)?.trim();
-        if question.is_empty() {
+    let mut fence = None;
+    body.lines().find_map(|raw| {
+        if fence_step(raw, &mut fence) {
             return None;
         }
-        Some(question.chars().take(160).collect::<String>())
+        let trimmed = raw.trim();
+        if trimmed.starts_with('>') {
+            return None;
+        }
+        let line = trimmed
+            .trim_start_matches(['-', '*'])
+            .trim()
+            .strip_prefix("**")
+            .unwrap_or_else(|| trimmed.trim_start_matches(['-', '*']).trim());
+        let after = line.strip_prefix(NEEDS_HUMAN_MARKER)?;
+        let question = after
+            .trim()
+            .strip_prefix("**")
+            .unwrap_or(after.trim())
+            .trim();
+        (!question.is_empty()).then(|| question.chars().take(160).collect())
     })
 }
 
 /// 派发结果：成功时带会话 id，失败时带原因。
 #[derive(Clone, Debug, PartialEq)]
-pub struct DispatchOutcome {
+pub(crate) struct DispatchOutcome {
     pub session_id: String,
     /// 实际落在哪个后端上（R-LF-1）。它可能与配置想要的不一致：想要的不可用时
     /// 会降级，那就得写进 `degraded`。
@@ -918,7 +1063,7 @@ pub struct DispatchOutcome {
 }
 
 impl DispatchOutcome {
-    pub fn new(
+    pub(crate) fn new(
         session_id: impl Into<String>,
         backend: crate::super_agent::store::WorkerBackend,
     ) -> Self {
@@ -960,6 +1105,7 @@ pub struct ReviewNote {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewItem {
+    pub repair_head: Option<String>,
     pub root: String,
     pub task_id: String,
     pub title: String,
@@ -985,6 +1131,8 @@ pub struct ReviewItem {
     pub notes: usize,
     /// 有未发出的批注。
     pub unsent_notes: usize,
+    /// 任务分支名（存在工作树且有分支时才能直接交付合入或提 PR）。
+    pub branch: Option<String>,
 }
 
 /// 验收标准的一条。

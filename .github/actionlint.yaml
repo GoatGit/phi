@@ -1,0 +1,6 @@
+# actionlint 的内置 runner 标签表里还没有 windows-11-arm（GitHub 的 arm64 Windows
+# 公开预览镜像），但 release.yml 与 ci.yml 的 node runtime job 真的在用它。
+# 这里声明一次，免得 CI 上的 workflow 校验把它当成写错的标签报红。
+self-hosted-runner:
+  labels:
+    - windows-11-arm

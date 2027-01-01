@@ -9,7 +9,14 @@ import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { Loader2, TestTube2, Search, Eye, EyeOff, X } from "lucide-react";
+import {
+  Loader2,
+  TestTube2,
+  Search,
+  Eye,
+  EyeOff,
+  X,
+} from "@/components/icons/phiIconSet";
 import {
   useGlobalProxyUrl,
   useSetGlobalProxyUrl,
@@ -102,19 +109,30 @@ export function GlobalProxySettings() {
   }, [savedUrl]);
 
   const handleSave = async () => {
-    await setMutation.mutateAsync(fullUrl);
-    setDirty(false);
+    try {
+      await setMutation.mutateAsync(fullUrl);
+      setDirty(false);
+    } catch (err) {
+      console.debug("[GlobalProxySettings] save failed:", err);
+    }
   };
 
   const handleTest = async () => {
-    if (fullUrl) {
+    if (!fullUrl) return;
+    try {
       await testMutation.mutateAsync(fullUrl);
+    } catch (err) {
+      console.debug("[GlobalProxySettings] test failed:", err);
     }
   };
 
   const handleScan = async () => {
-    const result = await scanMutation.mutateAsync();
-    setDetected(result);
+    try {
+      const result = await scanMutation.mutateAsync();
+      setDetected(result);
+    } catch (err) {
+      console.debug("[GlobalProxySettings] scan failed:", err);
+    }
   };
 
   const handleSelect = (proxyUrl: string) => {
@@ -135,7 +153,7 @@ export function GlobalProxySettings() {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && dirty && !setMutation.isPending) {
-      handleSave();
+      void handleSave().catch(() => {});
     }
   };
 

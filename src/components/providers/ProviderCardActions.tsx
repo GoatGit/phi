@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { deferAfterMenuClose } from "@/components/bots/taskCommands";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -19,7 +20,7 @@ import {
   Route,
   Star,
   type LucideIcon,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { DisabledReason } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -203,7 +204,9 @@ export function ProviderCardActions({
             </DropdownMenuItem>
           )}
           {onOpenTerminal && (
-            <DropdownMenuItem onSelect={onOpenTerminal}>
+            <DropdownMenuItem
+              onSelect={() => deferAfterMenuClose(onOpenTerminal)}
+            >
               {t("provider.openTerminal")}
             </DropdownMenuItem>
           )}

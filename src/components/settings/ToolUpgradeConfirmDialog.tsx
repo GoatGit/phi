@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import type { ToolInstallationReport } from "@/lib/api/settings";
 import { ToolInstallRow } from "./ToolInstallRow";

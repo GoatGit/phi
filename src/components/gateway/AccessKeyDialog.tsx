@@ -250,6 +250,9 @@ function AccessKeyDialogPanel({
                   </Notice>
                 )}
                 {validationError && <FieldError>{validationError}</FieldError>}
+                {editOnly && invalidScope && (
+                  <FieldError>{t("access.selectGroup")}</FieldError>
+                )}
                 {editOnly ? (
                   // 编辑模式只给两个动作，不再暴露可改的字段；协议入口说明保留，
                   // 因为重新签发前常见的问题是客户端把路径写错了。
@@ -375,6 +378,10 @@ export function IssuedTokenDialog({
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  useEffect(() => {
+    setCopied(false);
+    setCopyError(false);
+  }, [token]);
   if (token === null) return null;
   return (
     <Dialog

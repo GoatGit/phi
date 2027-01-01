@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#fffdfa">
+  <title>2.0.7 — 更新日志 — PHI</title>
+  <meta name="description" content="PHI 每个版本改了什么：新功能、改进与修复。">
+  <link rel="canonical" href="https://usephi.dev/changelog/2.0.7/">
+  <link rel="alternate" hreflang="zh-CN" href="https://usephi.dev/changelog/2.0.7/">
+  <link rel="alternate" hreflang="en" href="https://usephi.dev/en/changelog/2.0.7/">
+  <link rel="alternate" hreflang="ja" href="https://usephi.dev/ja/changelog/2.0.7/">
+  <link rel="alternate" hreflang="x-default" href="https://usephi.dev/changelog/2.0.7/">
+  <meta property="og:title" content="2.0.7 — 更新日志 — PHI">
+  <meta property="og:description" content="PHI 每个版本改了什么：新功能、改进与修复。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://usephi.dev/changelog/2.0.7/">
+  <meta property="og:locale" content="zh_CN">
+  <link rel="icon" type="image/svg+xml" href="/assets/phi-app.svg">
+  <link rel="stylesheet" href="/css/style.css?v=flow-5">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/" aria-label="PHI 首页"><img src="/assets/phi-app.svg" width="34" height="34" alt=""><span>PHI</span></a>
+      <nav class="language-switch" aria-label="切换语言">
+        <select aria-label="切换语言" onchange="switch (this.value) { case &quot;https://usephi.dev/changelog/2.0.7/&quot;: window.location.assign(&quot;https://usephi.dev/changelog/2.0.7/&quot;); break; case &quot;https://usephi.dev/en/changelog/2.0.7/&quot;: window.location.assign(&quot;https://usephi.dev/en/changelog/2.0.7/&quot;); break; case &quot;https://usephi.dev/ja/changelog/2.0.7/&quot;: window.location.assign(&quot;https://usephi.dev/ja/changelog/2.0.7/&quot;); break; }">
+          <option value="https://usephi.dev/changelog/2.0.7/" lang="zh-CN" selected>中文</option>
+          <option value="https://usephi.dev/en/changelog/2.0.7/" lang="en">English</option>
+          <option value="https://usephi.dev/ja/changelog/2.0.7/" lang="ja">日本語</option>
+        </select>
+        <noscript>
+          <a href="https://usephi.dev/changelog/2.0.7/" lang="zh-CN" hreflang="zh-CN" aria-current="page">中文</a>
+          <a href="https://usephi.dev/en/changelog/2.0.7/" lang="en" hreflang="en">English</a>
+          <a href="https://usephi.dev/ja/changelog/2.0.7/" lang="ja" hreflang="ja">日本語</a>
+        </noscript>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="changelog">
+    <section class="chapter wrap" aria-labelledby="version-title">
+      <div class="chapter-intro">
+        <p class="changelog-kicker">更新日志</p>
+        <h1 id="version-title">2.0.7</h1>
+        <time class="changelog-date" datetime="2026-12-27">2026-12-27</time>
+      </div>
+      <ul class="changelog-items">
+
+          <li>强化本地模型网关数据面：增加请求解压输出上限（413）、非法 JSON 返回 400、修复 Anthropic→Chat 流式双重扣缓存少计费与截断伪造正常结束、支持瞬态 DB 错误后账本自动探活恢复、熔断器 Open 态不延冷却、LeastUsed 单时间戳稳定排序、WebSocket 命名空间校验与响应体上限，并修复 7 文件将 &quot;error&quot;: null 误判为错误。</li>
+          <li>加固安全与稳定性边界：Ed25519 私钥改为原子 0600 写入、OAuth 回调 HTML 转义与 state 先验、DCR 三端点校验与全平台浏览器 URL 协议校验、Bot 记忆压缩改传真实工作区路径、fs.write 拦截构建/CI/脚本等敏感路径、入站流增加并发上限、修复 Codex 静默父会话 fork 漏账并预过滤 JSON 行。</li>
+          <li>修复前端数据与生命周期缺陷：修复托盘导航布尔反转、SQL 全库导入全量刷新缓存、供应商查询不再吞错清空缓存、用量余额按供应商隔离防止串卡、全部 useUsage* hook 透传 enabled、语音录制双击竞态与卸载泄漏、分屏关闭部分失败状态分裂及终端 Ctrl+\ 与输入框快捷键冲突。</li>
+          <li>优化界面视觉、交互与核心卖点表达：清理 12 个组件中的 bg-surface-alt 死类与 var()/opacity 失效修饰符、TUI / 搜索支持中英日繁、命令面板补齐多端中心与用量账本直达、收件箱 toast 显示标题且失败不闪退、多端中心与官网强化「可靠性成绩单 + 零正文控制面 + 易读 L0–L3」并补齐 UpdateReadyDialog 四语种翻译。</li>
+          <li>修复 sidecar/package.json 在 Node 24 下必挂的测试脚本、worktree .worktrees 软链接防护、control ensure_allowed fail-closed、task_specs 休眠跳过补跑与 noise 日志过滤扩展。</li>
+      </ul>
+      <p class="changelog-back"><a href="../">← 全部版本</a> · <a href="../2.0.8/">2.0.8 →</a></p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <div class="footer-main">
+      <a class="brand" href="/" aria-label="PHI 首页"><img src="/assets/phi-app.svg" width="26" height="26" alt=""><span>PHI</span></a>
+      <div class="footer-links"><a href="https://github.com/GoatGit/phi">查看源码变更记录</a><a href="https://github.com/GoatGit/phi/releases/latest">Releases</a></div>
+    </div>
+    <p class="credits">完整的逐条变更也记录在仓库的 CHANGELOG 里。</p>
+  </footer>
+</body>
+</html>

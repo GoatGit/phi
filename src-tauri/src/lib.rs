@@ -1,17 +1,22 @@
-mod access;
+pub mod access;
+mod antigravity_acp;
+mod antigravity_config;
 mod app_config;
 mod app_store;
 mod auto_launch;
+pub mod bots;
 mod claude_desktop_config;
 mod claude_mcp;
 mod claude_plugin;
-mod cli;
+pub mod cli;
 mod codex_config;
 mod codex_history_migration;
 mod codex_rollout_file;
 mod codex_state_db;
 mod commands;
 mod config;
+pub mod connectors;
+pub mod daemon;
 mod database;
 mod deeplink;
 mod diagnostics;
@@ -20,11 +25,13 @@ mod exit_hook;
 mod gateway;
 mod gemini_config;
 mod gemini_mcp;
+pub mod github_tracker;
 mod grok_config;
 pub mod hermes_config;
 mod init_status;
+pub mod issue_connectors;
 mod jsonc_document;
-mod ledger;
+pub mod ledger;
 mod lessons;
 mod lightweight;
 #[cfg(target_os = "linux")]
@@ -35,6 +42,7 @@ mod mcp;
 pub mod mcp_router;
 pub mod mode;
 mod model_capabilities;
+pub mod net;
 mod openclaw_config;
 mod opencode_config;
 mod panic_hook;
@@ -44,15 +52,16 @@ pub mod privacy;
 mod process_output;
 mod prompt;
 mod prompt_files;
-mod provider;
-mod proxy;
+pub mod provider;
+pub mod proxy;
 mod report_card;
 mod services;
 mod session_manager;
 mod settings;
 mod store;
-mod super_agent;
+pub mod super_agent;
 mod tasks;
+pub mod voice;
 
 mod terminal;
 mod tray;
@@ -268,14 +277,91 @@ pub(crate) fn error_for_log(error: &str) -> String {
         .join("\n")
 }
 
+fn runtime_log_allows(target: &str, level: log::Level, max_level: log::LevelFilter) -> bool {
+    if !runtime_log_level_allows(level, max_level) {
+        return false;
+    }
+    if target.starts_with("tracing::span") {
+        return false;
+    }
+    const NOISY_PREFIXES: &[&str] = &[
+        "iroh",
+        "iroh_relay",
+        "iroh_net",
+        "iroh_metrics",
+        "iroh_dns",
+        "iroh_quinn",
+        "netwatch",
+        "portmapper",
+        "pkarr",
+        "mainline",
+        "hickory_proto",
+        "hickory_resolver",
+        "noq",
+        "noq_proto",
+        "quinn",
+        "quinn_proto",
+        "hyper",
+        "hyper_util",
+        "h2",
+        "rustls",
+        "tokio_rustls",
+        "tower_http",
+    ];
+    let is_noisy = NOISY_PREFIXES.iter().any(|prefix| {
+        target
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+    });
+    if is_noisy && level > log::Level::Warn {
+        return false;
+    }
+    true
+}
+
 fn runtime_log_level_allows(level: log::Level, max_level: log::LevelFilter) -> bool {
     max_level.to_level().is_some_and(|maximum| level <= maximum)
 }
 
+/// 待前端消费的深链接队列（解决冷启动与轻量模式唤醒时事件早于监听器挂载导致丢失的问题）。
+fn pending_deeplinks() -> &'static std::sync::Mutex<Vec<crate::deeplink::DeepLinkImportRequest>> {
+    static QUEUE: std::sync::OnceLock<
+        std::sync::Mutex<Vec<crate::deeplink::DeepLinkImportRequest>>,
+    > = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// 最近一次处理的深链接 URL 与时间戳（防止 macOS `RunEvent::Opened` 与 `on_open_url` 双重触发）。
+fn is_duplicate_deeplink(url_str: &str) -> bool {
+    static LAST: std::sync::OnceLock<std::sync::Mutex<Option<(String, std::time::Instant)>>> =
+        std::sync::OnceLock::new();
+    let lock = LAST.get_or_init(|| std::sync::Mutex::new(None));
+    let Ok(mut guard) = lock.lock() else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    if let Some((prev, at)) = guard.as_ref() {
+        if prev == url_str && now.duration_since(*at) < std::time::Duration::from_secs(3) {
+            return true;
+        }
+    }
+    *guard = Some((url_str.to_string(), now));
+    false
+}
+
+/// 前端挂载时拉取冷启动或轻量模式唤醒前已入队的深链接请求。
+#[tauri::command]
+fn take_pending_deeplinks() -> Vec<crate::deeplink::DeepLinkImportRequest> {
+    pending_deeplinks()
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
 /// 统一处理 phi:// 深链接 URL
 ///
-/// - 解析 URL
-/// - 向前端发射 `deeplink-import` / `deeplink-error` 事件
+/// - 解析 URL（带短期去重，防止 macOS 双回调重复弹出）
+/// - 入队待消费队列并向前端发射 `deeplink-import` / 脱敏后的 `deeplink-error` 事件
 /// - 可选：在成功时聚焦主窗口
 fn handle_deeplink_url(
     app: &tauri::AppHandle,
@@ -285,6 +371,11 @@ fn handle_deeplink_url(
 ) -> bool {
     if !url_str.starts_with("phi://") {
         return false;
+    }
+
+    if is_duplicate_deeplink(url_str) {
+        log::debug!("跳过重复深链接回调 ({source}): {}", url_for_log(url_str));
+        return true;
     }
 
     log::info!(
@@ -300,6 +391,13 @@ fn handle_deeplink_url(
                 request.app,
                 request.name
             );
+
+            if let Ok(mut queue) = pending_deeplinks().lock() {
+                if queue.len() >= 16 {
+                    queue.remove(0);
+                }
+                queue.push(request.clone());
+            }
 
             if let Err(e) = app.emit("deeplink-import", &request) {
                 log::error!("✗ Failed to emit deeplink-import event: {e}");
@@ -331,7 +429,7 @@ fn handle_deeplink_url(
             if let Err(emit_err) = app.emit(
                 "deeplink-error",
                 serde_json::json!({
-                    "url": url_str,
+                    "url": url_for_log(url_str).to_string(),
                     "error": e.to_string()
                 }),
             ) {
@@ -551,7 +649,7 @@ pub fn run() {
                         // plugin-log 的前端 command 会直达 logger，绕过 log 宏的全局
                         // max_level；在分发层补一次过滤，确保动态总开关同样约束前端日志。
                         .filter(|metadata| {
-                            runtime_log_level_allows(metadata.level(), log::max_level())
+                            runtime_log_allows(metadata.target(), metadata.level(), log::max_level())
                         })
                         .targets([
                             Target::new(TargetKind::Stdout),
@@ -665,6 +763,10 @@ pub fn run() {
                         let _ = window.show();
                         let _ = window.set_focus();
                         window_bounds::schedule_recovery(window.app_handle());
+                        #[cfg(target_os = "linux")]
+                        {
+                            linux_fix::nudge_main_window(window.clone(), "db_version_too_new");
+                        }
                     }
                     return Ok(());
                 }
@@ -1137,6 +1239,15 @@ pub fn run() {
                 }
             }
 
+            // 读取冷启动深链接（Windows/Linux 通过协议拉起新进程时携带）
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in urls {
+                    if handle_deeplink_url(app.handle(), url.as_str(), true, "get_current") {
+                        break;
+                    }
+                }
+            }
+
             // 注册 URL 处理回调（所有平台通用）
             app.deep_link().on_open_url({
                 let app_handle = app.handle().clone();
@@ -1336,15 +1447,23 @@ pub fn run() {
                     state.inner().clone(),
                 );
 
+                // 确保默认工作区（~/.phi/workspace/default）就绪，用于承接未绑定代码仓库的全局任务
+                let _ = crate::tasks::commands::ensure_default_workspace(&state.db);
+
+                // 启动多机 P2P 监听与断线自动重连守护任务（重启后无需手动打开设备页）
+                crate::net::transport::attach_app_handle(app_handle.clone()).await;
+                crate::net::transport::start_background_supervisor(state.db.clone());
+                crate::bots::task_specs::spawn_scheduler(app_handle.clone(), state.db.clone());
+
                 // Periodic backup check (on startup)
                 if let Err(e) = state.db.periodic_backup_if_needed() {
                     log::warn!("Periodic backup failed on startup: {e}");
                 }
 
-                // Periodic maintenance timer: run once per day while the app is running
+                // Periodic maintenance timer: check hourly while running so 6h/12h schedules trigger accurately
                 let db_for_timer = state.db.clone();
                 tauri::async_runtime::spawn(async move {
-                    const PERIODIC_MAINTENANCE_INTERVAL_SECS: u64 = 24 * 60 * 60;
+                    const PERIODIC_MAINTENANCE_INTERVAL_SECS: u64 = 60 * 60;
                     let mut interval = tokio::time::interval(std::time::Duration::from_secs(
                         PERIODIC_MAINTENANCE_INTERVAL_SECS,
                     ));
@@ -1428,6 +1547,28 @@ pub fn run() {
             // 静默启动：根据设置决定是否显示主窗口
             let settings = crate::settings::get_settings();
             if let Some(window) = app.get_webview_window("main") {
+                // 液态玻璃原生窗口材质：macOS 使用 UnderWindowBackground，Windows 11 使用 Acrylic，Linux 保持纯色回退。
+                #[cfg(target_os = "macos")]
+                {
+                    use tauri::window::{Effect, EffectState, EffectsBuilder};
+                    if let Err(err) = window.set_effects(
+                        EffectsBuilder::new()
+                            .effect(Effect::UnderWindowBackground)
+                            .state(EffectState::Active)
+                            .build(),
+                    ) {
+                        log::warn!("应用 macOS 原生液态玻璃材质失败: {err}");
+                    }
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    use tauri::window::{Effect, EffectsBuilder};
+                    if let Err(err) = window
+                        .set_effects(EffectsBuilder::new().effect(Effect::Acrylic).build())
+                    {
+                        log::warn!("应用 Windows Acrylic 材质失败: {err}");
+                    }
+                }
                 // 在窗口首次显示前同步装饰状态，避免前端加载后再切换导致标题栏闪烁
                 // Linux：由设置决定（解决 Wayland 下系统窗口按钮不可用的问题）
                 #[cfg(target_os = "linux")]
@@ -1483,10 +1624,12 @@ pub fn run() {
             exit_hook::commands::baton_handoff,
             commands::preview_plugin_session_exit,
             tasks::commands::task_workspaces,
+            tasks::commands::task_workspace_register,
             tasks::commands::task_workspace_add,
             tasks::commands::task_workspace_init,
             tasks::commands::task_workspace_remove,
             tasks::commands::task_board,
+            tasks::commands::task_inbox,
             tasks::commands::task_detail,
             tasks::commands::task_create,
             tasks::commands::task_set_status,
@@ -1495,6 +1638,7 @@ pub fn run() {
             tasks::discussion::task_discussion_update,
             tasks::discussion::task_discussion_say,
             tasks::commands::task_reveal_artifact,
+            tasks::commands::task_read_artifact,
             tasks::commands::task_archive,
             tasks::commands::task_discussion_derive,
             tasks::commands::task_discussion_convert,
@@ -1520,18 +1664,45 @@ pub fn run() {
             super_agent::commands::router_force_end_task,
             super_agent::commands::router_resume_task,
             super_agent::commands::router_resolve_task,
+            super_agent::commands::router_batch_action,
+            super_agent::commands::governance_snapshot,
+            super_agent::commands::governance_generate_digest,
+            super_agent::commands::governance_update_policy,
+            super_agent::commands::governance_promote_proposal,
+            super_agent::commands::governance_dismiss_proposal,
+            super_agent::commands::governance_add_memory,
+            super_agent::commands::governance_delete_memory,
+            super_agent::commands::autogov_draft_blueprint,
+            super_agent::commands::autogov_apply_blueprint,
+            super_agent::commands::autogov_control_audit,
+            super_agent::commands::task_plan_preflight,
+            super_agent::commands::task_plan_apply,
+            super_agent::commands::task_plan_resolve_gate,
+            super_agent::commands::task_plan_list,
+            super_agent::commands::task_plan_set_status,
+            super_agent::commands::task_plan_update_schedule,
+            super_agent::commands::task_plan_trigger_cycle,
             super_agent::commands::router_start_task,
             super_agent::commands::router_assign_task,
             super_agent::commands::router_agent_draft,
             super_agent::commands::router_agent_suggestions,
             super_agent::commands::router_plan,
             super_agent::commands::router_run_diff,
+            super_agent::commands::router_review_file,
             super_agent::commands::router_review_queue,
             super_agent::commands::router_review_notes,
             super_agent::commands::router_review_note_add,
             super_agent::commands::router_review_note_delete,
             super_agent::commands::router_review_send,
+            super_agent::commands::router_repair_check,
+            super_agent::commands::router_pr_findings,
+            super_agent::commands::router_repair_pr,
             super_agent::commands::router_review_resolve,
+            super_agent::commands::router_review_deliver,
+            super_agent::commands::router_review_draft_delivery,
+            super_agent::commands::router_arena_start,
+            super_agent::commands::router_arena_compare,
+            super_agent::commands::router_arena_pick,
             super_agent::commands::router_review_note_update,
             super_agent::commands::router_agent_memory,
             super_agent::commands::router_event_log,
@@ -1540,6 +1711,154 @@ pub fn run() {
             super_agent::commands::task_open_worker,
             super_agent::control::control_task_audit,
             super_agent::commands::router_worker_state,
+            super_agent::commands::router_worktree_usage,
+            super_agent::commands::router_worktree_archive,
+            super_agent::commands::router_worktree_cleanup,
+            super_agent::commands::router_worktree_overlaps,
+            super_agent::commands::router_worktree_behind,
+            super_agent::commands::router_worktree_branches,
+            super_agent::commands::router_worktree_create_from_branch,
+            super_agent::commands::router_worktree_checkpoint_create,
+            super_agent::commands::router_worktree_checkpoints,
+            super_agent::commands::router_worktree_checkpoint_restore,
+            super_agent::commands::router_question_reminders_list,
+            super_agent::commands::router_question_reminder_mark_read,
+            super_agent::commands::router_question_reminder_retract,
+            bots::commands::bots_list,
+            bots::commands::bots_save,
+            bots::commands::bots_delete,
+            bots::commands::bot_groups_list,
+            bots::commands::bot_groups_save,
+            bots::commands::bot_groups_delete,
+            bots::commands::bot_threads_list,
+            bots::commands::bot_threads_create,
+            bots::commands::bot_threads_rename,
+            bots::commands::bot_threads_delete,
+            bots::commands::bot_threads_delete_batch,
+            bots::commands::bot_threads_mount_workspace,
+            bots::commands::bot_messages_list,
+            bots::commands::bot_messages_search,
+            bots::commands::bot_send_message,
+            bots::commands::bot_cancel,
+            bots::commands::bot_arena_select_winner,
+            bots::commands::bot_memory_get,
+            bots::commands::bot_memory_save,
+            bots::commands::bot_threads_for_workspace,
+            bots::commands::bot_promote_to_task,
+            bots::commands::bot_distill_task,
+            bots::commands::bot_promote_task_structured,
+            bots::commands::bot_distill_task_batch,
+            bots::commands::bot_promote_task_batch,
+            bots::commands::bot_memory_append,
+            bots::commands::bot_relay_dismiss,
+            bots::commands::bot_workspace_status,
+            bots::commands::bot_node_identity,
+            bots::commands::bot_engine_catalog,
+            bots::commands::bot_save_temp_attachment,
+            bots::commands::bot_thread_set_snooze,
+            bots::commands::bot_thread_set_done,
+            bots::commands::bot_threads_claim_due_snoozed,
+            bots::commands::bot_threads_delete_quick_chats,
+            bots::commands::bot_attachment_snapshot_save,
+            bots::commands::bot_attachment_snapshot_verify,
+            bots::commands::bot_attachment_snapshot_list,
+            bots::commands::bot_attachment_working_copy,
+            bots::commands::bot_attachment_snapshot_delete,
+            bots::commands::bot_attachment_storage_usage,
+            bots::commands::bot_run_local_command,
+            bots::commands::bot_poll_local_command,
+            bots::commands::bot_cancel_local_command,
+            bots::commands::task_spec_list,
+            bots::commands::task_spec_create,
+            bots::commands::task_spec_toggle,
+            bots::commands::task_spec_delete,
+            bots::commands::task_spec_runs,
+            bots::commands::task_spec_run_now,
+            bots::commands::task_spec_resume,
+            bots::commands::task_spec_fire_signal,
+            bots::commands::task_link_origin_thread,
+            bots::commands::bot_post_task_card,
+            connectors::connector_probe_endpoint,
+            net::commands::net_status,
+            net::commands::net_start,
+            net::commands::net_stop,
+            net::commands::net_pair_create,
+            net::commands::net_pair_accept,
+            net::commands::net_pair_poll,
+            net::commands::net_nodes_list,
+            net::commands::net_node_rename,
+            net::commands::net_node_update_permissions,
+            net::commands::net_node_revoke,
+            net::commands::net_ping_node,
+            net::commands::net_get_relay_config,
+            net::commands::net_set_relay_config,
+            net::commands::net_remote_engines,
+            net::commands::net_all_remote_engines,
+            net::commands::net_remote_bot_invoke,
+            net::commands::net_remote_workspaces,
+            net::commands::net_all_remote_workspaces,
+            net::commands::net_remote_task_list,
+            net::commands::net_remote_task_create,
+            net::commands::net_remote_task_update_status,
+            net::commands::net_remote_connectors,
+            net::commands::net_remote_terminal_exec,
+            net::commands::net_all_remote_bots,
+            net::commands::net_all_remote_groups,
+            net::commands::net_remote_group_send,
+            net::commands::net_remote_run_cancel,
+            net::commands::net_remote_thread_list,
+            net::commands::net_remote_thread_messages,
+            net::commands::net_remote_task_read,
+            net::commands::net_remote_task_delete,
+            net::commands::net_remote_fs_list,
+            net::commands::net_remote_fs_read,
+            net::commands::net_remote_git_diff,
+            net::commands::net_remote_terminal_stream,
+            net::commands::net_remote_pty_open,
+            net::commands::net_remote_pty_write,
+            net::commands::net_remote_pty_close,
+            net::commands::workspace_fs_list,
+            net::commands::workspace_fs_search,
+            net::commands::workspace_fs_read,
+            net::commands::workspace_fs_read_binary,
+            net::commands::workspace_git_diff,
+            github_tracker::workspace_github_list,
+            github_tracker::workspace_github_detail,
+            github_tracker::workspace_github_ci_list,
+            github_tracker::workspace_github_ci_detail,
+            issue_connectors::issue_connectors_status,
+            issue_connectors::issue_connectors_save_config,
+            issue_connectors::issue_connectors_list_items,
+            voice::voice_start_recording,
+            voice::voice_stop_recording,
+            voice::voice_cancel_recording,
+            voice::voice_transcribe,
+            voice::voice_get_settings,
+            voice::voice_save_settings,
+            net::commands::workspace_fs_write,
+            net::commands::net_remote_skills,
+            net::commands::net_remote_task_specs,
+            net::commands::net_remote_task_spec_create,
+            net::commands::net_remote_task_spec_toggle,
+            net::commands::net_remote_task_spec_delete,
+            net::commands::net_remote_task_spec_runs,
+            net::commands::net_remote_task_spec_resume,
+            net::commands::net_remote_task_spec_run,
+            net::commands::net_peer_call,
+            connectors::connector_list_remote_tools,
+            connectors::openconnector_ensure_embedded,
+            connectors::openconnector_catalog,
+            connectors::openconnector_provider_actions,
+            connectors::openconnector_connect_credential,
+            connectors::openconnector_status,
+            connectors::connector_detect_gh_auth,
+            connectors::connector_connect_github_via_gh,
+            connectors::connector_oauth_broker_start,
+            connectors::connector_mcp_dcr_oauth_start,
+            connectors::openconnector_start,
+            connectors::openconnector_stop,
+            connectors::connector_inbound_status,
+            connectors::connector_inbound_save,
             commands::get_gateway_catalog,
             commands::gateway_subscription_action,
             commands::connect_gateway_subscription,
@@ -1554,6 +1873,7 @@ pub fn run() {
             commands::get_access_projects,
             commands::create_access_project,
             commands::get_ledger_attempts,
+            commands::dispatch_pool,
             commands::get_ledger_request,
             commands::set_reporting_project,
             commands::get_billing_comparisons,
@@ -1630,11 +1950,16 @@ pub fn run() {
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,
+            commands::check_app_update,
+            commands::download_app_update,
+            commands::cancel_app_update,
+            commands::get_app_update_state,
             commands::install_update_and_restart,
             commands::check_app_update_available,
             commands::check_for_updates,
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,
+            commands::read_text_from_clipboard,
             commands::get_claude_plugin_status,
             commands::read_claude_plugin_config,
             commands::apply_claude_plugin_config,
@@ -1672,6 +1997,13 @@ pub fn run() {
             commands::resync_mcp_to_apps,
             // Plugin system: request-body stages discovered from <config>/plugins
             commands::list_plugins,
+            commands::visual_read_local_page,
+            commands::visual_browser,
+            commands::remote_job,
+            commands::remote_model,
+            commands::remote_flow,
+            commands::remote_job_catalog,
+            commands::remote_job_install,
             commands::get_plugin_protocol,
             commands::set_plugin_enabled,
             commands::preview_plugin_request,
@@ -1790,6 +2122,7 @@ pub fn run() {
             commands::set_proxy_route,
             commands::take_startup_attach_failures,
             tray::take_tray_navigation,
+            take_pending_deeplinks,
             tray::panel::get_tray_panel,
             tray::panel::refresh_tray_panel,
             tray::panel::tray_panel_action,
@@ -1869,6 +2202,7 @@ pub fn run() {
             commands::delete_sessions,
             commands::launch_session_terminal,
             commands::get_tool_versions,
+            commands::cli_login::get_cli_login_state,
             commands::run_tool_lifecycle_action,
             commands::probe_tool_installations,
             commands::list_tool_installations,
@@ -2041,6 +2375,8 @@ pub fn run() {
         // 这里，照上面 DeferToTauriRestart 的约定交还 Tauri 默认流程，不清理。
         if matches!(event, RunEvent::Exit) {
             terminal::shutdown_main_thread();
+            // 会话页起的 `agy acp` 子进程：退出时一并回收，别让它靠 stdin 断开才退
+            antigravity_acp::shutdown();
             if !RESTART_REQUESTED.load(Ordering::SeqCst) {
                 cleanup_before_system_exit(app_handle);
             }
@@ -2068,70 +2404,20 @@ pub fn run() {
                         }
                     }
                 }
-                // 处理通过自定义 URL 协议触发的打开事件（例如 phi://...）
+                // 处理通过自定义 URL 协议触发的打开事件（例如 phi://...），统一复用 handle_deeplink_url 去重并脱敏
                 RunEvent::Opened { urls } => {
-                    if let Some(url) = urls.first() {
+                    for url in urls {
                         let url_str = url.to_string();
-                        log::info!(
-                            "RunEvent::Opened with URL: {}",
-                            url_for_log(&url_str)
-                        );
-
-                        if url_str.starts_with("phi://") {
-                            if crate::lightweight::is_lightweight_mode() {
-                                if let Err(e) = crate::lightweight::exit_lightweight_mode(app_handle)
-                                {
-                                    log::error!("退出轻量模式重建窗口失败: {e}");
-                                }
+                        if !url_str.starts_with("phi://") {
+                            continue;
+                        }
+                        if crate::lightweight::is_lightweight_mode() {
+                            if let Err(e) = crate::lightweight::exit_lightweight_mode(app_handle) {
+                                log::error!("退出轻量模式重建窗口失败: {e}");
                             }
-
-                            // 解析并广播深链接事件，复用与 single_instance 相同的逻辑
-                            match crate::deeplink::parse_deeplink_url(&url_str) {
-                                Ok(request) => {
-                                    log::info!(
-                                        "Successfully parsed deep link from RunEvent::Opened: resource={}, app={:?}",
-                                        request.resource,
-                                        request.app
-                                    );
-
-                                    if let Err(e) =
-                                        app_handle.emit("deeplink-import", &request)
-                                    {
-                                        log::error!(
-                                            "Failed to emit deep link event from RunEvent::Opened: {e}"
-                                        );
-                                    }
-                                }
-                                Err(e) => {
-                                    log::error!(
-                                        "Failed to parse deep link URL from RunEvent::Opened: {e}"
-                                    );
-
-                                    if let Err(emit_err) = app_handle.emit(
-                                        "deeplink-error",
-                                        serde_json::json!({
-                                            "url": url_str,
-                                            "error": e.to_string()
-                                        }),
-                                    ) {
-                                        log::error!(
-                                            "Failed to emit deep link error event from RunEvent::Opened: {emit_err}"
-                                        );
-                                    }
-                                }
-                            }
-
-                            // 确保主窗口可见
-                            if let Some(window) = app_handle.get_webview_window("main") {
-                                #[cfg(target_os = "windows")]
-                                {
-                                    let _ = window.set_skip_taskbar(false);
-                                }
-                                let _ = window.unminimize();
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                                window_bounds::schedule_recovery(window.app_handle());
-                            }
+                        }
+                        if handle_deeplink_url(app_handle, &url_str, true, "RunEvent::Opened") {
+                            break;
                         }
                     }
                 }
@@ -2155,6 +2441,7 @@ pub fn run() {
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
 /// 客户端不能一直指着代理：开机自启默认关闭，PHI 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    antigravity_acp::shutdown();
     if let Some(state) = app_handle.try_state::<store::AppState>() {
         crate::mode::controller::detach_all(state.inner()).await;
         log::info!("退出清理完成：客户端已指回直连，代理已停止");
@@ -2292,12 +2579,15 @@ fn initialize_common_config_snippets(state: &store::AppState) {
 // 迁移错误对话框辅助函数
 // ============================================================
 
-/// 检测是否为中文环境
+/// 检测是否为中文环境（优先使用系统 locale，兼容 macOS GUI 与 Windows 无 LANG 场景）
 fn is_chinese_locale() -> bool {
+    if let Some(locale) = sys_locale::get_locale() {
+        return locale.to_ascii_lowercase().starts_with("zh");
+    }
     std::env::var("LANG")
         .or_else(|_| std::env::var("LC_ALL"))
         .or_else(|_| std::env::var("LC_MESSAGES"))
-        .map(|lang| lang.starts_with("zh"))
+        .map(|lang| lang.to_ascii_lowercase().starts_with("zh"))
         .unwrap_or(false)
 }
 

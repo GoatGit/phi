@@ -35,6 +35,7 @@ struct Active {
     app: String,
     app_handle: Option<tauri::AppHandle>,
     binding: Option<crate::access::Binding>,
+    bot_id: Option<String>,
     attempt: Mutex<Option<u64>>,
     /// 外部接入密钥的请求会额外写一条用量明细，供用量页按密钥统计。
     logging: bool,
@@ -63,6 +64,22 @@ fn persist<T>(db: &Database, result: Result<T, crate::error::AppError>) -> Resul
         log::error!("Ledger persistence failed: {e}");
         storage_error()
     })
+}
+fn try_recover_ledger(db: &Database) -> bool {
+    if db.ledger_available.load(Ordering::Acquire) {
+        return true;
+    }
+    let ok = {
+        let Ok(conn) = db.conn.lock() else {
+            return false;
+        };
+        conn.query_row("SELECT 1", [], |_| Ok(())).is_ok()
+    };
+    if ok {
+        db.ledger_available.store(true, Ordering::Release);
+        log::info!("Ledger availability probe succeeded; recovered");
+    }
+    ok
 }
 pub fn context(model: &str, session: &str) -> Result<(), ProxyError> {
     ACTIVE
@@ -103,6 +120,14 @@ pub struct UsageReporter {
 }
 impl UsageReporter {
     pub fn report(&self, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
+        self.report_as(&self.active.app, usage, state)
+    }
+
+    pub fn report_fresh(&self, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
+        self.report_as("claude", usage, state)
+    }
+
+    fn report_as(&self, app: &str, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
         persist(
             &self.active.db,
             self.active.db.ledger_settle(
@@ -110,7 +135,7 @@ impl UsageReporter {
                 self.no,
                 state,
                 None,
-                Some(normalized(&self.active.app, usage)),
+                Some(normalized(app, usage)),
                 false, // The outer body observer records actual downstream commitment.
             ),
         )
@@ -137,6 +162,12 @@ pub fn current_attempt() -> Option<u64> {
 }
 pub fn request_id() -> Option<String> {
     ACTIVE.try_with(|active| active.id.clone()).ok()
+}
+pub(crate) fn bot_id() -> Option<String> {
+    ACTIVE
+        .try_with(|active| active.bot_id.clone())
+        .ok()
+        .flatten()
 }
 pub fn session_namespace() -> Option<String> {
     ACTIVE
@@ -261,14 +292,14 @@ fn normalized(app: &str, u: TokenUsage) -> Usage {
 fn parse_json(app: &str, value: &Value) -> Option<TokenUsage> {
     match app {
         "claude" | "claude-desktop" => TokenUsage::from_claude_response(value),
-        "gemini" => TokenUsage::from_gemini_response(value),
+        "gemini" | "antigravity" => TokenUsage::from_gemini_response(value),
         _ => TokenUsage::from_codex_response_auto(value),
     }
 }
 fn stream_usage(app: &str, events: &[Value]) -> Option<TokenUsage> {
     match app {
         "claude" | "claude-desktop" => TokenUsage::from_claude_stream_events(events),
-        "gemini" => TokenUsage::from_gemini_stream_chunks(events),
+        "gemini" | "antigravity" => TokenUsage::from_gemini_stream_chunks(events),
         _ => TokenUsage::from_codex_stream_events_auto(events),
     }
 }
@@ -396,6 +427,8 @@ fn log_external_usage(
         cost_multiplier: multiplier_text,
         binding_id: binding.id.clone(),
         binding_name: binding.name.clone(),
+        // `normalized()` 已在进入此路径前扣除缓存 token，显式声明 fresh 语义避免查询侧双重扣减。
+        input_token_semantics: Some(crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH),
     };
     UsageLogger::new(&active.db).log_request(&log)
 }
@@ -446,10 +479,35 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
     if request.method() != http::Method::POST {
         return next.run(request).await;
     }
-    let Some(identity) = request.extensions().get::<Identity>() else {
+    let Some(identity) = request.extensions().get::<Identity>().cloned() else {
         return next.run(request).await;
     };
-    if !state.db.ledger_available.load(Ordering::Acquire) {
+    let bot_id = request
+        .extensions()
+        .get::<crate::proxy::ingress::BotIdentity>()
+        .map(|bot| bot.0.clone());
+    observe_turn_with_bot(state, identity, bot_id, || next.run(request)).await
+}
+
+pub(crate) async fn observe_turn<F, Fut>(state: ProxyState, identity: Identity, run: F) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
+    observe_turn_with_bot(state, identity, None, run).await
+}
+
+pub(crate) async fn observe_turn_with_bot<F, Fut>(
+    state: ProxyState,
+    identity: Identity,
+    bot_id: Option<String>,
+    run: F,
+) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
+    if !try_recover_ledger(&state.db) {
         return storage_error().into_response();
     }
     let record = if let Some(binding) = &identity.binding {
@@ -464,7 +522,11 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         };
         record
     } else {
-        RequestRecord::new(identity.app, &format!("local:{}", identity.app), None)
+        let key = bot_id
+            .as_deref()
+            .map(|id| format!("bot:{id}"))
+            .unwrap_or_else(|| format!("local:{}", identity.app));
+        RequestRecord::new(identity.app, &key, None)
     };
     if persist(&state.db, state.db.ledger_start(&record)).is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE,Json(serde_json::json!({"error":{"type":"ledger_unavailable","message":"PHI could not persist request admission; no upstream call was made."}}))).into_response();
@@ -476,6 +538,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         app: identity.app.into(),
         app_handle: state.app_handle,
         binding: identity.binding.clone(),
+        bot_id,
         attempt: Mutex::new(None),
         logging,
         started: std::time::Instant::now(),
@@ -489,12 +552,12 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         status: None,
         streaming: false,
     };
-    let response = ACTIVE.scope(active.clone(), next.run(request)).await;
+    let response = ACTIVE.scope(active.clone(), run()).await;
     let streaming = response
         .headers()
         .get("content-type")
         .and_then(|h| h.to_str().ok())
-        .is_some_and(|h| h.contains("text/event-stream"));
+        .is_some_and(|h| h.to_ascii_lowercase().contains("text/event-stream"));
     completion.status = Some(response.status().as_u16());
     completion.streaming = streaming;
     let success = response.status().is_success();
@@ -512,7 +575,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         .and_then(|value| value.parse::<usize>().ok());
     let mut stream = body.into_data_stream();
     let output = async_stream::stream! {
-        let mut buffer=String::new();let mut remainder=vec![];let mut events=vec![];
+        let mut buffer=String::new();let mut remainder=vec![];let mut events: Vec<Value>=vec![];
         let mut terminal=false;let mut oversized=false;let mut failed=false;let mut delivered=0usize;
         while let Some(item)=stream.next().await{
             match item{
@@ -528,9 +591,13 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                                 if let Ok(v)=serde_json::from_str::<Value>(&data){
                                     let kind=v.get("type").and_then(Value::as_str).unwrap_or_default();
                                     if matches!(kind,"message_stop"|"response.completed"|"image_generation.completed")||v.pointer("/candidates/0/finishReason").is_some(){terminal=true;}
-                                    if matches!(kind,"error"|"response.failed"|"response.incomplete")||v.get("error").is_some(){failed=true;}
+                                    if matches!(kind,"error"|"response.failed"|"response.incomplete")||v.get("error").is_some_and(|e|!e.is_null()){failed=true;}
                                     if v.get("usage").is_some()||v.get("usageMetadata").is_some()||v.pointer("/message/usage").is_some()||v.pointer("/response/usage").is_some(){
-                                        if events.len()==128{events.remove(0);}
+                                        // 淘汰窗口时保留首个 `message_start`，防止长流式响应挤掉 Claude input/cache token。
+                                        if events.len()==128{
+                                            let evict = if events[0].get("type").and_then(Value::as_str)==Some("message_start"){1}else{0};
+                                            events.remove(evict);
+                                        }
                                         events.push(serde_json::json!({"type":v.get("type"),"usage":v.get("usage"),"usageMetadata":v.get("usageMetadata"),"message":{"usage":v.pointer("/message/usage"),"model":v.pointer("/message/model")},"response":{"usage":v.pointer("/response/usage"),"model":v.pointer("/response/model")}}));
                                     }
                                 }
@@ -547,7 +614,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                     {
                         let json = serde_json::from_str::<Value>(&buffer).ok();
                         let complete_error = json.as_ref().is_some_and(|value| {
-                            value.get("error").is_some()
+                            value.get("error").is_some_and(|e| !e.is_null())
                                 || matches!(
                                     value.get("status").and_then(Value::as_str),
                                     Some("failed" | "incomplete")
@@ -569,8 +636,8 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                 Err(error)=>{let _=completion.finish("interrupted",None);yield Err(std::io::Error::other(error.to_string()));return;}
             }
         }
-        let usage=if oversized{None}else if streaming{match active.app.as_str(){"claude"|"claude-desktop"=>TokenUsage::from_claude_stream_events(&events),"gemini"=>TokenUsage::from_gemini_stream_chunks(&events),_=>TokenUsage::from_codex_stream_events_auto(&events)}}else{
-            serde_json::from_str::<Value>(&buffer).ok().and_then(|v|{failed|=v.get("error").is_some();parse_json(&active.app,&v)})
+        let usage=if oversized{None}else if streaming{match active.app.as_str(){"claude"|"claude-desktop"=>TokenUsage::from_claude_stream_events(&events),"gemini"|"antigravity"=>TokenUsage::from_gemini_stream_chunks(&events),_=>TokenUsage::from_codex_stream_events_auto(&events)}}else{
+            serde_json::from_str::<Value>(&buffer).ok().and_then(|v|{failed|=v.get("error").is_some_and(|e|!e.is_null());parse_json(&active.app,&v)})
         };
         let state=if !success||failed{"failed"}else if streaming&&!terminal{"interrupted"}else{"completed"};
         completion.usage_complete = !oversized && (!streaming || (terminal && !failed));

@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { ChevronRight, Copy } from "lucide-react";
+import { ChevronRight, Copy } from "@/components/icons/phiIconSet";
 
 import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";

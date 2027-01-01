@@ -88,12 +88,14 @@ export function resolveWhatsNewLanguage(language: string): WhatsNewLanguage {
     : "en";
 }
 
-/** 官网更新日志：不带版本是列表页。官网只有 zh / en / ja，繁中用简中页面 */
+/** 官网更新日志：不带版本是列表页。中文在根路径 /changelog，英日在 /en/changelog、/ja/changelog；繁中用简中页面 */
 export function changelogUrl(
   language: WhatsNewLanguage,
   version?: string,
 ): string {
-  const siteLanguage = language === "zh-TW" ? "zh" : language;
-  const base = `https://phi.semibot.ai/${siteLanguage}/changelog`;
+  const base =
+    language === "en" || language === "ja"
+      ? `https://usephi.dev/${language}/changelog`
+      : "https://usephi.dev/changelog";
   return version ? `${base}/${version}` : base;
 }

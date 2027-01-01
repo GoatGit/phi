@@ -1,6 +1,13 @@
+import { WorktreeArchives } from "./WorktreeArchives";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, Pencil, Plus, Trash2, Zap } from "lucide-react";
+import {
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Zap,
+} from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -43,6 +50,14 @@ import type {
 } from "@/lib/api/superAgent";
 import { superAgentApi } from "@/lib/api/superAgent";
 import { toast } from "@/lib/toast";
+import {
+  isWorkspaceSleeping,
+  setWorkspaceSleeping,
+} from "@/lib/workspaceSleep";
+import {
+  getWorkspaceModelOverride,
+  setWorkspaceModelOverride,
+} from "@/lib/workspaceModelOverride";
 import { cn } from "@/lib/utils";
 import {
   AGENT_HARNESS_LIMIT,
@@ -123,6 +138,358 @@ function skippedText(t: (key: string) => string, code: string): string {
   }
 }
 
+function formatWorktreeBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function WorktreeCleanupRow({
+  roots,
+  activeRuns,
+}: {
+  roots: string[];
+  activeRuns: Array<{ taskId: string; state: string }>;
+}) {
+  const [scanning, setScanning] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [branchPickerOpen, setBranchPickerOpen] = useState(false);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [selectedBranch, setSelectedBranch] = useState("");
+  const [creatingTree, setCreatingTree] = useState(false);
+  const [checkpoints, setCheckpoints] = useState<Array<[string, string]>>([]);
+  const [sleeping, setSleeping] = useState(() =>
+    roots[0] ? isWorkspaceSleeping(roots[0]) : false,
+  );
+  const [modelOverride, setModelOverride] = useState(() =>
+    roots[0] ? (getWorkspaceModelOverride(roots[0]) ?? "") : "",
+  );
+  const [summary, setSummary] = useState<{
+    count: number;
+    bytes: number;
+    dirty: number;
+    overlaps: string[];
+    behind: number;
+  } | null>(null);
+
+  const scan = async () => {
+    setScanning(true);
+    try {
+      const [lists, overlapLists, behindLists, cpList] = await Promise.all([
+        Promise.all(roots.map((r) => superAgentApi.worktreeUsage(r))),
+        Promise.all(
+          roots.map((r) => superAgentApi.worktreeOverlaps(r).catch(() => [])),
+        ),
+        Promise.all(
+          roots.map((r) => superAgentApi.worktreeBehind(r).catch(() => null)),
+        ),
+        roots[0]
+          ? superAgentApi.worktreeCheckpoints(roots[0]).catch(() => [])
+          : Promise.resolve([] as Array<[string, string]>),
+      ]);
+      setCheckpoints(cpList);
+      const flat = lists.flat();
+      const overlapFiles = Array.from(
+        new Set(overlapLists.flat().map((o) => o.file)),
+      );
+      const maxBehind = behindLists.reduce<number>(
+        (acc, n) => (typeof n === "number" && n > acc ? n : acc),
+        0,
+      );
+      setSummary({
+        count: flat.length,
+        bytes: flat.reduce((acc, item) => acc + item.sizeBytes, 0),
+        dirty: flat.filter((item) => item.dirty).length,
+        overlaps: overlapFiles,
+        behind: maxBehind,
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const cleanup = async () => {
+    setCleaning(true);
+    try {
+      const activeIds = activeRuns
+        .filter((r) => r.state === "dispatched" || r.state === "working")
+        .map((r) => r.taskId.toLowerCase());
+      const reports = await Promise.all(
+        roots.map((r) => superAgentApi.worktreeCleanup(r, activeIds, false)),
+      );
+      const removed = reports.reduce((acc, r) => acc + r.removed.length, 0);
+      const reclaimed = reports.reduce((acc, r) => acc + r.reclaimedBytes, 0);
+      const skippedDirty = reports.reduce(
+        (acc, r) => acc + r.skippedDirty.length,
+        0,
+      );
+      toast.success(
+        `已清理 ${removed} 棵工作树（释放 ${formatWorktreeBytes(reclaimed)}）${skippedDirty > 0 ? `，保留 ${skippedDirty} 棵未提交改动` : ""}`,
+      );
+      void scan();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-border bg-subtle px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-caption font-medium text-fg-2">
+            工作树磁盘占用
+            {sleeping && (
+              <span className="ms-2 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning-text">
+                已休眠 · 暂停自动恢复
+              </span>
+            )}
+          </div>
+          <div className="text-[10.5px] text-fg-3">
+            {summary
+              ? `${summary.count} 棵 · ${formatWorktreeBytes(summary.bytes)}${summary.dirty > 0 ? `（${summary.dirty} 棵含改动）` : ""}`
+              : "点击统计，自动跳过活跃与脏树"}
+          </div>
+          <div className="mt-0.5 text-[10px] text-fg-3">
+            提示：node_modules / .venv 建议使用 pnpm store
+            硬链接或共享软链，减少多棵工作树重复占用。
+          </div>
+          {summary && summary.behind > 0 && (
+            <div className="mt-0.5 text-[10.5px] font-medium text-warning">
+              基准分支落后上游 {summary.behind} 个提交，建树前建议先 git pull
+            </div>
+          )}
+          {summary && summary.overlaps.length > 0 && (
+            <div className="mt-0.5 truncate text-[10.5px] font-medium text-warning">
+              {summary.overlaps.length} 个文件存在并行冲突：
+              {summary.overlaps.slice(0, 3).join("、")}
+              {summary.overlaps.length > 3 ? "…" : ""}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-[11px]"
+            disabled={scanning || cleaning}
+            onClick={() => void scan()}
+          >
+            {scanning ? "统计中…" : "统计"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 px-2 text-[11px]"
+            disabled={cleaning || scanning}
+            onClick={() => void cleanup()}
+          >
+            {cleaning ? "清理中…" : "一键清理"}
+          </Button>
+          {roots.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px]"
+              onClick={() => {
+                const nextOpen = !branchPickerOpen;
+                setBranchPickerOpen(nextOpen);
+                if (nextOpen && branches.length === 0) {
+                  void superAgentApi
+                    .worktreeBranches(roots[0])
+                    .then((list) => {
+                      setBranches(list);
+                      if (list[0]) setSelectedBranch(list[0]);
+                    })
+                    .catch((err) =>
+                      toast.error(
+                        err instanceof Error ? err.message : String(err),
+                      ),
+                    );
+                }
+              }}
+            >
+              从分支建树
+            </Button>
+          )}
+          {roots.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px]"
+              title="创建非破坏性 Git 检查点引用（refs/phi-checkpoints/）"
+              onClick={() => {
+                const label = `snap-${Date.now()}`;
+                void superAgentApi
+                  .worktreeCheckpointCreate(roots[0], label)
+                  .then(async (oid) => {
+                    toast.success(`已保存检查点：${oid.slice(0, 8)}`);
+                    const list = await superAgentApi
+                      .worktreeCheckpoints(roots[0])
+                      .catch(() => []);
+                    setCheckpoints(list);
+                  })
+                  .catch((err) =>
+                    toast.error(
+                      err instanceof Error ? err.message : String(err),
+                    ),
+                  );
+              }}
+            >
+              检查点
+            </Button>
+          )}
+          {roots.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px]"
+              title={
+                sleeping
+                  ? "唤醒工作区，恢复自动调度"
+                  : "手动休眠工作区，硬拦截后台自动恢复"
+              }
+              onClick={() => {
+                const next = !sleeping;
+                setWorkspaceSleeping(roots[0], next);
+                setSleeping(next);
+                toast.success(
+                  next ? "工作区已休眠（已拦截自动恢复）" : "工作区已唤醒",
+                );
+              }}
+            >
+              {sleeping ? "唤醒" : "休眠"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {branchPickerOpen && (
+        <div className="flex items-center gap-1.5 border-t border-border/60 pt-2">
+          <select
+            aria-label="选择已有本地分支"
+            value={selectedBranch}
+            onChange={(e) => setSelectedBranch(e.target.value)}
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-canvas px-1.5 text-[11px] text-fg-1"
+          >
+            {branches.length === 0 ? (
+              <option value="">无可用分支</option>
+            ) : (
+              branches.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))
+            )}
+          </select>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 shrink-0 px-2 text-[11px]"
+            disabled={creatingTree || !selectedBranch || roots.length === 0}
+            onClick={() => {
+              setCreatingTree(true);
+              void superAgentApi
+                .worktreeCreateFromBranch(
+                  roots[0],
+                  selectedBranch,
+                  selectedBranch,
+                )
+                .then((createdPath) => {
+                  toast.success(`已创建工作树：${createdPath}`);
+                  setBranchPickerOpen(false);
+                  void scan();
+                })
+                .catch((err) =>
+                  toast.error(err instanceof Error ? err.message : String(err)),
+                )
+                .finally(() => setCreatingTree(false));
+            }}
+          >
+            {creatingTree ? "创建中…" : "创建"}
+          </Button>
+        </div>
+      )}
+      {checkpoints.length > 0 && (
+        <div className="space-y-1 border-t border-border/60 pt-2">
+          <div className="text-[10.5px] font-medium text-fg-3">
+            已保存检查点（{checkpoints.length}）
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {checkpoints.slice(-5).map(([refName, oid]) => (
+              <button
+                key={refName}
+                type="button"
+                title={`点击恢复 ${refName} (${oid})`}
+                onClick={() => {
+                  const ok = window.confirm(
+                    `将检查点 ${refName.replace(/^phi-checkpoints\//, "")} (${oid.slice(0, 8)}) 应用回当前工作区？`,
+                  );
+                  if (!ok) return;
+                  void superAgentApi
+                    .worktreeCheckpointRestore(roots[0], oid)
+                    .then(() =>
+                      toast.success(`已恢复检查点：${oid.slice(0, 8)}`),
+                    )
+                    .catch((err) =>
+                      toast.error(
+                        err instanceof Error ? err.message : String(err),
+                      ),
+                    );
+                }}
+                className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-fg-2 transition-colors hover:border-action hover:text-action"
+              >
+                {refName.replace(/^phi-checkpoints\//, "")} · {oid.slice(0, 7)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {roots.map((root) => (
+        <WorktreeArchives key={root} root={root} />
+      ))}
+      {roots.length > 0 && (
+        <div className="flex items-center gap-1.5 border-t border-border/60 pt-2">
+          <span className="shrink-0 text-[10.5px] text-fg-3">
+            工作区模型覆盖：
+          </span>
+          <input
+            type="text"
+            value={modelOverride}
+            placeholder="留空跟随全局默认（如 ollama/qwen2.5-coder）"
+            onChange={(e) => setModelOverride(e.target.value)}
+            onBlur={() => {
+              setWorkspaceModelOverride(roots[0], modelOverride);
+              if (modelOverride.trim()) {
+                toast.success(
+                  `已为当前工作区锁定模型：${modelOverride.trim()}`,
+                );
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter") {
+                e.currentTarget.blur();
+              }
+            }}
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-canvas px-1.5 font-mono text-[10.5px] text-fg-1 placeholder:text-fg-3"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 自动调度的开关面板。
  *
@@ -141,6 +508,8 @@ export function AutoRouterPanel({
 }: AutoRouterPanelProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
+  const [tickDraft, setTickDraft] = useState("");
+  const [dayDraft, setDayDraft] = useState("");
   const [running, setRunning] = useState(false);
   const [lastRun, setLastRun] = useState<RouterTickReport | null>(null);
   const [open, setOpen] = useState(false);
@@ -171,6 +540,12 @@ export function AutoRouterPanel({
   }, [open, groups]);
 
   const settings = status?.settings ?? null;
+  useEffect(() => {
+    if (settings) setTickDraft(String(settings.dispatchesPerTick));
+  }, [settings?.dispatchesPerTick]);
+  useEffect(() => {
+    if (settings) setDayDraft(String(settings.dispatchesPerDay));
+  }, [settings?.dispatchesPerDay]);
   const enabled = settings?.enabled ?? false;
   const shadow = settings?.shadow ?? true;
   // 没读到设置时按默认开：这是新行为，默认开着才是「并行派活不会互相踩」的体验。
@@ -271,7 +646,7 @@ export function AutoRouterPanel({
             "flex h-8 items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 text-caption text-fg-1 transition-colors hover:bg-subtle",
             enabled &&
               !shadow &&
-              "border-action/40 bg-action-soft text-action-text",
+              "border-action bg-action-soft text-action-text",
           )}
         >
           <Zap aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -288,7 +663,7 @@ export function AutoRouterPanel({
             className={cn(
               "size-1.5 rounded-full",
               !enabled
-                ? "bg-fg-3/40"
+                ? "bg-fg-3"
                 : shadow
                   ? "bg-warning-text"
                   : "bg-action motion-safe:animate-pulse",
@@ -306,10 +681,15 @@ export function AutoRouterPanel({
           </div>
           <p className="m-0 mt-1 text-caption leading-relaxed text-fg-3">
             {t("tasks.router.quota", {
-              dispatches: status?.today.dispatches ?? 0,
-              judge: status?.today.judgeCalls ?? 0,
+              dispatches: status?.today?.dispatches ?? 0,
+              judge: status?.today?.judgeCalls ?? 0,
             })}
           </p>
+          {enabled && !shadow && (
+            <p className="m-0 mt-1.5 rounded bg-warning-soft px-2 py-1 text-[10.5px] leading-snug text-warning">
+              高频自动调度可能触发上游账号限流或风控，建议控制并发与日限额。
+            </p>
+          )}
         </div>
 
         {!settings ? (
@@ -436,6 +816,13 @@ export function AutoRouterPanel({
                   </label>
                 ) : null}
 
+                {worktreeEnabled && roots.length > 0 ? (
+                  <WorktreeCleanupRow
+                    roots={roots}
+                    activeRuns={status?.runs ?? []}
+                  />
+                ) : null}
+
                 <RuntimeSettingsSection
                   settings={settings}
                   busy={busy}
@@ -493,7 +880,7 @@ export function AutoRouterPanel({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {[1, 2, 3, 4].map((count) => (
+                      {[1, 2, 4, 8, 12, 16, 24, 32].map((count) => (
                         <SelectItem key={count} value={String(count)}>
                           {t("tasks.router.concurrencyUnit", { count })}
                         </SelectItem>
@@ -501,6 +888,126 @@ export function AutoRouterPanel({
                     </SelectContent>
                   </Select>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {[
+                    {
+                      label: "小团队",
+                      concurrency: 2,
+                      dispatchesPerTick: 2,
+                      dispatchesPerDay: 40,
+                    },
+                    {
+                      label: "中规模",
+                      concurrency: 8,
+                      dispatchesPerTick: 6,
+                      dispatchesPerDay: 200,
+                    },
+                    {
+                      label: "百人并发",
+                      concurrency: 24,
+                      dispatchesPerTick: 12,
+                      dispatchesPerDay: 600,
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void patch({
+                          concurrency: preset.concurrency,
+                          dispatchesPerTick: preset.dispatchesPerTick,
+                          dispatchesPerDay: preset.dispatchesPerDay,
+                        })
+                      }
+                      className={cn(
+                        "rounded border px-1.5 py-0.5 text-[10.5px] transition-colors",
+                        settings.concurrency === preset.concurrency &&
+                          settings.dispatchesPerTick ===
+                            preset.dispatchesPerTick &&
+                          settings.dispatchesPerDay === preset.dispatchesPerDay
+                          ? "border-action bg-action-soft text-action"
+                          : "border-border bg-surface text-fg-3 hover:text-fg-1",
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-0.5">
+                    <span className="block text-[10.5px] text-fg-3">
+                      每轮派发上限
+                    </span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={64}
+                      disabled={busy}
+                      value={tickDraft}
+                      onChange={(e) => setTickDraft(e.target.value)}
+                      onBlur={() => {
+                        const n = Math.trunc(Number(tickDraft));
+                        if (!Number.isFinite(n) || n < 1) {
+                          setTickDraft(String(settings.dispatchesPerTick));
+                          return;
+                        }
+                        const clamped = Math.min(64, n);
+                        setTickDraft(String(clamped));
+                        if (clamped !== settings.dispatchesPerTick) {
+                          void patch({ dispatchesPerTick: clamped });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      className="h-7 text-[11.5px]"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="block text-[10.5px] text-fg-3">
+                      每日派发上限
+                    </span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={2000}
+                      disabled={busy}
+                      value={dayDraft}
+                      onChange={(e) => setDayDraft(e.target.value)}
+                      onBlur={() => {
+                        const n = Math.trunc(Number(dayDraft));
+                        if (!Number.isFinite(n) || n < 1) {
+                          setDayDraft(String(settings.dispatchesPerDay));
+                          return;
+                        }
+                        const clamped = Math.min(2000, n);
+                        setDayDraft(String(clamped));
+                        if (clamped !== settings.dispatchesPerDay) {
+                          void patch({ dispatchesPerDay: clamped });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      className="h-7 text-[11.5px]"
+                    />
+                  </label>
+                </div>
+
+                <label className="flex items-center justify-between gap-2 text-[11.5px] text-fg-2">
+                  <span>退出码 0 且移入 Done 自动判完成</span>
+                  <Switch
+                    size="sm"
+                    checked={settings.trustExitZero}
+                    disabled={busy}
+                    onCheckedChange={(checked) =>
+                      void patch({ trustExitZero: checked })
+                    }
+                  />
+                </label>
 
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-caption text-fg-2">
@@ -711,6 +1218,54 @@ export function AutoRouterPanel({
                       ? t("tasks.router.episodeModelNoGroup")
                       : t("tasks.router.episodeModelHint")}
                   </p>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <label className="space-y-1">
+                      <span className="block text-[11px] text-fg-2">
+                        单轮步数上限
+                      </span>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={24}
+                        placeholder="默认"
+                        disabled={busy}
+                        value={settings.episodeMaxSteps ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const next = raw
+                            ? Math.min(24, Math.max(1, Number(raw) || 1))
+                            : null;
+                          void patch({ episodeMaxSteps: next });
+                        }}
+                        className="h-7 text-caption tabular-nums"
+                        aria-label="单轮步数上限"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="block text-[11px] text-fg-2">
+                        日费用熔断 (USD)
+                      </span>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={0.1}
+                        placeholder="不限"
+                        disabled={busy}
+                        value={settings.dailyCostBudgetUsd ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const parsed = Number(raw);
+                          const next =
+                            raw && Number.isFinite(parsed) && parsed > 0
+                              ? parsed
+                              : null;
+                          void patch({ dailyCostBudgetUsd: next });
+                        }}
+                        className="h-7 text-caption tabular-nums"
+                        aria-label="日费用熔断"
+                      />
+                    </label>
+                  </div>
                 </div>
               </>
             ) : null}

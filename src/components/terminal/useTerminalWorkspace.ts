@@ -5,14 +5,22 @@ import { exit } from "@tauri-apps/plugin-process";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { terminalApi, type TerminalSession } from "@/lib/api/terminal";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
 import type { AppId } from "@/lib/api";
 import { hideNativeTerminal } from "./TerminalPane";
 import { useTerminalTheme } from "./TerminalThemeMenu";
+import {
+  loadTerminalLayout,
+  saveTerminalLayout,
+  type SavedSplitNode,
+} from "./layoutPersistence";
 import {
   childPaneIds,
   contains,
   navigatePane,
   paneIds,
+  pickSmartSplitDirection,
+  rebalanceSplitTree,
   removePane,
   setRatioAtPath,
   splitAt,
@@ -53,6 +61,7 @@ export function useTerminalWorkspace(
   app: AppId,
   visible: boolean,
   canLeave: (proceed: () => void) => boolean,
+  workspaceActionHandler?: ((action: string, id?: string) => boolean) | null,
 ) {
   const { t } = useTranslation();
   const [terminalTheme] = useTerminalTheme();
@@ -62,6 +71,8 @@ export function useTerminalWorkspace(
   const [closeTarget, setCloseTarget] = useState<TerminalSession | null>(null);
   /** 确认框确认的是关一个窗格还是整棵树（页签 ×） */
   const closeTargetWholeTree = useRef(false);
+  /** 工作区自定义分屏树关闭根标签时附带一并关闭的子窗格 */
+  const closeTargetExtras = useRef<TerminalSession[]>([]);
   const [closing, setClosing] = useState(false);
   const [trees, setTrees] = useState<TreeMap>({});
   const [activePanes, setActivePanes] = useState<
@@ -69,6 +80,20 @@ export function useTerminalWorkspace(
   >({});
   const treesRef = useRef<TreeMap>({});
   treesRef.current = trees;
+  const [hasSavedLayout, setHasSavedLayout] = useState(
+    () => loadTerminalLayout().length > 0,
+  );
+  // 只有本次会话里实际创建/恢复过分屏树后，才允许持久化或清空 localStorage，避免启动水合阶段误删上次布局
+  const treesEverNonEmptyRef = useRef(false);
+  useEffect(() => {
+    if (!isTauri()) return;
+    if (Object.keys(trees).length > 0) {
+      treesEverNonEmptyRef.current = true;
+    }
+    if (!treesEverNonEmptyRef.current) return;
+    saveTerminalLayout(trees, sessions);
+    setHasSavedLayout(loadTerminalLayout().length > 0);
+  }, [trees, sessions]);
   const [defaultDirectory, setDefaultDirectory] = useState("");
   const [launchDraft, setLaunchDraft] = useState<TerminalLaunchDraft | null>(
     null,
@@ -265,7 +290,9 @@ export function useTerminalWorkspace(
           const tree = previous[key] ?? { kind: "pane", id: rootId };
           return {
             ...previous,
-            [key]: splitAt(tree, sessionId, direction, session.id),
+            [key]: rebalanceSplitTree(
+              splitAt(tree, sessionId, direction, session.id),
+            ),
           };
         });
         setActivePanes((previous) => ({
@@ -313,62 +340,98 @@ export function useTerminalWorkspace(
     session: TerminalSession,
     confirmed = false,
     wholeTree = false,
+    extraVictims?: TerminalSession[],
   ) => {
     setClosing(true);
     try {
       // 页签 ×：关掉这棵树上的全部窗格；⌘W：只关焦点窗格（根窗格被关时树重新生根）
       const asRoot = treesRef.current[treeKey(session.appId, session.id)];
-      const victims =
+      const baseVictims =
         wholeTree && asRoot
           ? paneIds(asRoot)
               .map((id) => sessions.find((item) => item.id === id))
               .filter((item): item is TerminalSession => !!item)
           : [session];
-      for (const victim of victims) {
-        await terminalApi.close(victim, confirmed);
-        tombstones.current.add(victim.id);
-      }
-      const victimIds = new Set(victims.map((victim) => victim.id));
-      const nextTrees: TreeMap = {};
-      let collapsedRootId: string | undefined;
-      let rerootTo: string | undefined;
-      for (const [key, tree] of Object.entries(treesRef.current)) {
-        if (!contains(tree, session.id)) {
-          nextTrees[key] = tree;
-          continue;
-        }
-        const appId = key.split(":")[0] as AppId;
-        const updated = removePane(tree, session.id);
-        if (!updated) continue;
-        if (updated.kind === "pane") {
-          // 只剩一个窗格：回到普通标签页，选中它
-          collapsedRootId = updated.id;
-          continue;
-        }
-        rerootTo = paneIds(updated)[0];
-        nextTrees[treeKey(appId, rerootTo)] = updated;
-      }
-      setTrees(nextTrees);
-      const group = sessions.filter((item) => item.appId === session.appId);
-      const left = group[group.findIndex((item) => item.id === session.id) - 1];
-      setSessions((previous) =>
-        previous.filter((item) => !victimIds.has(item.id)),
-      );
-      setSelected((previous) => {
-        if (previous[session.appId] !== session.id) return previous;
-        if (collapsedRootId && !victimIds.has(collapsedRootId))
-          return { ...previous, [session.appId]: collapsedRootId };
-        if (rerootTo && !victimIds.has(rerootTo))
-          return { ...previous, [session.appId]: rerootTo };
-        const fallback = left && !victimIds.has(left.id) ? left.id : undefined;
-        return { ...previous, [session.appId]: fallback };
+      const extras = extraVictims ?? closeTargetExtras.current;
+      const seen = new Set<string>();
+      const victims = [...baseVictims, ...extras].filter((v) => {
+        if (seen.has(v.id)) return false;
+        seen.add(v.id);
+        return true;
       });
-      setActivePanes((previous) =>
-        previous[session.appId] && victimIds.has(previous[session.appId]!)
-          ? { ...previous, [session.appId]: undefined }
-          : previous,
-      );
+      const closedIds = new Set<string>();
+      let closeError: unknown = null;
+      for (const victim of victims) {
+        try {
+          await terminalApi.close(victim, confirmed);
+          tombstones.current.add(victim.id);
+          closedIds.add(victim.id);
+        } catch (err) {
+          closeError = err;
+          break;
+        }
+      }
+      if (closedIds.size > 0) {
+        const nextTrees: TreeMap = {};
+        let collapsedRootId: string | undefined;
+        let rerootTo: string | undefined;
+        for (const [key, tree] of Object.entries(treesRef.current)) {
+          let updated: SplitNode | null = tree;
+          let changed = false;
+          for (const cid of closedIds) {
+            if (updated && contains(updated, cid)) {
+              updated = removePane(updated, cid);
+              changed = true;
+            }
+          }
+          if (!changed) {
+            nextTrees[key] = tree;
+            continue;
+          }
+          if (!updated) continue;
+          if (updated.kind === "pane") {
+            collapsedRootId = updated.id;
+            continue;
+          }
+          const appId = key.split(":")[0] as AppId;
+          rerootTo = paneIds(updated)[0];
+          nextTrees[treeKey(appId, rerootTo)] = rebalanceSplitTree(updated);
+        }
+        setTrees(nextTrees);
+        const group = sessions.filter((item) => item.appId === session.appId);
+        const left =
+          group[group.findIndex((item) => item.id === session.id) - 1];
+        setSessions((previous) =>
+          previous.filter((item) => !closedIds.has(item.id)),
+        );
+        setSelected((previous) => {
+          if (
+            !previous[session.appId] ||
+            !closedIds.has(previous[session.appId]!)
+          )
+            return previous;
+          if (collapsedRootId && !closedIds.has(collapsedRootId))
+            return { ...previous, [session.appId]: collapsedRootId };
+          if (rerootTo && !closedIds.has(rerootTo))
+            return { ...previous, [session.appId]: rerootTo };
+          const fallback =
+            left && !closedIds.has(left.id) ? left.id : undefined;
+          return { ...previous, [session.appId]: fallback };
+        });
+        setActivePanes((previous) =>
+          previous[session.appId] && closedIds.has(previous[session.appId]!)
+            ? { ...previous, [session.appId]: undefined }
+            : previous,
+        );
+      }
+      if (closeError) {
+        closeTargetExtras.current = closeTargetExtras.current.filter(
+          (e) => !closedIds.has(e.id),
+        );
+        throw closeError;
+      }
       setCloseTarget(null);
+      closeTargetExtras.current = [];
     } catch (error) {
       if (String(error).includes("terminal-confirm-required"))
         setCloseTarget(session);
@@ -377,11 +440,19 @@ export function useTerminalWorkspace(
       setClosing(false);
     }
   };
-  const requestClose = (session: TerminalSession, wholeTree = false) => {
-    if (["starting", "running"].includes(session.phase)) {
+  const requestClose = (
+    session: TerminalSession,
+    wholeTree = false,
+    extraVictims: TerminalSession[] = [],
+  ) => {
+    const anyRunning = [session, ...extraVictims].some((s) =>
+      ["starting", "running"].includes(s.phase),
+    );
+    if (anyRunning) {
       closeTargetWholeTree.current = wholeTree;
+      closeTargetExtras.current = extraVictims;
       setCloseTarget(session);
-    } else void close(session, false, wholeTree);
+    } else void close(session, false, wholeTree, extraVictims);
   };
   const restart = (session: TerminalSession) => {
     void terminalApi
@@ -400,6 +471,7 @@ export function useTerminalWorkspace(
     select,
     visible,
     app,
+    workspaceActionHandler,
   });
   handlers.current = {
     newTerminal,
@@ -412,6 +484,7 @@ export function useTerminalWorkspace(
     select,
     visible,
     app,
+    workspaceActionHandler,
   };
   useEffect(() => {
     if (!isTauri() || !supportedApps.length) return;
@@ -425,12 +498,44 @@ export function useTerminalWorkspace(
         )
       )
         return;
+      if (action.startsWith("golden-finger:")) {
+        const target = id
+          ? value.sessions.find((session) => session.id === id)
+          : value.current;
+        const selPrefix = "golden-finger:selection:";
+        const rawSelection = action.startsWith(selPrefix)
+          ? action.slice(selPrefix.length).trim()
+          : "";
+        const hasSel = rawSelection.length > 0;
+        const label = `${target?.title || target?.appId || "终端"}${
+          hasSel ? " · 选中输出" : target?.phase === "exited" ? " · 已退出" : ""
+        }`;
+        dispatchGoldenFinger({
+          sourceKind: "terminal",
+          sourceLabel: label,
+          rawContent: rawSelection,
+          trusted: false,
+          workspaceRoot: target?.launchCwd || null,
+          originTag: "from-terminal",
+        });
+        return;
+      }
+      // 工作区终端页优先由工作区专属控制器处理快捷键，严防跨上下文误杀 App 页终端
+      if (value.workspaceActionHandler?.(action, id)) {
+        return;
+      }
       const target = id
         ? value.sessions.find((session) => session.id === id)
         : value.current;
       if (action === "new") value.newTerminal();
-      if (action.startsWith("split:") && target)
-        value.splitPane(target.id, action.slice(6) as SplitDirection);
+      if (action.startsWith("split:") && target) {
+        const rawDir = action.slice(6);
+        const dir: SplitDirection =
+          rawDir === "smart"
+            ? pickSmartSplitDirection(window.innerWidth, window.innerHeight)
+            : (rawDir as SplitDirection);
+        value.splitPane(target.id, dir);
+      }
       if ((action === "pane-previous" || action === "pane-next") && target)
         value.focusRelative(target.id, action === "pane-next" ? 1 : -1);
       if (action === "focus" && target) value.noteFocus(target.id);
@@ -460,10 +565,22 @@ export function useTerminalWorkspace(
       },
     );
     const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      )
+        return;
       if (
         !event.metaKey ||
         !handlers.current.visible ||
-        !supportedApps.includes(handlers.current.app)
+        !(
+          supportedApps.includes(handlers.current.app) ||
+          handlers.current.workspaceActionHandler
+        )
       )
         return;
       if (
@@ -472,11 +589,14 @@ export function useTerminalWorkspace(
         )
       )
         return;
-      if (event.key.toLowerCase() === "t") {
+      if (!event.shiftKey && !event.altKey && event.key.toLowerCase() === "t") {
         event.preventDefault();
         act("new");
       }
-      if (event.key.toLowerCase() === "w" && handlers.current.current) {
+      if (
+        event.key.toLowerCase() === "w" &&
+        (handlers.current.current || handlers.current.workspaceActionHandler)
+      ) {
         event.preventDefault();
         act("close");
       }
@@ -532,9 +652,69 @@ export function useTerminalWorkspace(
     currentTree && activePanes[app] && contains(currentTree, activePanes[app]!)
       ? activePanes[app]!
       : (currentTreeSessions[0]?.id ?? null);
+  const restoreSavedLayout = useCallback(async () => {
+    if (!isTauri() || launching.current) return 0;
+    const savedTabs = loadTerminalLayout();
+    if (savedTabs.length === 0) return 0;
+    launching.current = true;
+    let restoredCount = 0;
+    const materialize = async (
+      node: SavedSplitNode,
+    ): Promise<SplitNode | null> => {
+      if (node.kind === "pane") {
+        if (!supportedApps.includes(node.appId)) return null;
+        const session = await terminalApi.create(
+          node.appId,
+          node.cwd,
+          node.args,
+          {
+            theme: terminalTheme,
+            dark: document.documentElement.classList.contains("dark"),
+          },
+        );
+        upsert(session);
+        restoredCount += 1;
+        return { kind: "pane", id: session.id };
+      }
+      const first = await materialize(node.first);
+      const second = await materialize(node.second);
+      if (!first && !second) return null;
+      if (!first) return second;
+      if (!second) return first;
+      return {
+        kind: "split",
+        axis: node.axis,
+        ratio: node.ratio,
+        first,
+        second,
+      };
+    };
+    try {
+      for (const tab of savedTabs) {
+        const tree = await materialize(tab.tree);
+        if (!tree) continue;
+        const ids = paneIds(tree);
+        if (ids.length === 0) continue;
+        const rootId = ids[0];
+        setTrees((prev) => ({
+          ...prev,
+          [treeKey(tab.appId, rootId)]: tree,
+        }));
+        setSelected((prev) => ({ ...prev, [tab.appId]: rootId }));
+      }
+    } catch {
+      toast.error(t("terminal.createFailed"));
+    } finally {
+      launching.current = false;
+    }
+    return restoredCount;
+  }, [supportedApps, t, terminalTheme, upsert]);
+
   return {
     supported: supportedApps.includes(app),
     supportedApps,
+    restoreSavedLayout,
+    hasSavedLayout,
     sessions,
     current,
     select,

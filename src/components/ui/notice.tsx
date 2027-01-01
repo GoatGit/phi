@@ -7,7 +7,7 @@ import {
   Route,
   X,
   type LucideIcon,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { cn } from "@/lib/utils";
 
 /**

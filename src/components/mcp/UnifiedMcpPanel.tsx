@@ -1,7 +1,13 @@
 import React, { useMemo, useRef, useState, type ReactNode } from "react";
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useTranslation } from "react-i18next";
-import { Download, MoreHorizontal, Pencil, Plus, Server } from "lucide-react";
+import {
+  Download,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Server,
+} from "@/components/icons/phiIconSet";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -84,6 +90,7 @@ const IMPORT_SOURCE_FILES: Record<
   claude: { file: "~/.claude.json", noteKey: "mcpPage.import.claudeNote" },
   codex: { file: "~/.codex/config.toml" },
   gemini: { file: "~/.gemini/settings.json" },
+  antigravity: { file: "~/.gemini/config/mcp_config.json" },
   grokbuild: { file: "~/.grok/config.toml" },
   opencode: { file: "~/.config/opencode/opencode.json" },
   hermes: { file: "~/.hermes/config.yaml" },
@@ -93,7 +100,11 @@ const IMPORT_SOURCE_FILES: Record<
 };
 
 /** 先写配置文件、成功后才入库的应用：写失败时开关没变，重试要逐行重写 */
-const WRITE_THEN_SAVE_APPS: ReadonlySet<McpAppId> = new Set(["mcode", "pi"]);
+const WRITE_THEN_SAVE_APPS: ReadonlySet<McpAppId> = new Set([
+  "mcode",
+  "pi",
+  "antigravity",
+]);
 
 /** 写入失败：记下想要的状态，「重试」按这个值再写一次 */
 interface WriteFailure {
@@ -585,7 +596,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
         title={tabs ? null : "MCP"}
         tabs={tabs}
         titleExtra={
-          <HelpTip title={t("mcpPage.helpTitle")}>{t("mcpPage.help")}</HelpTip>
+          tabs ? undefined : (
+            <HelpTip title={t("mcpPage.helpTitle")}>
+              {t("mcpPage.help")}
+            </HelpTip>
+          )
         }
         actions={
           <>
@@ -652,6 +667,11 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
       <div id="main-content" className="flex min-h-0 flex-1 flex-col">
         {showList && (
           <div className="flex h-14 shrink-0 items-center gap-3 px-6">
+            {tabs && (
+              <HelpTip title={t("mcpPage.helpTitle")}>
+                {t("mcpPage.help")}
+              </HelpTip>
+            )}
             <MatrixSearch
               collapsible
               className="w-[320px] min-w-[180px] shrink"
@@ -667,23 +687,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   : ""
               }
             />
-            <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums">
-              <span className="text-strong font-medium text-fg-1">
-                {normalizedSearchQuery
-                  ? filteredServerEntries.length
-                  : serverEntries.length}
-              </span>
-              <span className="text-caption text-fg-3">
-                {normalizedSearchQuery
-                  ? t("mcpPage.countFiltered", {
-                      shown: filteredServerEntries.length,
-                      count: serverEntries.length,
-                    })
-                  : t("mcpPage.count", { count: serverEntries.length })}
-              </span>
-            </span>
-            <span className="ms-auto min-w-0 truncate text-caption text-fg-2">
-              {t("mcpPage.overwriteNote")}
+            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-fg-3">
+              {normalizedSearchQuery
+                ? t("mcpPage.countFiltered", {
+                    shown: filteredServerEntries.length,
+                    count: serverEntries.length,
+                  })
+                : t("mcpPage.count", { count: serverEntries.length })}
             </span>
           </div>
         )}

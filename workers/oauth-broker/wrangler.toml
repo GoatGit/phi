@@ -1,0 +1,19 @@
+name = "phi-oauth-broker"
+main = "src/index.ts"
+compatibility_date = "2026-10-16"
+
+# 使用三级子域名 phi-oauth.semibot.ai，直接复用 Cloudflare Universal SSL (*.semibot.ai)
+routes = [
+  { pattern = "phi-oauth.semibot.ai", custom_domain = true }
+]
+
+[vars]
+BROKER_ORIGIN = "https://phi-oauth.semibot.ai"
+
+# 以下敏感密钥请通过 `wrangler secret put <NAME>` 注入，严禁写入代码仓库：
+# - GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET
+# - SLACK_CLIENT_ID / SLACK_CLIENT_SECRET
+# - NOTION_CLIENT_ID / NOTION_CLIENT_SECRET
+# - LINEAR_CLIENT_ID / LINEAR_CLIENT_SECRET
+# - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
+# - FIGMA_CLIENT_ID / FIGMA_CLIENT_SECRET

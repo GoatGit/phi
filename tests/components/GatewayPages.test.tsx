@@ -436,10 +436,11 @@ describe("routing overview", () => {
     expect(
       await screen.findByRole("region", { name: "gateway.flow.title" }),
     ).toBeInTheDocument();
-    // 供应商页并进了同一个页面：页签只有「路由」与「供应商」两个。
+    // 供应商页与应用页并进了同一个页面：页签有「路由」「供应商」「应用」三个。
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "gateway.routing",
       "gateway.providers",
+      "nav.apps",
     ]);
     fireEvent.click(
       await screen.findByRole("button", { name: "gateway.flow.moreApps" }),
@@ -864,19 +865,24 @@ describe("routing overview", () => {
       ...sharedCatalog,
       groups: [routeGroup],
     });
-    vi.mocked(proxyApi.getAppMode)
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValue({
+    // 路由页本身也会读各应用模式（画供应商直连线），所以不能假设第一次
+    // getAppMode 来自弹窗：保持失败直到用户在弹窗里点重试。
+    let offline = true;
+    vi.mocked(proxyApi.getAppMode).mockImplementation(async () => {
+      if (offline) throw new Error("offline");
+      return {
         mode: "route",
         attached: true,
         directProviderId: null,
         routeProviderId: "gateway-entry:claude",
-      });
+      };
+    });
     mount(<RoutingOverviewPage />);
     const { user, dialog } = await openAppRoute("Claude");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "gateway.loadError",
     );
+    offline = false;
     await user.click(
       within(dialog).getByRole("button", { name: "gateway.retry" }),
     );
@@ -999,11 +1005,7 @@ describe("gateway resource to request workflow", () => {
       };
       mount(
         kind === "supplier" ? (
-          <ResourcePoolSection
-            catalog={catalog}
-            createOpen={false}
-            onCreateOpenChange={vi.fn()}
-          />
+          <ResourcePoolSection catalog={catalog} />
         ) : (
           <GroupSection catalog={catalog} onOpenTraces={vi.fn()} />
         ),
@@ -1257,7 +1259,7 @@ describe("route groups and routing data", () => {
     expect(
       await screen.findByRole("region", { name: "gateway.flow.title" }),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
     // 筛选收进弹层：默认只露出入口，打开后才能选择路由组。
     await user.click(
       screen.getByRole("button", { name: /gateway.routingStatus.filter/ }),
@@ -1548,6 +1550,20 @@ describe("route groups and routing data", () => {
             "kimi",
             "atomcode",
             "omo",
+            "cursorcli",
+            "cline",
+            "copilotcli",
+            "kirocli",
+            "goose",
+            "aider",
+            "qodercli",
+            "workbuddy",
+            "qwencode",
+            "deepseekcli",
+            "kilocode",
+            "ampcli",
+            "auggie",
+            "customcli",
           ],
           strategy: "ordered",
           members: [{ supplierId: "shared", model: "model-a" }],
@@ -1628,6 +1644,20 @@ describe("route groups and routing data", () => {
       "kimi",
       "atomcode",
       "omo",
+      "cursorcli",
+      "cline",
+      "copilotcli",
+      "kirocli",
+      "goose",
+      "aider",
+      "qodercli",
+      "workbuddy",
+      "qwencode",
+      "deepseekcli",
+      "kilocode",
+      "ampcli",
+      "auggie",
+      "customcli",
     ]);
     const geminiGroup = {
       ...routeGroup,
@@ -1637,6 +1667,7 @@ describe("route groups and routing data", () => {
       "claude",
       "claude-desktop",
       "gemini",
+      "antigravity",
     ]);
     expect(
       inferGroupApps(

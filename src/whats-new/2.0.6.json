@@ -1,0 +1,33 @@
+{
+  "version": "2.0.6",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增治理中心与独立公司级记忆库，支持定时日报与手机唤醒",
+      "zh-TW": "新增治理中心與獨立公司級記憶庫，支援定時日報與手機喚醒",
+      "en": "Added Governance Center, Company Brain, scheduled digests, and mobile wakes",
+      "ja": "ガバナンスセンター・会社メモリ・定時日報・モバイル起動通知を追加"
+    },
+    {
+      "type": "new",
+      "zh": "新增金手指全域任务提炼与 GitHub Issue/PR 一键转任务",
+      "zh-TW": "新增金手指全域任務提煉與 GitHub Issue/PR 一鍵轉任務",
+      "en": "Added Golden Finger task distillation and GitHub Issue/PR task conversion",
+      "ja": "タスク抽出機能と GitHub Issue/PR のワンクリックタスク化を追加"
+    },
+    {
+      "type": "improve",
+      "zh": "大幅降低百人团队操作成本：舰队脉搏、键盘分诊与实时事件推送",
+      "zh-TW": "大幅降低百人團隊操作成本：艦隊脈搏、鍵盤分診與即時事件推送",
+      "en": "Cut fleet ops overhead with Fleet Pulse, keyboard triage, and live events",
+      "ja": "フリート脈拍・キーボード仕分け・リアルタイム更新で運用負荷を軽減"
+    },
+    {
+      "type": "fix",
+      "zh": "加固批量通过与托盘审批安全门禁，修复并发与移动端 Diff 问题",
+      "zh-TW": "加固批次通過與系統列審批安全門禁，修復並發與行動端 Diff 問題",
+      "en": "Hardened batch/tray accept guards and fixed concurrency and mobile diff bugs",
+      "ja": "一括承認とトレイ承認の安全保護を強化し並行・モバイル表示を修正"
+    }
+  ]
+}

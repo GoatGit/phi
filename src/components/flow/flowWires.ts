@@ -108,6 +108,33 @@ export function wirePath(
   return `M ${x1} ${y1} C ${round1(x1 + bend)} ${y1}, ${round1(x2 - bend)} ${y2}, ${x2} ${y2}`;
 }
 
+/** Smooth bypass curve from column 1 to column 3 that routes cleanly below
+ *  (or above) the center PHI hub card + address label so direct connections
+ *  never visually pass through PHI. */
+export function bypassWirePath(
+  from: Pick<NodeBox, "right"> & WireEnd,
+  to: Pick<NodeBox, "left"> & WireEnd,
+  hub: NodeBox | null,
+  offset = 0,
+): string {
+  if (!hub) return wirePath(from, to, offset);
+  const x1 = round1(from.right);
+  const y1 = edgeY(from, offset);
+  const x2 = round1(to.left);
+  const y2 = edgeY(to, offset);
+  const hubMidX = round1((hub.left + hub.right) / 2);
+  // 给 φ 卡片下方的网关地址文案预留足够净空，避免穿过地址按钮。
+  const bottomClear = round1(hub.bottom + 42);
+  const topClear = round1(hub.top - 24);
+  const preferBelow = (y1 + y2) / 2 >= (hub.top + hub.bottom) / 2;
+  const yBypass = preferBelow
+    ? round1(Math.max(bottomClear, y1, y2) + offset)
+    : round1(Math.min(topClear, y1, y2) + offset);
+  const lead = round1(Math.max((hub.left - x1) * 0.5, 18));
+  const trail = round1(Math.max((x2 - hub.right) * 0.5, 18));
+  return `M ${x1} ${y1} C ${round1(x1 + lead)} ${y1}, ${round1(hub.left - 14)} ${yBypass}, ${hubMidX} ${yBypass} C ${round1(hub.right + 14)} ${yBypass}, ${round1(x2 - trail)} ${y2}, ${x2} ${y2}`;
+}
+
 /**
  * 水平 cubic：在源节点这一侧把线错开，目标端只落在一点。
  *

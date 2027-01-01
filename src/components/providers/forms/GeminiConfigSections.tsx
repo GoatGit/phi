@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import JsonEditor from "@/components/JsonEditor";
 
 interface GeminiEnvSectionProps {
+  /** `antigravity` 下这些变量由 phi 启动 agy 时注入进程环境，不是 `.env` 文件。 */
+  variant?: "gemini" | "antigravity";
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
@@ -10,9 +12,10 @@ interface GeminiEnvSectionProps {
 }
 
 /**
- * GeminiEnvSection - .env editor section for Gemini environment variables
+ * GeminiEnvSection - 环境变量编辑器（Gemini CLI 写 `.env`，Antigravity CLI 只注入进程）
  */
 export const GeminiEnvSection: React.FC<GeminiEnvSectionProps> = ({
+  variant = "gemini",
   value,
   onChange,
   onBlur,
@@ -42,6 +45,7 @@ export const GeminiEnvSection: React.FC<GeminiEnvSectionProps> = ({
       onBlur();
     }
   };
+  const isAntigravity = variant === "antigravity";
 
   return (
     <div className="space-y-2">
@@ -49,7 +53,11 @@ export const GeminiEnvSection: React.FC<GeminiEnvSectionProps> = ({
         htmlFor="geminiEnv"
         className="block text-sm font-medium text-fg-1"
       >
-        {t("geminiConfig.envFile", { defaultValue: "环境变量 (.env)" })}
+        {isAntigravity
+          ? t("antigravityConfig.envFile", {
+              defaultValue: "环境变量（启动时注入）",
+            })
+          : t("geminiConfig.envFile", { defaultValue: "环境变量 (.env)" })}
       </label>
 
       <JsonEditor
@@ -68,9 +76,14 @@ GEMINI_MODEL=gemini-3.6-flash`}
 
       {!error && (
         <p className="text-xs text-fg-2">
-          {t("geminiConfig.envFileHint", {
-            defaultValue: "使用 .env 格式配置 Gemini 环境变量",
-          })}
+          {isAntigravity
+            ? t("antigravityConfig.envFileHint", {
+                defaultValue:
+                  "phi 启动 agy 时把这两个变量注入子进程环境，不写 .env 文件；agy 只认这三项。",
+              })
+            : t("geminiConfig.envFileHint", {
+                defaultValue: "使用 .env 格式配置 Gemini 环境变量",
+              })}
         </p>
       )}
     </div>

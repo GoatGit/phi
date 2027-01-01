@@ -1,5 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { AppId } from "@/lib/api";
+import { AppsPage } from "@/components/apps/AppsPage";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { PageHeaderBackButton } from "@/components/shell/PageHeaderBackButton";
 import { Button } from "@/components/ui/button";
@@ -25,15 +27,28 @@ function GatewayCatalogGate({
   const query = useGatewayCatalog();
   if (query.isPending) {
     return (
-      <p role="status" className="text-sm text-fg-2">
-        {t("gateway.loading")}
-      </p>
+      <div
+        role="status"
+        aria-label={t("gateway.loading")}
+        className="space-y-2.5"
+      >
+        <div className="h-10 animate-pulse rounded-panel bg-subtle" />
+        <div className="h-24 animate-pulse rounded-panel bg-subtle" />
+      </div>
     );
   }
   if (query.isError || !query.data) {
     return (
-      <div role="alert" className="flex items-center gap-3 text-sm text-fg-2">
-        {describeError(query.error)}
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-danger bg-danger-soft px-4 py-3 text-sm text-danger-text"
+      >
+        <div className="space-y-0.5">
+          <div className="font-medium">{describeError(query.error)}</div>
+          <div className="text-caption text-fg-2">
+            已启动的本地网关与现有路由不受界面加载失败影响。
+          </div>
+        </div>
         <Button
           variant="ghost"
           size="sm"
@@ -48,7 +63,7 @@ function GatewayCatalogGate({
   return <>{children(query.data)}</>;
 }
 
-export type GatewayTab = "routing" | "suppliers";
+export type GatewayTab = "routing" | "suppliers" | "apps";
 
 export interface GatewayPageProps {
   /** 进页时落在哪个页签：侧栏「路由」默认落在路由页签 */
@@ -62,6 +77,10 @@ export interface GatewayPageProps {
   /** 侧栏点了路由专用应用：进页后打开它的「设置应用路由」 */
   routeAppRequest?: RouteAppRequest | null;
   onRouteAppRequestHandled?: () => void;
+  /** 「应用」页签里点击进入单个内置应用的配置页 */
+  onSelectApp?: (app: AppId) => void;
+  /** 「应用」页签里点击进入路由专用应用的配置页 */
+  onSelectLocalApp?: (appId: string) => void;
 }
 
 /**
@@ -79,10 +98,11 @@ export function GatewayPage({
   onOpenPolicy,
   routeAppRequest,
   onRouteAppRequestHandled,
+  onSelectApp,
+  onSelectLocalApp,
 }: GatewayPageProps = {}) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<GatewayTab>(initialTab);
-  const [createOpen, setCreateOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const selectTab = (next: GatewayTab) => {
@@ -115,6 +135,7 @@ export function GatewayPage({
             items={[
               { value: "routing", label: t("gateway.routing") },
               { value: "suppliers", label: t("gateway.providers") },
+              { value: "apps", label: t("nav.apps") },
             ]}
           />
         }
@@ -130,25 +151,35 @@ export function GatewayPage({
           aria-labelledby={`gateway-tab-${tab}`}
           className="mx-auto flex max-w-5xl flex-col gap-6"
         >
-          <GatewayCatalogGate>
-            {(catalog) =>
-              tab === "routing" ? (
-                <RoutingStatus
-                  catalog={catalog}
-                  policyId={initialPolicyId}
-                  routeAppRequest={routeAppRequest}
-                  onRouteAppRequestHandled={onRouteAppRequestHandled}
-                />
-              ) : (
-                <ResourcePoolSection
-                  catalog={catalog}
-                  onOpenPolicy={openPolicy}
-                  createOpen={createOpen}
-                  onCreateOpenChange={setCreateOpen}
-                />
-              )
-            }
-          </GatewayCatalogGate>
+          {tab === "apps" ? (
+            <AppsPage
+              embedded
+              hideVisibility
+              onOpenApp={(appId, routeOnly) =>
+                routeOnly
+                  ? onSelectLocalApp?.(appId)
+                  : onSelectApp?.(appId as AppId)
+              }
+            />
+          ) : (
+            <GatewayCatalogGate>
+              {(catalog) =>
+                tab === "routing" ? (
+                  <RoutingStatus
+                    catalog={catalog}
+                    policyId={initialPolicyId}
+                    routeAppRequest={routeAppRequest}
+                    onRouteAppRequestHandled={onRouteAppRequestHandled}
+                  />
+                ) : (
+                  <ResourcePoolSection
+                    catalog={catalog}
+                    onOpenPolicy={openPolicy}
+                  />
+                )
+              }
+            </GatewayCatalogGate>
+          )}
         </div>
       </div>
     </div>

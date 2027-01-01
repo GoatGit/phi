@@ -76,6 +76,7 @@ const createDefaultProviders = (): ProvidersByApp => ({
   pi: {},
   mcode: {},
   zcode: {},
+  antigravity: {},
 });
 
 const createDefaultCurrent = (): CurrentProviderState => ({
@@ -83,6 +84,7 @@ const createDefaultCurrent = (): CurrentProviderState => ({
   "claude-desktop": "",
   codex: "codex-1",
   gemini: "gemini-1",
+  antigravity: "",
   grokbuild: "",
   opencode: "",
   openclaw: "",
@@ -112,6 +114,7 @@ const createDefaultSettings = (): Settings => ({
     "claude-desktop": true,
     codex: true,
     gemini: true,
+    antigravity: true,
     grokbuild: true,
     opencode: true,
     openclaw: true,
@@ -241,6 +244,7 @@ let mcpConfigs: McpConfigState = {
   pi: {},
   mcode: {},
   zcode: {},
+  antigravity: {},
 };
 
 const cloneProviders = (value: ProvidersByApp) =>
@@ -305,7 +309,8 @@ export const resetProviderState = () => {
     hermes: {},
     pi: {},
     mcode: {},
-  zcode: {},
+    zcode: {},
+    antigravity: {},
   };
 };
 

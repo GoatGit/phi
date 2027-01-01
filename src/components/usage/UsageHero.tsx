@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ChevronDown } from "@/components/icons/phiIconSet";
 import { useUsageSummaryByApp } from "@/lib/query/usage";
+import { gatewayApi } from "@/lib/api/gateway";
+import { resolveUsageRange } from "@/lib/usageRange";
+import { failureTone } from "@/components/reportcard/reliability";
 import { HelpTip } from "@/components/ui/help-tip";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -43,6 +47,7 @@ export function aggregateSummaries(items: UsageSummary[]): UsageSummary {
   let totalRequests = 0;
   let successCount = 0;
   let totalCostNum = 0;
+  let completeCost = true;
   let input = 0;
   let output = 0;
   let cacheCreation = 0;
@@ -51,7 +56,9 @@ export function aggregateSummaries(items: UsageSummary[]): UsageSummary {
   for (const s of items) {
     totalRequests += s.totalRequests;
     successCount += Math.round((s.totalRequests * s.successRate) / 100);
-    totalCostNum += parseFiniteNumber(s.totalCost) ?? 0;
+    const cost = parseFiniteNumber(s.totalCost);
+    if (cost == null && s.totalRequests > 0) completeCost = false;
+    else totalCostNum += cost ?? 0;
     input += s.totalInputTokens;
     output += s.totalOutputTokens;
     cacheCreation += s.totalCacheCreationTokens;
@@ -61,7 +68,7 @@ export function aggregateSummaries(items: UsageSummary[]): UsageSummary {
   const cacheableInput = input + cacheCreation + cacheRead;
   return {
     totalRequests,
-    totalCost: totalCostNum.toFixed(6),
+    totalCost: completeCost ? totalCostNum.toFixed(6) : "",
     totalInputTokens: input,
     totalOutputTokens: output,
     totalCacheCreationTokens: cacheCreation,
@@ -170,6 +177,27 @@ export function UsageHero({
       refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     },
   );
+  const routeSummaryQuery = useQuery({
+    queryKey: [
+      "usage-hero-gateway-summary",
+      appType ?? "all",
+      range.preset,
+      range.customStartDate ?? null,
+      range.customEndDate ?? null,
+      range.liveEndTime ?? null,
+    ],
+    queryFn: () => {
+      const { startDate } = resolveUsageRange(range);
+      const traceSinceMs = startDate != null ? startDate * 1000 : undefined;
+      return gatewayApi.tracePage({
+        appId: appType,
+        since: traceSinceMs,
+      });
+    },
+    placeholderData: keepPreviousData,
+    refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
+    staleTime: 10_000,
+  });
 
   // No client-side filtering: totals must match the Trend/Logs/Stats below,
   // which all go through the backend's full set of app_types. The
@@ -193,6 +221,14 @@ export function UsageHero({
   const hitPercent = Math.max(0, Math.min(100, hitRate * 100));
   const hitPercentLabel = hitPercent.toFixed(hitPercent >= 99.95 ? 0 : 1);
   const placeholder = isLoading ? "…" : undefined;
+  const routeSummary = routeSummaryQuery.data?.summary;
+  const failovers = routeSummary?.failovers;
+  const successRatePct =
+    summary && summary.totalRequests > 0
+      ? Math.max(0, Math.min(100, summary.successRate))
+      : null;
+  const reliabilityTone =
+    successRatePct != null ? failureTone(1 - successRatePct / 100) : null;
 
   const cacheWriteHelp =
     cacheWriteState === "na"
@@ -215,6 +251,14 @@ export function UsageHero({
         >
           <MetricCard
             label={t("usage.totalCost")}
+            help={
+              totalCost !== null && requests > 0
+                ? {
+                    title: t("usage.perThousand"),
+                    body: fmtUsd((totalCost / requests) * 1000, 4),
+                  }
+                : undefined
+            }
             value={
               placeholder ?? (totalCost == null ? "--" : fmtUsd(totalCost, 2))
             }
@@ -274,16 +318,53 @@ export function UsageHero({
                   : undefined
               }
             />
-            <MiniMetric
-              label={t("usage.cacheRead")}
-              value={formatTokensCompact(cacheRead, locale)}
-              title={fmtInt(cacheRead, locale)}
-            />
           </div>
         )}
-        {/* 指标区自己占满整行：右边缘与下面的趋势卡、请求日志对齐；
-            「更多指标」放在区尾右对齐，不再作为孤儿控件浮在右侧 */}
-        <div className="flex justify-end">
+        {/* 指标区自己占满整行：左侧展示网关韧性三项实测摘要（可靠性 / Failover 救回 / 缓存读取），
+            右侧放「更多指标」展开钮 */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3 px-0.5 text-caption tabular-nums text-fg-2">
+            <span className="inline-flex items-center gap-1.5">
+              <span>{t("usage.successRate")}</span>
+              <strong
+                className={cn(
+                  "font-semibold",
+                  reliabilityTone === "bad"
+                    ? "text-danger-text"
+                    : reliabilityTone === "watch"
+                      ? "text-warning-text"
+                      : reliabilityTone === "calm"
+                        ? "text-success-text"
+                        : "text-fg-1",
+                )}
+              >
+                {successRatePct != null ? `${successRatePct.toFixed(1)}%` : "—"}
+              </strong>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span>{t("usage.failoverRescues")}</span>
+              <HelpTip title={t("usage.failoverRescues")}>
+                {t("usage.failoverRescuesHint")}
+              </HelpTip>
+              <strong
+                className={cn(
+                  "font-semibold",
+                  (failovers ?? 0) > 0 ? "text-success-text" : "text-fg-1",
+                )}
+              >
+                {failovers != null ? fmtInt(failovers, locale) : "—"}
+              </strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span>{t("usage.cacheRead")}</span>
+              <strong
+                className="font-semibold text-fg-1"
+                title={fmtInt(cacheRead, locale)}
+              >
+                {formatTokensCompact(cacheRead, locale)}
+              </strong>
+            </span>
+          </div>
           <Button
             type="button"
             variant="quiet"
