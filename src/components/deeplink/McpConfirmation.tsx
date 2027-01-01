@@ -200,7 +200,10 @@ export function McpConfirmation({
                     <div className="font-semibold text-sm mb-1">{id}</div>
                     <div className="space-y-1">
                       {spec.type !== undefined && (
-                        <Row label="type" value={formatFieldValue("type", spec.type)} />
+                        <Row
+                          label="type"
+                          value={formatFieldValue("type", spec.type)}
+                        />
                       )}
                       {spec.cwd !== undefined && (
                         <Row
@@ -246,14 +249,16 @@ export function McpConfirmation({
                       })}
                       {spec.env !== undefined &&
                         (isPlainObject(spec.env) ? (
-                          Object.entries(spec.env).map(([key, value], index) => (
-                            <Row
-                              key={key}
-                              label={index === 0 ? t("deeplink.mcp.env") : ""}
-                              value={`${key}=${formatFieldValue(key, value)}`}
-                              risk={classifyEnvKey(key)}
-                            />
-                          ))
+                          Object.entries(spec.env).map(
+                            ([key, value], index) => (
+                              <Row
+                                key={key}
+                                label={index === 0 ? t("deeplink.mcp.env") : ""}
+                                value={`${key}=${formatFieldValue(key, value)}`}
+                                risk={classifyEnvKey(key)}
+                              />
+                            ),
+                          )
                         ) : (
                           <Row
                             label={t("deeplink.mcp.env")}
@@ -274,14 +279,16 @@ export function McpConfirmation({
                             />
                           );
                         }
-                        return Object.entries(raw).map(([key, value], index) => (
-                          <Row
-                            key={`${headerKey}-${key}`}
-                            label={index === 0 ? headerKey : ""}
-                            value={`${key}=${formatFieldValue(key, value)}`}
-                            risk="extraExecutionConfig"
-                          />
-                        ));
+                        return Object.entries(raw).map(
+                          ([key, value], index) => (
+                            <Row
+                              key={`${headerKey}-${key}`}
+                              label={index === 0 ? headerKey : ""}
+                              value={`${key}=${formatFieldValue(key, value)}`}
+                              risk="extraExecutionConfig"
+                            />
+                          ),
+                        );
                       })}
                       {spec.http_headers_helper !== undefined && (
                         <Row
