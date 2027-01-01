@@ -105,7 +105,8 @@ def checkout(root, folder, job_id):
            "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_NO_REPLACE_OBJECTS": "1",
-           "GIT_LITERAL_PATHSPECS": "1"}
+           "GIT_LITERAL_PATHSPECS": "1",
+           "GIT_NO_LAZY_FETCH": "1"}
     def git(*args):
         return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
                                "-c", "core.fsmonitor=false", *args],
@@ -114,7 +115,11 @@ def checkout(root, folder, job_id):
                               env=env).stdout.decode().strip()
     if Path(git("rev-parse", "--show-toplevel")).resolve() != repo or os.path.lexists(target):
         raise ValueError("expected repository root and unused checkout")
-    driver_re = r"^(filter\.|diff\.external$|diff\..*\.(textconv|command))"
+    driver_re = (
+        r"^(filter\.|diff\.external$|diff\..*\.(textconv|command)"
+        r"|extensions\.partialclone$|remote\..*\.(promisor|uploadpack)$"
+        r"|protocol\.ext\.allow$|core\.sshcommand$)"
+    )
 
     def assert_no_drivers(cwd_dir):
         check_cfg = subprocess.run(

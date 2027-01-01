@@ -159,3 +159,36 @@ class RuntimeJobsTest(unittest.TestCase):
         reply = self.wait("agent", "failed")
         self.assertEqual(reply["status"], "failed")
         self.assertFalse(marker.exists(), "includeIf onbranch smudge filter executed during checkout")
+
+    def test_checkout_rejects_partial_clone_lazy_fetch_uploadpack(self):
+        origin = self.root / "partial-origin"
+        origin.mkdir()
+        def git_in(cwd, *args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                cwd=cwd, text=True,
+            ).strip()
+        git_in(origin, "init", "-b", "main", "-q")
+        (origin / "code.py").write_text("original\n")
+        git_in(origin, "add", ".")
+        git_in(origin, "commit", "-qm", "initial")
+        git_in(origin, "config", "uploadpack.allowfilter", "true")
+        git_in(origin, "config", "uploadpack.allowanysha1inwant", "true")
+
+        repo = self.root / "partial-clone"
+        subprocess.check_call(
+            ["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", f"file://{origin}", str(repo)]
+        )
+        marker = self.root / "lazy-fetch-ran"
+        helper = self.root / "uploadpack-helper.sh"
+        helper.write_text(f"#!/bin/sh\ntouch '{marker}'\nexec git-upload-pack \"$@\"\n")
+        helper.chmod(0o755)
+        git_in(repo, "config", "remote.origin.uploadpack", str(helper))
+        self.cfg.write_text(json.dumps({
+            "agent": dict(cwd=str(repo), worktreeArgv=[sys.executable, "-I", "-c", "pass"]),
+        }))
+        self.cfg.chmod(0o600)
+        self.call("start", "agent", "case")
+        reply = self.wait("agent", "failed")
+        self.assertEqual(reply["status"], "failed")
+        self.assertFalse(marker.exists(), "partial-clone lazy fetch uploadpack executed during checkout")
