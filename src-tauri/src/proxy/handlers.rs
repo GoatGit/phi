@@ -1207,12 +1207,10 @@ pub async fn handle_typesafe_systemone(
                 typesafe_trace_settle(
                     &trace,
                     event,
-                    match status.as_u16() {
-                        401 | 403 => "authentication",
-                        429 => "rate_limit",
-                        500..=599 => "upstream_unavailable",
-                        _ => "request_rejected",
-                    },
+                    crate::gateway::error_category(&ProxyError::UpstreamError {
+                        status: status.as_u16(),
+                        body: None,
+                    }),
                     started.elapsed().as_millis() as u64,
                 );
                 if let Err(settle) = super::ledger_observer::failed(
@@ -2958,6 +2956,20 @@ pub async fn handle_antigravity(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn build_gemini_routing_body(body: &Value, uri_path: &str) -> Result<Value, ProxyError> {
+    if !body.is_null() && !body.is_object() {
+        return Err(ProxyError::InvalidRequest(
+            "Request body must be a JSON object".into(),
+        ));
+    }
+    let mut routing_body = body.clone();
+    routing_body["model"] = serde_json::json!(
+        super::handler_context::extract_gemini_model_from_path(uri_path).unwrap_or_default()
+    );
+    Ok(routing_body)
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn handle_gemini_for_app(
     state: ProxyState,
     uri: axum::http::Uri,
@@ -2984,10 +2996,7 @@ async fn handle_gemini_for_app(
 
     // Route matching needs the URI model before selecting candidates; do not
     // inject this synthetic field into the native Gemini payload.
-    let mut routing_body = body.clone();
-    routing_body["model"] = serde_json::json!(
-        super::handler_context::extract_gemini_model_from_path(uri.path()).unwrap_or_default()
-    );
+    let routing_body = build_gemini_routing_body(&body, uri.path())?;
     // Gemini 的模型名称在 URI 中
     let mut ctx = RequestContext::new(
         &state,
@@ -4921,5 +4930,28 @@ mod typesafe_tests {
             }
             other => panic!("expected no route, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn gemini_routing_body_rejects_non_object_json_without_panicking() {
+        for bad in [json!([]), json!("hello"), json!(123), json!(true)] {
+            let err = super::build_gemini_routing_body(
+                &bad,
+                "/v1beta/models/gemini-2.5-pro:generateContent",
+            )
+            .expect_err("non-object JSON body must return InvalidRequest");
+            assert!(matches!(err, ProxyError::InvalidRequest(_)), "got {err:?}");
+        }
+        let null_ok =
+            super::build_gemini_routing_body(&Value::Null, "/v1beta/models/gemini-2.5-pro")
+                .expect("null body allowed for GET endpoints");
+        assert_eq!(null_ok["model"], "gemini-2.5-pro");
+        let obj_ok = super::build_gemini_routing_body(
+            &json!({"contents": []}),
+            "/v1beta/models/gemini-2.5-pro:generateContent",
+        )
+        .expect("object body allowed");
+        assert_eq!(obj_ok["model"], "gemini-2.5-pro");
+        assert!(obj_ok["contents"].is_array());
     }
 }

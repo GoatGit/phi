@@ -135,8 +135,10 @@ fn active_pty_sessions() -> &'static ActivePtySessions {
 
 type PeerWatchMap = Mutex<HashMap<String, tokio::sync::watch::Sender<u64>>>;
 
-fn inbound_connections() -> &'static Mutex<HashMap<String, Vec<(u64, Connection)>>> {
-    static INBOUND: OnceLock<Mutex<HashMap<String, Vec<(u64, Connection)>>>> = OnceLock::new();
+type InboundConnMap = Mutex<HashMap<String, Vec<(u64, Connection)>>>;
+
+fn inbound_connections() -> &'static InboundConnMap {
+    static INBOUND: OnceLock<InboundConnMap> = OnceLock::new();
     INBOUND.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -306,15 +308,24 @@ async fn trigger_run_cancel(key: &str) -> bool {
 
 /// 杀掉子进程及其进程组（Unix 上通过 `kill -9 -<pid>` 清理孙进程）。
 async fn kill_child_group(child: &mut tokio::process::Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
     #[cfg(unix)]
     if let Some(pid) = child.id() {
-        let _ = tokio::process::Command::new("kill")
-            .args(["-KILL", &format!("-{pid}")])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .await;
+        if let Ok(pid_i32) = i32::try_from(pid) {
+            if pid_i32 > 1 {
+                // SAFETY: 仅在目标确实是独立进程组首进程且不同于当前进程组时发送 SIGKILL，
+                // 避免进程退出/PID 复用或外部 `kill` 参数差异误杀调用方进程组。
+                unsafe {
+                    let self_pgid = libc::getpgrp();
+                    let target_pgid = libc::getpgid(pid_i32);
+                    if target_pgid == pid_i32 && target_pgid != self_pgid {
+                        let _ = libc::kill(-target_pgid, libc::SIGKILL);
+                    }
+                }
+            }
+        }
     }
     let _ = child.kill().await;
 }
@@ -788,6 +799,43 @@ fn peer_can_terminal(db: &Database, remote_id: &str) -> bool {
         .into_iter()
         .find(|n| n.node_id == remote_id)
         .is_some_and(|n| n.permissions.terminal)
+}
+
+fn build_remote_invoke_bot(
+    real_bot: Option<crate::super_agent::model::RouterAgent>,
+    requested_app_id: Option<String>,
+    requested_model: Option<String>,
+    system: &str,
+    allow_connectors: bool,
+) -> (crate::super_agent::model::RouterAgent, String, String) {
+    if let Some(mut b) = real_bot {
+        crate::bots::engine::enforce_remote_connector_policy(&mut b, allow_connectors);
+        let sys = if system.trim().is_empty() {
+            b.prompt.clone()
+        } else {
+            system.to_string()
+        };
+        if let Some(aid) = requested_app_id {
+            b.app_id = aid;
+        }
+        if let Some(m) = requested_model {
+            b.chat_model = Some(m);
+        }
+        let aid = b.app_id.clone();
+        (b, sys, aid)
+    } else {
+        let fallback_app_id = requested_app_id.unwrap_or_else(|| "antigravity".into());
+        let fallback = crate::super_agent::model::RouterAgent {
+            id: "remote-invoke".into(),
+            name: "Remote Bot".into(),
+            app_id: fallback_app_id.clone(),
+            chat_model: requested_model,
+            allowed_connector_ids: Some(Vec::new()),
+            allowed_skill_ids: Some(Vec::new()),
+            ..Default::default()
+        };
+        (fallback, system.to_string(), fallback_app_id)
+    }
 }
 
 fn peer_can_connectors(db: &Database, remote_id: &str) -> bool {
@@ -2180,7 +2228,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let outcome = if early_cancelled {
                 None
             } else {
-                let send_fut = crate::bots::engine::send_message(
+                let send_fut = crate::bots::engine::send_message_for_remote(
                     &app_handle,
                     db,
                     &thread_id,
@@ -2189,6 +2237,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     mode_override,
                     max_hops_override,
                     None,
+                    peer_can_connectors(db, remote_id),
                 );
                 if let Some(rx) = cancel_rx {
                     tokio::select! {
@@ -2339,31 +2388,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .and_then(|s| s.agents.into_iter().find(|a| a.id == bid))
             });
             let is_real_bot = real_bot.is_some();
-            let (probe_bot, effective_system, effective_app_id) = if let Some(mut b) = real_bot {
-                let sys = if system.trim().is_empty() {
-                    b.prompt.clone()
-                } else {
-                    system.to_string()
-                };
-                if let Some(aid) = requested_app_id {
-                    b.app_id = aid;
-                }
-                if let Some(m) = requested_model {
-                    b.chat_model = Some(m);
-                }
-                let aid = b.app_id.clone();
-                (b, sys, aid)
-            } else {
-                let fallback_app_id = requested_app_id.unwrap_or_else(|| "antigravity".into());
-                let fallback = crate::super_agent::model::RouterAgent {
-                    id: "remote-invoke".into(),
-                    name: "Remote Bot".into(),
-                    app_id: fallback_app_id.clone(),
-                    chat_model: requested_model,
-                    ..Default::default()
-                };
-                (fallback, system.to_string(), fallback_app_id)
-            };
+            let allow_connectors = peer_can_connectors(db, remote_id);
+            let (probe_bot, effective_system, effective_app_id) = build_remote_invoke_bot(
+                real_bot,
+                requested_app_id,
+                requested_model,
+                system,
+                allow_connectors,
+            );
 
             // 在幂等占位前校验 workspaceRoot，避免未授权探测或残留 inflight 占位
             let requested_bot_ws = if is_real_bot {
@@ -3699,12 +3731,13 @@ async fn handle_extended_op(
                 .and_then(|bid| settings.agent(bid))
                 .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
                 .or_else(|| settings.agents.first().cloned());
-            let Some(bot) = bot else {
+            let Some(mut bot) = bot else {
                 return Some(mesh_ok(
                     id,
                     json!({ "draft": crate::bots::bridge::fallback_distill_draft(content) }),
                 ));
             };
+            crate::bots::engine::enforce_remote_connector_policy(&mut bot, false);
             let clipped: String = content.chars().take(12_000).collect();
             let prompt =
                 format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
@@ -3799,12 +3832,13 @@ async fn handle_extended_op(
                 .and_then(|bid| settings.agent(bid))
                 .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
                 .or_else(|| settings.agents.first().cloned());
-            let Some(bot) = bot else {
+            let Some(mut bot) = bot else {
                 return Some(mesh_ok(
                     id,
                     json!({ "draft": crate::bots::bridge::fallback_distill_batch(content) }),
                 ));
             };
+            crate::bots::engine::enforce_remote_connector_policy(&mut bot, false);
             let clipped: String = content.chars().take(12_000).collect();
             let prompt = format!(
                 "请将以下方案拆解为 2～6 张带依赖关系的子任务卡（严格返回 JSON）：\n\n{clipped}"
@@ -4287,8 +4321,12 @@ async fn handle_extended_op(
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
             let root = s("root");
-            let rel = s("path");
-            let content = p.get("content").and_then(Value::as_str).unwrap_or("");
+            let rel = s("path").to_string();
+            let content = p
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if content.len() > 1024 * 1024 {
                 return Some(mesh_err(id, "file-too-large"));
             }
@@ -4296,29 +4334,13 @@ async fn handle_extended_op(
                 Ok(ws) => ws.root,
                 Err(e) => return Some(mesh_err(id, e)),
             };
-            let target = match resolve_workspace_subpath(&ws_root, rel) {
-                Ok(t) => t,
-                Err(e) => return Some(mesh_err(id, e)),
-            };
-            let canon_ws_root = ws_root.canonicalize().unwrap_or_else(|_| ws_root.clone());
-            if is_sensitive_write_target(&canon_ws_root, &target) {
-                return Some(mesh_err(id, "permission-denied:sensitive-path"));
-            }
-            let write_res = (|| -> Result<(), String> {
-                let parent = target.parent().ok_or_else(|| "invalid-path".to_string())?;
-                let tmp = parent.join(format!(".phi-write-{}.tmp", uuid::Uuid::new_v4()));
-                std::fs::write(&tmp, content).map_err(|e| {
-                    let _ = std::fs::remove_file(&tmp);
-                    format!("写入失败：{e}")
-                })?;
-                if let Err(e) = std::fs::rename(&tmp, &target) {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(format!("写入失败：{e}"));
-                }
-                Ok(())
-            })();
+            let write_res =
+                tokio::task::spawn_blocking(move || remote_fs_write(&ws_root, &rel, &content))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
             Some(match write_res {
-                Ok(()) => mesh_ok(id, json!({ "saved": true, "path": rel })),
+                Ok(()) => mesh_ok(id, json!({ "saved": true, "path": s("path") })),
                 Err(e) => mesh_err(id, e),
             })
         }
@@ -4393,6 +4415,78 @@ async fn handle_extended_op(
 }
 
 /// 阻止远端 `fs.write` 覆写 git 元数据、任务账本、环境密钥与编辑器执行配置。
+fn remote_fs_write(ws_root: &std::path::Path, rel: &str, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    let canon_ws_root = ws_root
+        .canonicalize()
+        .map_err(|e| format!("无法访问工作区目录：{e}"))?;
+    let clean = rel.trim().trim_start_matches(['/', '\\']);
+    if clean.is_empty() || clean == "." {
+        return Err("invalid-path".into());
+    }
+    let rel_path = std::path::Path::new(clean);
+    let mut cur = canon_ws_root.clone();
+    let mut components = Vec::new();
+    for comp in rel_path.components() {
+        match comp {
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::ParentDir => return Err("path-outside-workspace".into()),
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(seg) => components.push(seg),
+        }
+    }
+    if components.is_empty() {
+        return Err("invalid-path".into());
+    }
+    for (idx, seg) in components.iter().enumerate() {
+        cur.push(seg);
+        let is_leaf = idx + 1 == components.len();
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("permission-denied:symlink-target".into());
+                }
+                if is_leaf && !meta.is_file() {
+                    return Err("target-is-not-file".into());
+                }
+                if !is_leaf && !meta.is_dir() {
+                    return Err("invalid-path".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(format!("读取文件信息失败：{e}")),
+        }
+    }
+    let raw_joined = canon_ws_root.join(rel_path);
+    if is_sensitive_write_target(&canon_ws_root, &raw_joined) {
+        return Err("permission-denied:sensitive-path".into());
+    }
+    let target = resolve_workspace_subpath(ws_root, rel)?;
+    if is_sensitive_write_target(&canon_ws_root, &target) {
+        return Err("permission-denied:sensitive-path".into());
+    }
+    let parent = target.parent().ok_or_else(|| "invalid-path".to_string())?;
+    let tmp = parent.join(format!(".phi-write-{}.tmp", uuid::Uuid::new_v4()));
+    let write_res = (|| -> Result<(), String> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| format!("写入失败：{e}"))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("写入失败：{e}"))?;
+        file.sync_all().map_err(|e| format!("写入失败：{e}"))?;
+        drop(file);
+        std::fs::rename(&tmp, &target).map_err(|e| format!("写入失败：{e}"))?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_res
+}
+
 fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path::Path) -> bool {
     let Ok(rel) = canon_target.strip_prefix(ws_root) else {
         return true;
@@ -4408,15 +4502,29 @@ fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path
                 | ".cargo"
                 | ".worktrees"
                 | ".vscode"
+                | ".phi"
+                | ".claude"
+                | ".cursor"
+                | ".codex"
+                | ".mcp.json"
+                | "agents.md"
+                | "gemini.md"
                 | "backlog"
                 | ".backlog"
                 | "backlog.config.yml"
                 | "backlog.config.yaml"
                 | ".env"
+                | ".envrc"
+                | ".gitmodules"
+                | ".gitattributes"
+                | ".pre-commit-config.yaml"
                 | ".npmrc"
                 | "build.rs"
                 | "cargo.toml"
+                | "cargo.lock"
                 | "package.json"
+                | "pnpm-lock.yaml"
+                | "pyproject.toml"
                 | "makefile"
         ) || lower.starts_with(".env.")
     })
@@ -5507,5 +5615,120 @@ mod tests {
             resolve_relay_url(&db).as_deref(),
             Some("https://relay.example.com")
         );
+    }
+
+    #[test]
+    fn remote_connector_policy_blocks_fallback_and_unpermitted_peers() {
+        let db = crate::Database::memory().expect("db");
+        db.save_mcp_server(&crate::app_config::McpServer {
+            id: "connector-github".into(),
+            name: "GitHub".into(),
+            server: json!({ "url": "https://mcp.example.com/github" }),
+            apps: crate::app_config::McpApps::default(),
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec!["connector".into()],
+        })
+        .expect("save mcp connector");
+
+        // 1. Fallback RouterAgent must NEVER expose connectors (even if allow_connectors=true)
+        let (fallback_bot, _, _) =
+            build_remote_invoke_bot(None, Some("claude".into()), None, "sys", true);
+        assert_eq!(fallback_bot.allowed_connector_ids, Some(Vec::new()));
+        assert_eq!(fallback_bot.allowed_skill_ids, Some(Vec::new()));
+        assert!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &fallback_bot)
+                .is_empty()
+        );
+
+        // 2. Real bot with allowed_connector_ids: None must be stripped when connectors=false
+        let real = crate::super_agent::model::RouterAgent {
+            id: "bot-real".into(),
+            name: "Real".into(),
+            app_id: "claude".into(),
+            allowed_connector_ids: None,
+            ..Default::default()
+        };
+        let (denied_bot, _, _) = build_remote_invoke_bot(Some(real.clone()), None, None, "", false);
+        assert_eq!(denied_bot.allowed_connector_ids, Some(Vec::new()));
+        assert!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &denied_bot)
+                .is_empty()
+        );
+
+        // 3. Real bot keeps configured connectors when connectors=true
+        let (allowed_bot, _, _) = build_remote_invoke_bot(Some(real), None, None, "", true);
+        assert_eq!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn fs_write_blocks_phi_agent_configs_and_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canon");
+        for blocked in [
+            ".phi/agents/lead/persona.md",
+            ".phi/agents/lead/memory.md",
+            ".mcp.json",
+            ".claude/settings.json",
+            ".cursor/rules.mdc",
+            ".codex/config.toml",
+            "AGENTS.md",
+            "GEMINI.md",
+            ".envrc",
+            ".gitmodules",
+            ".gitattributes",
+            ".pre-commit-config.yaml",
+            "pyproject.toml",
+            "Cargo.lock",
+            "pnpm-lock.yaml",
+        ] {
+            assert!(
+                is_sensitive_write_target(&root, &root.join(blocked)),
+                "expected blocked: {blocked}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let real_target = root.join("target.txt");
+            std::fs::write(&real_target, "ORIGINAL").expect("write target");
+            symlink(&real_target, root.join("link.txt")).expect("symlink leaf");
+            assert!(
+                remote_fs_write(&root, "link.txt", "OVERWRITE").is_err(),
+                "remote fs.write must refuse overwriting a symlink"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&real_target).expect("read target"),
+                "ORIGINAL"
+            );
+
+            // 软链父目录
+            let real_dir = root.join("real_dir");
+            std::fs::create_dir_all(&real_dir).expect("mkdir");
+            std::fs::write(real_dir.join("inside.txt"), "SAFE").expect("write inside");
+            symlink(&real_dir, root.join("sym_dir")).expect("symlink dir");
+            assert!(
+                remote_fs_write(&root, "sym_dir/inside.txt", "EVIL").is_err(),
+                "remote fs.write must refuse writing through symlinked parent dir"
+            );
+            assert_eq!(
+                std::fs::read_to_string(real_dir.join("inside.txt")).expect("read inside"),
+                "SAFE"
+            );
+
+            // 正常文件写入仍可用
+            let normal = root.join("notes.txt");
+            std::fs::write(&normal, "before").expect("write normal");
+            remote_fs_write(&root, "notes.txt", "after").expect("write normal ok");
+            assert_eq!(
+                std::fs::read_to_string(&normal).expect("read normal"),
+                "after"
+            );
+        }
     }
 }

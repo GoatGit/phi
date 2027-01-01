@@ -1,4 +1,7 @@
-import { consumePendingBotDraft, PREFILL_BOT_DRAFT_EVENT } from "@/lib/sendToBot";
+import {
+  consumePendingBotDraft,
+  PREFILL_BOT_DRAFT_EVENT,
+} from "@/lib/sendToBot";
 import {
   LocalCmdConfirmBar,
   LocalCmdResultCard,
@@ -4353,7 +4356,10 @@ export function BotChatPage({
                         <div className="grid grid-cols-5 gap-1">
                           {(
                             [
-                              { value: null, label: t("bots.reasoningDefault") },
+                              {
+                                value: null,
+                                label: t("bots.reasoningDefault"),
+                              },
                               { value: "low", label: "Low" },
                               { value: "medium", label: "Med" },
                               { value: "high", label: "High" },

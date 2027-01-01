@@ -45,12 +45,17 @@ export function PromptConfirmation({
       )}
 
       <div>
-        <label className="block text-sm font-medium text-fg-2">
-          {t("deeplink.prompt.contentPreview")}
-        </label>
-        <pre className="mt-1 max-h-48 overflow-auto bg-subtle p-2 rounded text-xs whitespace-pre-wrap border">
-          {decodedContent.substring(0, 500)}
-          {decodedContent.length > 500 && "..."}
+        <div className="flex items-center justify-between gap-2">
+          <label className="block text-sm font-medium text-fg-2">
+            {t("deeplink.prompt.contentPreview")}
+          </label>
+          <span className="text-xs text-fg-3 tabular-nums">
+            {decodedContent.length}
+          </span>
+        </div>
+        {/* 不得截断提示词正文：隐藏指令可能放在 500 字符之后，而后端会完整落库并可立即启用 */}
+        <pre className="mt-1 max-h-48 overflow-auto bg-subtle p-2 rounded text-xs whitespace-pre-wrap break-words border">
+          {decodedContent}
         </pre>
       </div>
 
