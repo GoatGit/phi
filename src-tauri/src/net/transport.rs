@@ -135,8 +135,10 @@ fn active_pty_sessions() -> &'static ActivePtySessions {
 
 type PeerWatchMap = Mutex<HashMap<String, tokio::sync::watch::Sender<u64>>>;
 
-fn inbound_connections() -> &'static Mutex<HashMap<String, Vec<(u64, Connection)>>> {
-    static INBOUND: OnceLock<Mutex<HashMap<String, Vec<(u64, Connection)>>>> = OnceLock::new();
+type InboundConnMap = Mutex<HashMap<String, Vec<(u64, Connection)>>>;
+
+fn inbound_connections() -> &'static InboundConnMap {
+    static INBOUND: OnceLock<InboundConnMap> = OnceLock::new();
     INBOUND.get_or_init(|| Mutex::new(HashMap::new()))
 }
 

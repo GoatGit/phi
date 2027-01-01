@@ -2969,6 +2969,7 @@ fn build_gemini_routing_body(body: &Value, uri_path: &str) -> Result<Value, Prox
     Ok(routing_body)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_gemini_for_app(
     state: ProxyState,
     uri: axum::http::Uri,
