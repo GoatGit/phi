@@ -462,6 +462,12 @@ fn row_to_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskSpecRun> {
     })
 }
 
+#[derive(Debug, Clone)]
+pub enum BeginTaskSpecRunOutcome {
+    Started(TaskSpecRun),
+    Existing(TaskSpecRun),
+}
+
 impl Database {
     pub fn create_task_spec(&self, input: CreateTaskSpecInput) -> Result<TaskSpec, AppError> {
         let title = input.title.trim();
@@ -498,11 +504,19 @@ impl Database {
             .signal_filter
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let workspace_root = input
+        let workspace_root = match input
             .workspace_root
-            .map(|s| s.trim().to_string())
+            .as_deref()
+            .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(crate::tasks::commands::default_workspace_root_if_exists);
+        {
+            Some(raw) => Some(crate::bots::bridge::validate_registered_workspace(
+                self, raw,
+            )?),
+            None => crate::tasks::commands::default_workspace_root_if_exists().and_then(|def| {
+                crate::bots::bridge::validate_registered_workspace(self, &def).ok()
+            }),
+        };
         let thread_policy = match input.thread_policy.as_deref() {
             Some("new") => "new",
             Some("reuse") => "reuse",
@@ -530,15 +544,14 @@ impl Database {
                 } else {
                     None
                 };
-                if let Ok(detail) = crate::bots::bridge::promote_message_to_task(
+                let detail = crate::bots::bridge::promote_message_to_task(
                     self,
                     ws_root,
                     &final_title,
                     prompt,
                     assignee,
-                ) {
-                    board_task_id = Some(detail.task.id);
-                }
+                )?;
+                board_task_id = Some(detail.task.id);
             }
         }
 
@@ -717,6 +730,27 @@ impl Database {
         idempotency_key: Option<&str>,
         attempt: i64,
     ) -> Result<TaskSpecRun, AppError> {
+        match self.begin_task_spec_run_checked(
+            spec,
+            thread_id,
+            trigger_reason,
+            idempotency_key,
+            attempt,
+        )? {
+            BeginTaskSpecRunOutcome::Started(run) | BeginTaskSpecRunOutcome::Existing(run) => {
+                Ok(run)
+            }
+        }
+    }
+
+    pub fn begin_task_spec_run_checked(
+        &self,
+        spec: &TaskSpec,
+        thread_id: &str,
+        trigger_reason: &str,
+        idempotency_key: Option<&str>,
+        attempt: i64,
+    ) -> Result<BeginTaskSpecRunOutcome, AppError> {
         let idem = idempotency_key
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -733,7 +767,7 @@ impl Database {
                 .optional()
                 .map_err(db_err)?
             {
-                return Ok(existing);
+                return Ok(BeginTaskSpecRunOutcome::Existing(existing));
             }
         }
         let run_id = new_id("tsrun");
@@ -780,8 +814,10 @@ impl Database {
             return Err(db_err(e));
         }
         drop(conn);
-        self.get_task_spec_run(&run_id)?
-            .ok_or_else(|| db_err("inserted-run-missing"))
+        let run = self
+            .get_task_spec_run(&run_id)?
+            .ok_or_else(|| db_err("inserted-run-missing"))?;
+        Ok(BeginTaskSpecRunOutcome::Started(run))
     }
 
     /// 两阶段执行第 2 阶段：按真实 `run_id` 更新终态并释放 `active_run_id`。
@@ -1039,13 +1075,13 @@ async fn execute_task_spec_inner(
         _ => resolve_thread_for_spec(db, spec)?,
     };
 
-    let run = db
-        .begin_task_spec_run(spec, &thread_id, trigger_reason, idempotency_key, attempt)
-        .map_err(|e| e.to_string())?;
-    // 若命中幂等键直接返回已有运行记录
-    if idempotency_key.is_some() && run.status != "running" {
-        return Ok(run);
-    }
+    let run = match db
+        .begin_task_spec_run_checked(spec, &thread_id, trigger_reason, idempotency_key, attempt)
+        .map_err(|e| e.to_string())?
+    {
+        BeginTaskSpecRunOutcome::Started(run) => run,
+        BeginTaskSpecRunOutcome::Existing(existing) => return Ok(existing),
+    };
 
     let _ = app.emit(
         "taskspec:updated",
@@ -1533,5 +1569,147 @@ mod tests {
         assert!(!db
             .claim_due_timer_spec(&spec, now)
             .expect("second claim must fail"));
+    }
+
+    #[test]
+    fn rejects_unregistered_workspace_for_task_spec_create() {
+        let db = Database::memory().expect("memory db");
+        let unregistered = tempfile::tempdir().expect("tempdir");
+        let unregistered_root = unregistered.path().to_string_lossy().into_owned();
+
+        for sync_to_board in [false, true] {
+            let err = db
+                .create_task_spec(CreateTaskSpecInput {
+                    title: "越权工作区".into(),
+                    prompt: "读取文件".into(),
+                    trigger_kind: TriggerKind::Timer,
+                    pattern: ExecutionPattern::Solo,
+                    target_kind: ThreadTargetKind::Bot,
+                    target_id: "bot-lead".into(),
+                    participant_bot_ids: vec![],
+                    workspace_root: Some(unregistered_root.clone()),
+                    board_task_id: None,
+                    max_hops: None,
+                    thread_policy: None,
+                    missed_policy: None,
+                    sync_to_board: Some(sync_to_board),
+                    schedule_expr: Some("every 1h".into()),
+                    signal_source: None,
+                    signal_filter: None,
+                })
+                .expect_err("unregistered workspace must be rejected");
+            assert!(
+                err.to_string().contains("workspace-not-registered"),
+                "unexpected error for sync_to_board={sync_to_board}: {err}"
+            );
+        }
+
+        assert!(db
+            .list_task_specs(None, None)
+            .expect("list specs")
+            .is_empty());
+    }
+
+    #[test]
+    fn propagates_board_promotion_error_and_allows_registered_workspace() {
+        let db = Database::memory().expect("memory db");
+        let registered = tempfile::tempdir().expect("tempdir");
+        let canon_root = std::fs::canonicalize(registered.path())
+            .expect("canon")
+            .to_string_lossy()
+            .into_owned();
+        db.add_task_workspace(&canon_root).expect("register ws");
+
+        let ok_spec = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "合法工作区".into(),
+                prompt: "巡检任务".into(),
+                trigger_kind: TriggerKind::Timer,
+                pattern: ExecutionPattern::Solo,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: Some(registered.path().to_string_lossy().into_owned()),
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(false),
+                schedule_expr: Some("every 1h".into()),
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect("registered workspace should succeed");
+        assert_eq!(ok_spec.workspace_root.as_deref(), Some(canon_root.as_str()));
+
+        // Regular file at backlog/ makes promote_message_to_task fail.
+        std::fs::write(registered.path().join("backlog"), "not a directory")
+            .expect("write blocker file");
+        let err = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "看板同步失败".into(),
+                prompt: "建卡".into(),
+                trigger_kind: TriggerKind::Once,
+                pattern: ExecutionPattern::Solo,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: Some(canon_root),
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(true),
+                schedule_expr: None,
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect_err("board promotion failure must not be swallowed");
+        assert!(!err.to_string().is_empty());
+        assert_eq!(db.list_task_specs(None, None).expect("list specs").len(), 1);
+    }
+
+    #[test]
+    fn idempotency_key_returns_existing_when_run_is_still_running() {
+        let db = Database::memory().expect("memory db");
+        let spec = db
+            .create_task_spec(CreateTaskSpecInput {
+                title: "幂等测试".into(),
+                prompt: "检查".into(),
+                trigger_kind: TriggerKind::Timer,
+                pattern: ExecutionPattern::Solo,
+                target_kind: ThreadTargetKind::Bot,
+                target_id: "bot-lead".into(),
+                participant_bot_ids: vec![],
+                workspace_root: None,
+                board_task_id: None,
+                max_hops: None,
+                thread_policy: None,
+                missed_policy: None,
+                sync_to_board: Some(false),
+                schedule_expr: Some("every 1h".into()),
+                signal_source: None,
+                signal_filter: None,
+            })
+            .expect("create spec");
+
+        let first = match db
+            .begin_task_spec_run_checked(&spec, "th-1", "timer", Some("idem-x"), 1)
+            .expect("first begin")
+        {
+            BeginTaskSpecRunOutcome::Started(run) => run,
+            BeginTaskSpecRunOutcome::Existing(_) => panic!("first call must start a new run"),
+        };
+        assert_eq!(first.status, "running");
+
+        match db
+            .begin_task_spec_run_checked(&spec, "th-1", "timer", Some("idem-x"), 1)
+            .expect("duplicate begin")
+        {
+            BeginTaskSpecRunOutcome::Existing(existing) => assert_eq!(existing.id, first.id),
+            BeginTaskSpecRunOutcome::Started(_) => {
+                panic!("duplicate idempotency_key while running must return Existing")
+            }
+        }
     }
 }

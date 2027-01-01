@@ -57,6 +57,7 @@ const settings: RouterSettings = {
   controlEnabled: false,
   controlPort: 47600,
   controlToken: "",
+  controlWriteEnabled: false,
   controlWriteLimit: 40,
   memoryEnabled: true,
   memoryLimitChars: 6000,

@@ -77,6 +77,10 @@ pub async fn handle(
     drop(body);
 
     let identity = parts.extensions.get::<super::ingress::Identity>().cloned();
+    let binding_verifier = parts
+        .extensions
+        .get::<super::ingress::BindingVerifier>()
+        .cloned();
     let app_type = app_type_from_query(&params);
     if let Some(ref id) = identity {
         let query_app = match app_type {
@@ -98,7 +102,17 @@ pub async fn handle(
         }
     }
     ws.on_upgrade(move |socket| async move {
-        if let Err(err) = serve(socket, state, app_type, connection_headers, uri, identity).await {
+        if let Err(err) = serve(
+            socket,
+            state,
+            app_type,
+            connection_headers,
+            uri,
+            identity,
+            binding_verifier,
+        )
+        .await
+        {
             log::debug!("[WebSocket] Responses 连接结束: {err}");
         }
     })
@@ -152,12 +166,13 @@ async fn serve(
     connection_headers: HeaderMap,
     uri: Uri,
     identity: Option<super::ingress::Identity>,
+    binding_verifier: Option<super::ingress::BindingVerifier>,
 ) -> Result<(), String> {
     let (tag, app_type_str) = match app_type {
         AppType::GrokBuild => ("Grok Build", "grokbuild"),
         _ => ("Codex", "codex"),
     };
-    let mut session = WsSession::new(socket, connection_headers, uri, identity);
+    let mut session = WsSession::new(socket, connection_headers, uri, identity, binding_verifier);
 
     while let Some(message) = session.next_message().await? {
         let Message::Text(text) = message else {
@@ -262,11 +277,36 @@ fn protocol_error(message: &str, error_type: &str) -> Value {
     })
 }
 
+fn refresh_ws_identity(
+    db: &crate::Database,
+    identity: Option<&super::ingress::Identity>,
+    binding_verifier: Option<&super::ingress::BindingVerifier>,
+) -> Result<Option<super::ingress::Identity>, String> {
+    let Some(id) = identity else {
+        return Ok(None);
+    };
+    let Some(ref binding) = id.binding else {
+        return Ok(Some(id.clone()));
+    };
+    let Some(verifier) = binding_verifier else {
+        return Err("Access binding could not be verified".into());
+    };
+    match db.revalidate_binding(&binding.id, &verifier.0) {
+        Ok(Some(fresh)) => Ok(Some(super::ingress::Identity {
+            app: id.app,
+            binding: Some(fresh),
+        })),
+        Ok(None) => Err("Access binding is disabled, deleted, or rotated".into()),
+        Err(err) => Err(format!("Failed to revalidate access binding: {err}")),
+    }
+}
+
 struct WsSession {
     socket: WebSocket,
     headers: HeaderMap,
     uri: Uri,
     identity: Option<super::ingress::Identity>,
+    binding_verifier: Option<super::ingress::BindingVerifier>,
     sequence: usize,
 }
 
@@ -276,12 +316,14 @@ impl WsSession {
         headers: HeaderMap,
         uri: Uri,
         identity: Option<super::ingress::Identity>,
+        binding_verifier: Option<super::ingress::BindingVerifier>,
     ) -> Self {
         Self {
             socket,
             headers,
             uri,
             identity,
+            binding_verifier,
             sequence: 0,
         }
     }
@@ -342,12 +384,26 @@ impl WsSession {
             "application/json".parse().expect("static header"),
         );
 
+        let fresh_identity = match refresh_ws_identity(
+            &state.db,
+            self.identity.as_ref(),
+            self.binding_verifier.as_ref(),
+        ) {
+            Ok(id) => id,
+            Err(msg) => {
+                let _ = self
+                    .send_json(&protocol_error(&msg, "authentication_error"))
+                    .await;
+                return Err(msg);
+            }
+        };
+        self.identity = fresh_identity.clone();
         let mut extensions = axum::http::Extensions::new();
-        if let Some(identity) = self.identity.clone() {
+        if let Some(identity) = fresh_identity.clone() {
             extensions.insert(identity);
         }
         let uri = self.uri.clone();
-        let identity_opt = self.identity.clone();
+        let identity_opt = fresh_identity;
         let state_inner = state.clone();
         let call_inner = move || {
             let state_gw = state_inner.clone();
@@ -610,5 +666,63 @@ mod tests {
             })
             .await;
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn ws_identity_revalidates_disable_rotate_and_scope_changes() {
+        let db = crate::Database::memory().expect("db");
+        let issued = db
+            .issue_access_binding(crate::access::Binding {
+                id: "".into(),
+                name: "WS Client".into(),
+                agent: "codex".into(),
+                tool: "external".into(),
+                project_id: None,
+                allowed_groups: vec![],
+                enabled: true,
+            })
+            .expect("issue");
+        let verifier =
+            super::super::ingress::BindingVerifier(crate::access::binding_verifier(&issued.token));
+        let initial = super::super::ingress::Identity {
+            app: "codex",
+            binding: Some(issued.binding.clone()),
+        };
+
+        // 1. Tighten allowed_groups -> refreshed identity picks up the new restriction.
+        let mut tightened = issued.binding.clone();
+        tightened.allowed_groups = vec!["g1".into()];
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE ingress_bindings SET payload=?2 WHERE id=?1",
+                rusqlite::params![tightened.id, serde_json::to_string(&tightened).unwrap()],
+            )
+            .expect("tighten");
+        let refreshed =
+            super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).expect("still valid");
+        assert_eq!(
+            refreshed.unwrap().binding.unwrap().allowed_groups,
+            vec!["g1".to_string()]
+        );
+
+        // 2. Disable binding -> rejected.
+        db.set_access_binding_enabled(&issued.binding.id, false)
+            .expect("disable");
+        assert!(super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).is_err());
+
+        // 3. Re-enable & rotate token -> old verifier rejected.
+        db.issue_access_binding(issued.binding.clone())
+            .expect("rotate");
+        assert!(super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).is_err());
+
+        // 4. Delete binding -> rejected.
+        db.delete_access_binding(&issued.binding.id)
+            .expect("delete");
+        assert!(super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).is_err());
+
+        // 5. Missing verifier for a binding -> fail closed.
+        assert!(super::refresh_ws_identity(&db, Some(&initial), None).is_err());
     }
 }

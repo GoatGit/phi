@@ -38,35 +38,14 @@ pub(crate) fn group_for_model<'a>(catalog: &'a Catalog, model: &str) -> Option<&
     catalog.groups.iter().find(|group| {
         group.enabled
             && group.app_ids.iter().any(|app| app == APP_ID)
-            && group_has_model(catalog, group, model, 0)
+            && group_has_model(catalog, group, model)
     })
 }
 
-fn group_has_model(catalog: &Catalog, group: &RouteGroup, model: &str, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    group
-        .members
-        .iter()
-        .filter(|member| member.enabled)
-        .any(|member| {
-            if let Some(supplier_id) = &member.supplier_id {
-                return catalog
-                    .suppliers
-                    .iter()
-                    .find(|supplier| &supplier.id == supplier_id)
-                    .is_some_and(|supplier| supplier.models.iter().any(|name| name == model));
-            }
-            if let Some(child_id) = &member.group_id {
-                return catalog
-                    .groups
-                    .iter()
-                    .find(|child| &child.id == child_id && child.enabled)
-                    .is_some_and(|child| group_has_model(catalog, child, model, depth + 1));
-            }
-            false
-        })
+fn group_has_model(catalog: &Catalog, group: &RouteGroup, model: &str) -> bool {
+    let mut models = Vec::new();
+    super::routing::collect_group_models(catalog, &group.id, &mut models, 0);
+    models.iter().any(|name| name == model)
 }
 
 #[cfg(test)]
@@ -130,5 +109,55 @@ mod tests {
             }]),
         );
         assert!(group_for_model(&catalog, "jev-latest").is_none());
+    }
+
+    #[test]
+    fn ignores_unexposed_supplier_models_and_manual_excluded_members() {
+        let exposed_only = catalog(
+            json!([{
+                "id":"system-one",
+                "name":"System One",
+                "enabled":true,
+                "appIds":["typesafe"],
+                "members":[{"id":"m1","supplierId":"s1","groupId":null,"model":"jev-latest","weight":1,"enabled":true}]
+            }]),
+            json!([{
+                "id":"s1",
+                "name":"TypeSafe",
+                "endpoint":{"protocol":"systemone","baseUrl":"https://api.typesafe.ai"},
+                "models":["jev-latest","jev-alt"]
+            }]),
+        );
+        assert_eq!(
+            group_for_model(&exposed_only, "jev-latest").map(|group| group.id.as_str()),
+            Some("system-one")
+        );
+        assert!(group_for_model(&exposed_only, "jev-alt").is_none());
+
+        let manual = catalog(
+            json!([{
+                "id":"system-one-manual",
+                "name":"System One Manual",
+                "enabled":true,
+                "strategy":"manual",
+                "manualMemberId":"m1",
+                "appIds":["typesafe"],
+                "members":[
+                    {"id":"m1","supplierId":"s1","groupId":null,"model":"jev-latest","weight":1,"enabled":true},
+                    {"id":"m2","supplierId":"s1","groupId":null,"model":"jev-alt","weight":1,"enabled":true}
+                ]
+            }]),
+            json!([{
+                "id":"s1",
+                "name":"TypeSafe",
+                "endpoint":{"protocol":"systemone","baseUrl":"https://api.typesafe.ai"},
+                "models":["jev-latest","jev-alt"]
+            }]),
+        );
+        assert_eq!(
+            group_for_model(&manual, "jev-latest").map(|group| group.id.as_str()),
+            Some("system-one-manual")
+        );
+        assert!(group_for_model(&manual, "jev-alt").is_none());
     }
 }
