@@ -278,7 +278,6 @@ def approved_project(name):
             "-c",
             "core.fsmonitor=false",
             "config",
-            "--local",
             "--includes",
             "--get-regexp",
             r"^(filter\.|diff\.external$|diff\..*\.(textconv|command))",
