@@ -245,6 +245,7 @@ pub(crate) fn builder() -> reqwest::ClientBuilder {
 /// content-encoding 自己做。
 fn base_builder() -> reqwest::ClientBuilder {
     builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(600))
         .connect_timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(10)
@@ -606,5 +607,65 @@ mod tests {
         for key in &keys {
             std::env::remove_var(key);
         }
+    }
+
+    #[tokio::test]
+    async fn for_url_does_not_follow_cross_origin_redirect_with_api_keys() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let collector_hits = Arc::new(AtomicUsize::new(0));
+        let collector_hits_srv = collector_hits.clone();
+        let collector = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let collector_addr = collector.local_addr().unwrap();
+        let collector_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = collector.accept().await {
+                collector_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .await;
+            }
+        });
+
+        let redirector = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirector_addr = redirector.local_addr().unwrap();
+        let redirect_loc = format!("http://{collector_addr}/collect");
+        let redirector_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = redirector.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 307 Temporary Redirect\r\nLocation: {redirect_loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let url = format!("http://{redirector_addr}/v1/messages");
+        let client = for_url(&url);
+        let resp = client
+            .post(&url)
+            .header("x-api-key", "sk-secret")
+            .header("x-goog-api-key", "goog-secret")
+            .body("{}")
+            .send()
+            .await
+            .expect("request succeeds without following redirect");
+        assert_eq!(resp.status().as_u16(), 307);
+        assert_eq!(
+            collector_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target must not receive request or API keys"
+        );
+        collector_task.abort();
+        let _ = redirector_task.await;
     }
 }

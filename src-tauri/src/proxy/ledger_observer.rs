@@ -128,15 +128,17 @@ impl UsageReporter {
     }
 
     fn report_as(&self, app: &str, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
+        let usage_complete = state == "completed";
         persist(
             &self.active.db,
-            self.active.db.ledger_settle(
+            self.active.db.ledger_settle_observed(
                 &self.active.id,
                 self.no,
                 state,
                 None,
                 Some(normalized(app, usage)),
                 false, // The outer body observer records actual downstream commitment.
+                usage_complete,
             ),
         )
     }
@@ -941,5 +943,92 @@ mod tests {
                 .attempts,
             0
         );
+    }
+
+    #[tokio::test]
+    async fn usage_reporter_marks_interrupted_and_failed_usage_incomplete() {
+        let db = Arc::new(Database::memory().unwrap());
+        let project = db.save_access_project("/work/partial".into()).unwrap();
+        let issued = db
+            .issue_access_binding(crate::access::Binding {
+                id: "".into(),
+                name: "Client".into(),
+                agent: "cline".into(),
+                tool: "external".into(),
+                project_id: Some(project.id.clone()),
+                allowed_groups: vec![],
+                enabled: true,
+            })
+            .unwrap();
+        let state = ProxyState::for_test(db.clone());
+        let mut router = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(|req: HttpRequest<Body>| async move {
+                    let mode = req
+                        .headers()
+                        .get("x-test-state")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("interrupted");
+                    context("m", "s").unwrap();
+                    begin(
+                        &Provider::with_id("p".into(), "Provider".into(), Value::Null, None),
+                        "m",
+                    )
+                    .unwrap();
+                    let reporter = usage_reporter().expect("usage reporter");
+                    reporter
+                        .report_fresh(
+                            TokenUsage {
+                                input_tokens: 12,
+                                output_tokens: 0,
+                                ..Default::default()
+                            },
+                            mode,
+                        )
+                        .unwrap();
+                    Json(serde_json::json!({"ok": true}))
+                }),
+            )
+            .layer(axum::middleware::from_fn_with_state(state.clone(), observe))
+            .layer(axum::middleware::from_fn_with_state(
+                state,
+                super::super::ingress::authenticate_bound,
+            ));
+
+        for mode in ["interrupted", "failed", "completed"] {
+            let response = router
+                .call(
+                    HttpRequest::builder()
+                        .method("POST")
+                        .uri("/v1/chat/completions")
+                        .header("authorization", format!("Bearer {}", issued.token))
+                        .header("content-type", "application/json")
+                        .header("x-test-state", mode)
+                        .body(Body::from(serde_json::json!({"model": "m"}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+        }
+
+        let page = db
+            .ledger_page(crate::ledger::LedgerQuery::default())
+            .unwrap();
+        assert_eq!(page.totals.attempts, 3);
+        let mut by_state = std::collections::HashMap::new();
+        for item in page.records {
+            for attempt in db.ledger_attempts(&item.id).unwrap() {
+                by_state.insert(attempt.state.clone(), attempt.usage_complete);
+            }
+        }
+        assert_eq!(by_state.get("interrupted"), Some(&false));
+        assert_eq!(by_state.get("failed"), Some(&false));
+        assert_eq!(by_state.get("completed"), Some(&true));
+        assert_eq!(page.totals.unknown_usage, 2);
     }
 }

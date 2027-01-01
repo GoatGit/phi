@@ -309,16 +309,53 @@ pub(crate) fn denied(tool: &str) -> Option<&'static str> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TokenTier {
+    /// 共享 `control_token`：调用方自报身份，不可信为 `cli`，写操作计入共享令牌桶。
+    Shared,
+    /// 仅写入本机 0600 `control.json` 的 `cliToken`：供本地 CLI 使用。
+    Cli,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CallerAuth {
+    pub caller: Caller,
+    pub trusted_cli: bool,
+    pub identity_bound: bool,
+}
+
+#[derive(Debug)]
+enum CallerError {
+    Missing,
+    CliForbidden,
+}
+
 /// 执行一次控制面调用。
 ///
 /// 所有入口（HTTP / stdio MCP / 命令行）最后都落到这里，所以鉴权、限流、审计
 /// 只有一份实现。
+#[allow(dead_code)]
 pub async fn call(
     app: &tauri::AppHandle,
     tool: &str,
     args: Value,
     caller: &Caller,
 ) -> Result<Value, String> {
+    let auth = CallerAuth {
+        caller: caller.clone(),
+        trusted_cli: caller.kind == "cli",
+        identity_bound: true,
+    };
+    call_with_auth(app, tool, args, &auth).await
+}
+
+async fn call_with_auth(
+    app: &tauri::AppHandle,
+    tool: &str,
+    args: Value,
+    auth: &CallerAuth,
+) -> Result<Value, String> {
+    let caller = &auth.caller;
     let db = {
         let state = app.state::<AppState>();
         state.db.clone()
@@ -348,13 +385,13 @@ pub async fn call(
             audit(&db, tool, args.clone(), caller, None, Err(reason.clone()));
             return Err(format!("denied-by-policy:{reason}"));
         }
-        if let Err(error) = charge_write(&db, caller, tool) {
+        if let Err(error) = charge_write_with_auth(&db, caller, tool, auth.identity_bound) {
             audit(&db, tool, args.clone(), caller, None, Err(error.clone()));
             return Err(error);
         }
     }
     let target = Target::from_args(&args);
-    let outcome = dispatch(app, &db, tool, &args, caller).await;
+    let outcome = dispatch(app, &db, tool, &args, auth).await;
     audit(
         &db,
         tool,
@@ -476,7 +513,17 @@ fn write_blocked(tool: &str, settings: &RouterSettings) -> bool {
 /// 窗口取「这一次运行有多久」：调用者是某次运行的 worker 时，从它开始跑的那一刻
 /// 算起；其它调用者（智能体、命令行）按最近一小时算。这样「一次运行内最多写 N 次」
 /// 是真的按运行算，而不是按一个拍脑袋的固定窗口。
+#[cfg(test)]
 fn charge_write(db: &Database, caller: &Caller, tool: &str) -> Result<(), String> {
+    charge_write_with_auth(db, caller, tool, true)
+}
+
+fn charge_write_with_auth(
+    db: &Database,
+    caller: &Caller,
+    tool: &str,
+    identity_bound: bool,
+) -> Result<(), String> {
     let settings = db.router_settings().map_err(|error| error.to_string())?;
     let limit = settings.control_write_limit;
     if limit == 0 {
@@ -488,6 +535,22 @@ fn charge_write(db: &Database, caller: &Caller, tool: &str) -> Result<(), String
         return Ok(());
     }
     let now = crate::super_agent::store::now_ms();
+    if !identity_bound {
+        // 共享控制面令牌下调用方可随意轮换 `agent:<id>`，必须叠加令牌级桶防绕过限流。
+        let shared_since = now - 60 * 60 * 1000;
+        let shared_allowed = db
+            .try_charge_control_write("shared_token", "control", shared_since, now, limit)
+            .map_err(|error| error.to_string())?;
+        if let Err(used) = shared_allowed {
+            let minutes = ((now - shared_since) / 60_000).max(1);
+            return Err(format!(
+                "write-rate-limited:{} 分钟内共享令牌已写 {used} 次（上限 {limit}），{} 被拒绝",
+                minutes, tool
+            ));
+        }
+        let _ = db.record_control_write(&caller.kind, &caller.id, now);
+        return Ok(());
+    }
     let since = if caller.kind == "run" {
         db.router_runs()
             .ok()
@@ -518,17 +581,18 @@ async fn dispatch(
     db: &Database,
     tool: &str,
     args: &Value,
-    caller: &Caller,
+    auth: &CallerAuth,
 ) -> Result<Value, String> {
+    let caller = &auth.caller;
     match tool {
         "board.list" => board_list(db, args),
         "task.get" => task_get(db, args),
         "task.create" => task_create(db, args, caller),
-        "task.set_status" => task_set_status(db, args, caller),
-        "task.comment" => task_comment(db, args, caller),
+        "task.set_status" => task_set_status(db, args, auth),
+        "task.comment" => task_comment(db, args, auth),
         "run.status" => run_status(db, args),
-        "run.start" => run_start(app, db, args, caller).await,
-        "run.stop" => run_stop(app, db, args, caller).await,
+        "run.start" => run_start(app, db, args, auth).await,
+        "run.stop" => run_stop(app, db, args, auth).await,
         "engine.list_configured" => {
             let dir = crate::config::get_app_config_dir();
             let engines = crate::super_agent::autogov::configured_engines(db, &dir)?;
@@ -727,13 +791,24 @@ fn task_create(db: &Database, args: &Value, caller: &Caller) -> Result<Value, St
 ///
 /// 判据是卡片上的归属：写了归属而且不是它，就拒绝。没写归属的卡不拦——
 /// 那本来就是「谁都能接」的活。
+#[cfg(test)]
 pub(crate) fn ensure_allowed(
     db: &Database,
     root: &str,
     task_id: &str,
     caller: &Caller,
 ) -> Result<(), String> {
-    if caller.kind == "cli" {
+    ensure_allowed_with_auth(db, root, task_id, caller, caller.kind == "cli")
+}
+
+pub(crate) fn ensure_allowed_with_auth(
+    db: &Database,
+    root: &str,
+    task_id: &str,
+    caller: &Caller,
+    trusted_cli: bool,
+) -> Result<(), String> {
+    if caller.kind == "cli" && trusted_cli {
         return Ok(());
     }
     let workspace = crate::tasks::commands::open_in(db, root)?;
@@ -781,11 +856,12 @@ pub(crate) fn ensure_allowed(
     ))
 }
 
-fn task_set_status(db: &Database, args: &Value, caller: &Caller) -> Result<Value, String> {
+fn task_set_status(db: &Database, args: &Value, auth: &CallerAuth) -> Result<Value, String> {
+    let caller = &auth.caller;
     let root = require_str(args, "root")?;
     let task_id = require_str(args, "taskId")?;
     let status = require_str(args, "status")?;
-    ensure_allowed(db, &root, &task_id, caller)?;
+    ensure_allowed_with_auth(db, &root, &task_id, caller, auth.trusted_cli)?;
     let workspace = crate::tasks::commands::open_in(db, &root)?;
     let current = crate::tasks::repository::read(&workspace, &task_id)?;
     if !workspace.config.statuses.iter().any(|item| item == &status) {
@@ -803,11 +879,12 @@ fn task_set_status(db: &Database, args: &Value, caller: &Caller) -> Result<Value
     Ok(json!({ "task": detail.task }))
 }
 
-fn task_comment(db: &Database, args: &Value, caller: &Caller) -> Result<Value, String> {
+fn task_comment(db: &Database, args: &Value, auth: &CallerAuth) -> Result<Value, String> {
+    let caller = &auth.caller;
     let root = require_str(args, "root")?;
     let task_id = require_str(args, "taskId")?;
     let text = require_str(args, "text")?;
-    ensure_allowed(db, &root, &task_id, caller)?;
+    ensure_allowed_with_auth(db, &root, &task_id, caller, auth.trusted_cli)?;
     let workspace = crate::tasks::commands::open_in(db, &root)?;
     let note = format!(
         "{} · {} · {}",
@@ -841,11 +918,11 @@ async fn run_start(
     app: &tauri::AppHandle,
     db: &Database,
     args: &Value,
-    caller: &Caller,
+    auth: &CallerAuth,
 ) -> Result<Value, String> {
     let root = require_str(args, "root")?;
     let task_id = require_str(args, "taskId")?;
-    ensure_allowed(db, &root, &task_id, caller)?;
+    ensure_allowed_with_auth(db, &root, &task_id, &auth.caller, auth.trusted_cli)?;
     let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
     crate::super_agent::commands::start_task_locked(app, db, &root, &task_id).await?;
     Ok(json!({ "started": true }))
@@ -855,12 +932,12 @@ async fn run_stop(
     app: &tauri::AppHandle,
     db: &Database,
     args: &Value,
-    caller: &Caller,
+    auth: &CallerAuth,
 ) -> Result<Value, String> {
     let root = require_str(args, "root")?;
     let task_id = require_str(args, "taskId")?;
     // 停别人的运行和改别人的卡一样，不是它能决定的事（R-CT-4）。
-    ensure_allowed(db, &root, &task_id, caller)?;
+    ensure_allowed_with_auth(db, &root, &task_id, &auth.caller, auth.trusted_cli)?;
     let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
     crate::super_agent::commands::pause_task_locked(app, db, &root, &task_id).await?;
     Ok(json!({ "stopped": true }))
@@ -888,7 +965,11 @@ pub fn endpoint() -> Option<(u16, String)> {
     let value: Value = serde_json::from_str(&raw).ok()?;
     let raw_port = value.get("port").and_then(Value::as_u64)?;
     let port = u16::try_from(raw_port).ok()?;
-    let token = value.get("token").and_then(Value::as_str)?.to_string();
+    let token = value
+        .get("cliToken")
+        .or_else(|| value.get("token"))
+        .and_then(Value::as_str)?
+        .to_string();
     (port > 0 && !token.is_empty()).then_some((port, token))
 }
 
@@ -920,14 +1001,18 @@ pub fn restart(app: &tauri::AppHandle, settings: &RouterSettings) {
         settings.control_token.trim().to_string()
     };
     let port = settings.control_port.max(1024);
-    let display = json!({ "port": port, "token": token });
+    let mut cli_token = uuid::Uuid::new_v4().to_string();
+    while cli_token == token {
+        cli_token = uuid::Uuid::new_v4().to_string();
+    }
+    let display = json!({ "port": port, "token": token, "cliToken": cli_token });
     if let Err(error) = write_endpoint(&path, &display.to_string()) {
         log::error!("control endpoint write failed: {error}");
         return;
     }
     let app = app.clone();
     let handle = tauri::async_runtime::spawn(async move {
-        if let Err(error) = serve(app, port, token).await {
+        if let Err(error) = serve(app, port, token, cli_token).await {
             log::error!("control plane stopped: {error}");
         }
     });
@@ -972,12 +1057,22 @@ fn write_endpoint(path: &std::path::Path, contents: &str) -> Result<(), String> 
 struct HttpState {
     app: tauri::AppHandle,
     token: String,
+    cli_token: String,
 }
 
-async fn serve(app: tauri::AppHandle, port: u16, token: String) -> Result<(), String> {
+async fn serve(
+    app: tauri::AppHandle,
+    port: u16,
+    token: String,
+    cli_token: String,
+) -> Result<(), String> {
     use axum::routing::{get, post};
 
-    let state = HttpState { app, token };
+    let state = HttpState {
+        app,
+        token,
+        cli_token,
+    };
     let router = axum::Router::new()
         .route("/health", get(health))
         .route("/mcp", post(mcp))
@@ -1043,7 +1138,11 @@ fn decode_hex(text: &str) -> Result<Vec<u8>, ()> {
     Ok(out)
 }
 
-fn authorized(state: &HttpState, headers: &axum::http::HeaderMap) -> bool {
+fn authorize_token(
+    shared_token: &str,
+    cli_token: &str,
+    headers: &axum::http::HeaderMap,
+) -> Option<TokenTier> {
     let supplied = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
@@ -1053,13 +1152,30 @@ fn authorized(state: &HttpState, headers: &axum::http::HeaderMap) -> bool {
                 .get("x-phi-token")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string)
-        });
-    match supplied {
-        // 这个令牌是控制面的唯一门禁，用 `==` 逐个字节短路比较会把「前几位对了」
-        // 变成可测的时序差。同模块已有常量时间比较，这里没有理由不用它。
-        Some(value) => constant_time_eq(value.as_bytes(), state.token.as_bytes()),
-        None => false,
+        })?;
+    if !cli_token.is_empty() && constant_time_eq(supplied.as_bytes(), cli_token.as_bytes()) {
+        return Some(TokenTier::Cli);
     }
+    if !shared_token.is_empty() && constant_time_eq(supplied.as_bytes(), shared_token.as_bytes()) {
+        return Some(TokenTier::Shared);
+    }
+    None
+}
+
+fn resolve_http_caller(
+    tier: TokenTier,
+    headers: &axum::http::HeaderMap,
+    params: Option<&Value>,
+) -> Result<CallerAuth, CallerError> {
+    let caller = caller_from(headers, params).ok_or(CallerError::Missing)?;
+    if tier == TokenTier::Shared && caller.kind == "cli" {
+        return Err(CallerError::CliForbidden);
+    }
+    Ok(CallerAuth {
+        caller,
+        trusted_cli: tier == TokenTier::Cli,
+        identity_bound: tier == TokenTier::Cli,
+    })
 }
 
 fn caller_from(headers: &axum::http::HeaderMap, params: Option<&Value>) -> Option<Caller> {
@@ -1084,9 +1200,9 @@ async fn mcp(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
 
-    if !authorized(&state, &headers) {
+    let Some(tier) = authorize_token(&state.token, &state.cli_token, &headers) else {
         return (axum::http::StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-    }
+    };
     let request: Value = match serde_json::from_str(&body) {
         Ok(value) => value,
         Err(_) => return json_rpc_error(Value::Null, -32700, "parse error"),
@@ -1116,13 +1232,23 @@ async fn mcp(
         "ping" => json_rpc_result(id, json!({})),
         "tools/list" => json_rpc_result(id, json!({ "tools": tools() })),
         "tools/call" => {
-            let Some(caller) = caller_from(&headers, Some(&params)) else {
-                return json_rpc_error(
-                    id,
-                    -32602,
-                    "缺少调用者身份：请在 MCP 配置里设置环境变量 PHI_CALLER=agent:<智能体 id>，\
-                     或用 x-phi-caller 请求头声明。没有署名的写操作无法进审计。",
-                );
+            let auth = match resolve_http_caller(tier, &headers, Some(&params)) {
+                Ok(auth) => auth,
+                Err(CallerError::Missing) => {
+                    return json_rpc_error(
+                        id,
+                        -32602,
+                        "缺少调用者身份：请在 MCP 配置里设置环境变量 PHI_CALLER=agent:<智能体 id>，\
+                         或用 x-phi-caller 请求头声明。没有署名的写操作无法进审计。",
+                    );
+                }
+                Err(CallerError::CliForbidden) => {
+                    return json_rpc_error(
+                        id,
+                        -32602,
+                        "cli-caller-forbidden: 共享控制面令牌不允许声明 cli 身份",
+                    );
+                }
             };
             let name = params
                 .get("name")
@@ -1133,7 +1259,7 @@ async fn mcp(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match call(&state.app, &name, arguments, &caller).await {
+            match call_with_auth(&state.app, &name, arguments, &auth).await {
                 Ok(value) => json_rpc_result(
                     id,
                     json!({
@@ -1177,21 +1303,31 @@ async fn control(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
 
-    if !authorized(&state, &headers) {
+    let Some(tier) = authorize_token(&state.token, &state.cli_token, &headers) else {
         return (axum::http::StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-    }
+    };
     let payload: Value = match serde_json::from_str(&body) {
         Ok(value) => value,
         Err(_) => {
             return (axum::http::StatusCode::BAD_REQUEST, "invalid-json").into_response();
         }
     };
-    let Some(caller) = caller_from(&headers, Some(&payload)) else {
-        return (
-            axum::http::StatusCode::BAD_REQUEST,
-            "caller-required: 传 caller（如 \"cli:me\"）或 x-phi-caller 请求头",
-        )
-            .into_response();
+    let auth = match resolve_http_caller(tier, &headers, Some(&payload)) {
+        Ok(auth) => auth,
+        Err(CallerError::Missing) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                "caller-required: 传 caller（如 \"cli:me\"）或 x-phi-caller 请求头",
+            )
+                .into_response();
+        }
+        Err(CallerError::CliForbidden) => {
+            return (
+                axum::http::StatusCode::FORBIDDEN,
+                "cli-caller-forbidden: shared control token cannot claim cli identity",
+            )
+                .into_response();
+        }
     };
     let tool = payload
         .get("tool")
@@ -1199,7 +1335,7 @@ async fn control(
         .unwrap_or_default()
         .to_string();
     let args = payload.get("args").cloned().unwrap_or_else(|| json!({}));
-    match call(&state.app, &tool, args, &caller).await {
+    match call_with_auth(&state.app, &tool, args, &auth).await {
         Ok(value) => axum::Json(json!({ "ok": true, "result": value })).into_response(),
         Err(error) => (
             axum::http::StatusCode::BAD_REQUEST,
@@ -1652,5 +1788,75 @@ mod tests {
         .expect("write");
         let error = charge_write(&db, &caller, "task.comment").expect_err("over budget");
         assert!(error.starts_with("write-rate-limited:"), "{error}");
+    }
+
+    #[test]
+    fn shared_token_cannot_spoof_cli_or_bypass_write_limit() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            "x-phi-token",
+            axum::http::HeaderValue::from_static("shared-tok"),
+        );
+        headers.insert(
+            "x-phi-caller",
+            axum::http::HeaderValue::from_static("cli:spoof"),
+        );
+        let tier = authorize_token("shared-tok", "cli-tok", &headers).expect("shared tier");
+        assert_eq!(tier, TokenTier::Shared);
+        assert!(
+            matches!(
+                resolve_http_caller(tier, &headers, None),
+                Err(CallerError::CliForbidden)
+            ),
+            "shared token must not be allowed to claim cli identity"
+        );
+
+        // 即使直接进入 ensure_allowed_with_auth，非受信 cli 也必须被归属检查拒绝
+        let temp = tempfile::tempdir().expect("tempdir");
+        let workspace = crate::tasks::document::initialize(temp.path(), "phi").expect("init");
+        let created = crate::tasks::repository::create(
+            &workspace,
+            &crate::tasks::model::NewTask {
+                title: "别人的卡".into(),
+                assignees: Some(vec!["writer".into()]),
+                ..Default::default()
+            },
+        )
+        .expect("create");
+        let root = workspace.root.to_string_lossy().into_owned();
+        let db = Database::memory().expect("db");
+        db.add_task_workspace(&root).expect("register");
+        let spoof = Caller::new("cli", "spoof").expect("caller");
+        assert!(
+            ensure_allowed_with_auth(&db, &root, &created.task.id, &spoof, false).is_err(),
+            "untrusted cli caller must not bypass card ownership"
+        );
+
+        // 共享令牌轮换 agent id 仍受共享令牌桶限流
+        let db_lim = with_write_limit(2);
+        let a1 = Caller::new("agent", "rand-1").expect("a1");
+        let a2 = Caller::new("agent", "rand-2").expect("a2");
+        let a3 = Caller::new("agent", "rand-3").expect("a3");
+        assert!(charge_write_with_auth(&db_lim, &a1, "task.comment", false).is_ok());
+        assert!(charge_write_with_auth(&db_lim, &a2, "task.comment", false).is_ok());
+        let err = charge_write_with_auth(&db_lim, &a3, "task.comment", false)
+            .expect_err("third write across rotated agent ids must be rate-limited");
+        assert!(err.starts_with("write-rate-limited:"), "{err}");
+
+        // 独立 cliToken 仍允许本机 CLI 声明 cli 身份
+        let mut cli_headers = axum::http::HeaderMap::new();
+        cli_headers.insert(
+            "x-phi-token",
+            axum::http::HeaderValue::from_static("cli-tok"),
+        );
+        cli_headers.insert(
+            "x-phi-caller",
+            axum::http::HeaderValue::from_static("cli:phi"),
+        );
+        let cli_tier = authorize_token("shared-tok", "cli-tok", &cli_headers).expect("cli tier");
+        assert_eq!(cli_tier, TokenTier::Cli);
+        let cli_auth = resolve_http_caller(cli_tier, &cli_headers, None).expect("cli auth");
+        assert!(cli_auth.trusted_cli && cli_auth.identity_bound);
+        assert_eq!(cli_auth.caller.kind, "cli");
     }
 }

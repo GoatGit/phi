@@ -860,26 +860,20 @@ pub fn apply_task_plan(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let (key_to_task_id, created_task_ids) =
-        spawn_cycle_cards(db, &root, thread_id.as_deref(), &title, 1, &plan.steps)?;
-
     let next_cycle_at = match (&schedule_kind, &schedule_expr) {
         (Some(k), Some(e)) => next_cycle_due_ms(k, e, Some(now), now),
         _ => None,
     };
 
+    // 先在事务内原子预占 dedupe_key 与 plan_id，防止并发或重复 plan.id 先落盘制造孤儿卡片。
     {
         let conn = lock_conn!(db.conn);
-        let tx = conn
-            .unchecked_transaction()
-            .map_err(db_err)
-            .map_err(|e| e.to_string())?;
-        tx.execute(
+        let insert_res = conn.execute(
             "INSERT INTO task_plans
                 (id, dedupe_key, title, summary, mode, root, thread_id,
                  schedule_kind, schedule_expr, status, cycle, last_cycle_at,
                  next_cycle_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 1, ?10, ?11, ?12, ?13)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'applying', 1, ?10, ?11, ?12, ?13)",
             params![
                 plan_id,
                 dedupe_key,
@@ -895,9 +889,37 @@ pub fn apply_task_plan(
                 now,
                 now
             ],
-        )
-        .map_err(|e| format!("TaskPlan insert: {e}"))?;
+        );
+        if let Err(e) = insert_res {
+            drop(conn);
+            if let Ok(Some(existing)) = get_plan_by_dedupe_key(db, &dedupe_key) {
+                return Ok(ApplyTaskPlanResult {
+                    plan: existing,
+                    already_applied: true,
+                    created_task_ids: Vec::new(),
+                    warnings,
+                });
+            }
+            return Err(format!("TaskPlan reserve: {e}"));
+        }
+    }
 
+    let (key_to_task_id, created_task_ids) =
+        match spawn_cycle_cards(db, &root, thread_id.as_deref(), &title, 1, &plan.steps) {
+            Ok(pair) => pair,
+            Err(err) => {
+                let conn = lock_conn!(db.conn);
+                let _ = conn.execute("DELETE FROM task_plans WHERE id = ?1", params![plan_id]);
+                return Err(err);
+            }
+        };
+
+    let finalize_res = (|| -> Result<(), String> {
+        let conn = lock_conn!(db.conn);
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(db_err)
+            .map_err(|e| e.to_string())?;
         for (idx, step) in plan.steps.iter().enumerate() {
             let sk = step.key.trim().to_string();
             let current_task_id = key_to_task_id.get(&sk).cloned();
@@ -938,7 +960,25 @@ pub fn apply_task_plan(
             )
             .map_err(|e| format!("TaskPlan step insert: {e}"))?;
         }
+        tx.execute(
+            "UPDATE task_plans SET status = 'active', updated_at = ?1 WHERE id = ?2",
+            params![now, plan_id],
+        )
+        .map_err(|e| format!("TaskPlan activate: {e}"))?;
         tx.commit().map_err(|e| format!("TaskPlan commit: {e}"))?;
+        Ok(())
+    })();
+    if let Err(err) = finalize_res {
+        if let Ok(ws) = crate::tasks::document::open(Path::new(&root)) {
+            for tid in &created_task_ids {
+                if let Ok(detail) = crate::tasks::repository::read(&ws, tid) {
+                    let _ = std::fs::remove_file(ws.root.join(&detail.task.file));
+                }
+            }
+        }
+        let conn = lock_conn!(db.conn);
+        let _ = conn.execute("DELETE FROM task_plans WHERE id = ?1", params![plan_id]);
+        return Err(err);
     }
 
     let _ = db.record_control_audit(&AuditEntry {
@@ -1943,5 +1983,29 @@ mod tests {
         let after = get_plan(&db, &applied.plan.id).unwrap().unwrap();
         assert_eq!(after.cycle, 2);
         assert_ne!(after.steps[1].current_task_id.as_deref(), Some(t2.as_str()));
+    }
+
+    #[test]
+    fn apply_with_duplicate_plan_id_leaves_no_orphan_cards() {
+        let (_dir, root, db) = setup_workspace();
+        let mut plan = sample_pipeline(&root);
+        plan.id = "plan-shared-id".into();
+
+        let first = apply_task_plan(&db, plan.clone(), Some("msg-1")).expect("first apply");
+        assert_eq!(first.created_task_ids.len(), 3);
+
+        let ws = crate::tasks::document::open(Path::new(&root)).unwrap();
+        let count_before = crate::tasks::repository::list(&ws).unwrap().len();
+        assert_eq!(count_before, 3);
+
+        let err = apply_task_plan(&db, plan, Some("msg-2"))
+            .expect_err("different message reusing same plan.id must fail");
+        assert!(!err.is_empty());
+
+        let count_after = crate::tasks::repository::list(&ws).unwrap().len();
+        assert_eq!(
+            count_after, count_before,
+            "failed apply_task_plan must not leave orphan disk task cards"
+        );
     }
 }

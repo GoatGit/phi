@@ -1124,16 +1124,225 @@ pub struct AgentMemory {
     pub dir: String,
 }
 
-#[tauri::command]
-pub fn router_agent_memory(root: String, agent_id: String) -> Result<AgentMemory, String> {
-    let dir = crate::super_agent::memory::dir(&root, &agent_id);
-    let archive = std::fs::read_to_string(dir.join("memory.archive.md")).unwrap_or_default();
+const MAX_AGENT_MEMORY_READ_BYTES: u64 = 1024 * 1024;
+const MAX_AGENT_ARCHIVE_SCAN_BYTES: u64 = 8 * 1024 * 1024;
+
+fn checked_agent_memory_dir(
+    root_canon: &std::path::Path,
+    agent_id: &str,
+) -> Result<std::path::PathBuf, String> {
+    let agent_slug = crate::super_agent::memory::slug(agent_id);
+    let mut cur = root_canon.to_path_buf();
+    let mut check_existing = true;
+    for comp in [".phi", "agents", agent_slug.as_str()] {
+        cur.push(comp);
+        if !check_existing {
+            continue;
+        }
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!("memory-symlink-rejected:{}", cur.display()));
+                }
+                if !meta.is_dir() {
+                    return Err(format!("memory-dir-invalid:{}", cur.display()));
+                }
+                let canon = std::fs::canonicalize(&cur).map_err(|e| format!("memory-path:{e}"))?;
+                if !canon.starts_with(root_canon) {
+                    return Err(format!("memory-path-escape:{}", cur.display()));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                check_existing = false;
+            }
+            Err(e) => return Err(format!("memory-path:{e}")),
+        }
+    }
+    Ok(cur)
+}
+
+fn checked_agent_memory_file(
+    root_canon: &std::path::Path,
+    agent_id: &str,
+    file_name: &str,
+) -> Result<std::path::PathBuf, String> {
+    if file_name.is_empty()
+        || file_name == "."
+        || file_name == ".."
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains('\0')
+    {
+        return Err("memory-invalid-filename".into());
+    }
+    let path = checked_agent_memory_dir(root_canon, agent_id)?.join(file_name);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("memory-symlink-rejected:{}", path.display()));
+            }
+            if !meta.is_file() {
+                return Err(format!("memory-not-regular-file:{}", path.display()));
+            }
+            let canon = std::fs::canonicalize(&path).map_err(|e| format!("memory-path:{e}"))?;
+            if !canon.starts_with(root_canon) {
+                return Err(format!("memory-path-escape:{}", path.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("memory-path:{e}")),
+    }
+    Ok(path)
+}
+
+fn open_regular_nofollow(path: &std::path::Path) -> Result<Option<std::fs::File>, String> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match opts.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("memory-open:{e}")),
+    };
+    let meta = file.metadata().map_err(|e| format!("memory-stat:{e}"))?;
+    if !meta.is_file() {
+        return Err(format!("memory-not-regular-file:{}", path.display()));
+    }
+    Ok(Some(file))
+}
+
+fn read_memory_file_bounded(
+    path: &std::path::Path,
+    max_bytes: u64,
+) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let Some(file) = open_regular_nofollow(path)? else {
+        return Ok(None);
+    };
+    let meta = file.metadata().map_err(|e| format!("memory-stat:{e}"))?;
+    if meta.len() > max_bytes {
+        return Err(format!("memory-file-too-large:{}", path.display()));
+    }
+    let mut buf = Vec::new();
+    let n = file
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("memory-read:{e}"))?;
+    if (n as u64) > max_bytes {
+        return Err(format!("memory-file-too-large:{}", path.display()));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|e| format!("memory-utf8:{e}"))
+}
+
+fn count_archive_chars_bounded(path: &std::path::Path, max_bytes: u64) -> Result<usize, String> {
+    use std::io::Read;
+    let Some(file) = open_regular_nofollow(path)? else {
+        return Ok(0);
+    };
+    let mut reader = file.take(max_bytes);
+    let mut buf = [0u8; 8192];
+    let mut chars = 0usize;
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("memory-archive-read:{e}"))?;
+        if n == 0 {
+            break;
+        }
+        // 以 UTF-8 首字节计数（非续字节 10xxxxxx），O(1) 内存且不受分块边界影响。
+        chars += buf[..n].iter().filter(|b| (**b & 0xC0) != 0x80).count();
+    }
+    Ok(chars)
+}
+
+fn remove_regular_if_exists(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("memory-symlink-rejected:{}", path.display()));
+            }
+            if !meta.is_file() {
+                return Err(format!("memory-not-regular-file:{}", path.display()));
+            }
+            std::fs::remove_file(path).map_err(|e| format!("memory-remove:{e}"))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("memory-path:{e}")),
+    }
+}
+
+pub(crate) fn read_agent_memory_in(
+    db: &crate::Database,
+    root: &str,
+    agent_id: &str,
+) -> Result<AgentMemory, String> {
+    let workspace = crate::tasks::commands::open_in(db, root)?;
+    let root_canon =
+        std::fs::canonicalize(&workspace.root).map_err(|e| format!("memory-root:{e}"))?;
+    let dir = checked_agent_memory_dir(&root_canon, agent_id)?;
+    let persona_path = checked_agent_memory_file(&root_canon, agent_id, "persona.md")?;
+    let memory_path = checked_agent_memory_file(&root_canon, agent_id, "memory.md")?;
+    let archive_path = checked_agent_memory_file(&root_canon, agent_id, "memory.archive.md")?;
+    let persona = read_memory_file_bounded(&persona_path, MAX_AGENT_MEMORY_READ_BYTES)?
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let memory = read_memory_file_bounded(&memory_path, MAX_AGENT_MEMORY_READ_BYTES)?
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let archive_chars = count_archive_chars_bounded(&archive_path, MAX_AGENT_ARCHIVE_SCAN_BYTES)?;
     Ok(AgentMemory {
-        persona: crate::super_agent::memory::read_persona(&root, &agent_id).unwrap_or_default(),
-        memory: crate::super_agent::memory::read_memory(&root, &agent_id).unwrap_or_default(),
-        archive_chars: archive.chars().count(),
+        persona,
+        memory,
+        archive_chars,
         dir: dir.to_string_lossy().into_owned(),
     })
+}
+
+pub(crate) fn save_agent_memory_in(
+    db: &crate::Database,
+    root: &str,
+    agent_id: &str,
+    persona: &str,
+    memory: &str,
+) -> Result<(), String> {
+    // 只允许写已登记的仓库：一个手误的 root 就能往任意目录建 `.phi/agents/`。
+    let workspace = crate::tasks::commands::open_in(db, root)?;
+    let root_canon =
+        std::fs::canonicalize(&workspace.root).map_err(|e| format!("memory-root:{e}"))?;
+    let dir = checked_agent_memory_dir(&root_canon, agent_id)?;
+    let persona_path = checked_agent_memory_file(&root_canon, agent_id, "persona.md")?;
+    let memory_path = checked_agent_memory_file(&root_canon, agent_id, "memory.md")?;
+
+    let needs_dir = !persona.trim().is_empty() || !memory.trim().is_empty();
+    if needs_dir {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    if persona.trim().is_empty() {
+        remove_regular_if_exists(&persona_path)?;
+    } else {
+        crate::tasks::repository::write_atomic(&persona_path, persona)?;
+    }
+    if memory.trim().is_empty() {
+        remove_regular_if_exists(&memory_path)?;
+    } else {
+        crate::tasks::repository::write_atomic(&memory_path, memory)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn router_agent_memory(
+    state: State<'_, AppState>,
+    root: String,
+    agent_id: String,
+) -> Result<AgentMemory, String> {
+    read_agent_memory_in(&state.db, &root, &agent_id)
 }
 
 /// 写回 persona / memory。空字符串 = 清空这份文件（删除）。
@@ -1147,23 +1356,7 @@ pub fn router_save_agent_memory(
     persona: String,
     memory: String,
 ) -> Result<(), String> {
-    // 只允许写已登记的仓库：一个手误的 root 就能往任意目录建 `.phi/agents/`。
-    let workspace = crate::tasks::commands::open_in(&state.db, &root)?;
-    let root = workspace.root.to_string_lossy().into_owned();
-    let dir = crate::super_agent::memory::dir(&root, &agent_id);
-    if persona.trim().is_empty() {
-        let _ = std::fs::remove_file(dir.join("persona.md"));
-    } else {
-        crate::super_agent::memory::write_persona(&root, &agent_id, &persona)?;
-    }
-    let path = dir.join("memory.md");
-    if memory.trim().is_empty() {
-        let _ = std::fs::remove_file(path);
-    } else {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        crate::tasks::repository::write_atomic(&path, &memory)?;
-    }
-    Ok(())
+    save_agent_memory_in(&state.db, &root, &agent_id, &persona, &memory)
 }
 
 /// 暂停一张卡：先停进程，再写状态。停不掉就保留运行态，避免恢复后重复派发。
@@ -2679,4 +2872,90 @@ pub fn router_question_reminder_retract(
         runtime::emit_router_updated(&app, "question-reminder-retract");
     }
     Ok(retracted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_memory_commands_enforce_workspace_registration_and_symlinks() {
+        let db = crate::Database::memory().expect("db");
+        let unreg = tempfile::tempdir().expect("unreg");
+        let unreg_root = unreg.path().to_string_lossy().into_owned();
+        assert!(
+            read_agent_memory_in(&db, &unreg_root, "lead").is_err(),
+            "unregistered workspace must be rejected by read_agent_memory_in"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let ws_tmp = tempfile::tempdir().expect("ws");
+            let ws = crate::tasks::document::initialize(ws_tmp.path(), "phi").expect("init");
+            let ws_root = ws.root.to_string_lossy().into_owned();
+            db.add_task_workspace(&ws_root).expect("register");
+
+            let outside = tempfile::tempdir().expect("outside");
+            let secret_persona = outside.path().join("persona.md");
+            let secret_mem = outside.path().join("memory.md");
+            let secret_archive = outside.path().join("memory.archive.md");
+            std::fs::write(&secret_persona, "OUTSIDE_PERSONA").expect("write p");
+            std::fs::write(&secret_mem, "OUTSIDE_MEM").expect("write m");
+            std::fs::write(&secret_archive, "OUTSIDE_ARCHIVE").expect("write a");
+
+            // 软链父目录 .phi/agents/lead 指向外部目录
+            let agents_dir = ws.root.join(".phi/agents");
+            std::fs::create_dir_all(&agents_dir).expect("mkdir agents");
+            symlink(outside.path(), agents_dir.join("lead")).expect("symlink lead");
+
+            assert!(
+                read_agent_memory_in(&db, &ws_root, "lead").is_err(),
+                "symlinked agent memory dir must be rejected on read"
+            );
+            assert!(
+                save_agent_memory_in(&db, &ws_root, "lead", "", "").is_err(),
+                "clearing symlinked agent memory dir must fail"
+            );
+            assert!(
+                save_agent_memory_in(&db, &ws_root, "lead", "evil", "evil").is_err(),
+                "writing symlinked agent memory dir must fail"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&secret_persona).expect("read p"),
+                "OUTSIDE_PERSONA"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&secret_mem).expect("read m"),
+                "OUTSIDE_MEM"
+            );
+
+            // 合法目录中：persona.md / memory.md / memory.archive.md 为软链
+            let leaf_dir = agents_dir.join("leaf");
+            std::fs::create_dir_all(&leaf_dir).expect("mkdir leaf");
+            symlink(&secret_persona, leaf_dir.join("persona.md")).expect("sym p");
+            symlink(&secret_archive, leaf_dir.join("memory.archive.md")).expect("sym a");
+            assert!(read_agent_memory_in(&db, &ws_root, "leaf").is_err());
+            assert!(save_agent_memory_in(&db, &ws_root, "leaf", "", "").is_err());
+            assert_eq!(
+                std::fs::read_to_string(&secret_persona).expect("read p2"),
+                "OUTSIDE_PERSONA"
+            );
+
+            // 正常路径往返（含中文 archive 字符计数与清空）
+            save_agent_memory_in(&db, &ws_root, "normal", "风格", "经验").expect("save normal");
+            std::fs::write(agents_dir.join("normal/memory.archive.md"), "旧记录ABC")
+                .expect("write archive");
+            let loaded = read_agent_memory_in(&db, &ws_root, "normal").expect("read normal");
+            assert_eq!(loaded.persona, "风格");
+            assert_eq!(loaded.memory, "经验");
+            assert_eq!(loaded.archive_chars, 6);
+            save_agent_memory_in(&db, &ws_root, "normal", "", "").expect("clear normal");
+            let cleared = read_agent_memory_in(&db, &ws_root, "normal").expect("read cleared");
+            assert_eq!(cleared.persona, "");
+            assert_eq!(cleared.memory, "");
+            assert_eq!(cleared.archive_chars, 6);
+        }
+    }
 }
