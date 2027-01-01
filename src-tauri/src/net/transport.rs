@@ -763,6 +763,17 @@ pub fn start_background_supervisor(db: Arc<Database>) {
 
 /// 解析远端对话请求的 `workspaceRoot`：仅允许已登记在 PC 上的工作区（防路径注入与未授权探测），
 /// 同时支持未初始化 `backlog/` 的普通已登记工作区与符号链接路径。
+fn enforce_remote_workspace_permission(
+    db: &Database,
+    remote_id: &str,
+    effective_ws: Option<&str>,
+) -> Result<(), String> {
+    if effective_ws.is_some() && !peer_can_tasks(db, remote_id) {
+        return Err("permission-denied:tasks".into());
+    }
+    Ok(())
+}
+
 fn resolve_requested_workspace(
     db: &Database,
     remote_id: &str,
@@ -770,6 +781,7 @@ fn resolve_requested_workspace(
     fallback: Option<String>,
 ) -> Result<Option<String>, String> {
     let Some(clean) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        enforce_remote_workspace_permission(db, remote_id, fallback.as_deref())?;
         return Ok(fallback);
     };
     if !peer_can_tasks(db, remote_id) {
@@ -2201,6 +2213,21 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             };
 
+            let effective_group_ws = db
+                .get_bot_thread(&thread_id)
+                .ok()
+                .flatten()
+                .and_then(|t| t.workspace_root);
+            if let Err(e) =
+                enforce_remote_workspace_permission(db, remote_id, effective_group_ws.as_deref())
+            {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e),
+                };
+            }
             if let Some(ref key) = request_id {
                 match check_or_reserve_idempotency(key, &req.id).await {
                     Ok(Some(cached)) => return cached,
@@ -2238,6 +2265,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     max_hops_override,
                     None,
                     peer_can_connectors(db, remote_id),
+                    peer_can_tasks(db, remote_id),
                 );
                 if let Some(rx) = cancel_rx {
                     tokio::select! {
@@ -2524,21 +2552,29 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .and_then(|tid| db.get_bot_thread(tid).ok().flatten())
                     .and_then(|t| t.workspace_root)
                     .or_else(|| requested_bot_ws.clone());
-                let invoke_fut = crate::bots::engine::invoke_bot_chat_with_stream_and_workspace(
-                    &app_handle,
-                    &probe_bot,
-                    &effective_system,
-                    prompt,
-                    persisted_thread_id.as_deref(),
-                    effective_ws.as_deref(),
-                );
-                if let Some(rx) = cancel_rx {
-                    tokio::select! {
-                        res = invoke_fut => Some(res),
-                        Ok(()) = rx => None,
-                    }
+                if let Err(e) =
+                    enforce_remote_workspace_permission(db, remote_id, effective_ws.as_deref())
+                {
+                    Some(Err(e))
                 } else {
-                    Some(invoke_fut.await)
+                    let allow_writes = peer_can_tasks(db, remote_id);
+                    let invoke_fut = crate::bots::engine::invoke_bot_chat_for_remote(
+                        &app_handle,
+                        &probe_bot,
+                        &effective_system,
+                        prompt,
+                        persisted_thread_id.as_deref(),
+                        effective_ws.as_deref(),
+                        allow_writes,
+                    );
+                    if let Some(rx) = cancel_rx {
+                        tokio::select! {
+                            res = invoke_fut => Some(res),
+                            Ok(()) = rx => None,
+                        }
+                    } else {
+                        Some(invoke_fut.await)
+                    }
                 }
             };
             if let Some(ref k) = run_key {
@@ -5662,6 +5698,40 @@ mod tests {
         assert_eq!(
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
             1
+        );
+    }
+
+    #[test]
+    fn chat_only_peer_cannot_inherit_fallback_workspace() {
+        let db = Database::memory().expect("mem db");
+        let peer_id = "chat-only-peer";
+        crate::net::trust::upsert_trusted_node(
+            &db,
+            crate::net::protocol::TrustedNode {
+                node_id: peer_id.into(),
+                display_name: "phone".into(),
+                platform: "ios".into(),
+                paired_at_ms: 0,
+                permissions: crate::net::protocol::NodePermissions {
+                    chat: true,
+                    tasks: false,
+                    connectors: false,
+                    terminal: false,
+                },
+                last_seen_ms: None,
+                last_rtt_ms: None,
+                last_path: None,
+            },
+        )
+        .expect("upsert");
+
+        let err = resolve_requested_workspace(&db, peer_id, None, Some("/some/ws".into()))
+            .expect_err("chat-only peer must not inherit fallback workspace");
+        assert_eq!(err, "permission-denied:tasks");
+
+        assert_eq!(
+            resolve_requested_workspace(&db, peer_id, None, None).unwrap(),
+            None
         );
     }
 
