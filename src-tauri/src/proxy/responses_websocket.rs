@@ -384,17 +384,19 @@ impl WsSession {
             "application/json".parse().expect("static header"),
         );
 
-        let fresh_identity =
-            match refresh_ws_identity(&state.db, self.identity.as_ref(), self.binding_verifier.as_ref())
-            {
-                Ok(id) => id,
-                Err(msg) => {
-                    let _ = self
-                        .send_json(&protocol_error(&msg, "authentication_error"))
-                        .await;
-                    return Err(msg);
-                }
-            };
+        let fresh_identity = match refresh_ws_identity(
+            &state.db,
+            self.identity.as_ref(),
+            self.binding_verifier.as_ref(),
+        ) {
+            Ok(id) => id,
+            Err(msg) => {
+                let _ = self
+                    .send_json(&protocol_error(&msg, "authentication_error"))
+                    .await;
+                return Err(msg);
+            }
+        };
         self.identity = fresh_identity.clone();
         let mut extensions = axum::http::Extensions::new();
         if let Some(identity) = fresh_identity.clone() {
@@ -680,9 +682,8 @@ mod tests {
                 enabled: true,
             })
             .expect("issue");
-        let verifier = super::super::ingress::BindingVerifier(crate::access::binding_verifier(
-            &issued.token,
-        ));
+        let verifier =
+            super::super::ingress::BindingVerifier(crate::access::binding_verifier(&issued.token));
         let initial = super::super::ingress::Identity {
             app: "codex",
             binding: Some(issued.binding.clone()),
@@ -696,20 +697,13 @@ mod tests {
             .unwrap()
             .execute(
                 "UPDATE ingress_bindings SET payload=?2 WHERE id=?1",
-                rusqlite::params![
-                    tightened.id,
-                    serde_json::to_string(&tightened).unwrap()
-                ],
+                rusqlite::params![tightened.id, serde_json::to_string(&tightened).unwrap()],
             )
             .expect("tighten");
         let refreshed =
             super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).expect("still valid");
         assert_eq!(
-            refreshed
-                .unwrap()
-                .binding
-                .unwrap()
-                .allowed_groups,
+            refreshed.unwrap().binding.unwrap().allowed_groups,
             vec!["g1".to_string()]
         );
 

@@ -142,6 +142,24 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     };
     vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
     vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    vi.spyOn(botsApi, "engineCatalog").mockResolvedValue([
+      {
+        id: "codex",
+        label: "Codex",
+        activeModel: "gpt-5.3-codex",
+        availableModels: [],
+        configured: true,
+        nodeId: "local",
+      },
+      {
+        id: "gemini",
+        label: "Gemini CLI",
+        activeModel: "gemini-2.5-pro",
+        availableModels: [],
+        configured: true,
+        nodeId: "local",
+      },
+    ]);
     vi.spyOn(superAgentApi, "agentModels").mockImplementation(async (appId) =>
       appId === "gemini"
         ? { models: ["gemini-2.5-pro"], overridable: true }
@@ -174,7 +192,11 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.click(geminiItem);
 
     await waitFor(() => {
-      expect(onUpdateBotEngine).toHaveBeenCalledWith(bot, "gemini", null);
+      expect(onUpdateBotEngine).toHaveBeenCalledWith(
+        { ...bot, reasoningEffort: null },
+        "gemini",
+        null,
+      );
     });
     expect(trigger.textContent).toContain("Gemini CLI");
   });
@@ -222,7 +244,7 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
         id: "codex",
         label: "Codex",
         activeModel: "gpt-5.3-codex",
-        availableModels: ["gpt-5.3-codex"],
+        availableModels: [],
         configured: true,
         nodeId: "local",
       },
@@ -263,7 +285,7 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
 
     await waitFor(() => {
       expect(onUpdateBotEngine).toHaveBeenCalledWith(
-        bot,
+        { ...bot, reasoningEffort: null },
         "claude",
         "claude-sonnet-4-6",
       );
@@ -322,6 +344,24 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     };
     vi.spyOn(botsApi, "listThreads").mockResolvedValue([thread]);
     vi.spyOn(botsApi, "listMessages").mockResolvedValue([]);
+    vi.spyOn(botsApi, "engineCatalog").mockResolvedValue([
+      {
+        id: "claude",
+        label: "Claude Code",
+        activeModel: "claude-opus-4-6",
+        availableModels: ["claude-opus-4-6"],
+        configured: true,
+        nodeId: "local",
+      },
+      {
+        id: "codex",
+        label: "Codex",
+        activeModel: "gpt-5.3-codex",
+        availableModels: [],
+        configured: true,
+        nodeId: "local",
+      },
+    ]);
     vi.spyOn(superAgentApi, "agentModels").mockResolvedValue({
       models: ["gpt-5.3-codex"],
       overridable: true,
@@ -354,7 +394,11 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.click(codexItem);
 
     await waitFor(() => {
-      expect(onUpdateBotEngine).toHaveBeenCalledWith(leadBot, "codex", null);
+      expect(onUpdateBotEngine).toHaveBeenCalledWith(
+        { ...leadBot, reasoningEffort: null },
+        "codex",
+        null,
+      );
     });
     expect(trigger.textContent).toContain("Codex");
   });
