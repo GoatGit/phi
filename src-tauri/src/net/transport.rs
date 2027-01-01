@@ -4310,8 +4310,12 @@ async fn handle_extended_op(
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
             let root = s("root");
-            let rel = s("path");
-            let content = p.get("content").and_then(Value::as_str).unwrap_or("");
+            let rel = s("path").to_string();
+            let content = p
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if content.len() > 1024 * 1024 {
                 return Some(mesh_err(id, "file-too-large"));
             }
@@ -4319,29 +4323,14 @@ async fn handle_extended_op(
                 Ok(ws) => ws.root,
                 Err(e) => return Some(mesh_err(id, e)),
             };
-            let target = match resolve_workspace_subpath(&ws_root, rel) {
-                Ok(t) => t,
-                Err(e) => return Some(mesh_err(id, e)),
-            };
-            let canon_ws_root = ws_root.canonicalize().unwrap_or_else(|_| ws_root.clone());
-            if is_sensitive_write_target(&canon_ws_root, &target) {
-                return Some(mesh_err(id, "permission-denied:sensitive-path"));
-            }
-            let write_res = (|| -> Result<(), String> {
-                let parent = target.parent().ok_or_else(|| "invalid-path".to_string())?;
-                let tmp = parent.join(format!(".phi-write-{}.tmp", uuid::Uuid::new_v4()));
-                std::fs::write(&tmp, content).map_err(|e| {
-                    let _ = std::fs::remove_file(&tmp);
-                    format!("写入失败：{e}")
-                })?;
-                if let Err(e) = std::fs::rename(&tmp, &target) {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(format!("写入失败：{e}"));
-                }
-                Ok(())
-            })();
+            let write_res = tokio::task::spawn_blocking(move || {
+                remote_fs_write(&ws_root, &rel, &content)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
             Some(match write_res {
-                Ok(()) => mesh_ok(id, json!({ "saved": true, "path": rel })),
+                Ok(()) => mesh_ok(id, json!({ "saved": true, "path": s("path") })),
                 Err(e) => mesh_err(id, e),
             })
         }
@@ -4416,6 +4405,78 @@ async fn handle_extended_op(
 }
 
 /// 阻止远端 `fs.write` 覆写 git 元数据、任务账本、环境密钥与编辑器执行配置。
+fn remote_fs_write(ws_root: &std::path::Path, rel: &str, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    let canon_ws_root = ws_root
+        .canonicalize()
+        .map_err(|e| format!("无法访问工作区目录：{e}"))?;
+    let clean = rel.trim().trim_start_matches(['/', '\\']);
+    if clean.is_empty() || clean == "." {
+        return Err("invalid-path".into());
+    }
+    let rel_path = std::path::Path::new(clean);
+    let mut cur = canon_ws_root.clone();
+    let mut components = Vec::new();
+    for comp in rel_path.components() {
+        match comp {
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::ParentDir => return Err("path-outside-workspace".into()),
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(seg) => components.push(seg),
+        }
+    }
+    if components.is_empty() {
+        return Err("invalid-path".into());
+    }
+    for (idx, seg) in components.iter().enumerate() {
+        cur.push(seg);
+        let is_leaf = idx + 1 == components.len();
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("permission-denied:symlink-target".into());
+                }
+                if is_leaf && !meta.is_file() {
+                    return Err("target-is-not-file".into());
+                }
+                if !is_leaf && !meta.is_dir() {
+                    return Err("invalid-path".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(format!("读取文件信息失败：{e}")),
+        }
+    }
+    let raw_joined = canon_ws_root.join(rel_path);
+    if is_sensitive_write_target(&canon_ws_root, &raw_joined) {
+        return Err("permission-denied:sensitive-path".into());
+    }
+    let target = resolve_workspace_subpath(ws_root, rel)?;
+    if is_sensitive_write_target(&canon_ws_root, &target) {
+        return Err("permission-denied:sensitive-path".into());
+    }
+    let parent = target.parent().ok_or_else(|| "invalid-path".to_string())?;
+    let tmp = parent.join(format!(".phi-write-{}.tmp", uuid::Uuid::new_v4()));
+    let write_res = (|| -> Result<(), String> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| format!("写入失败：{e}"))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("写入失败：{e}"))?;
+        file.sync_all().map_err(|e| format!("写入失败：{e}"))?;
+        drop(file);
+        std::fs::rename(&tmp, &target).map_err(|e| format!("写入失败：{e}"))?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_res
+}
+
 fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path::Path) -> bool {
     let Ok(rel) = canon_target.strip_prefix(ws_root) else {
         return true;
@@ -4431,15 +4492,29 @@ fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path
                 | ".cargo"
                 | ".worktrees"
                 | ".vscode"
+                | ".phi"
+                | ".claude"
+                | ".cursor"
+                | ".codex"
+                | ".mcp.json"
+                | "agents.md"
+                | "gemini.md"
                 | "backlog"
                 | ".backlog"
                 | "backlog.config.yml"
                 | "backlog.config.yaml"
                 | ".env"
+                | ".envrc"
+                | ".gitmodules"
+                | ".gitattributes"
+                | ".pre-commit-config.yaml"
                 | ".npmrc"
                 | "build.rs"
                 | "cargo.toml"
+                | "cargo.lock"
                 | "package.json"
+                | "pnpm-lock.yaml"
+                | "pyproject.toml"
                 | "makefile"
         ) || lower.starts_with(".env.")
     })
@@ -5579,5 +5654,69 @@ mod tests {
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
             1
         );
+    }
+
+    #[test]
+    fn fs_write_blocks_phi_agent_configs_and_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canon");
+        for blocked in [
+            ".phi/agents/lead/persona.md",
+            ".phi/agents/lead/memory.md",
+            ".mcp.json",
+            ".claude/settings.json",
+            ".cursor/rules.mdc",
+            ".codex/config.toml",
+            "AGENTS.md",
+            "GEMINI.md",
+            ".envrc",
+            ".gitmodules",
+            ".gitattributes",
+            ".pre-commit-config.yaml",
+            "pyproject.toml",
+            "Cargo.lock",
+            "pnpm-lock.yaml",
+        ] {
+            assert!(
+                is_sensitive_write_target(&root, &root.join(blocked)),
+                "expected blocked: {blocked}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let real_target = root.join("target.txt");
+            std::fs::write(&real_target, "ORIGINAL").expect("write target");
+            symlink(&real_target, root.join("link.txt")).expect("symlink leaf");
+            assert!(
+                remote_fs_write(&root, "link.txt", "OVERWRITE").is_err(),
+                "remote fs.write must refuse overwriting a symlink"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&real_target).expect("read target"),
+                "ORIGINAL"
+            );
+
+            // 软链父目录
+            let real_dir = root.join("real_dir");
+            std::fs::create_dir_all(&real_dir).expect("mkdir");
+            std::fs::write(real_dir.join("inside.txt"), "SAFE").expect("write inside");
+            symlink(&real_dir, root.join("sym_dir")).expect("symlink dir");
+            assert!(
+                remote_fs_write(&root, "sym_dir/inside.txt", "EVIL").is_err(),
+                "remote fs.write must refuse writing through symlinked parent dir"
+            );
+            assert_eq!(
+                std::fs::read_to_string(real_dir.join("inside.txt")).expect("read inside"),
+                "SAFE"
+            );
+
+            // 正常文件写入仍可用
+            let normal = root.join("notes.txt");
+            std::fs::write(&normal, "before").expect("write normal");
+            remote_fs_write(&root, "notes.txt", "after").expect("write normal ok");
+            assert_eq!(std::fs::read_to_string(&normal).expect("read normal"), "after");
+        }
     }
 }
