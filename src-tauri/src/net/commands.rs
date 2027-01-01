@@ -2064,7 +2064,9 @@ mod peer_call_allowlist_tests {
         let peer_id = iroh::SecretKey::from_bytes(&[2u8; 32]).public().to_string();
         let other_id = iroh::SecretKey::from_bytes(&[3u8; 32]).public().to_string();
 
-        assert!(super::validate_paired_peer_node_id("not-an-endpoint-id", &local_id, None).is_err());
+        assert!(
+            super::validate_paired_peer_node_id("not-an-endpoint-id", &local_id, None).is_err()
+        );
         assert!(super::validate_paired_peer_node_id(&local_id, &local_id, None).is_err());
         assert!(super::validate_paired_peer_node_id(&peer_id, &local_id, Some(&other_id)).is_err());
         assert_eq!(
