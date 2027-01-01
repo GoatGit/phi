@@ -2034,7 +2034,8 @@ async fn send_message_with_attachments_impl(
     .await
     .unwrap_or((None, None, None));
 
-    let mut settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
+    let mut settings =
+        ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
     if !allow_connectors {
         for agent in &mut settings.agents {
             enforce_remote_connector_policy(agent, false);

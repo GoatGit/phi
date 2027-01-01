@@ -4323,12 +4323,11 @@ async fn handle_extended_op(
                 Ok(ws) => ws.root,
                 Err(e) => return Some(mesh_err(id, e)),
             };
-            let write_res = tokio::task::spawn_blocking(move || {
-                remote_fs_write(&ws_root, &rel, &content)
-            })
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r);
+            let write_res =
+                tokio::task::spawn_blocking(move || remote_fs_write(&ws_root, &rel, &content))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
             Some(match write_res {
                 Ok(()) => mesh_ok(id, json!({ "saved": true, "path": s("path") })),
                 Err(e) => mesh_err(id, e),
@@ -5640,8 +5639,7 @@ mod tests {
             allowed_connector_ids: None,
             ..Default::default()
         };
-        let (denied_bot, _, _) =
-            build_remote_invoke_bot(Some(real.clone()), None, None, "", false);
+        let (denied_bot, _, _) = build_remote_invoke_bot(Some(real.clone()), None, None, "", false);
         assert_eq!(denied_bot.allowed_connector_ids, Some(Vec::new()));
         assert!(
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &denied_bot)
@@ -5716,7 +5714,10 @@ mod tests {
             let normal = root.join("notes.txt");
             std::fs::write(&normal, "before").expect("write normal");
             remote_fs_write(&root, "notes.txt", "after").expect("write normal ok");
-            assert_eq!(std::fs::read_to_string(&normal).expect("read normal"), "after");
+            assert_eq!(
+                std::fs::read_to_string(&normal).expect("read normal"),
+                "after"
+            );
         }
     }
 }
