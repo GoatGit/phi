@@ -37,6 +37,9 @@ struct Active {
     binding: Option<crate::access::Binding>,
     bot_id: Option<String>,
     attempt: Mutex<Option<u64>>,
+    /// 记录已由 UsageReporter 标记为非 completed（incomplete/failed/interrupted）的 attempt，
+    /// 防止外层响应体观察器在转换协议剥离 status 后把 usage_complete 覆写回 true。
+    incomplete_attempts: Mutex<std::collections::HashSet<u64>>,
     /// 外部接入密钥的请求会额外写一条用量明细，供用量页按密钥统计。
     logging: bool,
     started: std::time::Instant,
@@ -129,6 +132,11 @@ impl UsageReporter {
 
     fn report_as(&self, app: &str, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
         let usage_complete = state == "completed";
+        if !usage_complete {
+            if let Ok(mut set) = self.active.incomplete_attempts.lock() {
+                set.insert(self.no);
+            }
+        }
         persist(
             &self.active.db,
             self.active.db.ledger_settle_observed(
@@ -447,6 +455,12 @@ impl Completion {
         let active = &self.active;
         let no = *active.attempt.lock().map_err(|_| storage_error())?;
         if let Some(no) = no {
+            let reported_incomplete = active
+                .incomplete_attempts
+                .lock()
+                .map_err(|_| storage_error())?
+                .contains(&no);
+            let usage_complete = self.usage_complete && !reported_incomplete;
             persist(
                 &active.db,
                 active.db.ledger_settle_observed(
@@ -456,7 +470,7 @@ impl Completion {
                     None,
                     self.observed.take().map(|u| normalized(&active.app, u)),
                     self.committed,
-                    self.usage_complete,
+                    usage_complete,
                 ),
             )?;
             // 账本结算成功后再写展示用的用量行；失败不影响请求结果。
@@ -542,6 +556,7 @@ where
         binding: identity.binding.clone(),
         bot_id,
         attempt: Mutex::new(None),
+        incomplete_attempts: Mutex::new(std::collections::HashSet::new()),
         logging,
         started: std::time::Instant::now(),
     });
@@ -970,6 +985,11 @@ mod tests {
                         .get("x-test-state")
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or("interrupted");
+                    let with_usage = req
+                        .headers()
+                        .get("x-test-body")
+                        .and_then(|v| v.to_str().ok())
+                        == Some("usage");
                     context("m", "s").unwrap();
                     begin(
                         &Provider::with_id("p".into(), "Provider".into(), Value::Null, None),
@@ -987,7 +1007,15 @@ mod tests {
                             mode,
                         )
                         .unwrap();
-                    Json(serde_json::json!({"ok": true}))
+                    if with_usage {
+                        Json(serde_json::json!({
+                            "id": "chatcmpl-incomplete",
+                            "object": "chat.completion",
+                            "usage": {"prompt_tokens": 12, "completion_tokens": 0, "total_tokens": 12}
+                        }))
+                    } else {
+                        Json(serde_json::json!({"ok": true}))
+                    }
                 }),
             )
             .layer(axum::middleware::from_fn_with_state(state.clone(), observe))
@@ -1030,5 +1058,57 @@ mod tests {
         assert_eq!(by_state.get("failed"), Some(&false));
         assert_eq!(by_state.get("completed"), Some(&true));
         assert_eq!(page.totals.unknown_usage, 2);
+
+        // Regression (#252): when the outer observer parses usage from the translated
+        // chat.completion body after UsageReporter already recorded interrupted/failed,
+        // it must not flip usage_complete back to true.
+        let mut by_state_usage = std::collections::HashMap::new();
+        for mode in ["interrupted", "failed"] {
+            let response = router
+                .call(
+                    HttpRequest::builder()
+                        .method("POST")
+                        .uri("/v1/chat/completions")
+                        .header("authorization", format!("Bearer {}", issued.token))
+                        .header("content-type", "application/json")
+                        .header("x-test-state", mode)
+                        .header("x-test-body", "usage")
+                        .body(Body::from(serde_json::json!({"model": "m"}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+        }
+        let page2 = db
+            .ledger_page(crate::ledger::LedgerQuery::default())
+            .unwrap();
+        assert_eq!(page2.totals.attempts, 5);
+        for item in page2.records {
+            for attempt in db.ledger_attempts(&item.id).unwrap() {
+                if attempt.state != "completed" {
+                    by_state_usage
+                        .entry(attempt.state.clone())
+                        .or_insert_with(Vec::new)
+                        .push(attempt.usage_complete);
+                }
+            }
+        }
+        assert!(
+            by_state_usage
+                .get("interrupted")
+                .is_some_and(|v| v.iter().all(|c| !c)),
+            "interrupted attempts must stay incomplete: {by_state_usage:?}"
+        );
+        assert!(
+            by_state_usage
+                .get("failed")
+                .is_some_and(|v| v.iter().all(|c| !c)),
+            "failed attempts must stay incomplete: {by_state_usage:?}"
+        );
+        assert_eq!(page2.totals.unknown_usage, 4);
     }
 }
