@@ -1185,6 +1185,12 @@ fn expand(
             }
         }
     }
+    // 显式点名模型在裁剪 attempt_limit 前置顶，避免 failover=false 或超限成员被误裁后路由到错误模型。
+    let wanted = policy.request_model.trim();
+    if !wanted.is_empty() {
+        decision.candidates[start..]
+            .sort_by_key(|candidate| !candidate.model.eq_ignore_ascii_case(wanted));
+    }
     let limit = if g.failover {
         g.max_attempts as usize
     } else {

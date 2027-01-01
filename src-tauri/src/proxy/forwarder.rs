@@ -417,6 +417,27 @@ pub struct RequestForwarder {
     plugin_runtime: Option<Arc<crate::plugin::PluginRuntime>>,
 }
 
+fn rewrite_gemini_routed_endpoint(endpoint: &str, model: &str) -> String {
+    let (path, query) = match endpoint.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (endpoint, None),
+    };
+    let Some(idx) = path.find("models/") else {
+        return endpoint.to_string();
+    };
+    let model_start = idx + "models/".len();
+    let tail = &path[model_start..];
+    let model_len = tail.find(':').unwrap_or(tail.len());
+    if model_len == 0 {
+        return endpoint.to_string();
+    }
+    let rewritten_path = format!("{}{}{}", &path[..model_start], model, &tail[model_len..]);
+    match query {
+        Some(q) => format!("{rewritten_path}?{q}"),
+        None => rewritten_path,
+    }
+}
+
 impl RequestForwarder {
     /// 预防式 media 降级：发送前对 text-only 模型把图片块替换为标记。
     ///
@@ -1553,14 +1574,7 @@ impl RequestForwarder {
             .and_then(|r| r.models.get(&provider.id))
         {
             if matches!(app_type, AppType::Gemini | AppType::Antigravity) {
-                if let Some(old) = super::handler_context::extract_gemini_model_from_path(endpoint)
-                {
-                    routed_endpoint = endpoint.replace("%2F", "/").replace("%2f", "/").replacen(
-                        &format!("models/{old}"),
-                        &format!("models/{model}"),
-                        1,
-                    );
-                }
+                routed_endpoint = rewrite_gemini_routed_endpoint(endpoint, model);
             } else {
                 routed_body["model"] = serde_json::json!(model);
             }
@@ -8894,5 +8908,23 @@ mod tests {
             assert!(third.allowed && third.used_half_open_permit);
             drop(HalfOpenPermitGuard::new(Some(third_breaker), true));
         }
+    }
+
+    #[test]
+    fn gemini_routed_endpoint_rewrite_does_not_decode_percent2f_elsewhere() {
+        let endpoint = "/v1beta/models/group%2Fprod:generateContent/..%2F..%2Fadmin?cb=a%2Fb";
+        let got = super::rewrite_gemini_routed_endpoint(endpoint, "gemini-2.5-pro");
+        assert_eq!(
+            got,
+            "/v1beta/models/gemini-2.5-pro:generateContent/..%2F..%2Fadmin?cb=a%2Fb"
+        );
+        // Also works for unencoded group alias and no query string.
+        assert_eq!(
+            super::rewrite_gemini_routed_endpoint(
+                "/v1beta/models/group/prod:streamGenerateContent",
+                "gemini-2.5-flash"
+            ),
+            "/v1beta/models/gemini-2.5-flash:streamGenerateContent"
+        );
     }
 }
