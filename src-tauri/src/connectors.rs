@@ -6,7 +6,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -215,8 +215,11 @@ fn validate_http_url(raw: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("URL 不能为空".into());
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+    if trimmed.chars().any(char::is_control) {
+        return Err("URL 含非法控制字符".into());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "URL 格式无效".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return Err("仅支持 http:// 或 https:// 协议".into());
     }
     Ok(trimmed.to_string())
@@ -277,18 +280,16 @@ fn refresh_managed_child() -> (bool, Option<u32>, u16) {
 }
 
 fn is_loopback_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("http://")
-        .or_else(|| lower.strip_prefix("https://"))
-        .unwrap_or(&lower);
-    let host = rest.split('/').next().unwrap_or(rest);
-    let host_only = if let Some(after_open) = host.strip_prefix('[') {
-        after_open.split(']').next().unwrap_or(host)
-    } else {
-        host.split(':').next().unwrap_or(host)
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
     };
-    matches!(host_only, "127.0.0.1" | "localhost" | "::1")
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    matches!(
+        parsed.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+    )
 }
 
 fn build_connector_http_client(
@@ -1242,7 +1243,7 @@ fn embedded_slot() -> &'static Mutex<EmbeddedOpenConnectorRuntime> {
     })
 }
 
-fn resolve_phi_node_binary(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn resolve_phi_node_binary(app: &AppHandle) -> Option<PathBuf> {
     let exe_name = if cfg!(target_os = "windows") {
         "phi-node.exe"
     } else {
@@ -1277,7 +1278,7 @@ fn resolve_phi_node_binary(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn resolve_embedded_sidecar_script(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn resolve_embedded_sidecar_script(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(res_dir) = app.path().resource_dir() {
         let bundled = res_dir
             .join("sidecar-connectors")
@@ -1298,7 +1299,7 @@ fn resolve_embedded_sidecar_script(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
-fn read_embedded_secrets(data_dir: &PathBuf) -> Option<EmbeddedSecrets> {
+fn read_embedded_secrets(data_dir: &Path) -> Option<EmbeddedSecrets> {
     let path = data_dir.join(".phi-secrets.json");
     let raw = std::fs::read_to_string(path).ok()?;
     let val = serde_json::from_str::<Value>(&raw).ok()?;
@@ -1308,6 +1309,11 @@ fn read_embedded_secrets(data_dir: &PathBuf) -> Option<EmbeddedSecrets> {
     })
 }
 
+fn embedded_spawn_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecrets), String> {
     let data_dir = dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -1315,10 +1321,8 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
         .join("open-connector");
     let port = EMBEDDED_OPENCONNECTOR_PORT;
     let health_url = format!("http://127.0.0.1:{port}/health");
-
-    // 1. 若已在运行且健康，直接复用
-    let already_alive = probe_http_url(&health_url).await.reachable;
-    if already_alive {
+    let _spawn_guard = embedded_spawn_lock().lock().await;
+    if probe_http_url(&health_url).await.reachable {
         if let Some(secrets) = read_embedded_secrets(&data_dir) {
             if let Ok(mut slot) = embedded_slot().lock() {
                 slot.data_dir = Some(data_dir);
@@ -1330,24 +1334,19 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
             return Ok((port, secrets));
         }
     }
-
     let node_bin =
         resolve_phi_node_binary(app).ok_or_else(|| "未找到内置 phi-node 运行时".to_string())?;
     let script = resolve_embedded_sidecar_script(app)
         .ok_or_else(|| "未找到内嵌 sidecar-connectors/src/server.mjs".to_string())?;
-
     let _ = std::fs::create_dir_all(&data_dir);
-
     let need_spawn = {
         let Ok(mut slot) = embedded_slot().lock() else {
             return Err("内嵌 OpenConnector 状态锁异常".into());
         };
-        match slot.child.as_mut() {
-            Some(c) => !matches!(c.try_wait(), Ok(None)),
-            None => true,
-        }
+        slot.child
+            .as_mut()
+            .is_none_or(|c| !matches!(c.try_wait(), Ok(None)))
     };
-
     if need_spawn {
         let child = Command::new(&node_bin)
             .arg(&script)
@@ -1364,8 +1363,6 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
             slot.data_dir = Some(data_dir.clone());
         }
     }
-
-    // 最多等待 ~6 秒直到健康检查通过
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(300)).await;
         if probe_http_url(&health_url).await.reachable {
@@ -1380,7 +1377,12 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
             }
         }
     }
-
+    if let Ok(mut slot) = embedded_slot().lock() {
+        if let Some(mut stale) = slot.child.take() {
+            let _ = stale.kill();
+            let _ = stale.wait();
+        }
+    }
     Err("内嵌 OpenConnector 启动超时，请重试".into())
 }
 
@@ -1813,33 +1815,16 @@ pub async fn openconnector_catalog(
     let mut filtered: Vec<EmbeddedCatalogItem> = all_items
         .iter()
         .filter(|item| {
-            match f.as_str() {
-                "featured" => {
-                    if !item.featured {
-                        return false;
-                    }
-                }
-                "connected" => {
-                    if !item.connected {
-                        return false;
-                    }
-                }
-                "no_auth" => {
-                    if !item.auth_types.iter().any(|t| t == "no_auth") {
-                        return false;
-                    }
-                }
-                "api_key" => {
-                    if !item.auth_types.iter().any(|t| t == "api_key") {
-                        return false;
-                    }
-                }
-                "oauth2" | "oauth" => {
-                    if !item.auth_types.iter().any(|t| t.contains("oauth")) {
-                        return false;
-                    }
-                }
-                _ => {}
+            let passes_filter = match f.as_str() {
+                "featured" => item.featured,
+                "connected" => item.connected,
+                "no_auth" => item.auth_types.iter().any(|t| t == "no_auth"),
+                "api_key" => item.auth_types.iter().any(|t| t == "api_key"),
+                "oauth2" | "oauth" => item.auth_types.iter().any(|t| t.contains("oauth")),
+                _ => true,
+            };
+            if !passes_filter {
+                return false;
             }
             if q.is_empty() {
                 return true;
@@ -2000,7 +1985,7 @@ pub struct OAuthStartResult {
     pub message: String,
 }
 
-fn find_gh_binary() -> Option<PathBuf> {
+pub(crate) fn find_gh_binary() -> Option<PathBuf> {
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
             for name in ["gh", "gh.exe"] {
@@ -2051,19 +2036,81 @@ fn read_gh_token(gh_bin: &PathBuf) -> Result<String, String> {
     Ok(token)
 }
 
+fn validate_oauth_endpoint(raw: &str) -> Result<String, String> {
+    let checked = validate_http_url(raw)?;
+    let parsed = url::Url::parse(&checked).map_err(|_| "URL 格式无效".to_string())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("OAuth 端点不允许包含用户名或密码".into());
+    }
+    let host = parsed.host_str().unwrap_or_default();
+    let host_unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    let is_loopback = host_unbracketed.eq_ignore_ascii_case("localhost")
+        || host_unbracketed
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if parsed.scheme() != "https" && !is_loopback {
+        return Err("非本地 OAuth 端点必须使用 https://".into());
+    }
+    Ok(checked)
+}
+
+fn escape_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+async fn probe_broker_pool(origin: &str, prov: &str) -> Result<Option<String>, String> {
+    let health_url = format!("{origin}/health");
+    let Ok(client) = build_connector_http_client(&health_url, PROBE_TIMEOUT) else {
+        return Ok(None);
+    };
+    let resp = client.get(&health_url).send().await.map_err(|_| {
+        format!("无法连接 OAuth Broker（{origin}），请确认 Worker 已部署并绑定域名。")
+    })?;
+    let Ok(val) = resp.json::<Value>().await else {
+        return Ok(None);
+    };
+    let configured_direct = val
+        .get("configuredProviders")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().any(|v| v.as_str() == Some(prov)))
+        .unwrap_or(false);
+    if configured_direct {
+        return Ok(None);
+    }
+    if let Some(pool) = val
+        .get("configuredPools")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_str)
+    {
+        return Ok(Some(pool.to_string()));
+    }
+    Err(format!(
+        "OAuth Broker ({origin}) 在线，但尚未配置 {prov} 的自建密钥或上游托管池（Composio/Pipedream）。"
+    ))
+}
+
 fn open_system_browser(url: &str) -> Result<(), String> {
+    let url = validate_http_url(url)?;
     #[cfg(target_os = "macos")]
     {
         Command::new("open")
-            .arg(url)
+            .arg(&url)
             .spawn()
             .map_err(|e| format!("打开浏览器失败：{e}"))?;
         Ok(())
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", "start", "", url])
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
             .spawn()
             .map_err(|e| format!("打开浏览器失败：{e}"))?;
         Ok(())
@@ -2071,7 +2118,7 @@ fn open_system_browser(url: &str) -> Result<(), String> {
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         Command::new("xdg-open")
-            .arg(url)
+            .arg(&url)
             .spawn()
             .map_err(|e| format!("打开浏览器失败：{e}"))?;
         Ok(())
@@ -2189,8 +2236,12 @@ pub async fn connector_connect_github_via_gh(
 
 fn build_oauth_result_html(ok: bool, title: &str, detail: &str) -> Html<String> {
     let color = if ok { "#16a34a" } else { "#dc2626" };
+    let title = escape_html(title);
+    let detail = escape_html(detail);
     Html(format!(
-        "<!doctype html><html lang='zh'><meta charset='utf-8'><title>{title}</title>\
+        "<!doctype html><html lang='zh'><head><meta charset='utf-8'>\
+         <meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\">\
+         <title>{title}</title></head>\
          <body style='font-family:-apple-system,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'>\
          <div style='max-width:420px;text-align:center;padding:32px;border:1px solid #333;border-radius:16px;background:#1a1a1d'>\
          <h2 style='margin:0 0 12px;color:{color}'>{title}</h2>\
@@ -2218,6 +2269,13 @@ pub async fn connector_oauth_broker_start(
     apps: Option<McpApps>,
 ) -> Result<OAuthStartResult, String> {
     let prov = provider.trim().to_ascii_lowercase();
+    if prov.is_empty()
+        || !prov
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("无效的连接器标识".into());
+    }
     let origin = broker_origin
         .as_deref()
         .map(str::trim)
@@ -2225,7 +2283,7 @@ pub async fn connector_oauth_broker_start(
         .unwrap_or(DEFAULT_OAUTH_BROKER_ORIGIN)
         .trim_end_matches('/')
         .to_string();
-    validate_http_url(&origin)?;
+    validate_oauth_endpoint(&origin)?;
 
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
@@ -2238,49 +2296,18 @@ pub async fn connector_oauth_broker_start(
     let callback_url = format!("http://127.0.0.1:{port}/callback");
 
     // 检查 Broker 是否在线：优先走自建 OAuth App，若未配置则自动回退到已激活的托管池（如 composio）
-    let mut use_pool: Option<String> = None;
-    let health_url = format!("{origin}/health");
-    if let Ok(client) = build_connector_http_client(&health_url, PROBE_TIMEOUT) {
-        if let Ok(resp) = client.get(&health_url).send().await {
-            if let Ok(val) = resp.json::<Value>().await {
-                let configured_direct = val
-                    .get("configuredProviders")
-                    .and_then(Value::as_array)
-                    .map(|arr| arr.iter().any(|v| v.as_str() == Some(prov.as_str())))
-                    .unwrap_or(false);
-                if !configured_direct {
-                    if let Some(pool) = val
-                        .get("configuredPools")
-                        .and_then(Value::as_array)
-                        .and_then(|arr| arr.first())
-                        .and_then(Value::as_str)
-                    {
-                        use_pool = Some(pool.to_string());
-                    } else {
-                        return Ok(OAuthStartResult {
-                            started: false,
-                            auth_url: None,
-                            callback_url: None,
-                            mode: "broker".into(),
-                            message: format!(
-                                "OAuth Broker ({origin}) 在线，但尚未配置 {prov} 的自建密钥或上游托管池（Composio/Pipedream）。"
-                            ),
-                        });
-                    }
-                }
-            }
-        } else {
+    let use_pool = match probe_broker_pool(&origin, &prov).await {
+        Ok(pool) => pool,
+        Err(message) => {
             return Ok(OAuthStartResult {
                 started: false,
                 auth_url: None,
                 callback_url: None,
                 mode: "broker".into(),
-                message: format!(
-                    "无法连接 OAuth Broker（{origin}），请确认 Worker 已部署并绑定域名。"
-                ),
+                message,
             });
         }
-    }
+    };
 
     let (auth_mode, auth_url) = if let Some(ref pool) = use_pool {
         (
@@ -2327,14 +2354,14 @@ pub async fn connector_oauth_broker_start(
             let app_handle = app_for_cb.clone();
             let done_slot = done_slot.clone();
             async move {
+                let got_state = q.state.unwrap_or_default();
+                if !constant_time_eq(got_state.as_bytes(), exp_state.as_bytes()) {
+                    return build_oauth_result_html(false, "授权校验失败", "state 不匹配，已拦截本次回调。");
+                }
                 if let Ok(mut guard) = done_slot.lock() {
                     if let Some(tx) = guard.take() {
                         let _ = tx.send(());
                     }
-                }
-                let got_state = q.state.unwrap_or_default();
-                if !constant_time_eq(got_state.as_bytes(), exp_state.as_bytes()) {
-                    return build_oauth_result_html(false, "授权校验失败", "state 不匹配，已拦截本次回调。");
                 }
                 if let Some(err) = q.error {
                     return build_oauth_result_html(false, "授权未完成", &format!("上游返回：{err}"));
@@ -2363,12 +2390,24 @@ pub async fn connector_oauth_broker_start(
                 };
                 let server_id = format!("connector-{prov_name}");
                 let server_spec = match prov_name.as_str() {
-                    "github" => json!({
-                        "type": "stdio",
-                        "command": "npx",
-                        "args": ["-y", "@modelcontextprotocol/server-github"],
-                        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": token }
-                    }),
+                    "github" => {
+                        #[cfg(target_os = "windows")]
+                        let (cmd, args) = (
+                            "cmd",
+                            vec!["/c", "npx", "-y", "@modelcontextprotocol/server-github"],
+                        );
+                        #[cfg(not(target_os = "windows"))]
+                        let (cmd, args) = (
+                            "npx",
+                            vec!["-y", "@modelcontextprotocol/server-github"],
+                        );
+                        json!({
+                            "type": "stdio",
+                            "command": cmd,
+                            "args": args,
+                            "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": token }
+                        })
+                    }
                     "linear" => json!({
                         "type": "http",
                         "url": "https://mcp.linear.app/mcp",
@@ -2376,7 +2415,11 @@ pub async fn connector_oauth_broker_start(
                     }),
                     _ => json!({
                         "type": "http",
-                        "url": format!("https://phi-oauth.semibot.ai/oauth/{prov_name}/mcp"),
+                        "url": format!(
+                            "{}/oauth/{}/mcp",
+                            origin_cb.trim_end_matches('/'),
+                            percent_encode(&prov_name)
+                        ),
                         "headers": { "Authorization": format!("Bearer {token}") }
                     }),
                 };
@@ -2437,15 +2480,24 @@ pub async fn connector_mcp_dcr_oauth_start(
     mcp_url: String,
     apps: Option<McpApps>,
 ) -> Result<OAuthStartResult, String> {
-    let checked = validate_http_url(&mcp_url)?;
-    let origin = checked
-        .find("://")
-        .and_then(|idx| {
-            let rest = &checked[idx + 3..];
-            let end = rest.find('/').unwrap_or(rest.len());
-            Some(format!("{}{}", &checked[..idx + 3], &rest[..end]))
-        })
+    if !connector_id.starts_with("connector-")
+        || connector_id.len() <= "connector-".len()
+        || !connector_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("无效的连接器 ID（必须以 connector- 开头）".into());
+    }
+    let checked = validate_oauth_endpoint(&mcp_url)?;
+    let parsed_origin =
+        url::Url::parse(&checked).map_err(|_| "无法解析 MCP URL 域名".to_string())?;
+    let host = parsed_origin
+        .host_str()
         .ok_or_else(|| "无法解析 MCP URL 域名".to_string())?;
+    let origin = match parsed_origin.port() {
+        Some(port) => format!("{}://{host}:{port}", parsed_origin.scheme()),
+        None => format!("{}://{host}", parsed_origin.scheme()),
+    };
 
     let client = build_connector_http_client(&checked, Duration::from_secs(6))
         .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
@@ -2500,6 +2552,9 @@ pub async fn connector_mcp_dcr_oauth_start(
             message: "该 MCP 服务不支持免注册 DCR（缺少 registration_endpoint）".into(),
         });
     };
+    let auth_endpoint = validate_oauth_endpoint(auth_endpoint)?;
+    let token_endpoint = validate_oauth_endpoint(token_endpoint)?;
+    let reg_endpoint = validate_oauth_endpoint(reg_endpoint)?;
 
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
@@ -2512,7 +2567,7 @@ pub async fn connector_mcp_dcr_oauth_start(
 
     // 动态注册客户端（DCR）
     let reg_resp = client
-        .post(reg_endpoint)
+        .post(&reg_endpoint)
         .json(&json!({
             "client_name": "PHI Desktop",
             "redirect_uris": [callback_url],
@@ -2567,7 +2622,7 @@ pub async fn connector_mcp_dcr_oauth_start(
     let done_slot = Arc::new(Mutex::new(Some(done_tx)));
     let db = state.db.clone();
     let chosen_apps = apps.unwrap_or_else(default_mcp_apps);
-    let token_ep = token_endpoint.to_string();
+    let token_ep = token_endpoint.clone();
     let client_id_owned = client_id.to_string();
     let cb_url_owned = callback_url.clone();
     let cid_owned = connector_id.clone();
@@ -2588,13 +2643,13 @@ pub async fn connector_mcp_dcr_oauth_start(
             let exp_state = exp_state.clone();
             let done_slot = done_slot.clone();
             async move {
+                if !constant_time_eq(q.state.unwrap_or_default().as_bytes(), exp_state.as_bytes()) {
+                    return build_oauth_result_html(false, "授权校验失败", "state 不匹配。");
+                }
                 if let Ok(mut guard) = done_slot.lock() {
                     if let Some(tx) = guard.take() {
                         let _ = tx.send(());
                     }
-                }
-                if !constant_time_eq(q.state.unwrap_or_default().as_bytes(), exp_state.as_bytes()) {
-                    return build_oauth_result_html(false, "授权校验失败", "state 不匹配。");
                 }
                 if let Some(err) = q.error {
                     return build_oauth_result_html(false, "授权取消或失败", &err);
@@ -2692,6 +2747,15 @@ mod tests {
         assert!(validate_http_url("https://example.com/mcp").is_ok());
         assert!(validate_http_url("file:///etc/passwd").is_err());
         assert!(validate_http_url("").is_err());
+        assert!(validate_oauth_endpoint("https://auth.example.com/authorize").is_ok());
+        assert!(validate_oauth_endpoint("http://127.0.0.1:8080/auth").is_ok());
+        assert!(validate_oauth_endpoint("http://[::1]:8080/auth").is_ok());
+        assert!(validate_oauth_endpoint("http://auth.example.com/authorize").is_err());
+        assert!(validate_oauth_endpoint("https://user:pass@auth.example.com").is_err());
+        let html = build_oauth_result_html(false, "<script>x</script>", "a&b\"c'd").0;
+        assert!(!html.contains("<script>x</script>"));
+        assert!(html.contains("&lt;script&gt;x&lt;/script&gt;"));
+        assert!(html.contains("a&amp;b&quot;c&#39;d"));
     }
 
     #[test]

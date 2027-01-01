@@ -163,7 +163,7 @@ pub fn present(p: Presentation) {
 pub fn set_visible(ids: &[String]) {
     // Filter to live sessions and resolve to "id:generation" native keys.
     let keys: Vec<String> = {
-        let registry = super::registry().lock().unwrap();
+        let registry = super::registry().lock().unwrap_or_else(|e| e.into_inner());
         ids.iter()
             .filter_map(|id| {
                 registry

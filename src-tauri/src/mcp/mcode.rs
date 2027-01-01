@@ -43,10 +43,12 @@ pub(crate) fn sync_and_commit<T>(
 
 fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError> {
     let mut document = read(path)?;
-    if document.get("mcpServers").is_none() {
+    if !document.get("mcpServers").is_some_and(Value::is_object) {
         document["mcpServers"] = json!({});
     }
-    let servers = document["mcpServers"].as_object_mut().unwrap();
+    let servers = document["mcpServers"]
+        .as_object_mut()
+        .ok_or_else(|| AppError::Config("Invalid mcpServers object".into()))?;
     if let Some(spec) = spec {
         super::validation::validate_server_spec(&unified_spec(spec))?;
         let mut merged = servers.get(id).cloned().unwrap_or_else(|| json!({}));

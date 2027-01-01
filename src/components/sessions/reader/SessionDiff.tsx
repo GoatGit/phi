@@ -12,6 +12,7 @@ import { highlightText } from "../utils";
 export type DiffLine =
   | { type: "file"; path: string }
   | { type: "gap" }
+  | { type: "meta"; text: string }
   | {
       type: "add" | "del" | "context";
       text: string;
@@ -52,9 +53,15 @@ export const parseDiff = (text: string): DiffLine[] => {
         (raw.startsWith("index ") && hunks === 0) ||
         fileHeaderOld ||
         raw.startsWith("*** Begin Patch") ||
-        raw.startsWith("*** End Patch") ||
-        raw.startsWith("\\ No newline")
+        raw.startsWith("*** End Patch")
       ) {
+        return;
+      }
+      if (raw.startsWith("\\ No newline")) {
+        lines.push({
+          type: "meta",
+          text: "无文件尾换行符 (No newline at end of file)",
+        });
         return;
       }
       if (fileHeaderNew) {
@@ -216,6 +223,7 @@ export type DiffViewMode = "unified" | "split";
 export type SplitDiffRow =
   | { type: "file"; path: string }
   | { type: "gap" }
+  | { type: "meta"; text: string }
   | {
       type: "pair";
       path: string;
@@ -238,6 +246,11 @@ export function pairSplitRows(lines: DiffLine[]): SplitDiffRow[] {
     }
     if (line.type === "gap") {
       rows.push({ type: "gap" });
+      i += 1;
+      continue;
+    }
+    if (line.type === "meta") {
+      rows.push({ type: "meta", text: line.text });
       i += 1;
       continue;
     }
@@ -377,6 +390,16 @@ export const SessionDiff = memo(function SessionDiff({
                   </div>
                 );
               }
+              if (row.type === "meta") {
+                return (
+                  <div
+                    key={index}
+                    className="select-none bg-subtle px-3 py-0.5 text-[10.5px] italic text-fg-3"
+                  >
+                    {row.text}
+                  </div>
+                );
+              }
               const renderCell = (
                 cell:
                   | {
@@ -428,7 +451,7 @@ export const SessionDiff = memo(function SessionDiff({
                     }
                     className={cn(
                       "flex min-w-0 flex-1 leading-5",
-                      cell ? ROW_TONE[cell.type] : "bg-subtle/40",
+                      cell ? ROW_TONE[cell.type] : "bg-subtle",
                       side === "old" && "border-e border-border/60",
                       clickable && "cursor-pointer hover:bg-subtle",
                       annotated && "ring-1 ring-inset ring-ring",
@@ -488,6 +511,16 @@ export const SessionDiff = memo(function SessionDiff({
                     className="select-none px-3 leading-5 text-fg-3"
                   >
                     ⋮
+                  </div>
+                );
+              }
+              if (line.type === "meta") {
+                return (
+                  <div
+                    key={index}
+                    className="select-none bg-subtle px-3 py-0.5 text-[10.5px] italic text-fg-3"
+                  >
+                    {line.text}
                   </div>
                 );
               }

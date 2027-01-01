@@ -12,6 +12,8 @@ import {
   Folder,
   FolderGit2,
   FolderPlus,
+  GoldenFinger,
+  MessageSquare,
   Plus,
   Route,
   Search,
@@ -21,11 +23,22 @@ import {
 } from "@/components/icons/phiIconSet";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AgentAvatar } from "@/components/tasks/AgentAvatar";
-import type { BotGroup } from "@/lib/api/bots";
+import {
+  botsApi,
+  type BotGroup,
+  type BotMessageSearchHit,
+} from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { GlobalPage } from "@/lib/navigation";
-import { readStoredToolboxTab, toolboxView } from "@/lib/navigation";
+import { visualId } from "@/components/plugins/visual/contract";
+import {
+  pluginView,
+  readStoredToolboxTab,
+  toolboxView,
+} from "@/lib/navigation";
+import { dispatchGoldenFinger } from "@/lib/goldenFinger";
+import { isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 interface CommandPaletteProps {
@@ -36,6 +49,7 @@ interface CommandPaletteProps {
   workspaces: TaskWorkspace[];
   onSelectBot: (botId: string) => void;
   onSelectGroup: (groupId: string) => void;
+  onSelectMessageHit?: (hit: BotMessageSearchHit) => void;
   onSelectWorkspace: (root: string) => void;
   onCreateBot: () => void;
   onCreateGroup: () => void;
@@ -45,15 +59,16 @@ interface CommandPaletteProps {
 
 interface PaletteEntry {
   id: string;
-  section: "workspaces" | "groups" | "bots" | "actions";
+  section: "workspaces" | "groups" | "bots" | "messages" | "actions";
   title: string;
   subtitle?: string;
   searchText: string;
-  kind: "workspace" | "group" | "bot" | "action";
+  kind: "workspace" | "group" | "bot" | "message" | "action";
   avatarId?: string;
   avatarKey?: string;
   isGitRepo?: boolean;
   actionIcon?:
+    | "goldenFinger"
     | "newBot"
     | "newGroup"
     | "addWorkspace"
@@ -72,6 +87,7 @@ export function CommandPalette({
   workspaces,
   onSelectBot,
   onSelectGroup,
+  onSelectMessageHit,
   onSelectWorkspace,
   onCreateBot,
   onCreateGroup,
@@ -81,15 +97,50 @@ export function CommandPalette({
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [messageHits, setMessageHits] = useState<BotMessageSearchHit[]>([]);
+  const [searchState, setSearchState] = useState<"idle" | "loading" | "error">(
+    "idle",
+  );
+  const [retry, setRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setActiveIndex(0);
+      setMessageHits([]);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
+
+  // 跨 Bot / 群组聊天全局搜索（I-006）：输入 >= 2 字符时防抖查询，防旧请求覆盖新结果
+  const hasMessageSearch = Boolean(onSelectMessageHit);
+  useEffect(() => {
+    const q = query.trim();
+    setMessageHits([]);
+    if (!open || !hasMessageSearch || q.length < 2) {
+      setSearchState("idle");
+      return;
+    }
+    setSearchState("loading");
+    let alive = true;
+    const timer = setTimeout(() => {
+      void botsApi
+        .searchMessages(q, 8)
+        .then((hits) => {
+          if (!alive) return;
+          setMessageHits(hits);
+          setSearchState("idle");
+        })
+        .catch(() => {
+          if (alive) setSearchState("error");
+        });
+    }, 180);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [open, query, hasMessageSearch, retry]);
 
   const allEntries = useMemo<PaletteEntry[]>(() => {
     const items: PaletteEntry[] = [];
@@ -138,9 +189,19 @@ export function CommandPalette({
     const actions: Array<{
       id: string;
       title: string;
+      subtitle?: string;
+      extraSearch?: string;
       icon: PaletteEntry["actionIcon"];
       run: () => void;
     }> = [
+      {
+        id: "act:golden-finger",
+        title: "金手指：选中内容 / 语音 / 剪贴板一键转任务",
+        subtitle: isMac() ? "⌘⇧T" : "Ctrl+Shift+T",
+        extraSearch: "golden finger distill task 提炼为任务 闪念 金手指",
+        icon: "goldenFinger",
+        run: () => dispatchGoldenFinger(),
+      },
       {
         id: "act:new-bot",
         title: t("bots.newBot"),
@@ -160,10 +221,39 @@ export function CommandPalette({
         run: onAddWorkspace,
       },
       {
+        id: "act:inbox",
+        title: "收件箱（失败 / 待我确认优先）",
+        extraSearch: "inbox attention failed needs-you 异常 收件箱 审批",
+        icon: "routing",
+        run: () => onSelectPage("inbox"),
+      },
+      {
+        id: "act:governance",
+        title: "治理中心（Company Brain · 六大管理职能）",
+        extraSearch:
+          "governance company brain scorecard digest rsi finops 治理 日报 记分卡 记忆",
+        icon: "routing",
+        run: () => onSelectPage("governance"),
+      },
+      {
         id: "act:routing",
         title: t("gateway.routing"),
         icon: "routing",
         run: () => onSelectPage("routingOverview"),
+      },
+      {
+        id: "act:usage",
+        title: t("usage.title"),
+        extraSearch: "usage cost ledger billing token 用量 账本 花费 成本",
+        icon: "routing",
+        run: () => onSelectPage("usage"),
+      },
+      {
+        id: "act:devices",
+        title: "多端中心（P2P 直连设备与手机）",
+        extraSearch: "devices hub mesh p2p mobile phone 多端 设备 手机 直连",
+        icon: "routing",
+        run: () => onSelectPage("devices"),
       },
       {
         id: "act:plugins",
@@ -185,12 +275,41 @@ export function CommandPalette({
       },
     ];
 
+    // 深层入口仅搜索时展示，保持默认列表简短。
+    if (query.trim()) {
+      const tools = [
+        ["mcp", "MCP", "mcp servers"],
+        ["connectors", t("nav.connectors"), "connectors integrations"],
+        ["skills", "Skills", "skills 技能"],
+        ["prompts", t("nav.prompts"), "prompts 提示词"],
+        ["sessions", t("nav.sessions"), "sessions 历史会话"],
+      ] as const;
+      for (const [tab, title, extraSearch] of tools) {
+        actions.push({
+          id: "jump:" + tab,
+          title,
+          extraSearch,
+          subtitle: t("nav.toolbox"),
+          icon: "toolbox",
+          run: () => onSelectPage(toolboxView(tab)),
+        });
+      }
+      actions.push({
+        id: "jump:" + visualId,
+        title: t("visual.title"),
+        extraSearch: "visual studio design mode 截图 视觉工作台",
+        subtitle: t("pluginCenter.title"),
+        icon: "plugins",
+        run: () => onSelectPage(pluginView(visualId)),
+      });
+    }
     for (const act of actions) {
       items.push({
         id: act.id,
         section: "actions",
         title: act.title,
-        searchText: act.title.toLowerCase(),
+        subtitle: act.subtitle,
+        searchText: `${act.title} ${act.extraSearch ?? ""}`.toLowerCase(),
         kind: "action",
         actionIcon: act.icon,
         onExecute: act.run,
@@ -199,6 +318,7 @@ export function CommandPalette({
 
     return items;
   }, [
+    query,
     workspaces,
     groups,
     bots,
@@ -214,12 +334,27 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return allEntries;
-    const tokens = q.split(/\s+/).filter(Boolean);
-    return allEntries.filter((entry) =>
-      tokens.every((tok) => entry.searchText.includes(tok)),
-    );
-  }, [allEntries, query]);
+    const base = !q
+      ? allEntries
+      : allEntries.filter((entry) =>
+          q
+            .split(/\s+/)
+            .filter(Boolean)
+            .every((tok) => entry.searchText.includes(tok)),
+        );
+    if (!onSelectMessageHit || messageHits.length === 0) return base;
+    const msgEntries: PaletteEntry[] = messageHits.map((hit) => ({
+      id: `msg:${hit.messageId}`,
+      section: "messages",
+      kind: "message",
+      title: hit.threadTitle || hit.senderName || "对话消息",
+      subtitle: hit.snippet,
+      searchText:
+        `${hit.threadTitle} ${hit.senderName} ${hit.snippet}`.toLowerCase(),
+      onExecute: () => onSelectMessageHit(hit),
+    }));
+    return [...base, ...msgEntries];
+  }, [allEntries, query, messageHits, onSelectMessageHit]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -290,6 +425,9 @@ export function CommandPalette({
     if (entry.kind === "group") {
       return <Users className="h-4 w-4 shrink-0 text-fg-2" />;
     }
+    if (entry.kind === "message") {
+      return <MessageSquare className="h-4 w-4 shrink-0 text-fg-2" />;
+    }
     if (entry.kind === "workspace") {
       return entry.isGitRepo ? (
         <FolderGit2 className="h-4 w-4 shrink-0 text-fg-2" />
@@ -298,6 +436,8 @@ export function CommandPalette({
       );
     }
     switch (entry.actionIcon) {
+      case "goldenFinger":
+        return <GoldenFinger className="h-4 w-4 shrink-0 text-action" />;
       case "newBot":
         return <Bot className="h-4 w-4 shrink-0 text-fg-2" />;
       case "newGroup":
@@ -323,6 +463,10 @@ export function CommandPalette({
         return t("workspace.chat.groupsSection");
       case "bots":
         return t("workspace.chat.botsSection");
+      case "messages":
+        return t("commandPalette.messagesSection", {
+          defaultValue: "聊天记录",
+        });
       case "actions":
         return t("commandPalette.actionsSection");
     }
@@ -340,7 +484,7 @@ export function CommandPalette({
         <DialogTitle className="sr-only">
           {t("commandPalette.title")}
         </DialogTitle>
-        <div className="flex items-center gap-2.5 border-b border-border/70 px-3.5 py-2.5">
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-border/70 px-3.5 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-fg-3" />
           <input
             ref={inputRef}
@@ -356,12 +500,13 @@ export function CommandPalette({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t("commandPalette.placeholder")}
-            className="flex-1 bg-transparent text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-body text-fg-1 placeholder:text-fg-3 focus:outline-none"
           />
           <button
             type="button"
             onClick={() => onOpenChange(false)}
-            className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-fg-3 transition-colors hover:text-fg-1"
+            aria-label={t("common.close")}
+            className="shrink-0 rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-fg-3 transition-colors hover:text-fg-1"
           >
             ESC
           </button>
@@ -370,9 +515,10 @@ export function CommandPalette({
         <div
           id="phi-command-palette-list"
           role="listbox"
-          className="max-h-80 overflow-y-auto p-1.5"
+          aria-busy={searchState === "loading"}
+          className="min-h-0 max-h-80 overflow-y-auto p-1.5"
         >
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && searchState === "idle" ? (
             <div className="py-10 text-center text-caption text-fg-3">
               {t("commandPalette.empty")}
             </div>
@@ -392,6 +538,7 @@ export function CommandPalette({
                     id={`phi-cp-opt-${idx}`}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={selected}
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => executeEntry(entry)}
@@ -399,7 +546,7 @@ export function CommandPalette({
                       "flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-start transition-colors",
                       selected
                         ? "bg-subtle text-fg-1"
-                        : "text-fg-2 hover:bg-subtle/60",
+                        : "text-fg-2 hover:bg-subtle",
                     )}
                   >
                     {renderIcon(entry)}
@@ -408,7 +555,10 @@ export function CommandPalette({
                         {entry.title}
                       </div>
                       {entry.subtitle && (
-                        <div className="truncate text-[11px] text-fg-3">
+                        <div
+                          title={entry.subtitle}
+                          className="truncate text-[11px] leading-5 text-fg-2"
+                        >
                           {entry.subtitle}
                         </div>
                       )}
@@ -419,6 +569,30 @@ export function CommandPalette({
             })
           )}
         </div>
+        {searchState !== "idle" && (
+          <div
+            role="status"
+            className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3.5 py-2 text-caption text-fg-2"
+          >
+            {searchState === "loading" ? (
+              t("commandPalette.searching")
+            ) : (
+              <>
+                {t("commandPalette.searchFailed")}
+                <button
+                  type="button"
+                  className="shrink-0 rounded-control px-2 py-1 font-medium text-action hover:bg-subtle"
+                  onClick={() => {
+                    inputRef.current?.focus();
+                    setRetry((n) => n + 1);
+                  }}
+                >
+                  {t("common.retry")}
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

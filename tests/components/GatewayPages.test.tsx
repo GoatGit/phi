@@ -1005,11 +1005,7 @@ describe("gateway resource to request workflow", () => {
       };
       mount(
         kind === "supplier" ? (
-          <ResourcePoolSection
-            catalog={catalog}
-            createOpen={false}
-            onCreateOpenChange={vi.fn()}
-          />
+          <ResourcePoolSection catalog={catalog} />
         ) : (
           <GroupSection catalog={catalog} onOpenTraces={vi.fn()} />
         ),
@@ -1554,6 +1550,20 @@ describe("route groups and routing data", () => {
             "kimi",
             "atomcode",
             "omo",
+            "cursorcli",
+            "cline",
+            "copilotcli",
+            "kirocli",
+            "goose",
+            "aider",
+            "qodercli",
+            "workbuddy",
+            "qwencode",
+            "deepseekcli",
+            "kilocode",
+            "ampcli",
+            "auggie",
+            "customcli",
           ],
           strategy: "ordered",
           members: [{ supplierId: "shared", model: "model-a" }],
@@ -1634,6 +1644,20 @@ describe("route groups and routing data", () => {
       "kimi",
       "atomcode",
       "omo",
+      "cursorcli",
+      "cline",
+      "copilotcli",
+      "kirocli",
+      "goose",
+      "aider",
+      "qodercli",
+      "workbuddy",
+      "qwencode",
+      "deepseekcli",
+      "kilocode",
+      "ampcli",
+      "auggie",
+      "customcli",
     ]);
     const geminiGroup = {
       ...routeGroup,

@@ -53,10 +53,14 @@ impl ChatStreamState {
     }
 
     fn usage_chunk(&self) -> Bytes {
+        let prompt_tokens = self
+            .input_tokens
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_creation_tokens);
         let mut usage = json!({
-            "prompt_tokens": self.input_tokens,
+            "prompt_tokens": prompt_tokens,
             "completion_tokens": self.output_tokens,
-            "total_tokens": self.input_tokens + self.output_tokens
+            "total_tokens": prompt_tokens.saturating_add(self.output_tokens)
         });
         let mut details = serde_json::Map::new();
         if self.cache_read_tokens > 0 {
@@ -64,7 +68,7 @@ impl ChatStreamState {
         }
         if self.cache_creation_tokens > 0 {
             details.insert(
-                "cache_creation_tokens".into(),
+                "cache_write_tokens".into(),
                 json!(self.cache_creation_tokens),
             );
         }
@@ -103,6 +107,7 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
     model: String,
     include_usage: bool,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    const MAX_SSE_BUFFER_BYTES: usize = 2 * 1024 * 1024;
     async_stream::stream! {
         let mut buffer = String::new();
         let mut utf8_remainder: Vec<u8> = Vec::new();
@@ -120,6 +125,17 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
                         if state.failed {
                             break;
                         }
+                    }
+                    if !state.failed && buffer.len() > MAX_SSE_BUFFER_BYTES {
+                        state.failed = true;
+                        yield Ok(sse_data(&json!({
+                            "error": {
+                                "message": "Stream event exceeded 2 MiB limit",
+                                "type": "upstream_stream_error"
+                            }
+                        })));
+                        yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
+                        break;
                     }
                     if state.failed {
                         break;
@@ -145,15 +161,26 @@ pub(crate) fn create_chat_sse_stream_from_anthropic<E: std::error::Error + Send 
             }
         }
         if !state.failed {
-            if !state.completed {
-                if let Some(event) = state.final_chunk() {
-                    yield Ok(event);
+            if !state.completed && state.finish_reason.is_none() {
+                state.failed = true;
+                yield Ok(sse_data(&json!({
+                    "error": {
+                        "message": "Stream truncated before message_stop",
+                        "type": "upstream_stream_error"
+                    }
+                })));
+                yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
+            } else {
+                if !state.completed {
+                    if let Some(event) = state.final_chunk() {
+                        yield Ok(event);
+                    }
                 }
+                if include_usage {
+                    yield Ok(state.usage_chunk());
+                }
+                yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
             }
-            if include_usage {
-                yield Ok(state.usage_chunk());
-            }
-            yield Ok(Bytes::from_static(b"data: [DONE]\n\n"));
         }
     }
 }

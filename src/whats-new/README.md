@@ -2,15 +2,15 @@
 
 用户升级后第一次打开 PHI，会弹一个窗口，列出从上次看过的版本到当前版本之间每一版的几条摘要。数据就是这个目录下的文件，构建时打进安装包（`src/lib/whatsNew.ts`），弹窗不联网。
 
-详细内容仍在 `docs/release-notes/`。弹窗里每个版本的「详情」链到官网 `https://usephi.dev/<zh|en|ja>/changelog/<version>`，所以发版后要照常同步官网更新日志。
+详细内容仍在 `docs/release-notes/`。弹窗里每个版本的「详情」链到官网 `https://usephi.dev/changelog/<version>`（英文 `/en/changelog/<version>`、日文 `/ja/changelog/<version>`），所以发版后要照常同步官网更新日志。
 
 ## 每个版本一个文件
 
-文件名是版本号，例如 `4.0.2.json`：
+文件名是版本号，例如 `2.0.7.json`：
 
 ```json
 {
-  "version": "4.0.2",
+  "version": "2.0.7",
   "items": [
     {
       "type": "new",

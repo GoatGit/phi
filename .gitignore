@@ -47,6 +47,14 @@ __pycache__/
 *.p12
 *.pfx
 *.p8
+*.jks
+*.keystore
+
+# Rust workspace / mobile build artifacts
+/crates/*/target/
+/mobile/src-tauri/target/
+/mobile/src-tauri/gen/apple/build/
+/mobile/src-tauri/gen/apple/Externals/**/*.a
 
 # Generated subscription engine sidecars
 /src-tauri/binaries/phi-subscriptions-*

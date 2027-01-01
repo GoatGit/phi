@@ -108,6 +108,7 @@ pub fn sync_zcode_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     let zcode_conn =
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| AppError::Database(format!("无法打开 db.sqlite: {e}")))?;
+    let _ = zcode_conn.busy_timeout(std::time::Duration::from_secs(3));
 
     let mut result = SessionSyncResult {
         imported: 0,
@@ -342,7 +343,7 @@ fn insert_zcode_message(
     };
 
     // ZCode 是 AI SDK 口径：output 含 reasoning（按输出计费）
-    let output_with_reasoning = msg.output_tokens + msg.reasoning_tokens;
+    let output_with_reasoning = msg.output_tokens.saturating_add(msg.reasoning_tokens);
 
     let dedup_key = DedupKey {
         app_type: "zcode",

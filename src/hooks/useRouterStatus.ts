@@ -6,9 +6,10 @@ import {
   type RouterTaskRun,
   type RouterTickReport,
 } from "@/lib/api/superAgent";
+import { subscribeRouterUpdated } from "@/lib/routerEvents";
 
-/** 后台每 30 秒跑一轮，界面慢一拍也没关系；15 秒足够让人看到「刚派出去」。 */
-const POLL_MS = 15_000;
+/** 兜底轮询间隔；实时刷新主要由后端 `router:updated` 事件驱动。 */
+const POLL_MS = 30_000;
 
 export interface RouterStatusState {
   status: RouterStatus | null;
@@ -47,9 +48,11 @@ export function useRouterStatus(root: string | null): RouterStatusState {
     mounted.current = true;
     void refresh();
     const timer = window.setInterval(() => void refresh(), POLL_MS);
+    const unsub = subscribeRouterUpdated(() => void refresh());
     return () => {
       mounted.current = false;
       window.clearInterval(timer);
+      unsub();
     };
   }, [refresh]);
 

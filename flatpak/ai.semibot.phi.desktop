@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=PHI
-Comment=Local-first AI agent gateway & configuration manager
+Comment=Multi-bot workbench with a built-in model gateway and local-first multi-device sync
 Exec=phi
 Icon=ai.semibot.phi
 Terminal=false

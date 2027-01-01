@@ -122,6 +122,7 @@ pub struct DeliverResult {
     pub branch: String,
     pub target_branch: Option<String>,
     pub commit: Option<String>,
+    pub source_commit: String,
     pub pr_url: Option<String>,
     pub worktree_cleaned: bool,
 }
@@ -249,7 +250,7 @@ pub fn draft_delivery(input: &DeliveryDraftInput<'_>) -> DeliveryDraft {
     }
     let goal_excerpt = extract_goal_excerpt(input.body);
     if !goal_excerpt.is_empty() {
-        summary.push_str("\n");
+        summary.push('\n');
         summary.push_str(&goal_excerpt);
         summary.push('\n');
     }
@@ -592,6 +593,10 @@ pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, Strin
     if branch.is_empty() {
         return Err("no-branch".into());
     }
+    validate_safe_branch_name(branch)?;
+    if current_branch(tree_dir)? != branch {
+        return Err("worktree-branch-changed".into());
+    }
     let message = input
         .commit_message
         .map(str::trim)
@@ -600,7 +605,18 @@ pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, Strin
         .unwrap_or_else(|| format!("feat({}): {}", input.task_id, input.title.trim()));
 
     // 1. 确保工作树里除 `backlog/` 之外的改动都已提交到任务分支。
-    let branch_commit = commit_worktree_changes(tree_dir, input.base, input.card_file, &message)?;
+    let strict = input.mode != DeliverMode::Pr && super::delivery_gate::required(repo_dir)?;
+    let branch_commit = if strict {
+        // 审阅后不再自动暂存或提交，避免审核通过的内容与本地交付不一致。
+        ensure_main_clean(tree_dir, input.card_file).map_err(|_| "review-source-dirty")?;
+        head_sha(tree_dir)?
+    } else {
+        commit_worktree_changes(tree_dir, input.base, input.card_file, &message)?
+    };
+
+    if !source_unchanged(tree_dir, branch, &branch_commit) {
+        return Err("worktree-branch-changed".into());
+    }
 
     match input.mode {
         DeliverMode::Merge | DeliverMode::Squash => {
@@ -609,9 +625,26 @@ pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, Strin
                 return Err("same-branch".into());
             }
             ensure_main_clean(repo_dir, input.card_file)?;
+            if strict {
+                let base = head_sha(repo_dir)?;
+                super::delivery_gate::verify(
+                    repo_dir,
+                    branch,
+                    &branch_commit,
+                    &target_branch,
+                    &base,
+                )?;
+                if !source_unchanged(repo_dir, &target_branch, &base)
+                    || !source_unchanged(tree_dir, branch, &branch_commit)
+                {
+                    return Err("review-commit-mismatch".into());
+                }
+                ensure_main_clean(repo_dir, input.card_file)?;
+                ensure_main_clean(tree_dir, input.card_file).map_err(|_| "review-source-dirty")?;
+            }
             let commit = match input.mode {
-                DeliverMode::Merge => merge_into_main(repo_dir, branch, &message)?,
-                DeliverMode::Squash => squash_into_main(repo_dir, branch, &message)?,
+                DeliverMode::Merge => merge_into_main(repo_dir, &branch_commit, &message)?,
+                DeliverMode::Squash => squash_into_main(repo_dir, &branch_commit, &message)?,
                 DeliverMode::Pr => unreachable!(),
             };
             Ok(DeliverResult {
@@ -619,21 +652,34 @@ pub fn deliver_worktree(input: &DeliverInput<'_>) -> Result<DeliverResult, Strin
                 branch: branch.into(),
                 target_branch: Some(target_branch),
                 commit: Some(commit),
+                source_commit: branch_commit,
                 pr_url: None,
                 worktree_cleaned: false,
             })
         }
         DeliverMode::Pr => {
-            let push = git(tree_dir, &["push", "-u", "origin", branch])?;
+            // 固定本次交付的源提交，避免分支移动后推送未经确认的新内容。
+            let refspec = format!("{branch_commit}:refs/heads/{branch}");
+            let push = git(tree_dir, &["push", "origin", "--", &refspec])?;
             if !push.status.success() {
                 return Err(format!("push-failed:{}", first_line(&push.stderr)));
+            }
+            if !source_unchanged(tree_dir, branch, &branch_commit) {
+                return Err("worktree-branch-changed".into());
+            }
+            let upstream = format!("--set-upstream-to=origin/{branch}");
+            if !git(tree_dir, &["branch", &upstream, "--", branch])
+                .is_ok_and(|o| o.status.success())
+            {
+                log::warn!("delivery pushed but upstream tracking was not set");
             }
             let pr_url = create_or_find_pr(tree_dir, branch, input.title, input.pr_body)?;
             Ok(DeliverResult {
                 mode: input.mode.as_str().into(),
                 branch: branch.into(),
                 target_branch: None,
-                commit: Some(branch_commit),
+                commit: Some(branch_commit.clone()),
+                source_commit: branch_commit,
                 pr_url: Some(pr_url),
                 worktree_cleaned: false,
             })
@@ -668,9 +714,10 @@ fn commit_worktree_changes(
             return Err(format!("git-commit-failed:{}", first_line(&commit.stderr)));
         }
     } else if let Some(base_sha) = base.map(str::trim).filter(|v| !v.is_empty()) {
+        validate_base_ref(base_sha)?;
         // 没有新暂存改动时，确认相对基线至少有一个提交可交付。
         let range = format!("{base_sha}..HEAD");
-        let count = git(tree_dir, &["rev-list", "--count", &range])?;
+        let count = git(tree_dir, &["rev-list", "--count", &range, "--"])?;
         let commits: usize = String::from_utf8_lossy(&count.stdout)
             .trim()
             .parse()
@@ -695,8 +742,13 @@ fn current_branch(repo_dir: &Path) -> Result<String, String> {
     Ok(name)
 }
 
+pub(crate) fn source_unchanged(dir: &Path, branch: &str, expected: &str) -> bool {
+    current_branch(dir).is_ok_and(|name| name == branch)
+        && head_sha(dir).is_ok_and(|sha| sha == expected)
+}
+
 fn head_sha(dir: &Path) -> Result<String, String> {
-    let output = git(dir, &["rev-parse", "--short", "HEAD"])?;
+    let output = git(dir, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     if !output.status.success() {
         return Err(format!("git-head-failed:{}", first_line(&output.stderr)));
     }
@@ -736,8 +788,46 @@ fn conflicted_files(repo_dir: &Path) -> String {
         .join(", ")
 }
 
+fn validate_base_ref(base: &str) -> Result<(), String> {
+    let b = base.trim();
+    if b.is_empty()
+        || b.starts_with('-')
+        || b.contains("..")
+        || b.contains(':')
+        || b.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("invalid-base-ref:{base}"));
+    }
+    Ok(())
+}
+
+fn validate_safe_branch_name(branch: &str) -> Result<(), String> {
+    if branch.is_empty()
+        || branch == "@"
+        || branch.starts_with('-')
+        || branch.starts_with('+')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with('.')
+        || branch.ends_with(".lock")
+        || branch.contains("//")
+        || branch.contains("/.")
+        || branch.contains(".lock/")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.contains(':')
+        || branch.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '\\' | '~' | '^' | '?' | '*' | '[')
+        })
+    {
+        return Err(format!("invalid-branch-name:{branch}"));
+    }
+    Ok(())
+}
+
 fn merge_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<String, String> {
-    let output = git(repo_dir, &["merge", "--no-ff", "-m", message, branch])?;
+    validate_safe_branch_name(branch)?;
+    let output = git(repo_dir, &["merge", "--no-ff", "-m", message, "--", branch])?;
     if !output.status.success() {
         let conflicts = conflicted_files(repo_dir);
         let _ = git(repo_dir, &["merge", "--abort"]);
@@ -750,7 +840,8 @@ fn merge_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<Strin
 }
 
 fn squash_into_main(repo_dir: &Path, branch: &str, message: &str) -> Result<String, String> {
-    let output = git(repo_dir, &["merge", "--squash", branch])?;
+    validate_safe_branch_name(branch)?;
+    let output = git(repo_dir, &["merge", "--squash", "--", branch])?;
     if !output.status.success() {
         let conflicts = conflicted_files(repo_dir);
         // squash 失败不产生 MERGE_HEAD，用 `reset --merge` 安全还原工作区和暂存区。
@@ -778,12 +869,18 @@ fn create_or_find_pr(
     title: &str,
     body: &str,
 ) -> Result<String, String> {
-    let create = Command::new("gh")
+    validate_safe_branch_name(branch)?;
+    let mut create_cmd = Command::new("gh");
+    create_cmd
         .current_dir(tree_dir)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .args([
             "pr", "create", "--head", branch, "--title", title, "--body", body,
-        ])
-        .output()
+        ]);
+    let create = crate::super_agent::worktree::run_bounded(create_cmd, "gh", 30)
         .map_err(|error| format!("gh-unavailable:{error}"))?;
     if create.status.success() {
         let url = String::from_utf8_lossy(&create.stdout)
@@ -795,11 +892,15 @@ fn create_or_find_pr(
         return Ok(url);
     }
     // 幂等兜底：同分支已存在 PR 时查回已有链接。
-    if let Ok(view) = Command::new("gh")
+    let mut view_cmd = Command::new("gh");
+    view_cmd
         .current_dir(tree_dir)
-        .args(["pr", "view", branch, "--json", "url"])
-        .output()
-    {
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .args(["pr", "view", branch, "--json", "url"]);
+    if let Ok(view) = crate::super_agent::worktree::run_bounded(view_cmd, "gh", 20) {
         if view.status.success() {
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&view.stdout) {
                 if let Some(url) = value.get("url").and_then(serde_json::Value::as_str) {
@@ -838,6 +939,9 @@ pub fn run_diff(worktree: Option<&str>, base: Option<&str>, card_file: &str) -> 
     let base = base.unwrap_or_default().trim();
     if base.is_empty() {
         return empty("no-base");
+    }
+    if let Err(err) = validate_base_ref(base) {
+        return empty(&err);
     }
     let excludes = exclude_pathspecs(card_file);
 
@@ -995,6 +1099,9 @@ fn build_patch(dir: &Path, base: &str, excludes: &[String], files: &[DiffFile]) 
         truncated: false,
     };
 
+    if validate_base_ref(base).is_err() {
+        return (String::new(), false);
+    }
     let mut args = vec!["diff", "--no-color", base, "--", "."];
     args.extend(excludes.iter().map(String::as_str));
     if let Ok(output) = git_paths(dir, &args) {
@@ -1074,34 +1181,39 @@ pub fn evidence_from_body(body: &str) -> crate::super_agent::model::RunEvidence 
 
 fn parse_verify_block(body: &str) -> Vec<crate::super_agent::model::VerifyCommand> {
     let mut out = Vec::new();
-    let mut inside = false;
+    let mut outer_fence: Option<(char, usize)> = None;
+    let mut verify_open_len: Option<usize> = None;
     for line in body.lines() {
         let trimmed = line.trim();
-        if !inside {
-            if trimmed.eq_ignore_ascii_case("```phi-verify") {
-                inside = true;
+        if let Some(open_len) = verify_open_len {
+            let run = trimmed.chars().take_while(|&c| c == '`').count();
+            if run >= open_len && trimmed[run..].trim().is_empty() {
+                verify_open_len = None;
+                continue;
             }
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mut parts = trimmed.split("::").map(str::trim);
+            let command = parts.next().unwrap_or_default();
+            if command.is_empty() {
+                continue;
+            }
+            out.push(crate::super_agent::model::VerifyCommand {
+                command: clean_command(command),
+                status: normalize_status(parts.next().unwrap_or_default()),
+                note: parts.next().unwrap_or_default().to_string(),
+            });
             continue;
         }
-        if trimmed.starts_with("```") {
-            inside = false;
-            continue;
+        if outer_fence.is_none() && trimmed.to_ascii_lowercase().ends_with("```phi-verify") {
+            let run = trimmed.chars().take_while(|&c| c == '`').count();
+            if run >= 3 && trimmed[run..].trim().eq_ignore_ascii_case("phi-verify") {
+                verify_open_len = Some(run);
+                continue;
+            }
         }
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut parts = trimmed.split("::").map(str::trim);
-        let command = parts.next().unwrap_or_default();
-        if command.is_empty() {
-            continue;
-        }
-        let status = parts.next().unwrap_or_default();
-        let note = parts.next().unwrap_or_default();
-        out.push(crate::super_agent::model::VerifyCommand {
-            command: clean_command(command),
-            status: normalize_status(status),
-            note: note.to_string(),
-        });
+        let _ = crate::super_agent::model::fence_step(line, &mut outer_fence);
     }
     out
 }
@@ -1109,7 +1221,11 @@ fn parse_verify_block(body: &str) -> Vec<crate::super_agent::model::VerifyComman
 fn parse_evidence_section(body: &str) -> Vec<crate::super_agent::model::VerifyCommand> {
     let mut out = Vec::new();
     let mut inside = false;
+    let mut fence = None;
     for line in body.lines() {
+        if crate::super_agent::model::fence_step(line, &mut fence) {
+            continue;
+        }
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("##") {
             let title = rest.trim().trim_end_matches('#').trim().to_lowercase();
@@ -1312,8 +1428,23 @@ fn context_snippet(
     if around == 0 || note.line <= 0 {
         return None;
     }
-    let path = tree.join(&note.file);
-    let content = std::fs::read_to_string(path).ok()?;
+    let rel = Path::new(&note.file);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::RootDir
+            )
+        })
+    {
+        return None;
+    }
+    let real_tree = std::fs::canonicalize(tree).ok()?;
+    let real_path = std::fs::canonicalize(tree.join(rel)).ok()?;
+    if !real_path.starts_with(&real_tree) {
+        return None;
+    }
+    let content = std::fs::read_to_string(real_path).ok()?;
     let lines: Vec<&str> = content.lines().collect();
     let target = usize::try_from(note.line).ok()?;
     if target == 0 || target > lines.len() {
@@ -1737,6 +1868,144 @@ mod tests {
     }
 
     #[test]
+    fn delivery_merges_only_the_captured_commit_after_branch_advances() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        let tree = crate::super_agent::worktree::ensure(&root, "TASK-pin")
+            .unwrap()
+            .unwrap();
+        let path = Path::new(&tree.path);
+        std::fs::write(path.join("first.txt"), "accepted").unwrap();
+        let pinned =
+            commit_worktree_changes(path, Some(&tree.base), "backlog/tasks/task.md", "first")
+                .unwrap();
+        assert_eq!(pinned, head(path));
+        assert!(source_unchanged(path, &tree.branch, &pinned));
+        std::fs::write(path.join("later.txt"), "pending").unwrap();
+        git_ok(path, &["add", "later.txt"]);
+        git_ok(path, &["commit", "-qm", "later"]);
+        assert!(!source_unchanged(path, &tree.branch, &pinned));
+        merge_into_main(temp.path(), &pinned, "deliver").unwrap();
+        assert!(temp.path().join("first.txt").is_file());
+        assert!(!temp.path().join("later.txt").exists());
+    }
+
+    #[test]
+    fn delivery_strict_policy_leaves_unreviewed_work_unstaged() {
+        let temp = repo();
+        let root = temp.path().to_str().unwrap();
+        let tree = crate::super_agent::worktree::ensure(root, "TASK-gate")
+            .unwrap()
+            .unwrap();
+        let path = Path::new(&tree.path);
+        git_ok(temp.path(), &["config", "phi.requireReviewedPr", "true"]);
+        std::fs::write(path.join("new.txt"), "unreviewed").unwrap();
+        let error = deliver_worktree(&DeliverInput {
+            repo_root: root,
+            worktree: &tree.path,
+            branch: &tree.branch,
+            base: Some(&tree.base),
+            card_file: "backlog/tasks/gate.md",
+            task_id: "TASK-gate",
+            title: "gate",
+            pr_body: "",
+            mode: DeliverMode::Merge,
+            commit_message: None,
+        })
+        .unwrap_err();
+        assert_eq!(error, "review-source-dirty");
+        assert_eq!(head(path), tree.base);
+        assert!(git(path, &["diff", "--cached", "--quiet"])
+            .unwrap()
+            .status
+            .success());
+    }
+
+    #[test]
+    fn delivery_concurrent_replays_merge_once() {
+        use crate::super_agent::delivery_gate::DeliveryGuard;
+        let temp = repo();
+        let root = temp.path().to_str().unwrap();
+        let tree = crate::super_agent::worktree::ensure(root, "TASK-once")
+            .unwrap()
+            .unwrap();
+        std::fs::write(Path::new(&tree.path).join("feature.txt"), "delivered").unwrap();
+        let start = std::sync::Barrier::new(100);
+        let acquired = std::sync::Barrier::new(100);
+        let successes = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..100)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        let guard = DeliveryGuard::acquire(Path::new(root));
+                        acquired.wait();
+                        let Ok(_guard) = guard else { return false };
+                        deliver_worktree(&DeliverInput {
+                            repo_root: root,
+                            worktree: &tree.path,
+                            branch: &tree.branch,
+                            base: Some(&tree.base),
+                            card_file: "backlog/tasks/once.md",
+                            task_id: "TASK-once",
+                            title: "deliver once",
+                            pr_body: "",
+                            mode: DeliverMode::Merge,
+                            commit_message: None,
+                        })
+                        .unwrap();
+                        true
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .filter(|v| *v)
+                .count()
+        });
+        assert_eq!(successes, 1);
+        assert_eq!(
+            git(temp.path(), &["rev-list", "--count", "--merges", "HEAD"])
+                .unwrap()
+                .stdout
+                .trim_ascii(),
+            b"1"
+        );
+        assert!(DeliveryGuard::acquire(temp.path()).is_ok());
+    }
+
+    #[test]
+    fn delivery_rejects_a_mismatched_branch_before_staging() {
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        let tree = crate::super_agent::worktree::ensure(&root, "TASK-branch")
+            .unwrap()
+            .unwrap();
+        let path = Path::new(&tree.path);
+        let before = head_sha(path).unwrap();
+        std::fs::write(path.join("new.txt"), "pending").unwrap();
+        let error = deliver_worktree(&DeliverInput {
+            repo_root: &root,
+            worktree: &tree.path,
+            branch: "wrong-branch",
+            base: Some(&tree.base),
+            card_file: "backlog/tasks/branch.md",
+            task_id: "TASK-branch",
+            title: "branch test",
+            pr_body: "",
+            mode: DeliverMode::Merge,
+            commit_message: None,
+        })
+        .unwrap_err();
+        assert_eq!(error, "worktree-branch-changed");
+        assert_eq!(head_sha(path).unwrap(), before);
+        assert!(git(path, &["diff", "--cached", "--quiet"])
+            .unwrap()
+            .status
+            .success());
+    }
+
+    #[test]
     fn deliver_worktree_merges_and_squashes_while_excluding_backlog() {
         let temp = repo();
         let root = temp.path().to_string_lossy().into_owned();
@@ -1856,5 +2125,43 @@ mod tests {
             String::from_utf8_lossy(&status.stdout).trim().is_empty(),
             "冲突后主仓库不能残留脏状态"
         );
+    }
+
+    #[test]
+    fn validate_safe_branch_name_blocks_refspec_and_git_specials() {
+        assert!(validate_safe_branch_name("phi/task-6").is_ok());
+        assert!(validate_safe_branch_name("feat/foo_bar-1").is_ok());
+        for bad in [
+            "",
+            "   ",
+            "+main",
+            "-main",
+            " main",
+            "main ",
+            "@",
+            "/main",
+            "a//b",
+            "a/.hidden",
+            "a.lock/b",
+            "a..b",
+            "a:b",
+            "a@{0}",
+            "a.lock",
+            "a/",
+            "a.",
+            "a~1",
+            "a^2",
+            "a?b",
+            "a*b",
+            "a[0]",
+            "a\\b",
+            "a b",
+            "a\nb",
+        ] {
+            assert!(
+                validate_safe_branch_name(bad).is_err(),
+                "expected branch name {bad:?} to be rejected"
+            );
+        }
     }
 }

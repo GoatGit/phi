@@ -1,11 +1,21 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import i18n from "i18next";
 import zh from "@/i18n/locales/zh.json";
 import { BotChatPage } from "@/components/bots/BotChatPage";
 import { botsApi, type BotMessage, type BotThread } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
+
+const renderWithQuery = (ui: React.ReactElement) =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      {ui}
+    </QueryClientProvider>,
+  );
 
 beforeAll(() => {
   i18n.addResourceBundle("zh", "translation", zh, true, true);
@@ -77,7 +87,7 @@ describe("BotChatPage topic management polish", () => {
     const user = userEvent.setup();
     const createSpy = vi.spyOn(botsApi, "createThread");
 
-    render(
+    renderWithQuery(
       <BotChatPage
         targetKind="bot"
         bot={leadBot}
@@ -107,7 +117,7 @@ describe("BotChatPage topic management polish", () => {
       .mockResolvedValue({ ...thread2, title: "Gmail 汇总" });
     const deleteSpy = vi.spyOn(botsApi, "deleteThread").mockResolvedValue();
 
-    render(
+    renderWithQuery(
       <BotChatPage
         targetKind="bot"
         bot={leadBot}

@@ -145,13 +145,26 @@ func (e engine) manage(r *http.Request, action string, in input) (any, error) {
 		return nil, errors.New("unknown action")
 	}
 }
-func (e engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Browser origins cannot call management or inference, even from loopback.
-	if r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+e.token)) != 1 {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
+func (e engine) authorized(r *http.Request, allowGeminiKey bool) bool {
+	if r.Header.Get("Origin") != "" {
+		return false
 	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+e.token)) == 1 {
+		return true
+	}
+	if allowGeminiKey && subtle.ConstantTimeCompare([]byte(r.Header.Get("x-goog-api-key")), []byte(e.token)) == 1 {
+		return true
+	}
+	return false
+}
+
+func (e engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if action, ok := strings.CutPrefix(r.URL.Path, "/manage/"); ok {
+		// Browser origins cannot call management or inference, even from loopback.
+		if !e.authorized(r, false) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", 405)
 			return
@@ -174,7 +187,16 @@ func (e engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/provider/")
 	id, rest, ok := strings.Cut(path, "/")
 	if !strings.HasPrefix(r.URL.Path, "/provider/") || !ok || !known(id) {
+		if !e.authorized(r, false) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		http.NotFound(w, r)
+		return
+	}
+	isGeminiRoute := rest == "v1beta/models" || strings.HasPrefix(rest, "v1beta/models/")
+	if !e.authorized(r, isGeminiRoute) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if rest == "v1/models" && r.Method == http.MethodGet {
@@ -189,6 +211,43 @@ func (e engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+		return
+	}
+	if rest == "v1beta/models" && r.Method == http.MethodGet {
+		ids, err := models(id)
+		if err != nil {
+			http.Error(w, "subscription is not signed in", 409)
+			return
+		}
+		data := make([]map[string]any, 0, len(ids))
+		for _, m := range ids {
+			data = append(data, map[string]any{
+				"name":                       "models/" + m,
+				"supportedGenerationMethods": []string{"generateContent", "countTokens"},
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": data})
+		return
+	}
+	if strings.HasPrefix(rest, "v1beta/models/") && r.Method == http.MethodPost {
+		call := strings.TrimPrefix(rest, "v1beta/models/")
+		if call == "" || strings.ContainsAny(call, "/\\") || strings.Contains(call, "..") || !strings.Contains(call, ":") {
+			http.Error(w, "invalid gemini model endpoint", http.StatusBadRequest)
+			return
+		}
+		r.Header.Del("x-goog-api-key")
+		r.Header.Set("Authorization", "Bearer "+gateway.Token)
+		if r.URL.RawQuery != "" {
+			q := r.URL.Query()
+			if q.Has("key") {
+				q.Del("key")
+				r.URL.RawQuery = q.Encode()
+			}
+		}
+		r.URL.Path = "/v1beta/models/" + id + "/" + call
+		r.URL.RawPath = ""
+		e.gateway.ServeHTTP(w, r)
 		return
 	}
 	if rest != "v1/chat/completions" || r.Method != http.MethodPost {

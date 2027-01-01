@@ -51,6 +51,42 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.8/">2.0.8</a><time datetime="2026-12-30">2026-12-30</time></h2>
+          <ul>
+            <li>Lead タスク計画機能を追加し、事前点検・グループ承認ゲート・周期実行に対応。ルーターからサイドカーへの assignees 受け渡しと Bot エンジン名正規化も修正しました。</li>
+            <li>ゲートウェイと課金精度を改善：/v1/responses WebSocket を台帳・観測対象へ統合し、input_token_semantics の明示化で二重キャッシュ控除と重複記録を解消。count_only 仮押さえ残留、失敗時の解放対象限定（timeout/transport/5xx/不明は保持）、HalfOpenPermitGuard の同期解放を修正しました。</li>
+            <li>認証・プッシュ・メッシュ安全性を強化：Bot 認証に専用 CSPRNG HMAC 鍵を採用。Push Broker の nodeId 小文字化・署名 fail-closed・64 KiB 上限・nonce 永続化とページ分割掃除、接続中ピアの即時失効を実装しました。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.8/">すべての項目を見る →</a></p>
+        </li>
+        <li class="changelog-entry">
+          <h2><a href="2.0.7/">2.0.7</a><time datetime="2026-12-27">2026-12-27</time></h2>
+          <ul>
+            <li>ローカルモデルゲートウェイを強化：リクエスト展開上限（413）、不正 JSON の 400 返却、Anthropic→Chat の二重キャッシュ控除と切断誤終了の修正、一時的 DB エラー後の台帳自動復旧、Open 状態の冷却延長防止、LeastUsed 単一時刻ソート、WebSocket 検証と上限、7 ファイルでの &quot;error&quot;: null 誤判定修正。</li>
+            <li>セキュリティと安定性を強化：秘密鍵のアトミック 0600 作成、OAuth コールバックの HTML エスケープと state 先行検証、DCR/ブラウザ URL 検証、Bot メモリ圧縮の実パス修正、fs.write 危険パス遮断、受信ストリーム同時数制限、Codex 静默後分岐ロールアウトの同期対応。</li>
+            <li>フロントエンドの不具合修正：トレイ遷移ロック反転、SQL 全量インポート後のキャッシュ更新、プロバイダー取得エラー時のキャッシュ保持、残高フォールバック分離、全 useUsage* での enabled 対応、音声録音競合/解放漏れ、分割閉鎖の部分失敗、IME/Ctrl+\ ショートカット競合を修正。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.7/">すべての項目を見る →</a></p>
+        </li>
+        <li class="changelog-entry">
+          <h2><a href="2.0.6/">2.0.6</a><time datetime="2026-12-26">2026-12-26</time></h2>
+          <ul>
+            <li>ガバナンスセンター（Company Brain）と 6 つの管理機能（巡回・品質監査・FinOps・振り返り提案・Bot スコアカード・1 ページ日報）を追加し、独立保存・定時日報生成・本文なしモバイル起動通知に対応しました。</li>
+            <li>どこからでもタスクを抽出・実行できる機能と GitHub Issue / PR のワークツリータスク化を追加し、URL 解析・UTF-8 デコード・タブ切替時の保存保護を強化しました。</li>
+            <li>大規模フリートの負荷を削減するため、失敗優先の受信箱・3 行 TL;DR カード・j/k/a/r/p/o キーボード仕分け・サイドバーのフリート脈拍と状態ドット・リアルタイム更新・30 秒デバウンス通知を導入しました。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.6/">すべての項目を見る →</a></p>
+        </li>
+        <li class="changelog-entry">
+          <h2><a href="2.0.5/">2.0.5</a><time datetime="2026-12-25">2026-12-25</time></h2>
+          <ul>
+            <li>純 TUI ターミナルテーマ（オブシディアン等幅面・アンバープロンプト・h/l/j/k/gg/G/? ペイン別操作）を追加し、重複枠線を簡素化しました。</li>
+            <li>独立ローカルゲートウェイ phi gateway（start / env / status）とヘッドレス phi daemon start --with-gateway を追加し、任意の CLI / IDE / SDK から自動切替・キャッシュ・台帳を利用可能にしました。</li>
+            <li>macOS トレイパネルを「受信箱 / デバイス / ゲートウェイ」に刷新し、トレイと利用状況画面にフェイルオーバー救済・成功率・キャッシュ読込指標を追加しました。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.5/">すべての項目を見る →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.1/">2.0.1</a><time datetime="2026-12-22">2026-12-22</time></h2>
           <ul>
             <li>ルーティング画面を二車線表示に。上段は PHI 経由のルートグループ、下段は PHI を通らない直結。提供元とサブスクは 1 枚のカードにまとめ、展開してモデルを確認できます。</li>

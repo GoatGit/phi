@@ -105,6 +105,14 @@ impl Drop for PendingObservation {
 }
 
 pub async fn observe(State(state): State<ProxyState>, request: Request, next: Next) -> Response {
+    observe_turn(state, || next.run(request)).await
+}
+
+pub(crate) async fn observe_turn<F, Fut>(state: ProxyState, run: F) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
     let slot = Arc::new(Mutex::new(None));
     let started = std::time::Instant::now();
     let mut pending = PendingObservation {
@@ -113,7 +121,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         started,
         transferred: false,
     };
-    let response = SLOT.scope(slot.clone(), next.run(request)).await;
+    let response = SLOT.scope(slot.clone(), run()).await;
     pending.transferred = true;
     let trace = slot.lock().ok().and_then(|slot| slot.clone());
     let Some(trace) = trace else {
@@ -127,7 +135,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.contains("text/event-stream"));
+        .is_some_and(|v| v.to_ascii_lowercase().contains("text/event-stream"));
     let successful = response.status().is_success();
     let (parts, body) = response.into_parts();
     // 非流式响应带 content-length 时，客户端读满这个长度就可能不再轮询流，
@@ -147,7 +155,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
     let output = async_stream::stream! {
         let mut buffer = String::new();
         let mut remainder = Vec::new();
-        let mut events = Vec::new();
+        let mut events: Vec<Value> = Vec::new();
         let mut terminal = false;
         let mut oversized = false;
         let mut upstream_error = false;
@@ -166,10 +174,14 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                                     if let Ok(value) = serde_json::from_str::<Value>(&data) {
                                         let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
                                         if matches!(kind, "message_stop" | "response.completed" | "image_generation.completed") || value.pointer("/candidates/0/finishReason").is_some() { terminal = true; }
-                                        if matches!(kind, "error" | "response.failed" | "response.incomplete") || value.get("error").is_some() { upstream_error = true; }
+                                        if matches!(kind, "error" | "response.failed" | "response.incomplete") || value.get("error").is_some_and(|e| !e.is_null()) { upstream_error = true; }
                                         // Keep only usage envelopes, never accumulate ordinary text deltas.
                                         if value.get("usage").is_some() || value.get("usageMetadata").is_some() || value.pointer("/message/usage").is_some() || value.pointer("/response/usage").is_some() {
-                                            if events.len() == 128 { events.remove(0); }
+                                            // 保留首包 `message_start`，避免长流式响应驱逐 Claude input/cache token。
+                                            if events.len() == 128 {
+                                                let evict = if events[0].get("type").and_then(Value::as_str) == Some("message_start") { 1 } else { 0 };
+                                                events.remove(evict);
+                                            }
                                             // Retain only metadata needed by the usage parser, not content.
                                             events.push(serde_json::json!({
                                                 "type": value.get("type"), "usage": value.get("usage"),
@@ -191,14 +203,14 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
                     {
                         let json = serde_json::from_str::<Value>(&buffer).ok();
                         let complete_error = json.as_ref().is_some_and(|value| {
-                            value.get("error").is_some()
+                            value.get("error").is_some_and(|e| !e.is_null())
                                 || matches!(
                                     value.get("status").and_then(Value::as_str),
                                     Some("failed" | "incomplete")
                                 )
                         });
                         let usage = json.as_ref().and_then(|value| match app.as_str() {
-                            "claude" => TokenUsage::from_claude_response(value),
+                            "claude" | "claude-desktop" => TokenUsage::from_claude_response(value),
                             "gemini" | "antigravity" => TokenUsage::from_gemini_response(value),
                             _ => TokenUsage::from_codex_response_auto(value),
                         });
@@ -219,15 +231,15 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
             }
         }
         let json = if streaming || oversized { None } else { serde_json::from_str::<Value>(&buffer).ok() };
-        if json.as_ref().is_some_and(|value| value.get("error").is_some() || matches!(value.get("status").and_then(Value::as_str), Some("failed" | "incomplete"))) { upstream_error = true; }
+        if json.as_ref().is_some_and(|value| value.get("error").is_some_and(|e| !e.is_null()) || matches!(value.get("status").and_then(Value::as_str), Some("failed" | "incomplete"))) { upstream_error = true; }
         let usage = if oversized || (streaming && !terminal) { None } else if streaming {
             match app.as_str() {
-                "claude" => TokenUsage::from_claude_stream_events(&events),
+                "claude" | "claude-desktop" => TokenUsage::from_claude_stream_events(&events),
                 "gemini" | "antigravity" => TokenUsage::from_gemini_stream_chunks(&events),
                 _ => TokenUsage::from_codex_stream_events_auto(&events),
             }
         } else { json.and_then(|value| match app.as_str() {
-            "claude" => TokenUsage::from_claude_response(&value),
+            "claude" | "claude-desktop" => TokenUsage::from_claude_response(&value),
             "gemini" | "antigravity" => TokenUsage::from_gemini_response(&value),
             _ => TokenUsage::from_codex_response_auto(&value),
         }) };

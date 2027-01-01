@@ -151,6 +151,9 @@ struct ParentTokenTimeline {
     has_token_without_timestamp: bool,
 }
 
+const PARENT_QUIET_SETTLE_SECS: i64 = 300;
+const MAX_CACHED_PARENT_TIMELINES: usize = 32;
+
 impl ParentTokenTimeline {
     fn signatures_before(
         &self,
@@ -167,10 +170,19 @@ impl ParentTokenTimeline {
             .max_timestamp
             .is_none_or(|timestamp| timestamp < cutoff)
         {
-            return Err(format!(
-                "父 rollout {} 尚未写到 child fork 时刻",
-                parent_path.display()
-            ));
+            // 父会话静默 > 5 分钟后被 fork（例如 2026-04-22 会话晚于父末条 35 分钟），
+            // 文件已沉降且 replay 前缀按精确签名匹配，直接返回既有前缀避免永久丢账。
+            let parent_settled = fs::metadata(parent_path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() as i64 >= PARENT_QUIET_SETTLE_SECS);
+            if !parent_settled || self.max_timestamp.is_none() {
+                return Err(format!(
+                    "父 rollout {} 尚未写到 child fork 时刻",
+                    parent_path.display()
+                ));
+            }
         }
         Ok(self
             .events
@@ -427,7 +439,31 @@ struct ParsedCodexFile {
 enum PendingReason {
     MissingParent(String),
     Stable(String),
-    Retryable(String),
+    Retryable {
+        parent_id: String,
+        parent_stamps: Vec<(PathBuf, Option<ParentFileStamp>)>,
+        reason: String,
+    },
+}
+
+fn collect_parent_stamps(
+    rollout_index: &RolloutIndex,
+    parent_id: &str,
+) -> Vec<(PathBuf, Option<ParentFileStamp>)> {
+    rollout_index
+        .get(parent_id)
+        .map(|paths| {
+            paths
+                .iter()
+                .map(|path| {
+                    let stamp = fs::File::open(path)
+                        .ok()
+                        .and_then(|file| ParentFileStamp::from_file(&file));
+                    (path.clone(), stamp)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -939,7 +975,7 @@ pub fn sync_codex_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
         }
     }
 
-    if result.imported > 0 || result.deferred_files > 0 {
+    if result.imported > 0 {
         log::info!(
             "[CODEX-SYNC] 同步完成: 导入 {} 条, 跳过 {} 条, deferred {} 个, 扫描 {} 个文件",
             result.imported,
@@ -947,6 +983,27 @@ pub fn sync_codex_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
             result.deferred_files,
             result.files_scanned
         );
+    } else if result.deferred_files > 0 {
+        static LAST_DEFERRED_SUMMARY: OnceLock<Mutex<Option<(u32, u32)>>> = OnceLock::new();
+        let state = LAST_DEFERRED_SUMMARY.get_or_init(|| Mutex::new(None));
+        let key = (result.deferred_files, result.files_scanned);
+        let should_log = {
+            let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+            if *guard == Some(key) {
+                false
+            } else {
+                *guard = Some(key);
+                true
+            }
+        };
+        if should_log {
+            log::info!(
+                "[CODEX-SYNC] 同步完成: 导入 0 条, 跳过 {} 条, deferred {} 个, 扫描 {} 个文件",
+                result.skipped,
+                result.deferred_files,
+                result.files_scanned
+            );
+        }
     }
 
     Ok(result)
@@ -1317,6 +1374,9 @@ fn parent_signatures_before(
         let Ok(line) = line else {
             continue;
         };
+        if !line.contains("\"timestamp\"") && !line.contains("\"token_count\"") {
+            continue;
+        }
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };
@@ -1360,6 +1420,9 @@ fn parent_signatures_before(
     });
     let result = timeline.signatures_before(parent_path, cutoff);
     if let (Some(stamp), Ok(mut caches)) = (stamp, replay_caches().lock()) {
+        if caches.parent_timelines.len() >= MAX_CACHED_PARENT_TIMELINES {
+            caches.parent_timelines.clear();
+        }
         caches.parent_timelines.insert(
             parent_path.to_path_buf(),
             CachedParentTimeline {
@@ -1435,7 +1498,8 @@ fn mark_deferred(
     if should_warn {
         let reason = match &entry.reason {
             PendingReason::MissingParent(parent) => format!("找不到父 rollout {parent}"),
-            PendingReason::Stable(reason) | PendingReason::Retryable(reason) => reason.clone(),
+            PendingReason::Stable(reason) => reason.clone(),
+            PendingReason::Retryable { reason, .. } => reason.clone(),
         };
         log::warn!("[CODEX-SYNC] deferred {}: {reason}", file_path.display());
     }
@@ -1502,26 +1566,40 @@ fn sync_single_codex_file(
         return Ok(CodexFileSyncResult::default());
     }
 
-    if let Ok(mut caches) = replay_caches().lock() {
-        if let Some(pending) = caches.pending.get(file_path).cloned() {
-            if pending.modified == file_modified && pending.size == file_size {
-                match &pending.reason {
-                    PendingReason::MissingParent(parent) if !rollout_index.contains_key(parent) => {
+    let cached_pending = replay_caches()
+        .lock()
+        .ok()
+        .and_then(|caches| caches.pending.get(file_path).cloned());
+    if let Some(pending) = cached_pending {
+        if pending.modified == file_modified && pending.size == file_size {
+            match &pending.reason {
+                PendingReason::MissingParent(parent) if !rollout_index.contains_key(parent) => {
+                    return Ok(CodexFileSyncResult {
+                        deferred: true,
+                        ..CodexFileSyncResult::default()
+                    });
+                }
+                PendingReason::Stable(_) => {
+                    return Ok(CodexFileSyncResult {
+                        deferred: true,
+                        ..CodexFileSyncResult::default()
+                    });
+                }
+                PendingReason::Retryable {
+                    parent_id,
+                    parent_stamps,
+                    ..
+                } => {
+                    if collect_parent_stamps(rollout_index, parent_id) == *parent_stamps {
                         return Ok(CodexFileSyncResult {
                             deferred: true,
                             ..CodexFileSyncResult::default()
                         });
                     }
-                    PendingReason::Stable(_) => {
-                        return Ok(CodexFileSyncResult {
-                            deferred: true,
-                            ..CodexFileSyncResult::default()
-                        });
-                    }
-                    PendingReason::Retryable(_) => {
-                        caches.pending.remove(file_path);
-                    }
-                    _ => {
+                    // 父文件发生变化：先重算，不要在 retry 前提前 remove 去重条目
+                }
+                _ => {
+                    if let Ok(mut caches) = replay_caches().lock() {
                         caches.pending.remove(file_path);
                     }
                 }
@@ -1590,7 +1668,14 @@ fn sync_single_codex_file(
                             Ok(signatures) => signatures,
                             Err(reason) => {
                                 let pending_reason = if rollout_index.contains_key(parent_id) {
-                                    PendingReason::Retryable(reason)
+                                    PendingReason::Retryable {
+                                        parent_id: parent_id.clone(),
+                                        parent_stamps: collect_parent_stamps(
+                                            rollout_index,
+                                            parent_id,
+                                        ),
+                                        reason,
+                                    }
                                 } else {
                                     PendingReason::MissingParent(parent_id.clone())
                                 };

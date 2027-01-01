@@ -26,7 +26,12 @@ export function WindowControls() {
           if (active) setMaximized(value);
         };
         await update();
-        unlisten = await win.onResized(() => void update());
+        const off = await win.onResized(() => void update());
+        if (!active) {
+          off();
+          return;
+        }
+        unlisten = off;
       } catch (error) {
         console.error("[WindowControls] Failed to sync maximized state", error);
       }

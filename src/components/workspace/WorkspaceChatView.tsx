@@ -42,7 +42,9 @@ interface WorkspaceChatViewProps {
   onCreateBot?: () => void;
   onCreateGroup?: () => void;
   onOpenBoardTab: () => void;
+  onOpenFilesTab?: () => void;
   onOpenTerminal: (appId?: string) => void;
+  onOpenWorker?: (root: string, taskId: string) => void | Promise<unknown>;
 }
 
 interface SelectedTarget {
@@ -68,7 +70,9 @@ export function WorkspaceChatView({
   onCreateBot,
   onCreateGroup,
   onOpenBoardTab,
+  onOpenFilesTab,
   onOpenTerminal,
+  onOpenWorker,
 }: WorkspaceChatViewProps) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<SelectedTarget | null>(null);
@@ -333,7 +337,9 @@ export function WorkspaceChatView({
       onEditGroup={onEditGroup}
       onUpdateBotEngine={onUpdateBotEngine}
       onOpenWorkspaceBoard={() => onOpenBoardTab()}
+      onOpenWorkspaceFiles={onOpenFilesTab ? () => onOpenFilesTab() : undefined}
       onOpenWorkspaceTerminal={(_root, appId) => onOpenTerminal(appId)}
+      onOpenWorker={onOpenWorker}
     />
   );
 }

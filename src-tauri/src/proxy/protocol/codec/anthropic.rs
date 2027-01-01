@@ -156,7 +156,9 @@ pub(crate) fn build_request(request: &Request) -> Result<Value, ProxyError> {
 }
 
 pub(crate) fn parse_response(body: Value) -> Result<Response, ProxyError> {
-    if body.get("type").and_then(Value::as_str) == Some("error") || body.get("error").is_some() {
+    if body.get("type").and_then(Value::as_str) == Some("error")
+        || body.get("error").is_some_and(|e| !e.is_null())
+    {
         let error = body.get("error").unwrap_or(&body);
         let message = error
             .get("message")

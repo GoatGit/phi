@@ -27,7 +27,7 @@ const DialogOverlay = React.forwardRef<
     <DialogPrimitive.Overlay
       ref={ref}
       className={cn(
-        "fixed inset-0 bg-overlay backdrop-blur-[6px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+        "phi-overlay fixed inset-0 bg-overlay backdrop-blur-[6px]",
         zIndexMap[zIndex],
         className,
       )}
@@ -65,9 +65,9 @@ const DialogContent = React.forwardRef<
 
     const variantClass = {
       default:
-        "phi-glass-popover fixed left-1/2 top-1/2 flex flex-col w-full max-w-lg max-h-[90vh] translate-x-[-50%] translate-y-[-50%] border text-fg-1 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-dialog",
+        "phi-glass-popover phi-dialog-content fixed left-1/2 top-1/2 flex flex-col w-[calc(100vw-2rem)] max-w-lg max-h-[90vh] translate-x-[-50%] translate-y-[-50%] border text-fg-1 rounded-dialog outline-none",
       fullscreen:
-        "fixed inset-0 flex flex-col w-screen h-screen translate-x-0 translate-y-0 bg-surface text-fg-1 p-0 sm:rounded-none shadow-none",
+        "phi-dialog-fullscreen fixed inset-0 flex flex-col w-screen h-screen translate-x-0 translate-y-0 bg-surface text-fg-1 p-0 sm:rounded-none shadow-none outline-none",
     }[variant];
 
     return (
@@ -96,7 +96,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-shrink-0 flex-col gap-1 px-6 pb-3 pt-5 text-start",
+      "flex flex-shrink-0 flex-col gap-1 px-6 pb-3 pt-5 text-start max-sm:px-4",
       className,
     )}
     {...props}
@@ -111,7 +111,10 @@ const DialogBody = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     data-slot="dialog-body"
-    className={cn("min-h-0 flex-1 overflow-y-auto px-6 py-2", className)}
+    className={cn(
+      "min-h-0 flex-1 overflow-y-auto scroll-stable overscroll-contain px-6 py-2 max-sm:px-4",
+      className,
+    )}
     {...props}
   />
 );
@@ -123,7 +126,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-shrink-0 flex-row items-center justify-end gap-2 px-6 pb-5 pt-3",
+      "flex flex-shrink-0 flex-row items-center justify-end gap-2 px-6 pb-5 pt-3 max-sm:flex-wrap max-sm:px-4",
       className,
     )}
     {...props}
@@ -149,7 +152,7 @@ const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn("text-body text-fg-2", className)}
+    className={cn("text-body text-fg-2 [overflow-wrap:anywhere]", className)}
     {...props}
   />
 ));

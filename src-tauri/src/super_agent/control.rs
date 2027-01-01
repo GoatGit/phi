@@ -208,18 +208,88 @@ pub fn tools() -> Vec<Value> {
                 "required": ["root", "taskId"]
             }
         }),
+        json!({
+            "name": "engine.list_configured",
+            "description": "【L0 只读】列出本机真实已配置可用模型的引擎清单（绝不伪造未配置引擎）。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "bot.list",
+            "description": "【L0 只读】查看当前团队编制：全部 Bot、职责、默认工作区与群组列表。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "workspace.list",
+            "description": "【L0 只读】查看已登记的本地工作区列表。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "governance.snapshot",
+            "description": "【L0 只读】读取自动治理系统与公司大脑快照（健康分、质检率、预算账单、Bot 记分卡、RSI 提案与日报）。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "governance.generate_digest",
+            "description": "【L1 可逆】生成并存档今日 1 页纸治理日报。",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "org.propose_team",
+            "description": "【L1 草案】根据业务场景与本机已配置引擎生成建队蓝图草案（需用户点确认卡后才真正创建）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scenario": { "type": "string", "description": "业务与协作场景描述" },
+                    "workspaceRoot": { "type": "string", "description": "可选默认绑定工作区" }
+                },
+                "required": ["scenario"]
+            }
+        }),
+        json!({
+            "name": "governance.propose_memory",
+            "description": "【L1 草案】向公司大脑提交一条复盘/制度记忆草案（供人工确认晋升）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string" },
+                    "title": { "type": "string" },
+                    "content": { "type": "string" }
+                },
+                "required": ["title", "content"]
+            }
+        }),
+        json!({
+            "name": "governance.propose_bot_tuning",
+            "description": "【L1 草案】输出某个 Bot 的调优建议草案（不直接修改配置）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "botId": { "type": "string" },
+                    "suggestion": { "type": "string" }
+                },
+                "required": ["botId", "suggestion"]
+            }
+        }),
     ]
 }
 
-/// 写成操作的四个工具。其余都是只读。
+/// 写操作工具集合（限流与审计）。
 fn is_write(tool: &str) -> bool {
     matches!(
         tool,
-        "task.create" | "task.set_status" | "task.comment" | "run.start" | "run.stop"
+        "task.create"
+            | "task.set_status"
+            | "task.comment"
+            | "run.start"
+            | "run.stop"
+            | "governance.generate_digest"
+            | "org.propose_team"
+            | "governance.propose_memory"
+            | "governance.propose_bot_tuning"
     )
 }
 
-/// 智能体永远不能做的事（R-CT-4）。列在这里而不是「没实现」，
+/// 智能体永远不能做的事（R-CT-4 · L3 硬红线）。列在这里而不是「没实现」，
 /// 是为了让调用方收到一句能读懂的拒绝，而不是一个「未知工具」。
 pub(crate) fn denied(tool: &str) -> Option<&'static str> {
     match tool {
@@ -229,6 +299,12 @@ pub(crate) fn denied(tool: &str) -> Option<&'static str> {
         "task.set_acceptance" => {
             Some("验收标准只能由人改：让执行者自己改验收标准，等于让它自己判自己通过。")
         }
+        "bot.delete" => Some("删除 Bot 只能由人操作，避免误删历史职责与编排引用。"),
+        "secret.read" | "key.export" => {
+            Some("凭证与签名私钥属于 L3 硬红线，严禁通过控制面读取或导出。")
+        }
+        "auth.disable" => Some("严禁智能体关闭鉴权、签名校验或沙箱开关。"),
+        "review.force_merge" => Some("严禁智能体绕过人工审阅与验证证据强制合并高风险改动。"),
         _ => None,
     }
 }
@@ -262,10 +338,16 @@ pub async fn call(
         .iter()
         .any(|spec| spec.get("name").and_then(Value::as_str) == Some(tool));
     if !known {
-        return Err(format!("unknown-tool:{tool}"));
+        let err = format!("unknown-tool:{tool}");
+        audit(&db, tool, args.clone(), caller, None, Err(err.clone()));
+        return Err(err);
     }
 
     if is_write(tool) {
+        if let Some(reason) = write_gate(&db, tool) {
+            audit(&db, tool, args.clone(), caller, None, Err(reason.clone()));
+            return Err(format!("denied-by-policy:{reason}"));
+        }
         if let Err(error) = charge_write(&db, caller, tool) {
             audit(&db, tool, args.clone(), caller, None, Err(error.clone()));
             return Err(error);
@@ -348,6 +430,9 @@ fn summarize(tool: &str, args: &Value) -> String {
         "task.create" => field("title"),
         "task.comment" => field("text"),
         "task.set_status" => field("status"),
+        "org.propose_team" => field("scenario"),
+        "governance.propose_memory" => field("title"),
+        "governance.propose_bot_tuning" => field("botId"),
         _ => {
             let task = field("taskId");
             if task.is_empty() {
@@ -357,6 +442,33 @@ fn summarize(tool: &str, args: &Value) -> String {
             }
         }
     }
+}
+
+/// 写入口的开关（R-CT-5）。
+///
+/// `control_enabled` 只回答「端口开不开」；写要不要放开是另一个问题：同一台机器上
+/// 的脚本拿到令牌就能建卡、改卡、起停运行，这件事应该是一次显式选择，而不是
+/// 「想用只读接口所以顺手也开了写」的副作用。所以默认关闭，拒的时候把开关名字说清。
+///
+/// 读不到设置时按关闭处理：这里问的是「能不能写」，取不到答案就不能写。
+fn write_gate(db: &Database, tool: &str) -> Option<String> {
+    let blocked = db
+        .router_settings()
+        .map(|settings| write_blocked(tool, &settings))
+        .unwrap_or_else(|_| is_write(tool));
+    if !blocked {
+        return None;
+    }
+    Some(format!(
+        "控制面写入口默认关闭，{tool} 未执行：要建卡、改状态、发批注、起停运行，\
+         请在「调度 → 运行环境 → 控制面」里打开「允许写」，或直接在看板上操作。\
+         只读工具（board.list / task.get / run.status 等）不受影响。"
+    ))
+}
+
+/// 这一工具是否属于「受写开关管控、而开关没开」的情形。抽成纯函数为了能被测。
+fn write_blocked(tool: &str, settings: &RouterSettings) -> bool {
+    is_write(tool) && !settings.control_write_enabled
 }
 
 /// 频次上限（R-CT-6）。
@@ -388,18 +500,16 @@ fn charge_write(db: &Database, caller: &Caller, tool: &str) -> Result<(), String
     } else {
         now - 60 * 60 * 1000
     };
-    let used = db
-        .control_write_count(&caller.kind, &caller.id, since)
+    let allowed = db
+        .try_charge_control_write(&caller.kind, &caller.id, since, now, limit)
         .map_err(|error| error.to_string())?;
-    if used >= limit {
+    if let Err(used) = allowed {
         let minutes = ((now - since) / 60_000).max(1);
         return Err(format!(
             "write-rate-limited:{} 分钟内已写 {used} 次（上限 {limit}），{} 被拒绝",
             minutes, tool
         ));
     }
-    db.record_control_write(&caller.kind, &caller.id, now)
-        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -419,6 +529,75 @@ async fn dispatch(
         "run.status" => run_status(db, args),
         "run.start" => run_start(app, db, args, caller).await,
         "run.stop" => run_stop(app, db, args, caller).await,
+        "engine.list_configured" => {
+            let dir = crate::config::get_app_config_dir();
+            let engines = crate::super_agent::autogov::configured_engines(db, &dir)?;
+            Ok(json!({ "engines": engines }))
+        }
+        "bot.list" => {
+            let settings = crate::bots::commands::ensure_lead_bot(db)?;
+            let groups = db.list_bot_groups().map_err(|e| e.to_string())?;
+            Ok(json!({ "bots": settings.agents, "groups": groups }))
+        }
+        "workspace.list" => {
+            let roots = db.task_workspaces().map_err(|e| e.to_string())?;
+            Ok(json!({ "workspaces": roots }))
+        }
+        "governance.snapshot" => {
+            let dir = crate::config::get_app_config_dir();
+            let snap = crate::super_agent::governance::collect_snapshot(
+                db,
+                &dir,
+                crate::super_agent::store::now_ms(),
+            )?;
+            serde_json::to_value(snap).map_err(|e| e.to_string())
+        }
+        "governance.generate_digest" => {
+            let dir = crate::config::get_app_config_dir();
+            let rec = crate::super_agent::governance::generate_daily_digest(
+                db,
+                &dir,
+                crate::super_agent::store::now_ms(),
+            )?;
+            crate::super_agent::runtime::emit_router_updated(app, "governance-digest");
+            serde_json::to_value(rec).map_err(|e| e.to_string())
+        }
+        "org.propose_team" => {
+            let scenario = require_str(args, "scenario")?;
+            let ws = args.get("workspaceRoot").and_then(Value::as_str);
+            let dir = crate::config::get_app_config_dir();
+            let bp = crate::super_agent::autogov::draft_team_blueprint(db, &dir, &scenario, ws)?;
+            Ok(json!({ "status": "proposal", "tier": "L1", "blueprint": bp }))
+        }
+        "governance.propose_memory" => {
+            let title = require_str(args, "title")?;
+            let content = require_str(args, "content")?;
+            let category = args
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("policy");
+            Ok(json!({
+                "status": "proposal",
+                "tier": "L1",
+                "memoryDraft": {
+                    "category": category,
+                    "title": title,
+                    "content": content,
+                }
+            }))
+        }
+        "governance.propose_bot_tuning" => {
+            let bot_id = require_str(args, "botId")?;
+            let suggestion = require_str(args, "suggestion")?;
+            Ok(json!({
+                "status": "proposal",
+                "tier": "L1",
+                "tuningDraft": {
+                    "botId": bot_id,
+                    "suggestion": suggestion,
+                }
+            }))
+        }
         other => Err(format!("unknown-tool:{other}")),
     }
 }
@@ -441,7 +620,7 @@ fn board_list(db: &Database, args: &Value) -> Result<Value, String> {
     let mut boards = Vec::new();
     for root in roots {
         // 一个仓库读不出来不该让整张看板失败：把错误写在这个仓库名下。
-        let board = match crate::tasks::document::open(std::path::Path::new(&root)) {
+        let board = match crate::tasks::commands::open_in(db, &root) {
             Ok(workspace) => match crate::tasks::repository::list(&workspace) {
                 Ok(tasks) => json!({
                     "root": root,
@@ -477,8 +656,7 @@ fn board_list(db: &Database, args: &Value) -> Result<Value, String> {
 fn task_get(db: &Database, args: &Value) -> Result<Value, String> {
     let root = require_str(args, "root")?;
     let task_id = require_str(args, "taskId")?;
-    let workspace = crate::tasks::document::open(std::path::Path::new(&root))
-        .map_err(|error| error.to_string())?;
+    let workspace = crate::tasks::commands::open_in(db, &root)?;
     let detail = crate::tasks::repository::read(&workspace, &task_id)?;
     let run = db
         .router_run(&root, &task_id)
@@ -558,13 +736,9 @@ pub(crate) fn ensure_allowed(
     if caller.kind == "cli" {
         return Ok(());
     }
-    let workspace = crate::tasks::document::open(std::path::Path::new(root))
-        .map_err(|error| error.to_string())?;
-    let detail = match crate::tasks::repository::read(&workspace, task_id) {
-        Ok(detail) => detail,
-        // 卡片读不出来交给后面的真实操作去报错。
-        Err(_) => return Ok(()),
-    };
+    let workspace = crate::tasks::commands::open_in(db, root)?;
+    let detail = crate::tasks::repository::read(&workspace, task_id)
+        .map_err(|err| format!("card-unreadable:{err}"))?;
     let settings: RouterSettings = db.router_settings().map_err(|error| error.to_string())?;
     let claimed: Vec<String> = detail
         .task
@@ -712,7 +886,8 @@ fn endpoint_path() -> std::path::PathBuf {
 pub fn endpoint() -> Option<(u16, String)> {
     let raw = std::fs::read_to_string(endpoint_path()).ok()?;
     let value: Value = serde_json::from_str(&raw).ok()?;
-    let port = value.get("port").and_then(Value::as_u64)? as u16;
+    let raw_port = value.get("port").and_then(Value::as_u64)?;
+    let port = u16::try_from(raw_port).ok()?;
     let token = value.get("token").and_then(Value::as_str)?.to_string();
     (port > 0 && !token.is_empty()).then_some((port, token))
 }
@@ -763,31 +938,32 @@ fn write_endpoint(path: &std::path::Path, contents: &str) -> Result<(), String> 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    // 先建文件时就带 0600：这个文件里是控制面的令牌，等价于同机通行证。
-    // 「先按默认权限写、写完再 chmod」会留下一个短暂的空档，同机其它账号
-    // 恰好在这个窗口里就能读到它。
-    #[cfg(unix)]
+    let tmp = path.with_extension(format!(
+        "json.{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     {
         use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|error| error.to_string())?;
-        // `mode` 只在新建时生效：文件若已存在且是 0644（老版本写的、或用户自己
-        // 拷过来的），上面这行不会把它收回来，令牌会一直可被同机其它账号读。
-        // 覆盖写的同时按 0600 重设一遍，两种来源都收口。
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|error| error.to_string())?;
-        file.write_all(contents.as_bytes())
-            .map_err(|error| error.to_string())?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp).map_err(|error| error.to_string())?;
+        if let Err(error) = file
+            .write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error.to_string());
+        }
     }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, contents).map_err(|error| error.to_string())?;
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.to_string());
     }
     Ok(())
 }
@@ -1109,7 +1285,13 @@ async fn webhook(
     }
     let now = crate::super_agent::store::now_ms();
     match crate::super_agent::event::handle_for_root(&db, &trigger_id, &payload, now) {
-        Ok(outcome) => axum::Json(outcome).into_response(),
+        Ok(outcome) => {
+            if outcome.action == "created" || outcome.action == "reused" {
+                crate::super_agent::runtime::emit_router_updated(&state.app, "webhook");
+                crate::super_agent::runtime::kick(&state.app);
+            }
+            axum::Json(outcome).into_response()
+        }
         Err(error) => (
             axum::http::StatusCode::BAD_REQUEST,
             axum::Json(json!({ "error": error })),
@@ -1217,6 +1399,33 @@ mod tests {
     }
 
     #[test]
+    fn write_switch_is_off_by_default_and_only_blocks_writes() {
+        let off = RouterSettings::default();
+        assert!(!off.control_write_enabled, "写入口默认必须是关的");
+        // 关着的时候：四个写工具全拦，只读工具照常。
+        for tool in [
+            "task.create",
+            "task.set_status",
+            "task.comment",
+            "run.start",
+        ] {
+            assert!(write_blocked(tool, &off), "{tool} 应被拦");
+        }
+        for tool in ["board.list", "task.get", "run.status"] {
+            assert!(!write_blocked(tool, &off), "{tool} 不该被拦");
+        }
+        // 打开之后写工具放行，读工具行为不变。
+        let on = RouterSettings {
+            control_write_enabled: true,
+            ..RouterSettings::default()
+        };
+        for tool in ["task.create", "run.stop"] {
+            assert!(!write_blocked(tool, &on));
+        }
+        assert!(!write_blocked("board.list", &on));
+    }
+
+    #[test]
     fn the_tool_list_matches_the_dispatcher() {
         let names: Vec<String> = tools()
             .iter()
@@ -1279,6 +1488,7 @@ mod tests {
         .expect("create");
         let root = workspace.root.to_string_lossy().into_owned();
         let db = crate::Database::memory().expect("db");
+        db.add_task_workspace(&root).expect("register");
 
         let mine = Caller::new("agent", "writer").expect("caller");
         assert!(ensure_allowed(&db, &root, &created.task.id, &mine).is_ok());
@@ -1311,6 +1521,7 @@ mod tests {
         .expect("create");
         let root = workspace.root.to_string_lossy().into_owned();
         let db = crate::Database::memory().expect("db");
+        db.add_task_workspace(&root).expect("register");
         db.put_router_run(
             &root,
             &created.task.id,

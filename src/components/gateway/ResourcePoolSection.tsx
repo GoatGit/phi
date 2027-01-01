@@ -45,20 +45,15 @@ import {
 interface ResourcePoolSectionProps {
   catalog: GatewayCatalog;
   onOpenPolicy?: (id: string) => void;
-  /** 新建弹窗由页头按钮控制（受控）。 */
-  createOpen: boolean;
-  onCreateOpenChange: (open: boolean) => void;
 }
 
 export function ResourcePoolSection({
   catalog,
   onOpenPolicy,
-  createOpen,
-  onCreateOpenChange,
 }: ResourcePoolSectionProps) {
   const { t } = useTranslation();
   const describeError = useGatewayErrorMessage();
-  const setCreateOpen = onCreateOpenChange;
+  const [createOpen, setCreateOpen] = useState(false);
   const [editorTarget, setEditorTarget] = useState<GatewaySupplier | null>(
     null,
   );

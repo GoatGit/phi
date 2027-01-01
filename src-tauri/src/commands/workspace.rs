@@ -236,17 +236,17 @@ pub async fn search_daily_memory_files(
         // Build snippet around first content match (~120 chars of context)
         let snippet = if let Some(&first_pos) = content_matches.first() {
             let start = if first_pos > 50 {
-                floor_char_boundary(&content, first_pos - 50)
+                floor_char_boundary(&content_lower, first_pos - 50)
             } else {
                 0
             };
-            let end = ceil_char_boundary(&content, (first_pos + 70).min(content.len()));
+            let end = ceil_char_boundary(&content_lower, (first_pos + 70).min(content_lower.len()));
             let mut s = String::new();
             if start > 0 {
                 s.push_str("...");
             }
-            s.push_str(&content[start..end]);
-            if end < content.len() {
+            s.push_str(&content_lower[start..end]);
+            if end < content_lower.len() {
                 s.push_str("...");
             }
             s

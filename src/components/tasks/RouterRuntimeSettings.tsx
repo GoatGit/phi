@@ -41,7 +41,7 @@ export function RuntimeSettingsSection({
   const backend = settings.workerBackend || "auto";
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle/40 p-2.5">
+    <div className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle p-2.5">
       <span className="text-caption font-medium text-fg-1">
         {t("tasks.router.runtime.title")}
       </span>
@@ -94,6 +94,25 @@ export function RuntimeSettingsSection({
 
       {settings.controlEnabled ? (
         <div className="flex flex-col gap-2 pl-1">
+          <label className="flex items-start justify-between gap-3">
+            <span className="min-w-0">
+              <span className="block text-caption font-medium text-fg-1">
+                {t("tasks.router.runtime.controlWrite")}
+              </span>
+              <span className="mt-0.5 block text-caption leading-relaxed text-fg-3">
+                {t("tasks.router.runtime.controlWriteHint")}
+              </span>
+            </span>
+            <Switch
+              checked={settings.controlWriteEnabled}
+              disabled={busy}
+              size="sm"
+              aria-label={t("tasks.router.runtime.controlWrite")}
+              onCheckedChange={(value) =>
+                void patch({ controlWriteEnabled: value })
+              }
+            />
+          </label>
           <div className="flex items-center justify-between gap-3">
             <Label
               htmlFor="router-control-port"
@@ -345,7 +364,7 @@ export function EventTriggerSection({
     });
 
   return (
-    <div className="flex flex-col gap-2 rounded-[8px] border border-border bg-subtle/40 p-2.5">
+    <div className="flex flex-col gap-2 rounded-[8px] border border-border bg-subtle p-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-caption font-medium text-fg-1">
           {t("tasks.router.events.title")}

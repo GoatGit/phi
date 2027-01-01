@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import { Copy } from "@/components/icons/phiIconSet";
+import { Copy, GoldenFinger } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -57,7 +57,8 @@ export const SessionFinalReply = memo(function SessionFinalReply({
 }: SessionFinalReplyProps) {
   const { t } = useTranslation();
   const rt = useReaderT();
-  const { style, projectDir, searchQuery, onCopy } = useReaderContext();
+  const { style, projectDir, searchQuery, onCopy, onGoldenFinger } =
+    useReaderContext();
   const [expanded, setExpanded] = useState(false);
   const text = final.text;
   const long = text.length > COLLAPSE_THRESHOLD;
@@ -95,8 +96,27 @@ export const SessionFinalReply = memo(function SessionFinalReply({
 
   return (
     <div className="group/final relative min-w-0 px-1.5 py-1">
-      {/* Agent 名、时间、模型已在头像旁那一行显示；这里只留悬停出现的复制 */}
-      <div className="absolute end-0 top-0">
+      {/* Agent 名、时间、模型已在头像旁那一行显示；这里留悬停出现的金手指接棒与复制 */}
+      <div className="absolute end-0 top-0 flex items-center gap-0.5">
+        {onGoldenFinger && text.trim() && (
+          <HoverTip content="金手指 · 接棒为任务">
+            <button
+              type="button"
+              aria-label="金手指：接棒为任务"
+              onClick={() => onGoldenFinger(text, false)}
+              className={cn(
+                rowIconButton,
+                "text-action group-hover/final:opacity-100",
+              )}
+            >
+              <GoldenFinger
+                aria-hidden
+                className="h-3.5 w-3.5"
+                strokeWidth={1.65}
+              />
+            </button>
+          </HoverTip>
+        )}
         <HoverTip
           content={t("sessionManager.copyShort", { defaultValue: "复制" })}
         >

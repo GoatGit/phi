@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Loader2, X } from "lucide-react";
+import { Check, Loader2, X } from "@/components/icons/phiIconSet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -91,14 +91,14 @@ export function TaskConfirmCard({
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[12.5px] font-medium text-fg-1">
           <span>确认创建任务</span>
-          <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10.5px] text-accent">
+          <span className="rounded bg-action-soft px-1.5 py-0.5 text-[10.5px] text-action">
             {triggerLabel(triggerKind)} · {patternLabel(pattern)}
           </span>
         </div>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded p-1 text-fg-3 hover:bg-surface-alt hover:text-fg-1"
+          className="rounded p-1 text-fg-3 hover:bg-subtle hover:text-fg-1"
           aria-label="取消"
         >
           <X className="h-3.5 w-3.5" />
@@ -118,8 +118,8 @@ export function TaskConfirmCard({
                   className={cn(
                     "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
                     triggerKind === tk
-                      ? "border-accent bg-accent/15 font-medium text-accent"
-                      : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
+                      ? "border-action bg-action-soft font-medium text-action"
+                      : "border-border bg-subtle text-fg-2 hover:text-fg-1",
                   )}
                 >
                   {triggerLabel(tk)}
@@ -142,8 +142,8 @@ export function TaskConfirmCard({
                     className={cn(
                       "flex-1 rounded-control border px-2 py-1 text-[11px] transition-colors",
                       pattern === pt
-                        ? "border-accent bg-accent/15 font-medium text-accent"
-                        : "border-border bg-surface-alt/50 text-fg-2 hover:text-fg-1",
+                        ? "border-action bg-action-soft font-medium text-action"
+                        : "border-border bg-subtle text-fg-2 hover:text-fg-1",
                       blocked && "cursor-not-allowed opacity-40",
                     )}
                   >
@@ -186,30 +186,38 @@ export function TaskConfirmCard({
         )}
 
         {triggerKind === "signal" && (
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <span className="text-[11px] text-fg-3">信号来源</span>
-              <select
-                value={signalSource}
-                onChange={(e) => setSignalSource(e.target.value)}
-                className="h-8 w-full rounded-control border border-border bg-surface px-2 text-[12px] text-fg-1"
-              >
-                {SIGNAL_SOURCES.map((src) => (
-                  <option key={src} value={src}>
-                    {src}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <span className="text-[11px] text-fg-3">信号来源</span>
+                <select
+                  value={signalSource}
+                  onChange={(e) => setSignalSource(e.target.value)}
+                  className="h-8 w-full rounded-control border border-border bg-surface px-2 text-[12px] text-fg-1"
+                >
+                  {SIGNAL_SOURCES.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <span className="text-[11px] text-fg-3">
+                  匹配关键字（可选）
+                </span>
+                <Input
+                  value={signalFilter}
+                  onChange={(e) => setSignalFilter(e.target.value)}
+                  placeholder="如 invoice / urgent"
+                  className="h-8 text-[12px]"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <span className="text-[11px] text-fg-3">匹配关键字（可选）</span>
-              <Input
-                value={signalFilter}
-                onChange={(e) => setSignalFilter(e.target.value)}
-                placeholder="如 invoice / urgent"
-                className="h-8 text-[12px]"
-              />
-            </div>
+            <p className="m-0 rounded-control bg-warning-soft px-2 py-1 text-[10.5px] text-warning-text">
+              提示：外部连接器自动监听尚未接入，当前信号规则需通过手动或 Webhook
+              触发。
+            </p>
           </div>
         )}
 
@@ -227,8 +235,8 @@ export function TaskConfirmCard({
                     className={cn(
                       "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
                       selected
-                        ? "border-accent bg-accent/15 text-accent"
-                        : "border-border bg-surface-alt/40 text-fg-2",
+                        ? "border-action bg-action-soft text-action"
+                        : "border-border bg-subtle text-fg-2",
                     )}
                   >
                     {selected ? "✓ " : ""}
@@ -249,7 +257,7 @@ export function TaskConfirmCard({
               className={cn(
                 "rounded border px-1.5 py-0.5",
                 threadPolicy === "reuse"
-                  ? "border-accent bg-accent/15 text-accent"
+                  ? "border-action bg-action-soft text-action"
                   : "border-border text-fg-2",
               )}
             >
@@ -261,7 +269,7 @@ export function TaskConfirmCard({
               className={cn(
                 "rounded border px-1.5 py-0.5",
                 threadPolicy === "new"
-                  ? "border-accent bg-accent/15 text-accent"
+                  ? "border-action bg-action-soft text-action"
                   : "border-border text-fg-2",
               )}
             >

@@ -289,6 +289,17 @@ pub async fn action(action: &str, input: Value) -> Result<Value, String> {
 /// Resolve the stable logical address at request time. Runtime ports and tokens
 /// never enter the catalog, exports, renderer or application configuration.
 pub fn resolve(base: &str, secret: SupplierSecret) -> Result<(String, SupplierSecret), AppError> {
+    resolve_for_app(base, secret, "")
+}
+
+/// Resolve a subscription endpoint for the calling app's ingress protocol.
+/// Gemini/Antigravity use the bridge's native `/v1beta/models/*` route so the
+/// subscription engine handles auth, refresh, and upstream protocol translation.
+pub fn resolve_for_app(
+    base: &str,
+    secret: SupplierSecret,
+    app_id: &str,
+) -> Result<(String, SupplierSecret), AppError> {
     let Some(id) = subscription_id(base) else {
         return Ok((base.into(), secret));
     };
@@ -303,13 +314,23 @@ pub fn resolve(base: &str, secret: SupplierSecret) -> Result<(String, SupplierSe
         ensure_started()
     }
     .map_err(AppError::Message)?;
-    Ok((
-        format!("{address}/provider/{id}/v1"),
-        SupplierSecret {
-            api_key: token,
-            auth_field: "OPENAI_API_KEY".into(),
-        },
-    ))
+    if matches!(app_id, "gemini" | "antigravity") {
+        Ok((
+            format!("{address}/provider/{id}"),
+            SupplierSecret {
+                api_key: token,
+                auth_field: "GEMINI_API_KEY".into(),
+            },
+        ))
+    } else {
+        Ok((
+            format!("{address}/provider/{id}/v1"),
+            SupplierSecret {
+                api_key: token,
+                auth_field: "OPENAI_API_KEY".into(),
+            },
+        ))
+    }
 }
 
 pub async fn connect(db: &Database, id: &str, revision: u64) -> Result<Catalog, String> {

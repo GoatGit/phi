@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { RouterTaskRun } from "@/lib/api/superAgent";
 
 /** 与 `src-tauri/src/tasks/model.rs` 一一对应的任务 DTO。字段是 camelCase。 */
 
@@ -74,6 +75,16 @@ export interface TaskArtifact {
   exists: boolean;
   size: number | null;
   url: string | null;
+}
+
+export interface TaskArtifactPreview {
+  path: string;
+  content?: string;
+  base64?: string;
+  mimeType?: string;
+  size: number;
+  truncated: boolean;
+  isBinary: boolean;
 }
 
 export interface TaskAcceptanceItem {
@@ -205,6 +216,15 @@ export interface NewTaskInput {
   schedule?: string;
 }
 
+export interface InboxTaskItem {
+  root: string;
+  workspaceName: string;
+  statuses: string[];
+  defaultStatus: string;
+  task: TaskCard;
+  run: RouterTaskRun | null;
+}
+
 export const tasksApi = {
   workspaces: () => invoke<TaskWorkspace[]>("task_workspaces"),
   /** 登记任意本地目录为侧栏工作区（不强求目录内已有 backlog/）。 */
@@ -218,6 +238,7 @@ export const tasksApi = {
   removeWorkspace: (root: string) =>
     invoke<void>("task_workspace_remove", { root }),
   board: (root: string) => invoke<TaskBoard>("task_board", { root }),
+  inbox: () => invoke<InboxTaskItem[]>("task_inbox"),
   detail: (root: string, taskId: string) =>
     invoke<TaskDetail>("task_detail", { root, taskId }),
   create: (root: string, input: NewTaskInput) =>
@@ -267,9 +288,25 @@ export const tasksApi = {
       session,
       fingerprint,
     }),
-  /** 在文件管理器中显示一个产物（只接受仓库内确实存在的文件） */
-  revealArtifact: (root: string, path: string) =>
-    invoke<boolean>("task_reveal_artifact", { root, path }),
+  /** 在文件管理器中显示一个产物（支持主仓库与任务独立工作树回退） */
+  revealArtifact: (root: string, path: string, taskId?: string) =>
+    invoke<boolean>("task_reveal_artifact", {
+      root,
+      path,
+      taskId: taskId ?? null,
+    }),
+  /** 安全读取一个任务产物用于弹窗预览（支持文本与二进制 base64） */
+  readArtifact: (
+    root: string,
+    path: string,
+    opts?: { taskId?: string; binary?: boolean },
+  ) =>
+    invoke<TaskArtifactPreview>("task_read_artifact", {
+      root,
+      path,
+      taskId: opts?.taskId ?? null,
+      binary: opts?.binary ?? false,
+    }),
   linkSession: (
     root: string,
     taskId: string,
@@ -415,7 +452,49 @@ export function taskErrorMessage(
     case "terminal-unsupported":
     case "unsupported-platform":
       return t("tasks.errors.terminalUnsupported");
-    default:
+    case "worker-not-allowed":
+      return "所选 Bot 当前未开启任务派发权限，请先在自动调度设置中勾选启用";
+    case "no-worker-configured":
+      return "当前没有已启用派发的 Bot，请先在自动调度设置中勾选至少一个 Bot";
+    case "task-already-running":
+      return "该任务已在运行中";
+    case "lease-busy":
+      return "该任务正在启动中，请稍候重试";
+    case "no-agent-to-start":
+      return "请先选择负责执行的 Bot";
+    default: {
+      if (code.startsWith("agent-disabled:")) {
+        const rest = code.slice("agent-disabled:".length);
+        const sep = rest.indexOf(":");
+        const id = sep >= 0 ? rest.slice(0, sep) : rest;
+        const name = sep >= 0 ? rest.slice(sep + 1) : "";
+        const label = (name || id || "当前 Bot").trim();
+        return `负责该任务的 Bot「${label}」当前已停用派发，可在右侧点「启用并开始」或转交其他 Bot`;
+      }
+      if (code.startsWith("unknown-assignee:")) {
+        const id = code.slice("unknown-assignee:".length).trim();
+        return `找不到指派的 Bot「${id}」，请在右侧「转交 Bot」改派给可用 Bot`;
+      }
+      if (code.startsWith("agent-not-allowed:")) {
+        const id = code.slice("agent-not-allowed:".length).trim();
+        return `所选 Bot「${id}」当前未开启任务派发权限`;
+      }
+      if (code.startsWith("unknown-router-agent")) {
+        return "未找到对应的执行 Bot 配置";
+      }
+      if (code.startsWith("blocked-by:")) {
+        const dep = code.slice("blocked-by:".length).trim();
+        return `前置依赖任务 ${dep} 尚未完成`;
+      }
+      if (code.startsWith("worktree-failed:")) {
+        const detail = code.slice("worktree-failed:".length).trim();
+        return `准备独立工作树失败：${detail}`;
+      }
+      if (code.startsWith("dispatch-failed:")) {
+        const detail = code.slice("dispatch-failed:".length).trim();
+        return `启动执行进程失败：${detail}`;
+      }
       return code;
+    }
   }
 }

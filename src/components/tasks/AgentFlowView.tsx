@@ -396,6 +396,14 @@ export function AgentFlowView({
     (sum, lane) => (lane.kind === "discussion" ? sum : sum + lane.load.running),
     0,
   );
+  const waitingTotal = lanes.reduce(
+    (sum, lane) => (lane.kind === "discussion" ? sum : sum + lane.load.waiting),
+    0,
+  );
+  const failedTotal = lanes.reduce(
+    (sum, lane) => (lane.kind === "discussion" ? sum : sum + lane.load.failed),
+    0,
+  );
 
   // ── 连线 ────────────────────────────────────────────────────────────────
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -450,16 +458,25 @@ export function AgentFlowView({
     // 滚动前的那几个点上（滚出去的那几张甚至会留下一根伸到空处的毛刺）。
     // 滚动事件不冒泡，所以在画布上用捕获接住所有内层滚动；画布之外那种横向滚
     // 动会连 svg 一起移动，相对位置不变，不需要处理。
-    const onScroll = () => measure();
+    // 用 rAF 合并滚动事件，避免百人编制下每次滚动同步触发布局抖动。
+    let rafId: number | null = null;
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
     stage.addEventListener("scroll", onScroll, {
       passive: true,
       capture: true,
     });
-    window.addEventListener("resize", measure);
+    window.addEventListener("resize", onScroll);
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer?.disconnect();
       stage.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", measure);
+      window.removeEventListener("resize", onScroll);
     };
     // 卡的增减、聚焦栏的切换、讨论栏的展开都会改变节点高度：量完后连线才贴边。
   }, [
@@ -871,11 +888,23 @@ export function AgentFlowView({
                     })
                   : t("tasks.agentView.leadRules")}
               </span>
-              {runningTotal > 0 ? (
+              {runningTotal > 0 || waitingTotal > 0 || failedTotal > 0 ? (
                 <span className="agent-node-chips">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-action-soft px-1.5 py-[1px] text-[10px] leading-4 text-action-text">
-                    {t("tasks.agentView.running", { count: runningTotal })}
-                  </span>
+                  {failedTotal > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-1.5 py-[1px] text-[10px] leading-4 text-danger-text">
+                      失败 {failedTotal}
+                    </span>
+                  ) : null}
+                  {waitingTotal > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 py-[1px] text-[10px] leading-4 text-warning-text">
+                      待确认 {waitingTotal}
+                    </span>
+                  ) : null}
+                  {runningTotal > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-action-soft px-1.5 py-[1px] text-[10px] leading-4 text-action-text">
+                      {t("tasks.agentView.running", { count: runningTotal })}
+                    </span>
+                  ) : null}
                 </span>
               ) : null}
             </div>

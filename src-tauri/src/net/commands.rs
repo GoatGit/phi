@@ -20,17 +20,7 @@ use tauri::{AppHandle, State};
 fn broker_origin(input: Option<String>) -> String {
     input
         .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| {
-            if let Ok(url) = reqwest::Url::parse(s) {
-                match url.scheme() {
-                    "https" => true,
-                    "http" => matches!(url.host_str(), Some("localhost") | Some("127.0.0.1")),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        })
+        .filter(|s| crate::net::protocol::is_allowed_broker_origin(s))
         .unwrap_or_else(|| DEFAULT_NET_BROKER_ORIGIN.to_string())
 }
 
@@ -98,10 +88,26 @@ pub async fn net_status(state: State<'_, AppState>) -> Result<NetStatus, String>
 #[tauri::command]
 pub async fn net_start(app: AppHandle, state: State<'_, AppState>) -> Result<NetStatus, String> {
     attach_app_handle(app).await;
+    super::transport::set_user_paused(false);
     let node_id = ensure_started(state.db.clone()).await?;
     let trusted_count = list_trusted_nodes(state.db.as_ref()).len();
     Ok(NetStatus {
         running: true,
+        node_id,
+        display_name: local_display_name(),
+        platform: current_platform().to_string(),
+        broker_origin: DEFAULT_NET_BROKER_ORIGIN.to_string(),
+        trusted_count,
+        last_error: None,
+    })
+}
+
+#[tauri::command]
+pub async fn net_stop(state: State<'_, AppState>) -> Result<NetStatus, String> {
+    let node_id = super::transport::stop_runtime().await?;
+    let trusted_count = list_trusted_nodes(state.db.as_ref()).len();
+    Ok(NetStatus {
+        running: false,
         node_id,
         display_name: local_display_name(),
         platform: current_platform().to_string(),
@@ -150,12 +156,10 @@ pub async fn net_pair_accept(
     code: String,
     origin: Option<String>,
 ) -> Result<TrustedNode, String> {
-    let clean_code = code.trim();
-    if clean_code.len() != 6 || !clean_code.chars().all(|c| c.is_ascii_digit()) {
-        return Err("请输入 6 位数字配对码".into());
-    }
+    let parsed = phi_mesh_core::protocol::PairingPayload::parse_input(&code)?;
+    let clean_code = parsed.code.as_str();
     let node_id = ensure_started(state.db.clone()).await?;
-    let base = broker_origin(origin);
+    let base = broker_origin(origin.or(parsed.origin));
     let resp = http_client()?
         .post(format!("{base}/pair/accept"))
         .json(&json!({
@@ -266,7 +270,11 @@ pub async fn net_node_update_permissions(
     node_id: String,
     permissions: NodePermissions,
 ) -> Result<TrustedNode, String> {
-    update_node_permissions(state.db.as_ref(), &node_id, permissions)
+    let updated = update_node_permissions(state.db.as_ref(), &node_id, permissions)?;
+    if !updated.permissions.terminal {
+        super::transport::revoke_peer_terminal_sessions(node_id.trim()).await;
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -274,6 +282,55 @@ pub async fn net_node_revoke(state: State<'_, AppState>, node_id: String) -> Res
     let removed = revoke_trusted_node(state.db.as_ref(), &node_id)?;
     super::transport::evict_peer_connection(node_id.trim()).await;
     Ok(removed)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshRelayConfig {
+    pub url: Option<String>,
+    pub env_override: Option<String>,
+    pub effective: String,
+}
+
+#[tauri::command]
+pub async fn net_get_relay_config(state: State<'_, AppState>) -> Result<MeshRelayConfig, String> {
+    let saved = state
+        .db
+        .get_setting(super::transport::MESH_RELAY_URL_KEY)
+        .map_err(|e| e.to_string())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_override = std::env::var("PHI_MESH_RELAY_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let effective = super::transport::resolve_relay_url(state.db.as_ref())
+        .unwrap_or_else(|| "default".to_string());
+    Ok(MeshRelayConfig {
+        url: saved,
+        env_override,
+        effective,
+    })
+}
+
+#[tauri::command]
+pub async fn net_set_relay_config(
+    state: State<'_, AppState>,
+    url: Option<String>,
+) -> Result<MeshRelayConfig, String> {
+    let normalized = match url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(super::transport::validate_relay_url(raw)?),
+        None => None,
+    };
+    state
+        .db
+        .set_setting(
+            super::transport::MESH_RELAY_URL_KEY,
+            normalized.as_deref().unwrap_or(""),
+        )
+        .map_err(|e| e.to_string())?;
+    super::transport::restart_endpoint_if_running(state.db.clone()).await?;
+    net_get_relay_config(state).await
 }
 
 #[tauri::command]
@@ -337,13 +394,20 @@ pub async fn net_remote_engines(
     }
 }
 
+fn is_desktop_host_node(node: &TrustedNode) -> bool {
+    !matches!(
+        node.platform.trim().to_ascii_lowercase().as_str(),
+        "ios" | "android"
+    )
+}
+
 #[tauri::command]
 pub async fn net_all_remote_engines(
     state: State<'_, AppState>,
 ) -> Result<Vec<RemoteEngineCatalog>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.chat)
+        .filter(|n| n.permissions.chat && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {
@@ -415,10 +479,12 @@ pub async fn net_remote_bot_invoke(
     node_id: String,
     app_id: String,
     bot_id: Option<String>,
+    model: Option<String>,
     system: Option<String>,
     prompt: String,
     request_id: Option<String>,
     thread_id: Option<String>,
+    workspace_root: Option<String>,
 ) -> Result<RemoteBotInvokeResult, String> {
     attach_app_handle(app).await;
     let req_id = request_id
@@ -433,9 +499,11 @@ pub async fn net_remote_bot_invoke(
             "requestId": req_id,
             "appId": app_id,
             "botId": bot_id,
+            "model": model.filter(|m| !m.trim().is_empty()),
             "system": system.unwrap_or_default(),
             "prompt": prompt,
             "threadId": thread_id,
+            "workspaceRoot": workspace_root,
         }),
         Duration::from_secs(120),
     )
@@ -502,7 +570,7 @@ pub async fn net_all_remote_workspaces(
 ) -> Result<Vec<RemoteWorkspaceList>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.tasks)
+        .filter(|n| n.permissions.tasks && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {
@@ -702,7 +770,7 @@ pub async fn net_remote_terminal_exec(
 pub async fn net_all_remote_bots(state: State<'_, AppState>) -> Result<Vec<RemoteBotList>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.chat)
+        .filter(|n| n.permissions.chat && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {
@@ -769,7 +837,7 @@ pub async fn net_all_remote_groups(
 ) -> Result<Vec<RemoteGroupList>, String> {
     let nodes: Vec<TrustedNode> = list_trusted_nodes(state.db.as_ref())
         .into_iter()
-        .filter(|n| n.permissions.chat)
+        .filter(|n| n.permissions.chat && is_desktop_host_node(n))
         .collect();
     let mut set = tokio::task::JoinSet::new();
     for node in nodes {
@@ -838,6 +906,7 @@ pub async fn net_remote_group_send(
     node_id: String,
     group_id: String,
     thread_id: Option<String>,
+    workspace_root: Option<String>,
     content: Option<String>,
     mode: Option<String>,
     max_hops: Option<u32>,
@@ -857,6 +926,7 @@ pub async fn net_remote_group_send(
             "requestId": req_id,
             "groupId": group_id,
             "threadId": thread_id,
+            "workspaceRoot": workspace_root,
             "content": content,
             "mode": mode,
             "maxHops": max_hops,
@@ -1092,6 +1162,11 @@ pub async fn net_remote_terminal_stream(
         },
     )
     .await?;
+    if !exit.ok {
+        return Err(exit
+            .error
+            .unwrap_or_else(|| "远端终端流执行失败".to_string()));
+    }
     Ok(exit.payload)
 }
 
@@ -1101,14 +1176,135 @@ pub async fn workspace_fs_list(
     root: String,
     path: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.unwrap_or_default();
     let (entries, _truncated) = tokio::task::spawn_blocking(move || {
-        super::transport::list_workspace_dir_safe(&ws.root, &rel)
+        super::transport::list_workspace_dir_safe(&ws_root, &rel)
     })
     .await
     .map_err(|e| format!("目录读取任务失败：{e}"))??;
     Ok(json!(entries))
+}
+
+/// 工作区文件内容全文搜索命中条目（`I-006`）。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSearchHit {
+    pub path: String,
+    pub line: usize,
+    pub snippet: String,
+}
+
+const WS_SEARCH_MAX_FILE_BYTES: u64 = 512 * 1024;
+const WS_SEARCH_MAX_SCANNED_FILES: usize = 5_000;
+const WS_SEARCH_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".worktrees",
+    ".next",
+    ".venv",
+    "__pycache__",
+];
+
+/// 在本地工作区内执行纯 Rust 安全文件内容搜索（`I-006`）：
+/// 跳过构建产物目录、符号链接、>512KB 大文件与二进制文件；大小写不敏感子串匹配。
+pub fn search_workspace_text(
+    root: &std::path::Path,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<WorkspaceSearchHit>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let needle = trimmed.to_lowercase();
+    let capped_hits = limit.clamp(1, 200);
+    let mut hits = Vec::new();
+    let mut scanned = 0usize;
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        if hits.len() >= capped_hits || scanned >= WS_SEARCH_MAX_SCANNED_FILES {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if hits.len() >= capped_hits || scanned >= WS_SEARCH_MAX_SCANNED_FILES {
+                break;
+            }
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("");
+                if WS_SEARCH_SKIP_DIRS.contains(&name) {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !meta.is_file() || meta.len() > WS_SEARCH_MAX_FILE_BYTES {
+                continue;
+            }
+            scanned += 1;
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if bytes.contains(&0) {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(root)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(&needle) {
+                    let snippet: String = line.trim().chars().take(160).collect();
+                    hits.push(WorkspaceSearchHit {
+                        path: rel.clone(),
+                        line: idx + 1,
+                        snippet,
+                    });
+                    if hits.len() >= capped_hits {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(hits)
+}
+
+#[tauri::command]
+pub async fn workspace_fs_search(
+    state: State<'_, AppState>,
+    root: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<WorkspaceSearchHit>, String> {
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
+    let max_hits = limit.unwrap_or(50);
+    tokio::task::spawn_blocking(move || search_workspace_text(&ws_root, &query, max_hits))
+        .await
+        .map_err(|e| format!("文件搜索任务失败：{e}"))?
 }
 
 #[tauri::command]
@@ -1117,11 +1313,14 @@ pub async fn workspace_fs_read(
     root: String,
     path: String,
 ) -> Result<serde_json::Value, String> {
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.trim().to_string();
     let rel_for_task = rel.clone();
     let (content, size, truncated, is_binary) = tokio::task::spawn_blocking(move || {
-        super::transport::read_workspace_file_safe(&ws.root, &rel_for_task)
+        super::transport::read_workspace_file_safe(&ws_root, &rel_for_task)
     })
     .await
     .map_err(|e| format!("文件读取任务失败：{e}"))??;
@@ -1173,7 +1372,7 @@ pub async fn net_remote_pty_close(session_id: String) -> Result<bool, String> {
     Ok(super::transport::close_remote_pty(&session_id).await)
 }
 
-fn mime_for_extension(path: &str) -> &'static str {
+pub(crate) fn mime_for_extension(path: &str) -> &'static str {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".png") {
         "image/png"
@@ -1228,11 +1427,14 @@ pub async fn workspace_fs_read_binary(
     path: String,
 ) -> Result<serde_json::Value, String> {
     const MAX_BINARY_BYTES: u64 = 16 * 1024 * 1024;
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.trim().to_string();
     tokio::task::spawn_blocking(move || {
         use base64::Engine as _;
-        let target = super::transport::resolve_workspace_subpath(&ws.root, &rel)?;
+        let target = super::transport::resolve_workspace_subpath(&ws_root, &rel)?;
         let meta = std::fs::metadata(&target).map_err(|e| format!("读取文件信息失败：{e}"))?;
         if !meta.is_file() {
             return Err("target-is-not-file".into());
@@ -1265,12 +1467,15 @@ pub async fn workspace_fs_write(
     if content.len() > MAX_WRITE_BYTES {
         return Err("文件内容超过 2MB 写入上限".into());
     }
-    let ws = crate::tasks::commands::open_in(state.db.as_ref(), root.trim())?;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
     let rel = path.trim().to_string();
     tokio::task::spawn_blocking(move || {
         use std::io::Write;
-        let target = super::transport::resolve_workspace_subpath(&ws.root, &rel)?;
-        let raw_joined = ws.root.join(rel.trim_start_matches(['/', '\\']));
+        let target = super::transport::resolve_workspace_subpath(&ws_root, &rel)?;
+        let raw_joined = ws_root.join(rel.trim_start_matches(['/', '\\']));
         if let Ok(sym_meta) = std::fs::symlink_metadata(&raw_joined) {
             if sym_meta.file_type().is_symlink() {
                 return Err("拒绝覆写符号链接文件".into());
@@ -1512,4 +1717,281 @@ pub async fn net_remote_task_spec_run(
         .cloned()
         .ok_or_else(|| "远端返回缺少 run".to_string())?;
     serde_json::from_value(val).map_err(|e| format!("解析远端运行记录失败：{e}"))
+}
+
+const ALLOWED_PEER_CALL_OPS: &[&str] = &[
+    "thread.create",
+    "thread.rename",
+    "thread.delete",
+    "thread.mount_workspace",
+    "bot.list",
+    "bot.threads_for_workspace",
+    "bot.workspace_status",
+    phi_mesh_core::protocol::ops::BOT_DISTILL_TASK,
+    phi_mesh_core::protocol::ops::BOT_PROMOTE_TASK,
+    phi_mesh_core::protocol::ops::BOT_DISTILL_TASK_BATCH,
+    phi_mesh_core::protocol::ops::BOT_PROMOTE_TASK_BATCH,
+    "bot.memory.get",
+    "bot.memory.save",
+    "task.list",
+    "task.inbox",
+    "task.read",
+    "task.archive",
+    "task.set_schedule",
+    "github.list",
+    "github.detail",
+    "github.ci_list",
+    "github.ci_detail",
+    "router.status",
+    "router.start",
+    "router.pause",
+    "router.resume",
+    "router.force_end",
+    "router.resolve",
+    "router.assign",
+    "review.deliver",
+    "fs.write",
+    "fs.search",
+];
+
+/// 本地工作区 Git 状态与 Diff（只读，严格校验已登记工作区路径，带 15s 超时与 256KB 截断）。
+#[tauri::command]
+pub async fn workspace_git_diff(
+    state: State<'_, AppState>,
+    root: String,
+    path: Option<String>,
+    staged: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    const MAX_DIFF_BYTES: usize = 256 * 1024;
+    let ws_root = std::path::PathBuf::from(
+        crate::bots::bridge::validate_registered_workspace(state.db.as_ref(), root.trim())
+            .map_err(|e| e.to_string())?,
+    );
+    let target_rel = path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(ref rel) = target_rel {
+        // 阻止路径穿越；允许已删除文件的相对路径通过语法检查（仅拒绝 .. 与绝对路径）
+        let p = std::path::Path::new(rel);
+        if p.is_absolute()
+            || rel.contains('\0')
+            || p.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Err("invalid-path".into());
+        }
+    }
+    let staged_only = staged.unwrap_or(false);
+
+    async fn run_git(
+        cwd: &std::path::Path,
+        args: Vec<String>,
+    ) -> Result<Result<std::process::Output, std::io::Error>, tokio::time::error::Elapsed> {
+        let mut cmd = tokio::process::Command::new("git");
+        cmd.args(args)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        tokio::time::timeout(Duration::from_secs(15), cmd.output()).await
+    }
+
+    let status_out = run_git(
+        &ws_root,
+        vec![
+            "-c".into(),
+            "core.quotePath=false".into(),
+            "status".into(),
+            "--short".into(),
+            "--branch".into(),
+        ],
+    )
+    .await;
+    let (is_repo, status_text) = match status_out {
+        Ok(Ok(o)) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).to_string()),
+        _ => (false, String::new()),
+    };
+    if !is_repo {
+        return Ok(json!({
+            "isRepo": false,
+            "branch": "",
+            "files": [],
+            "diff": "",
+            "truncated": false,
+        }));
+    }
+
+    let mut branch = String::new();
+    let mut files: Vec<serde_json::Value> = Vec::new();
+    for (idx, line) in status_text.lines().enumerate() {
+        if idx == 0 && line.starts_with("## ") {
+            branch = line
+                .trim_start_matches("## ")
+                .split("...")
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            continue;
+        }
+        if line.len() < 4 {
+            continue;
+        }
+        let code = line[..2].trim();
+        let file_path = line[3..].trim();
+        if file_path.is_empty() {
+            continue;
+        }
+        files.push(json!({
+            "status": if code.is_empty() { "M" } else { code },
+            "path": file_path,
+        }));
+    }
+
+    let mut diff_args: Vec<String> = vec![
+        "-c".into(),
+        "core.quotePath=false".into(),
+        "diff".into(),
+        "--no-color".into(),
+    ];
+    if staged_only {
+        diff_args.push("--cached".into());
+    }
+    if let Some(ref rel) = target_rel {
+        diff_args.push("--".into());
+        diff_args.push(rel.clone());
+    }
+
+    let diff_out = run_git(&ws_root, diff_args).await;
+    let (mut diff_text, mut truncated) = match diff_out {
+        Ok(Ok(o)) if o.status.success() => {
+            let bytes = o.stdout;
+            if bytes.len() <= MAX_DIFF_BYTES {
+                (String::from_utf8_lossy(&bytes).to_string(), false)
+            } else {
+                let mut end = MAX_DIFF_BYTES;
+                while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
+                    end -= 1;
+                }
+                (String::from_utf8_lossy(&bytes[..end]).to_string(), true)
+            }
+        }
+        _ => (String::new(), false),
+    };
+
+    // 单文件未跟踪时，补充 --no-index diff 以便直接预览新文件全部新增行
+    if diff_text.is_empty() && !staged_only {
+        if let Some(ref rel) = target_rel {
+            let is_untracked = files.iter().any(|f| {
+                f.get("path").and_then(serde_json::Value::as_str) == Some(rel.as_str())
+                    && f.get("status").and_then(serde_json::Value::as_str) == Some("??")
+            });
+            if is_untracked {
+                let null_dev = if cfg!(windows) { "NUL" } else { "/dev/null" };
+                let out = run_git(
+                    &ws_root,
+                    vec![
+                        "-c".into(),
+                        "core.quotePath=false".into(),
+                        "diff".into(),
+                        "--no-color".into(),
+                        "--no-index".into(),
+                        "--".into(),
+                        null_dev.into(),
+                        rel.clone(),
+                    ],
+                )
+                .await;
+                if let Ok(Ok(o)) = out {
+                    let bytes = o.stdout;
+                    if bytes.len() <= MAX_DIFF_BYTES {
+                        diff_text = String::from_utf8_lossy(&bytes).to_string();
+                        truncated = false;
+                    } else {
+                        let mut end = MAX_DIFF_BYTES;
+                        while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() {
+                            end -= 1;
+                        }
+                        diff_text = String::from_utf8_lossy(&bytes[..end]).to_string();
+                        truncated = true;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(json!({
+        "isRepo": true,
+        "branch": branch,
+        "files": files,
+        "diff": diff_text,
+        "truncated": truncated,
+    }))
+}
+
+/// 受信任远端节点 RPC 透传（本地白名单 + 远端强权限与路径沙盒双重校验）。
+#[tauri::command]
+pub async fn net_peer_call(
+    state: State<'_, AppState>,
+    node_id: String,
+    op: String,
+    payload: Option<serde_json::Value>,
+    timeout_ms: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    let op_trimmed = op.trim();
+    if !ALLOWED_PEER_CALL_OPS.contains(&op_trimmed) {
+        return Err(format!("op-not-allowed:{op_trimmed}"));
+    }
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(20_000).clamp(1_000, 180_000));
+    let (resp, _) = call_peer(
+        state.db.clone(),
+        &node_id,
+        op_trimmed,
+        payload.unwrap_or_else(|| json!({})),
+        timeout,
+    )
+    .await?;
+    if !resp.ok {
+        return Err(resp
+            .error
+            .unwrap_or_else(|| format!("远端调用失败：{op_trimmed}")));
+    }
+    Ok(resp.payload)
+}
+
+#[cfg(test)]
+mod peer_call_allowlist_tests {
+    use super::ALLOWED_PEER_CALL_OPS;
+    use phi_mesh_core::protocol::ops;
+
+    #[test]
+    fn allowed_peer_call_ops_covers_remote_github_tracker_and_task_distill_flow() {
+        for required in [
+            ops::GITHUB_LIST,
+            ops::GITHUB_DETAIL,
+            ops::GITHUB_CI_LIST,
+            ops::GITHUB_CI_DETAIL,
+            ops::BOT_LIST,
+            ops::TASK_LIST,
+            ops::BOT_DISTILL_TASK,
+            ops::BOT_PROMOTE_TASK,
+            ops::BOT_DISTILL_TASK_BATCH,
+            ops::BOT_PROMOTE_TASK_BATCH,
+        ] {
+            assert!(
+                ALLOWED_PEER_CALL_OPS.contains(&required),
+                "ALLOWED_PEER_CALL_OPS missing {required}"
+            );
+        }
+    }
 }

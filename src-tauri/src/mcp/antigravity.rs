@@ -111,6 +111,9 @@ fn native_transport(spec: &Value) -> Result<Value, AppError> {
         if let Some(env) = obj.get("env") {
             native.insert("env".into(), env.clone());
         }
+        if let Some(cwd) = obj.get("cwd") {
+            native.insert("cwd".into(), cwd.clone());
+        }
     }
     Ok(Value::Object(native))
 }
@@ -191,10 +194,12 @@ pub(crate) fn sync_and_commit<T>(
 
 fn sync_file(path: &Path, id: &str, change: AntigravityChange<'_>) -> Result<(), AppError> {
     let mut document = read(path)?;
-    if document.get("mcpServers").is_none() {
+    if !document.get("mcpServers").is_some_and(Value::is_object) {
         document["mcpServers"] = json!({});
     }
-    let servers = document["mcpServers"].as_object_mut().unwrap();
+    let servers = document["mcpServers"]
+        .as_object_mut()
+        .ok_or_else(|| AppError::Config("Invalid mcpServers object".into()))?;
     match change {
         AntigravityChange::Enable(spec) => {
             let transport = native_transport(spec)?;

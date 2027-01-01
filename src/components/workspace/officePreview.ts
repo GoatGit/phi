@@ -26,7 +26,10 @@ const MAX_SHEETS = 20;
 const MAX_SLIDES = 64;
 
 /** 借鉴 semibot-v3 的流式有界解压：不信任 ZIP 头部声明的文件大小，严格防止 ZIP 炸弹。 */
-function extractXml(bytes: Uint8Array, format: OfficeFormat): Map<string, string> {
+function extractXml(
+  bytes: Uint8Array,
+  format: OfficeFormat,
+): Map<string, string> {
   if (bytes.length > MAX_TOTAL_BYTES || bytes[0] !== 80 || bytes[1] !== 75) {
     throw new Error("无效的 Office 压缩包格式");
   }
@@ -114,7 +117,8 @@ function textContentOf(parent: Element): string {
 
 function isDocxHeading(p: Element): boolean {
   const pStyle = elements(p, "pStyle")[0];
-  const val = pStyle?.getAttribute("w:val") ?? pStyle?.getAttribute("val") ?? "";
+  const val =
+    pStyle?.getAttribute("w:val") ?? pStyle?.getAttribute("val") ?? "";
   return /^(heading\s*\d+|title|subtitle|标题)/i.test(val);
 }
 
@@ -146,7 +150,11 @@ export function parseOfficePreview(
       if (node.localName === "p") {
         const t = textContentOf(node);
         if (t.trim()) {
-          blocks.push({ kind: "paragraph", text: t, heading: isDocxHeading(node) });
+          blocks.push({
+            kind: "paragraph",
+            text: t,
+            heading: isDocxHeading(node),
+          });
         }
       } else if (node.localName === "tbl") {
         const rows = elements(node, "tr");
@@ -169,7 +177,8 @@ export function parseOfficePreview(
       .filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
       .sort(
         ([a], [b]) =>
-          Number(a.match(/slide(\d+)/)?.[1]) - Number(b.match(/slide(\d+)/)?.[1]),
+          Number(a.match(/slide(\d+)/)?.[1]) -
+          Number(b.match(/slide(\d+)/)?.[1]),
       );
     if (slides.length > MAX_SLIDES) result.truncated = true;
     for (const [name, value] of slides.slice(0, MAX_SLIDES)) {
@@ -192,7 +201,10 @@ export function parseOfficePreview(
         )
       : [];
     const relations = new Map(
-      elements(parseXml(files.get("xl/_rels/workbook.xml.rels")), "Relationship")
+      elements(
+        parseXml(files.get("xl/_rels/workbook.xml.rels")),
+        "Relationship",
+      )
         .filter((node) => node.getAttribute("TargetMode") !== "External")
         .map((node) => [
           node.getAttribute("Id"),
@@ -209,7 +221,9 @@ export function parseOfficePreview(
           "id",
         );
       const target = relations.get(relId);
-      const path = target?.startsWith("/xl/") ? target.slice(1) : `xl/${target}`;
+      const path = target?.startsWith("/xl/")
+        ? target.slice(1)
+        : `xl/${target}`;
       if (!/^xl\/worksheets\/sheet\d+\.xml$/.test(path) || !files.has(path)) {
         continue;
       }

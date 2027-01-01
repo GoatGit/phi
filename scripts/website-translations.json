@@ -50,11 +50,6 @@
     "ダウンロード"
   ],
   [
-    "开源免费 · 自带订阅零加价",
-    "Open source · Bring your own subscriptions, zero markup",
-    "オープンソース · 手持ちの契約を手数料ゼロで"
-  ],
-  [
     "一人成军，",
     "One person, a full team.",
     "ひとりで、ひとつのチーム。"
@@ -63,11 +58,6 @@
     "各司其职。",
     "Each in their role.",
     "それぞれが、自分の役割で。"
-  ],
-  [
-    "别再在聊天框、终端、代码窗口和十几个网页之间来回切了。PHI 把它们收进一个轻快又顺手的原生窗口：",
-    "Stop juggling chat tabs, terminals, code editors, and a dozen browser pages. PHI brings them into one fast, native window:",
-    "チャット、ターミナル、エディタ、いくつものタブを行き来する必要はもうありません。PHI はそれらを軽快なネイティブ画面にまとめます。"
   ],
   [
     "免费下载 PHI",
@@ -90,21 +80,6 @@
     "MIT ライセンス"
   ],
   [
-    "PHI 可交互工作台预览",
-    "PHI interactive workbench preview",
-    "PHI インタラクティブプレビュー"
-  ],
-  [
-    "Bots & 群组",
-    "Bots & Groups",
-    "Bots & グループ"
-  ],
-  [
-    "群主",
-    "Host",
-    "進行"
-  ],
-  [
     "架构师",
     "Architect",
     "アーキテクト"
@@ -118,166 +93,6 @@
     "产品经理",
     "Product",
     "プロダクト"
-  ],
-  [
-    "工作区",
-    "Workspaces",
-    "ワークスペース"
-  ],
-  [
-    "切换预览视图",
-    "Switch preview view",
-    "プレビューを切り替え"
-  ],
-  [
-    "终端",
-    "Terminal",
-    "端末"
-  ],
-  [
-    "这周末要上线，帮我出两套方案比一下",
-    "We ship this weekend. Give me two plans to compare.",
-    "今週末リリースです。2 案出して比べてほしい"
-  ],
-  [
-    "总管 · 稳妥方案",
-    "Lead · Safe path",
-    "リード · 安全案"
-  ],
-  [
-    "已采用",
-    "Picked",
-    "採用中"
-  ],
-  [
-    "先保留老接口兼容，有问题随时退回，改动范围小、上线风险低。",
-    "Keep old links working so you can roll back anytime. Small diff, low release risk.",
-    "既存リンクを残していつでも戻せる構成。変更が少なく安心です。"
-  ],
-  [
-    "已采用这个",
-    "Picked this plan",
-    "この案を採用中"
-  ],
-  [
-    "架构师 · 彻底重构",
-    "Architect · Full cleanup",
-    "アーキテクト · 整理案"
-  ],
-  [
-    "备选",
-    "Option",
-    "候補"
-  ],
-  [
-    "直接换成新结构，代码更清爽，但需要先补一轮回归测试。",
-    "Move straight to the cleaner structure, then add a round of tests first.",
-    "新しい構造に一新し、先にテストを一通り整えてから公開します。"
-  ],
-  [
-    "采用这个",
-    "Pick this plan",
-    "この案を採用"
-  ],
-  [
-    "给 Lead 发消息，或 @某位成员…",
-    "Message Lead, or @mention a teammate…",
-    "リードにメッセージ、または @メンバー…"
-  ],
-  [
-    "↑ 发送",
-    "↑ Send",
-    "↑ 送信"
-  ],
-  [
-    "待办",
-    "To do",
-    "未着手"
-  ],
-  [
-    "补齐空状态引导文案",
-    "Write friendlier empty states",
-    "空画面の案内文を整える"
-  ],
-  [
-    "更新本周发布说明",
-    "Update release notes",
-    "リリースノートを更新"
-  ],
-  [
-    "进行中",
-    "Doing",
-    "進行中"
-  ],
-  [
-    "兼容老接口并补测试 · 架构师",
-    "Keep old links working & add tests · Architect",
-    "互換維持とテスト追加 · アーキテクト"
-  ],
-  [
-    "已完成",
-    "Done",
-    "完了"
-  ],
-  [
-    "统一全站图标与配色",
-    "Refresh icons and colors",
-    "アイコンと配色を統一"
-  ],
-  [
-    "修复切换话题时闪烁",
-    "Fix topic switch flicker",
-    "トピック切替のちらつき修正"
-  ],
-  [
-    "优化断线重连提示",
-    "Clearer reconnect banner",
-    "再接続バナーを改善"
-  ],
-  [
-    "+ // 失败后自动重试一次，避免偶发超时报错",
-    "+ // Retry once on transient timeout errors",
-    "+ // 一時的なタイムアウト時は自動で 1 回再試行"
-  ],
-  [
-    "你的评论：这里加上超时提示会更清楚 —— 已交给检查员顺手补好",
-    "Your note: add a clearer timeout message — handed to Reviewer",
-    "コメント：タイムアウト時の案内をもう少し分かりやすく → レビュアーに依頼済み"
-  ],
-  [
-    "聊天消息顺序正常",
-    "Chat ordering stays consistent",
-    "メッセージ順序は正常"
-  ],
-  [
-    "话题切换不会串话",
-    "Switching topics never mixes history",
-    "トピック切替で履歴が混ざらない"
-  ],
-  [
-    "断线自动切到备用线路",
-    "Backup line kicks in automatically",
-    "予備回線への自動切替が動作"
-  ],
-  [
-    "独立副本干净，随时可以合并回主分支",
-    "Isolated copy is clean and ready to merge",
-    "別コピーはクリーンで、いつでも統合できます"
-  ],
-  [
-    "分支",
-    "Branch",
-    "ブランチ"
-  ],
-  [
-    "· 1 处待检查",
-    "· 1 change to review",
-    "· 確認待ち 1 件"
-  ],
-  [
-    "点上面标签或「采用这个」可直接体验",
-    "Click tabs or \"Pick this plan\" to try it",
-    "タブや「この案を採用」をクリックして試せます"
   ],
   [
     "25 位个性鲜明的 AI 成员头像预览",
@@ -355,29 +170,9 @@
     "なぜ PHI"
   ],
   [
-    "世上绝大多数协作只是叠加，唯有 1 + φ = φ² ——",
-    "Most collaboration merely adds up. Only 1 + φ = φ²",
-    "ほとんどの協業は、ただの足し算。1 + φ = φ² だけが——"
-  ],
-  [
-    "相加，即是平方。",
-    "turns addition into a square.",
-    "足し算を、二乗に変える。"
-  ],
-  [
     "自带订阅，零加价",
     "Bring your own subscriptions",
     "手持ちの契約をそのまま"
-  ],
-  [
-    "像同事评审一样，直接点某一行留评语",
-    "Leave inline notes on any changed line",
-    "気になる行をクリックしてそのままコメント"
-  ],
-  [
-    "确认没问题，一键合并回主分支",
-    "Merge cleanly into your main branch when ready",
-    "問題なければワンクリックでメインへ統合"
   ],
   [
     "checkout/payment.ts · 独立副本",
@@ -408,21 +203,6 @@
     "个现成操作",
     "ready actions",
     "実行アクション"
-  ],
-  [
-    "你平时在用的工具，基本都在这里。",
-    "Works with the tools you already use.",
-    "普段使っているツールに幅広く対応。"
-  ],
-  [
-    "选你的电脑系统，装上就能试。",
-    "Pick your platform and try it in minutes.",
-    "お使いの OS を選んで、すぐ試せます。"
-  ],
-  [
-    "所有安装包都在 GitHub 发布页，点下面直接前往。",
-    "Every installer is hosted on GitHub Releases.",
-    "インストーラーはすべて GitHub リリースページにあります。"
   ],
   [
     "苹果芯片 / Intel",
@@ -480,109 +260,14 @@
     "© 2026 PHI · MIT ライセンス。各社名称・アイコンはそれぞれの所有者に帰属し、互換対応のみを示します。"
   ],
   [
-    "在一个轻量原生窗口里，像带小团队一样指挥你的 AI：群聊定方案、独立副本并行改代码、逐行检查再合并；内置 1,788 款应用连接器，并支持多台电脑远程联机。自带订阅零加价。",
-    "One lightweight native window to direct a team of AI helpers: plan together, edit code in separate copies, review line by line, connect 1,788 apps, and link across your computers. Bring your own subscriptions with zero markup.",
-    "軽量なネイティブウィンドウひとつで AI チームを指揮。相談、別コピーでの並列編集、1 行ずつの確認、1,788 アプリ連携、複数 PC のリモート連携まで。手持ちの契約を手数料ゼロで利用できます。"
-  ],
-  [
-    "AI 团队协作工作台：多角色分工、独立副本安全并行、1,788 款连接器、多台电脑远程联机。自带订阅零加价，开源免费。",
-    "AI team collaboration workbench: role-based teammates, safe parallel copies, 1,788 built-in connectors, and remote multi-machine linking. Bring your own subscriptions, open source and free.",
-    "AI チーム協業ワークベンチ：役割分担、別コピーでの並列作業、1,788 の内蔵コネクタ、複数 PC リモート連携。契約持ち込み・手数料ゼロ・オープンソース無料。"
-  ],
-  [
-    "让不同角色的 AI 分工协作、在独立副本里安全改代码、连接 1,788 款常用软件",
-    "let specialized AI teammates collaborate, edit safely in separate copies, and connect 1,788 everyday apps",
-    "役割ごとの AI に分担させ、別コピーで安全に編集し、1,788 の普段のアプリと連携"
-  ],
-  [
-    "，还能把多台电脑连成一支团队。",
-    " — all while linking your computers into one team.",
-    " —— 複数台の PC もひとつのチームにつなげます。"
-  ],
-  [
-    "把一支 AI 团队最关键的四件事，一次做好。",
-    "Four things an AI team actually needs, done right.",
-    "AI チームに本当に必要な 4 つのことを、すっきり形に。"
-  ],
-  [
-    "不堆概念，不绕弯子——每个功能都只为让你一个人做出一个团队的交付。",
-    "No fluff, no extra jargon — every capability helps one person ship like a team.",
-    "余計な概念も回り道もなし。ひとりでチーム並みの成果を出すための機能だけを集めました。"
-  ],
-  [
-    "01 · 团队协作，各司其职",
-    "01 · Team collaboration, clear roles",
-    "01 · チーム協業、役割分担"
-  ],
-  [
-    "遇到拿不准的设计或 bug，不用自己切好几个网页复制粘贴。在群里问一句，不同角色和模型各自给方案，你定方向，总管负责拆解分工。",
-    "No more copy-pasting between browser tabs. Ask your group once, compare approaches from different roles and models, set the direction, and let Lead coordinate.",
-    "タブを行き来してコピペする必要はありません。一度質問すれば役割やモデルの違う案が並び、あなたが方向を決め、リードが分担を整理します。"
-  ],
-  [
-    "内置 25 款卡通头像，轻松区分架构师、检查员、写手等角色",
-    "25 custom cartoon avatars to tell architects, reviewers, and writers apart at a glance",
-    "25 種類の親しみやすいアバターで、設計・確認・執筆などの役割をひと目で区別"
-  ],
-  [
-    "个人习惯与项目规矩分开记住，下次开新对话直接照做",
-    "Personal habits and project rules are remembered separately for every new chat",
-    "個人の好みとプロジェクト規約を分けて記憶し、次の会話からそのまま反映"
-  ],
-  [
-    "日常任务用快模型、难题用强模型，线路异常自动切换",
-    "Use fast models for chores and stronger ones for hard calls, with automatic failover",
-    "日常作業は軽快なモデル、難題は上位モデルへ。障害時は自動で予備回線へ切り替え"
-  ],
-  [
-    "02 · 独立副本，满意再合",
-    "02 · Separate copies, merge when ready",
-    "02 · 別コピーで作業、確認後に統合"
-  ],
-  [
-    "再也不用担心 AI 覆盖你正在写的代码。每个任务都在干净的独立副本里修改，改完把差异整整齐齐摆在你面前。",
-    "Never worry about an AI overwriting half-finished work. Each task runs in a clean separate copy and lays out every change clearly when done.",
-    "作業中のファイルを上書きされる心配はありません。タスクごとにクリーンな別コピーで編集し、変更点を分かりやすく並べます。"
-  ],
-  [
-    "不满意直接打回，让对应成员接着改",
-    "Send changes straight back to the right teammate for follow-ups",
-    "修正が必要な箇所はそのまま担当メンバーへ差し戻し"
-  ],
-  [
-    "04 · 远程联机，多机协作",
-    "04 · Remote linking across computers",
-    "04 · 複数 PC のリモート連携"
-  ],
-  [
-    "用配对码把家里和公司的电脑连成信任网络。无需上传云端，就能直接呼叫另一台电脑上的 AI 团队和群组、浏览项目、派发任务或执行命令。每台设备的权限都可细调，随时可撤销。",
-    "Pair your home and office computers with a pairing code — no cloud account needed. Call bots, groups, projects, tasks, and commands on another trusted machine. Adjust or revoke each device’s permissions anytime.",
-    "ペアリングコードで自宅と職場の PC を安全に接続。クラウド登録なしで、別 PC 上の AI チームやグループ、タスク、コマンドを呼び出せます。権限は端末ごとに調整・いつでも解除できます。"
-  ],
-  [
     "设计原则",
     "Principles",
     "設計原則"
   ],
   [
-    "克制、透明、完全属于你。",
-    "Calm, transparent, and truly yours.",
-    "静かで明快、すべてはあなたの手元に。"
-  ],
-  [
     "直接连接你自己的模型账号或密钥，PHI 不收月费、不加手续费，也不绑定任何平台。",
     "Connect your own accounts or keys directly. No monthly fee, no hidden margin, and no vendor lock-in.",
     "お持ちのアカウントやキーを直接接続。月額費用も上乗せ料金もなく、特定サービスに縛られません。"
-  ],
-  [
-    "原生轻量，久看不累",
-    "Native, fast, easy on the eyes",
-    "軽快なネイティブ、目にもやさしい"
-  ],
-  [
-    "原生桌面应用打造，启动快、占内存少，提供暖纸浅色与炭黑深色两套柔和界面。",
-    "Built as a lightweight native desktop app with warm paper light and calm charcoal dark modes.",
-    "起動が速く省メモリなネイティブアプリ。温かみのあるライトと落ち着いたダークの両方に対応しています。"
   ],
   [
     "数据本机留存",
@@ -595,49 +280,9 @@
     "PHI 独自のクラウドはなし。履歴は PC 内に保存し、認証情報は OS のキーチェーンを優先します。"
   ],
   [
-    "03 · 触发方式 × 协作模式",
-    "03 · Triggers × Collaboration modes",
-    "03 · 起動方式 × 協業モード"
-  ],
-  [
-    "用一套清晰的任务体系自由组合，从一次性小事到长期自动化都能接住。",
-    "Mix and match one clear task system for everything from quick asks to ongoing automation.",
-    "分かりやすいタスク体系を自由に組み合わせて、単発の用事から継続的な自動化まで対応できます。"
-  ],
-  [
-    "触发方式",
-    "Triggers",
-    "起動方式"
-  ],
-  [
-    "单次派发 · 定时运行 · 信号触发（邮件、代码事件等）",
-    "One-time · Scheduled · Event-driven (email, code events, etc.)",
-    "単発実行 · 定期実行 · イベント起動（メール・コード更新など）"
-  ],
-  [
-    "协作模式",
-    "Modes",
-    "協業モード"
-  ],
-  [
-    "单兵搞定 · 同题竞跑 · 多人接力（随时叫停改方向）",
-    "Solo · Arena compare · Relay handoffs (steer or stop anytime)",
-    "単独処理 · 同時比較 · リレー連携（いつでも停止・軌道修正可）"
-  ],
-  [
     "连接器生态",
     "Connectors",
     "コネクタ連携"
-  ],
-  [
-    "常用软件，一次授权连给 AI 用。",
-    "Connect your everyday apps with one-time auth.",
-    "普段のアプリを、1 回の認証で AI へ接続。"
-  ],
-  [
-    "覆盖 GitHub、Gmail、Notion、飞书、Slack、Linear、语雀等常用软件。授权一次，AI 就能在对话里查信息、建待办、发消息，也能配合信号任务自动响应外部变化。",
-    "Works with GitHub, Gmail, Notion, Feishu, Slack, Linear, Yuque, and more. Authorize once so your AI can look things up, create tasks, send messages, and react automatically to incoming events.",
-    "GitHub、Gmail、Notion、Feishu、Slack、Linear、Yuque などに対応。一度認証すれば、検索・タスク作成・連絡だけでなく、イベント起動タスクとの自動連携も行えます。"
   ],
   [
     "开始前，你可能想先确认这几件事。",
@@ -648,11 +293,6 @@
     "我已经在用 Claude Code / Codex 了，还需要 PHI 吗？",
     "I already use Claude Code / Codex. Do I still need PHI?",
     "すでに Claude Code / Codex を使っていますが、PHI も必要ですか？"
-  ],
-  [
-    "PHI 不是替代它们，而是把它们组织成一支团队。你可以继续沿用原有订阅和配置，在同一个窗口里分配不同角色、并行改代码、统一检查，并连接 1,788 款常用软件。",
-    "PHI does not replace them — it turns them into a coordinated team. Keep your existing subscriptions and setups, assign roles, run edits in parallel, review in one place, and connect 1,788 everyday apps.",
-    "PHI はそれらを置き換えるのではなく、ひとつのチームとしてまとめます。既存の契約や設定のまま、役割分担・並列編集・レビュー・1,788 のアプリ連携をひとつのウィンドウで行えます。"
   ],
   [
     "让多个 AI 同时改同一个项目，会不会互相覆盖？",
@@ -675,53 +315,498 @@
     "いいえ。指定した時刻や対象イベント（メールやコード更新など）のときだけ起動します。リレー協業中も各ステップで一時停止・中止・軌道修正でき、履歴も残ります。"
   ],
   [
-    "多台电脑远程联机怎么连接？数据会上传云端吗？",
-    "How does remote linking connect my computers, and is my data uploaded to the cloud?",
-    "複数 PC のリモート連携はどう接続しますか？データはクラウドに送られますか？"
+    "隐私政策",
+    "Privacy Policy",
+    "プライバシーポリシー"
   ],
   [
-    "在两台装有 PHI 的电脑间通过配对码确认后即可建立信任连接，之后可直接呼叫对方设备上的 AI 团队、项目、任务与命令。每台设备的权限都可细调并随时撤销，聊天与记录默认留在你自己的电脑里。",
-    "Confirm a pairing code between two computers running PHI to build a trusted link, then call remote bots, projects, tasks, and commands directly. Permissions are adjustable and revocable per device, and chats stay on your own machines by default.",
-    "PHI を入れた 2 台の PC でペアリングコードを確認するだけで信頼接続を作れ、相手側の AI チーム・プロジェクト・タスク・コマンドを呼び出せます。権限は端末ごとに調整・解除でき、履歴は原則ご自身の PC に残ります。"
+    "随时随地，装上就能用。",
+    "Install on desktop or mobile and start right away.",
+    "デスクトップでもモバイルでも、すぐに始められます。"
   ],
   [
-    "方案评审",
-    "Design Review",
-    "設計レビュー"
+    "桌面端与 Android 安装包均托管在 GitHub 发布页，iOS 已提交 App Store 审核。",
+    "Desktop and Android packages are hosted on GitHub Releases. iOS is under App Store review.",
+    "デスクトップ版と Android 版は GitHub Releases で配布中。iOS 版は App Store 審査中です。"
   ],
   [
-    "对话",
-    "Chat",
-    "対話"
+    "桌面端",
+    "Desktop",
+    "デスクトップ"
   ],
   [
-    "看板",
-    "Board",
-    "ボード"
+    "手机端",
+    "Mobile",
+    "モバイル"
   ],
   [
-    "审阅",
-    "Review",
-    "レビュー"
+    "直下 APK，首次安装需允许未知来源",
+    "Direct APK download; allow unknown sources on first install",
+    "APK 直接ダウンロード（初回は提供元不明アプリの許可が必要）"
   ],
   [
-    "Macmini · 1,788 连接器",
-    "Macmini · 1,788 connectors",
-    "Macmini · 1,788 コネクタ"
+    "审核中",
+    "In Review",
+    "審査中"
   ],
   [
-    "已按「{title}」建好任务卡，点上方「看板」就能跟进。",
-    "Created task cards for \"{title}\". Open the Board tab above to track progress.",
-    "「{title}」でタスクカードを作成しました。上の「ボード」タブから確認できます。"
+    "App Store · iOS 15 及以上",
+    "App Store · iOS 15 or later",
+    "App Store · iOS 15 以降"
   ],
   [
-    "已按「总管 · 稳妥方案」建好任务卡，点上方「看板」就能跟进。",
-    "Created task cards for \"Lead · Safe path\". Open the Board tab above to track progress.",
-    "「リード · 安全案」でタスクカードを作成しました。上の「ボード」タブから確認できます。"
+    "已提交审核，过审后开放下载",
+    "Submitted for review — available after approval",
+    "審査提出済み・承認後にダウンロード可能"
   ],
   [
-    "Claude · group/主力",
-    "Claude · group/primary",
-    "Claude · group/main"
+    "PHI 不是替代它们，而是给它们装上稳压器和团队工作台。你可以继续沿用原有订阅和配置，通过本地多协议网关获得自动故障切换、缓存命中统计与成本账本，并在同一窗口里并行改代码、逐行检查、连接 1,788 款常用软件。",
+    "PHI doesn't replace them—it adds a resilient gateway and team workbench underneath. Keep your existing subscriptions and configs, get automatic failover, cache metrics, and a local cost ledger, and edit in parallel, review diffs, and connect 1,788 apps in one window.",
+    "PHI はそれらを置き換えるのではなく、安定したゲートウェイとチームワークベンチを足します。既存のサブスクと設定のまま、自動フェイルオーバー・キャッシュ指標・ローカルコスト台帳を使い、並列編集・差分レビュー・1,788 アプリ連携を 1 ウィンドウで完結できます。"
+  ],
+  [
+    "即可在回环地址启动完整本地网关，再用",
+    " to start the full local gateway on loopback, then run ",
+    " を実行するとループバック上でローカルゲートウェイが起動し、続いて "
+  ],
+  [
+    "原生桌面应用打造，启动快、占内存少，提供暖纸浅色、炭黑深色以及纯黑曜石等宽 + 键盘导航的 TUI 主题。",
+    "Built as a native desktop app for fast startup and low memory usage, featuring warm paper light, charcoal dark, and a pure obsidian monospace TUI theme with keyboard navigation.",
+    "ネイティブデスクトップアプリとして高速起動・低メモリを実現。ウォームペーパーのライト、チャコールのダークに加え、キーボード操作対応の純 TUI テーマを備えます。"
+  ],
+  [
+    "原生轻量，含纯 TUI 主题",
+    "Native, lightweight, with pure TUI mode",
+    "ネイティブ＆軽量、純 TUI テーマ搭載"
+  ],
+  [
+    "可以。运行",
+    "Yes. Run ",
+    "はい。"
+  ],
+  [
+    "可以不打开桌面窗口，单独把 PHI 当网关或后台节点用吗？",
+    "Can I run PHI as a standalone gateway or headless daemon without the GUI?",
+    "デスクトップ画面を開かずに、ゲートウェイやヘッドレスノードとして使えますか？"
+  ],
+  [
+    "在电脑与手机间输入 6 位一次性配对码即可建立端到端加密 P2P 直连，之后可直接呼叫对方设备上的 AI 团队、项目、收件箱、审阅与命令。每台设备的权限都可细调并随时撤销，聊天与记录默认留在你自己的设备里。",
+    "Enter a 6-digit one-time pairing code to establish an end-to-end encrypted P2P connection between your computers and phones, then reach remote AI teams, workspaces, inbox, reviews, and terminals directly. Permissions are granular and revocable at any time; chats and logs stay on your own devices.",
+    "PC とスマホの間で 6 桁のワンタイムペアリングコードを入力すると、E2E 暗号化 P2P 直結が確立され、遠隔の AI チーム・プロジェクト・受信箱・レビュー・ターミナルを直接利用できます。権限は細かく調整・いつでも解除でき、履歴は自分の端末に留まります。"
+  ],
+  [
+    "多台电脑和手机在多端中心怎么连接？数据会上传云端吗？",
+    "How do computers and phones connect in the Devices Hub? Is data uploaded to the cloud?",
+    "デバイスハブで PC とスマホはどう接続しますか？クラウドへアップロードされますか？"
+  ],
+  [
+    "无头常驻。",
+    " for headless background hosting.",
+    " でヘッドレス常駐できます。"
+  ],
+  [
+    "无头托管。",
+    " for headless hosting.",
+    " でヘッドレス運用できます。"
+  ],
+  [
+    "让任意兼容 CLI / IDE / SDK 接入故障切换与账本；常驻服务器或 Mac mini 可运行",
+    " to attach any compatible CLI, IDE, or SDK to failover and cost tracking; on a server or Mac mini, run ",
+    " で対応 CLI / IDE / SDK をフェイルオーバーと台帳へ接続できます。サーバーや Mac mini では "
+  ],
+  [
+    "内置 32 款主流工具，也支持自定义接入。",
+    "32 popular tools built in, plus custom CLI support.",
+    "32 の主要ツールを標準対応、カスタム CLI も接続可能。"
+  ],
+  [
+    "PHI 暖纸浅色、炭黑深色与纯 TUI 主题切换演示",
+    "PHI warm-paper light, charcoal dark, and pure TUI theme showcase",
+    "PHI ライト・ダーク・純 TUI テーマ切り替えデモ"
+  ],
+  [
+    "PHI 纯 TUI 主题工作台界面",
+    "PHI pure TUI theme workbench",
+    "PHI 純 TUI テーマワークベンチ"
+  ],
+  [
+    "PHI 网关韧性与成本账本界面",
+    "PHI gateway resilience and cost ledger view",
+    "PHI ゲートウェイ耐障害性とコスト台帳"
+  ],
+  [
+    "PHI 多端中心界面",
+    "PHI Devices Hub view",
+    "PHI デバイスハブ画面"
+  ],
+  [
+    "PHI 真实界面预览",
+    "PHI real interface preview",
+    "PHI 実際の画面プレビュー"
+  ],
+  [
+    "切换真实界面视图",
+    "Switch real interface view",
+    "実際の画面ビューを切り替え"
+  ],
+  [
+    "主题轮播",
+    "Themes",
+    "テーマ切替"
+  ],
+  [
+    "纯 TUI",
+    "Pure TUI",
+    "純 TUI"
+  ],
+  [
+    "深色",
+    "Dark",
+    "ダーク"
+  ],
+  [
+    "浅色",
+    "Light",
+    "ライト"
+  ],
+  [
+    "账本",
+    "Ledger",
+    "台帳"
+  ],
+  [
+    "多端中心",
+    "Devices",
+    "デバイス"
+  ],
+  [
+    "PHI 炭黑深色主题工作台界面",
+    "PHI charcoal dark theme workbench",
+    "PHI チャコールダークテーマワークベンチ"
+  ],
+  [
+    "PHI 暖纸浅色主题工作台界面",
+    "PHI warm-paper light theme workbench",
+    "PHI ウォームペーパーライトテーマワークベンチ"
+  ],
+  [
+    "暖纸浅色、炭黑深色与纯 TUI 三套主题流畅切换，一个应用全都有。",
+    "Switch smoothly between warm-paper light, charcoal dark, and pure TUI — all in one app.",
+    "ウォームペーパーのライト、チャコールダーク、純 TUI の 3 テーマを滑らかに切り替え。"
+  ],
+  [
+    "黑曜石实色平面、等宽排版、琥珀提示符与 h/l/j/k 键盘导航状态栏。",
+    "Flat obsidian planes, monospace typography, amber prompt, and a live h/l/j/k keyboard navigation bar.",
+    "オブシディアンのフラット面、等幅タイポグラフィ、アンバープロンプト、h/l/j/k キーボード操作バー。"
+  ],
+  [
+    "实时查看成功率、故障切换救回次数、缓存命中与逐条请求成本日志。",
+    "Track success rate, failover rescues, cache hits, and per-request cost logs in real time.",
+    "成功率・フェイルオーバー救済数・キャッシュヒット・リクエスト別コストログをリアルタイム表示。"
+  ],
+  [
+    "6 位配对码直连多台电脑与手机，按设备细调对话、任务、终端与连接器权限。",
+    "Link computers and phones via 6-digit pairing codes with granular per-device permissions for chat, tasks, terminals, and connectors.",
+    "6 桁ペアリングコードで PC とスマホを直結し、端末ごとにチャット・タスク・ターミナル・連携の権限を細かく制御。"
+  ],
+  [
+    "柔和液态玻璃层次与琥珀状态微光，长时间开发阅读同样舒适。",
+    "Layered liquid glass with subtle amber status accents, comfortable for long coding sessions.",
+    "柔らかなリキッドグラス階層とアンバーのステータス光。長時間の開発でも目に優しい設計です。"
+  ],
+  [
+    "清爽暖纸浅色界面，日间长时间编写与审阅清晰柔和。",
+    "Crisp warm-paper light theme designed for comfortable daytime coding and review.",
+    "日中の長時間開発・レビューでも見やすいウォームペーパーのライトテーマ。"
+  ],
+  [
+    "遇到拿不准的方案或 bug，不用开好几个网页来回复制。在群里问一句，不同角色和模型可以同时出方案赛马，也能一棒接一棒自动接力；你定方向，总管拆解分工。",
+    "Stuck on a design call or bug? Ask the group once. Different roles and models can race side by side or hand off step by step; you set direction, Lead breaks down the work.",
+    "迷う設計やバグも、グループで 1 回聞くだけ。異なる役割やモデルが並行で競い合うことも、バトンを渡すようにリレーすることもできます。方向性はあなたが決め、Lead が段取りを分解します。"
+  ],
+  [
+    "内置 25 款角色头像，架构师、检查员、写手一眼分清",
+    "25 custom avatars make architects, reviewers, and writers easy to tell apart",
+    "25 種のオリジナルアバターで役割が一目瞭然"
+  ],
+  [
+    "支持单次派发、定时运行与邮件/代码事件触发",
+    "Supports one-off dispatch, schedules, and email/code triggers",
+    "単発実行・定期実行・メール／コードイベント起動に対応"
+  ],
+  [
+    "个人习惯和项目规矩分开记，开新话题直接照做",
+    "Separates personal habits from project rules so new topics pick them up automatically",
+    "個人の好みとプロジェクトのルールを分けて記憶し、新しい話題でも即適用"
+  ],
+  [
+    "多个 AI 同时改同一个项目也不会互相覆盖。每个任务都在干净的独立 Git 副本里动手，改完把差异整整齐齐摆在你面前。",
+    "Multiple bots can edit the same repo without stepping on each other. Every task runs in its own clean Git worktree and presents diffs clearly when done.",
+    "複数の Bot が同じリポジトリを同時に編集しても衝突しません。各タスクは独立した Git worktree で動き、差分を分かりやすく提示します。"
+  ],
+  [
+    "点某一行直接留评语，不满意打回让对应成员接着改",
+    "Comment directly on any line and send back to the same bot for rework",
+    "任意の行にコメントし、担当 Bot にそのまま差し戻し"
+  ],
+  [
+    "没改代码的已完成任务自动收下，只把真改动送进审阅",
+    "Finished tasks with no code changes settle automatically; only real diffs enter review",
+    "コード変更のない完了タスクは自動承認し、実差分だけをレビューへ"
+  ],
+  [
+    "确认没问题，一键合并回主分支或提 PR",
+    "Merge back to main or open a PR in one click once approved",
+    "問題なければワンクリックでマージまたは PR 作成"
+  ],
+  [
+    "和",
+    " and ",
+    " と "
+  ],
+  [
+    "常用软件，授权一次就能直接调。",
+    "Authorize once, call them straight from chat.",
+    "よく使うアプリを一度つなぐだけ。"
+  ],
+  [
+    "多数协作只是把人头加起来。PHI 想做的是 1 + φ = φ²：",
+    "Most collaboration just adds headcount. PHI aims for 1 + φ = φ²: ",
+    "多くの協働はただ人数を足すだけ。PHI が目指すのは 1 + φ = φ²。"
+  ],
+  [
+    "相加，就是平方。",
+    "add one, get the square.",
+    "足すことで、二乗になる。"
+  ],
+  [
+    "用你自己的账号，数据留在自己手上。",
+    "Your own accounts. Your own data.",
+    "自分のアカウントで、データは手元に。"
+  ],
+  [
+    "PHI 是你的多 Bots 工作台，一个人指挥上百个 AI Bots 干活。拉群分工、赛马接力。代码各自在独立副本里改，没问题再合并；内置模型网关，断线自动换。多端协作，时时在线。",
+    "PHI is your multi-bot workbench—one person directing a hundred AI bots. Form groups to divide work, race ideas, and hand off tasks. Code changes stay in isolated copies until you merge. A built-in model gateway switches on failure automatically. Multi-device sync keeps you always connected.",
+    "PHI はあなた専用のマルチ Bot ワークベンチ。ひとりで百体の AI Bot を指揮できます。グループで分担・競走・リレーを進め、コードは独立コピーで編集して確認後にマージ。内蔵モデルゲートウェイが障害時に自動切替。マルチ端末でいつでもつながります。"
+  ],
+  [
+    "PHI 是你的多 Bots 工作台，一个人指挥上百个 AI Bots 干活。",
+    "PHI is your multi-bot workbench — one person directing a hundred AI bots.",
+    "PHI はあなた専用のマルチ Bot ワークベンチ。ひとりで百体の AI Bot を指揮できます。"
+  ],
+  [
+    "拉群分工、赛马接力。代码各自在独立副本里改，没问题再合并；",
+    "Form groups to divide work, race ideas, and hand off tasks. Code stays in isolated copies until you merge;",
+    "グループで分担・競走・リレーを進め、コードは独立コピーで編集して確認後にマージ。"
+  ],
+  [
+    "内置模型网关，断线自动换。多端协作，时时在线。",
+    "a built-in gateway switches on failure automatically, keeping devices synced.",
+    "内蔵モデルゲートウェイが障害時に自動切替し、マルチ端末でいつでもつながります。"
+  ],
+  [
+    "01 · 金手指：看到哪，直接变任务",
+    "01 · Golden Finger: capture anywhere, become a task",
+    "01 · ゴールデンフィンガー：見た場所からそのままタスク化"
+  ],
+  [
+    "02 · 拉群协作：分工、赛马、接力",
+    "02 · Group collaboration: delegate, race, relay",
+    "02 · グループ協業：分担・競走・リレー"
+  ],
+  [
+    "03 · 独立副本：改完审阅，满意再合",
+    "03 · Isolated copies: review first, merge when ready",
+    "03 · 独立コピー：変更を確認し、納得してからマージ"
+  ],
+  [
+    "04 · 本地网关：断线自动换，花销算清楚",
+    "04 · Local gateway: auto-failover and clear cost tracking",
+    "04 · ローカルゲートウェイ：障害時に自動切替、コストも明確"
+  ],
+  [
+    "05 · 多端中心：电脑和手机直接连起来",
+    "05 · Devices Hub: connect desktop and mobile directly",
+    "05 · デバイスハブ：PC とスマホを直接接続"
+  ],
+  [
+    "PHI 金手指 1→N 批量拆卡界面",
+    "PHI Golden Finger 1-to-N task breakdown UI",
+    "PHI ゴールデンフィンガー 1→N 一括タスク分割画面"
+  ],
+  [
+    "PHI 金手指零表单闪念成卡界面",
+    "PHI Golden Finger zero-form quick capture UI",
+    "PHI ゴールデンフィンガー フォーム不要の即座タスク化画面"
+  ],
+  [
+    "一条闭环走到底。",
+    "one seamless loop from start to finish.",
+    "ひとつの流れで最後まで完結。"
+  ],
+  [
+    "不用在聊天、终端、看板和网页之间反复搬运，五件事全部落在同一个窗口里。",
+    "Stop copying between chat, terminal, boards, and browsers—all five live in one window.",
+    "チャット・ターミナル・ボード・ブラウザを行き来する必要はありません。5 つすべてが 1 つのウィンドウに揃います。"
+  ],
+  [
+    "从看见问题到多端交付，",
+    "From spotting an issue to multi-device delivery,",
+    "課題の発見からマルチ端末での納品まで、"
+  ],
+  [
+    "在代码、终端、外部历史会话或工单里发现问题，不用重新复制粘贴、也不用填一堆表单。唤起金手指，自动带上现场原文，回车就派给后台 Bot 开跑。",
+    "Spot an issue in code, terminals, external sessions, or tickets—no copy-pasting or long forms. Summon Golden Finger to attach context automatically and hit Enter to dispatch a background bot.",
+    "コード・ターミナル・外部履歴セッション・チケットで課題を見つけたら、コピペも面倒なフォーム入力も不要。そのまま文脈を取り込み、Enter でバックグラウンドの Bot に実行を任せられます。"
+  ],
+  [
+    "多张依赖或并行任务卡。",
+    "multiple dependent or parallel task cards.",
+    "複数の依存・並列タスクカード。"
+  ],
+  [
+    "多端直连",
+    "Direct multi-device link",
+    "マルチ端末直結"
+  ],
+  [
+    "托盘小窗与手机端支持剪贴板和语音闪念成卡，不切主窗口就能派活",
+    "Tray popup and mobile support clipboard and voice quick-capture without switching windows",
+    "トレイ小窓やスマホからクリップボード・音声で即座にタスク化でき、メイン画面を切替ずに依頼可能"
+  ],
+  [
+    "拉群协作",
+    "Group collaboration",
+    "グループ協業"
+  ],
+  [
+    "按 ⌘⇧T 唤起金手指闪念成卡：无需填表，粘贴报错或说一句话，回车即派后台 Bot 在独立工作树执行。",
+    "Press ⌘⇧T to open Golden Finger: no forms—paste an error or speak a line, hit Enter, and a bot runs it in an isolated worktree.",
+    "⌘⇧T で即座に起動：フォーム不要でエラー貼り付けや一言入力だけで、Enter を押すと独立ワークツリーで Bot が実行します。"
+  ],
+  [
+    "支持代码与 Diff 选行、终端报错、GitHub Issue / PR / 失败 CI、外部 CLI 历史会话一键接棒",
+    "One-click handoff from code/diff selections, terminal errors, GitHub Issues/PRs/failed CI, and external CLI sessions",
+    "コードや Diff 選択行、ターミナルエラー、GitHub Issue / PR / 失敗 CI、外部 CLI 履歴セッションからワンクリックで引き継ぎ"
+  ],
+  [
+    "普通建任务要先切看板、填标题、粘原文、再派人。金手指直接打通代码选行、终端报错、GitHub / Linear / Jira / Sentry 工单、外部历史会话以及托盘/手机语音剪贴板：不填表，自动带上下文，回车即在独立工作树开跑；长方案还能一键拆成",
+    "Traditional task creation makes you switch boards, type titles, paste logs, and assign someone. Golden Finger bridges code selections, terminal errors, GitHub/Linear/Jira/Sentry tickets, external sessions, and tray/mobile voice or clipboard—no forms, automatic context, Enter runs in an isolated worktree; long specs split in one click into",
+    "通常のタスク作成ではボード移動・タイトル入力・原文貼り付け・担当指定が必要です。ゴールデンフィンガーはコード選択・ターミナルエラー・GitHub / Linear / Jira / Sentry チケット・外部セッション・トレイやスマホの音声/クリップボードに直結。フォーム不要で文脈を自動添付し、Enter で独立ワークツリー実行、長文計画もワンクリックで分割できます："
+  ],
+  [
+    "本地网关兜底",
+    "Local gateway failover",
+    "ローカルゲートウェイ保護"
+  ],
+  [
+    "核心工作流",
+    "Core workflow",
+    "コアワークフロー"
+  ],
+  [
+    "独立副本审阅",
+    "Isolated worktree review",
+    "独立コピーでレビュー"
+  ],
+  [
+    "自动拆出串行依赖或并行工作树任务卡",
+    "Automatically splits into sequential dependent or parallel worktree cards",
+    "直列依存または並列ワークツリーのタスクカードへ自動分割"
+  ],
+  [
+    "覆盖 GitHub、Gmail、Notion、飞书、Slack、Linear、语雀等常用软件。授权一次，AI 就能在对话里查信息、建待办、发消息，也能配合信号任务自动响应外部变化；Linear、Jira、Sentry 工单还支持纯本地直拉转成金手指任务，零云端中转。",
+    "Covers GitHub, Gmail, Notion, Feishu, Slack, Linear, Yuque, and more. Authorize once so AI can search, create todos, send messages, and react to external signals; Linear, Jira, and Sentry tickets can be pulled locally into Golden Finger tasks with zero cloud relay.",
+    "GitHub、Gmail、Notion、Feishu、Slack、Linear、Yuque など主要ツールに対応。一度連携すれば会話内で検索・タスク作成・メッセージ送信や外部イベント応答が可能。Linear・Jira・Sentry チケットはクラウド中継なしでローカル直接取得しタスク化できます。"
+  ],
+  [
+    "金手指",
+    "Golden Finger",
+    "ゴールデンフィンガー"
+  ],
+  [
+    "金手指和普通建任务有什么区别？",
+    "How is Golden Finger different from normal task creation?",
+    "ゴールデンフィンガーと通常のタスク作成の違いは？"
+  ],
+  [
+    "金手指捕获",
+    "Golden Finger capture",
+    "ゴールデンフィンガー取り込み"
+  ],
+  [
+    "长方案一键拆为多张子任务卡，自动串联前置依赖或并行开跑独立工作树。",
+    "Split long plans into subtasks in one click, wiring dependencies sequentially or running isolated worktrees in parallel.",
+    "長い計画をワンクリックで複数サブタスクに分割し、依存関係の連結や独立ワークツリー並列実行を自動化します。"
+  ],
+  [
+    "默认零表单输入；遇到复杂方案可切到",
+    "Zero forms by default; for complex specs switch to",
+    "標準はフォーム不要。複雑な計画では切替可能："
+  ],
+  [
+    "06 · 自动治理系统：对话建队，AI 帮你管 AI",
+    "06 · Auto-Governance System: build teams by chat, let AI manage AI",
+    "06 · 自動ガバナンスシステム：会話でチーム構築、AI が AI を管理"
+  ],
+  [
+    "内置独立公司大脑（巡检健康分、质检交付率、财务预算、复盘提案、Bot 记分卡与 1 页纸日报），不随单个模型或提示词切换丢失，让一个人管理上百个 AI Bots 成为日常。",
+    "Includes an independent Company Brain (patrol health score, verified delivery rate, cost budget, postmortem proposals, bot scorecards, and 1-page daily digests) that survives model or prompt swaps—making solo orchestration of dozens or hundreds of AI bots practical.",
+    "独立した会社メモリ（巡回ヘルススコア、検証済み完了率、予算管理、振り返り提案、Bot スコアカード、1 ページ日報）を内蔵。モデルやプロンプトを変更しても失われず、ひとりでの大規模 AI Bot 運用を現実のものにします。"
+  ],
+  [
+    "自动治理系统会不会失控，或者自己乱建、乱删我的 Bot 和任务？",
+    "Can the Auto-Governance System go rogue or randomly create/delete my bots and tasks?",
+    "自動ガバナンスシステムが暴走したり、勝手に Bot やタスクを作成・削除したりしませんか？"
+  ],
+  [
+    "不会。自动治理系统采用单一本地控制面与四档权限分级：L0 只读观察自动放行，L1 草案与可逆动作带限流和审计，L2 组建团队、调整规则与晋升公司记忆必须由你在确认卡片上点一次才落库；删卡、改验收标准、读取私钥和强制合并等 L3 红线从底层代码永久禁止。",
+    "No. It runs on a single local control plane with four strict tiers: L0 read-only queries run automatically, L1 drafts and reversible ops are rate-limited and audited, and L2 org/policy changes (creating teams, updating rules, promoting memory) require your explicit click on a confirmation card. L3 red lines—deleting tasks, editing acceptance criteria, reading private keys, and force-merging—are permanently blocked in code.",
+    "いいえ。単一のローカル制御面と 4 段階権限で厳密に制御されています。L0 の読取は自動実行、L1 の下書き・可逆操作はレート制限と監査付き、L2 のチーム構築・ルール変更・会社メモリ昇格は確認カードでの明示的な承認が必須です。タスク削除・受入条件変更・秘密鍵読取・強制マージなどの L3 禁止事項はコードで永久にブロックされます。"
+  ],
+  [
+    "内置本地模型网关，兼容主流对话与代码协议：哪家限流或挂了自动切到备用线路，用你自己的仓库实测对比出",
+    "Built-in local model gateway compatible with major chat and coding protocols: automatically fails over when a provider throttles or drops, benchmarks your own repos into a ",
+    "主要なチャット・コードプロトコルに対応したローカルモデルゲートウェイを内蔵。制限や障害時は自動で予備へ切り替わり、自分のリポジトリ実測で "
+  ],
+  [
+    "可靠性成绩单",
+    "reliability scorecard",
+    "信頼性スコアカード"
+  ],
+  [
+    "，每笔花费与缓存节省实时记账。其他工具只需运行",
+    ", and tracks every dollar and cache saving in real time. Connect any other tool with ",
+    " を作成し、コストとキャッシュ節約額をリアルタイム記録。他ツールは "
+  ],
+  [
+    "即可接入。",
+    ".",
+    " を実行するだけです。"
+  ],
+  [
+    "输入 6 位一次性配对码，多台电脑与 iOS / Android 手机即可",
+    "Enter a 6-digit one-time pairing code to link computers and iOS / Android phones over ",
+    "6 桁のワンタイムコードで複数 PC と iOS / Android を "
+  ],
+  [
+    "端到端加密直连",
+    "end-to-end encrypted P2P",
+    "E2E 暗号化直結"
+  ],
+  [
+    "零正文控制面",
+    "Zero-payload control plane",
+    "本文なし制御面"
+  ],
+  [
+    "——配对与信令不上传聊天或代码正文，也支持自建中继。直接呼叫远端 AI 团队、项目、收件箱、审阅与终端；服务器可用",
+    " — pairing and signaling never upload chat or code bodies, and self-hosted relays are supported. Reach remote AI teams, projects, inbox, reviews, and terminals directly; on servers run ",
+    " — ペアリングやシグナリングにチャットやコード本文は送信せず、自前リレーにも対応。遠隔チーム・プロジェクト・受信箱・レビュー・ターミナルへ接続でき、サーバーでは "
+  ],
+  [
+    "向 Lead Bot 描述你的业务与场景，自动探测本机真实已配置引擎，生成可勾选、可改名的「建队蓝图卡片」，点一次即可组建专职 Bot 团队、协作群与定时日报策略。所有操作共用单一本地控制面工具表，按「只读查看 / 草稿可撤回 / 关键改动需你点确认 / 高危操作永久禁止」（L0–L3）四档授权，并全程写入操作审计日志。",
+    "Describe your workflow to the Lead Bot. It detects actually configured local engines, drafts an editable Team Blueprint card, and creates specialist bots, group chats, and scheduled digest rules in one click. Every action shares one local control-plane tool registry governed by four plain-language tiers—read-only, reversible drafts, human-confirmed changes, and permanently blocked red lines (L0–L3)—with full audit logs.",
+    "Lead Bot に業務や用途を伝えるだけで、ローカルで実際に設定済みのエンジンを検出し、編集可能なチーム設計図カードを提案します。ワンクリックで専任 Bot チーム・協業グループ・定時日報ルールを一括構築。すべての操作は単一のローカル制御面ツール表を共有し、「閲覧のみ / 下書き撤回可 / 重要変更は承認必須 / 危険操作は永久禁止」（L0–L3）の 4 段階権限と監査ログで管理されます。"
   ]
 ]

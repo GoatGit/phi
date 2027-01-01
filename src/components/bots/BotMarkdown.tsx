@@ -1,7 +1,62 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Copy } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+
+function RemoteMarkdownImage({ src, alt }: { src: string; alt: string }) {
+  const { t } = useTranslation();
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const label =
+    alt || t("sessionManager.remoteImage", { defaultValue: "远程图片" });
+
+  if (failedSrc === src) {
+    return (
+      <a
+        href={src}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-action underline decoration-action/40 underline-offset-2 hover:decoration-action break-all"
+      >
+        {label}
+      </a>
+    );
+  }
+
+  if (loadedSrc === src) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        title={src}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFailedSrc(src)}
+        className="my-1.5 block max-h-96 max-w-full rounded-control border border-border object-contain"
+      />
+    );
+  }
+
+  const loadLabel = t("sessionManager.reader.image.loadRemote", {
+    defaultValue: "加载远程图片",
+  });
+  return (
+    <button
+      type="button"
+      title={src}
+      aria-label={`${loadLabel}: ${label}`}
+      onClick={() => setLoadedSrc(src)}
+      className="my-1.5 flex max-w-full flex-col items-start gap-0.5 rounded-control border border-dashed border-border-strong bg-subtle px-3 py-2 text-left text-xs text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="max-w-full break-all font-medium">{label}</span>
+      <span className="max-w-full break-all font-mono text-[11px] text-fg-3">
+        {src}
+      </span>
+      <span className="text-fg-3">{loadLabel}</span>
+    </button>
+  );
+}
 
 type Block =
   | { kind: "code"; lang: string; code: string }
@@ -270,6 +325,40 @@ function renderInline(text: string): ReactNode[] {
       }
     }
 
+    // 图片 ![alt](url)（严格白名单 http/https，防恶意协议与超大图片撑爆布局）
+    if (ch === "!" && text[i + 1] === "[" && !noMoreCloseBracket && parenMap) {
+      if (nextCloseBracket <= i + 1) {
+        nextCloseBracket = text.indexOf("]", i + 2);
+        if (nextCloseBracket === -1) {
+          noMoreCloseBracket = true;
+        }
+      }
+      if (!noMoreCloseBracket) {
+        const imgLink = parseMarkdownLink(
+          text,
+          i + 1,
+          nextCloseBracket,
+          parenMap,
+        );
+        if (imgLink) {
+          const safeSrc = parseSafeHttpUrl(imgLink.href);
+          if (safeSrc) {
+            flushPlain(i);
+            nodes.push(
+              <RemoteMarkdownImage
+                key={key++}
+                src={safeSrc}
+                alt={imgLink.label}
+              />,
+            );
+            i = imgLink.end;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+    }
+
     // 链接 [label](url)（单调推进 `nextCloseBracket` + O(1) 括号查表，严格白名单 http/https）
     if (ch === "[" && !noMoreCloseBracket && parenMap) {
       if (nextCloseBracket <= i) {
@@ -320,36 +409,74 @@ function renderInline(text: string): ReactNode[] {
 function CodeCard({ lang, code }: { lang: string; code: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
-  const isDiff =
-    lang.toLowerCase() === "diff" || lang.toLowerCase() === "patch";
+  const [previewing, setPreviewing] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lowerLang = lang.toLowerCase();
+  const isDiff = lowerLang === "diff" || lowerLang === "patch";
+  const canSandboxPreview =
+    lowerLang === "html" || lowerLang === "htm" || lowerLang === "svg";
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code).catch(() => undefined);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 1500);
   };
 
   return (
     <div className="my-2 overflow-hidden rounded-control border border-border bg-subtle">
       <div className="flex items-center justify-between border-b border-border/70 px-3 py-1 text-[11px] text-fg-3">
         <span className="font-mono">{lang}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          aria-label={t("bots.actions.copyCode")}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-        >
-          {copied ? (
-            <Check className="h-3 w-3 text-success-text" />
-          ) : (
-            <Copy className="h-3 w-3" />
+        <div className="flex items-center gap-1.5">
+          {canSandboxPreview && (
+            <button
+              type="button"
+              onClick={() => setPreviewing((v) => !v)}
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                previewing
+                  ? "bg-action-soft font-medium text-action"
+                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+              )}
+            >
+              {previewing ? "源码" : "预览"}
+            </button>
           )}
-          <span>
-            {copied ? t("bots.actions.copied") : t("bots.actions.copyCode")}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label={t("bots.actions.copyCode")}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+          >
+            {copied ? (
+              <Check className="h-3 w-3 text-success-text" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            <span>
+              {copied ? t("bots.actions.copied") : t("bots.actions.copyCode")}
+            </span>
+          </button>
+        </div>
       </div>
-      {isDiff ? (
+      {previewing && canSandboxPreview ? (
+        <iframe
+          title={`${lang}-sandbox-preview`}
+          sandbox=""
+          srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">${code}`}
+          className="h-72 w-full border-0 bg-white"
+        />
+      ) : isDiff ? (
         <pre className="overflow-x-auto py-2 font-mono text-[12px] leading-relaxed">
           <code>
             {code.split("\n").map((line, idx) => {

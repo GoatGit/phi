@@ -51,6 +51,19 @@ export const TOOL_NAMES = [
   "kimi",
   "atomcode",
   "omo",
+  "cursor-agent",
+  "cline",
+  "copilot",
+  "kiro-cli",
+  "goose",
+  "aider",
+  "qoder",
+  "codebuddy",
+  "qwen",
+  "deepseek",
+  "kilocode",
+  "amp",
+  "auggie",
   // Antigravity CLI。这里的值必须等于二进制名（后端直接拿它当命令名跑
   // `agy --version` / `agy update`），所以是 `agy` 而不是应用 id `antigravity`。
   "agy",
@@ -163,6 +176,18 @@ npm i -g @moonshot-ai/kimi-code@latest
 npm i -g @atomgit.com/atomcode@latest
 # OmO
 npm i -g omo-ai@latest
+# Cline
+npm i -g cline@latest
+# GitHub Copilot CLI
+npm i -g @github/copilot@latest
+# Cursor CLI
+${posixScriptInstallCommand("https://cursor.com/install")}
+# Kiro CLI
+${posixScriptInstallCommand("https://cli.kiro.dev/install")}
+# Goose
+${posixScriptInstallCommand("https://github.com/block/goose/releases/download/stable/download_cli.sh")}
+# Aider
+python3 -m pip install -U aider-install && aider-install
 # Antigravity CLI
 # 官方只提供原生安装包（无 npm 包、无 install.sh），请到 https://antigravity.google 安装；
 # 装好后的升级由 phi 代跑 agy update。`;
@@ -197,6 +222,18 @@ npm i -g @moonshot-ai/kimi-code@latest
 npm i -g @atomgit.com/atomcode@latest
 # OmO
 npm i -g omo-ai@latest
+# Cline
+npm i -g cline@latest
+# GitHub Copilot CLI
+npm i -g @github/copilot@latest
+# Cursor CLI
+${posixScriptInstallCommand("https://cursor.com/install")}
+# Kiro CLI
+${posixScriptInstallCommand("https://cli.kiro.dev/install")}
+# Goose
+${posixScriptInstallCommand("https://github.com/block/goose/releases/download/stable/download_cli.sh")}
+# Aider
+python3 -m pip install -U aider-install && aider-install
 # Antigravity CLI
 # 官方只提供原生安装包（无 npm 包、无安装脚本），请到 https://antigravity.google 安装；
 # 装好后的升级由 phi 代跑 agy update。`;
@@ -221,6 +258,19 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   kimi: "Kimi Code",
   atomcode: "AtomCode",
   omo: "OmO",
+  "cursor-agent": "Cursor CLI",
+  cline: "Cline",
+  copilot: "GitHub Copilot CLI",
+  "kiro-cli": "Kiro CLI",
+  goose: "Goose",
+  aider: "Aider",
+  qoder: "Qoder CLI",
+  codebuddy: "WorkBuddy / CodeBuddy",
+  qwen: "Qwen Code",
+  deepseek: "DeepSeek Harness",
+  kilocode: "Kilocode",
+  amp: "Amp",
+  auggie: "Auggie",
   agy: "Antigravity CLI",
 };
 
@@ -251,6 +301,8 @@ export const TOOL_APP_IDS: Partial<Record<ToolName, AppId>> = {
  */
 export const TOOLS_WITHOUT_AUTO_INSTALL: ReadonlySet<ToolName> = new Set([
   "agy",
+  "qoder",
+  "deepseek",
 ]);
 
 /** 路由专用应用的 CLI → 侧栏 AppId。它们没有完整应用页，不出现在 visibleApps 里。 */
@@ -262,6 +314,19 @@ export const ROUTE_TOOL_APP_IDS: Partial<Record<ToolName, LocalRoutableAppId>> =
     kimi: "kimi",
     atomcode: "atomcode",
     omo: "omo",
+    "cursor-agent": "cursorcli",
+    cline: "cline",
+    copilot: "copilotcli",
+    "kiro-cli": "kirocli",
+    goose: "goose",
+    aider: "aider",
+    qoder: "qodercli",
+    codebuddy: "workbuddy",
+    qwen: "qwencode",
+    deepseek: "deepseekcli",
+    kilocode: "kilocode",
+    amp: "ampcli",
+    auggie: "auggie",
   };
 
 /** 应用 ID → CLI 工具名（无 CLI 的应用返回 undefined，如 Claude Desktop / ZCode） */

@@ -7,6 +7,7 @@ import {
   FileCode2,
   HandHeart,
   Network,
+  MonitorSmartphone,
   ShieldCheck,
 } from "@/components/icons/phiIconSet";
 
@@ -26,6 +27,11 @@ export interface PluginIdentity {
 }
 
 const IDENTITY: Record<string, PluginIdentity> = {
+  "visual-studio": {
+    icon: MonitorSmartphone,
+    tint: "bg-route-soft",
+    ink: "text-route-text",
+  },
   "report-card": {
     icon: ClipboardList,
     tint: "bg-route-soft",

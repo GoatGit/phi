@@ -61,6 +61,8 @@ describe("ImportExportSection Component", () => {
     });
     expect(importButton).toBeEnabled();
     fireEvent.click(importButton);
+    expect(baseProps.onImport).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "settings.import" }));
     expect(baseProps.onImport).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "common.clear" }));

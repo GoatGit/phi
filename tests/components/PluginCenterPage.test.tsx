@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import i18n from "i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import zh from "@/i18n/locales/zh.json";
 import { PluginCenterPage } from "@/components/plugins/PluginCenterPage";
+import { pluginsApi } from "@/lib/api/plugins";
 import type {
   PluginSummary,
   PluginProtocol,
@@ -269,4 +270,39 @@ describe("PluginCenterPage", () => {
     // 每张卡片的图标底色不同，才能在远处分清是谁
     expect(tints.size).toBe(titles.length);
   });
+});
+
+it("视觉工作台默认不挂载编辑器，启用后打开，关闭后卸载", async () => {
+  const user = userEvent.setup();
+  const visual = plugin({
+    id: "visual-studio",
+    panel: { entry: "visual-studio" },
+    enabled: false,
+  });
+  apiMocks.list.mockImplementation(async () => summary([{ ...visual }]));
+  const toggle = vi
+    .spyOn(pluginsApi, "setEnabled")
+    .mockImplementation(async (id, enabled) => {
+      expect(id).toBe(visual.id);
+      visual.enabled = enabled;
+      return summary([{ ...visual }]);
+    });
+  try {
+    renderPage({
+      activePluginId: visual.id,
+      visualHost: { bots: [], workspaces: [], prepareDraft: vi.fn() },
+    });
+    const control = await screen.findByRole("switch");
+    expect(screen.queryByText(zh.visual.pick)).toBeNull();
+    await user.click(control);
+    await screen.findByText(zh.visual.pick);
+    await user.click(control);
+    await waitFor(() => expect(screen.queryByText(zh.visual.pick)).toBeNull());
+    expect(toggle.mock.calls).toEqual([
+      [visual.id, true],
+      [visual.id, false],
+    ]);
+  } finally {
+    toggle.mockRestore();
+  }
 });

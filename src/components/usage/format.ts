@@ -4,7 +4,9 @@ export function parseFiniteNumber(value: unknown): number | null {
   }
 
   if (typeof value === "string") {
-    const parsed = Number.parseFloat(value);
+    const raw = value.trim();
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
+    const parsed = Number(raw);
     return Number.isFinite(parsed) ? parsed : null;
   }
 
@@ -28,6 +30,8 @@ export function fmtUsd(
 ): string {
   const num = parseFiniteNumber(value);
   if (num == null) return fallback;
+  const unit = 10 ** -digits;
+  if (num > 0 && num < unit) return `<$${unit.toFixed(digits)}`;
   return `$${num.toFixed(digits)}`;
 }
 

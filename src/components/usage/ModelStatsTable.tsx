@@ -1,3 +1,4 @@
+import { costTrial } from "./costTrial";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useModelStats } from "@/lib/query/usage";
@@ -45,6 +46,11 @@ export function ModelStatsTable({
     () => [...(stats ?? [])].sort((a, b) => b.requestCount - a.requestCount),
     [stats],
   );
+  const trial = useMemo(
+    () =>
+      appType && appType !== "all" && providerName ? costTrial(rows) : null,
+    [rows, appType, providerName],
+  );
   const pagination = useClientPagination(
     rows,
     JSON.stringify([range, appType, providerName, model]),
@@ -56,6 +62,11 @@ export function ModelStatsTable({
 
   return (
     <div className="flex flex-col">
+      {trial && (
+        <p className="mb-3 break-words rounded-control bg-subtle px-3 py-2 text-xs leading-5 text-fg-2">
+          {t("usage.costTrial", trial)}
+        </p>
+      )}
       <div className={usageTable.scroller}>
         <table
           className={cn(usageTable.table, "min-w-[620px]")}

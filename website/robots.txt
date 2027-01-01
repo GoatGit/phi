@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://usephi.dev/sitemap.xml

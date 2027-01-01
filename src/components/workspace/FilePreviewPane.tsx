@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BotMarkdown } from "@/components/bots/BotMarkdown";
 import { cn } from "@/lib/utils";
-import { CodeFileEditor } from "./CodeFileEditor";
+import { CodeFileEditor, type CodeSelectionRange } from "./CodeFileEditor";
 import {
   base64ToBytes,
   detectPreviewCategory,
@@ -36,7 +36,7 @@ function DataTable({ rows }: { rows: string[][] }) {
         </thead>
         <tbody className="divide-y divide-border/70">
           {body.map((row, rIdx) => (
-            <tr key={rIdx} className="hover:bg-subtle/40">
+            <tr key={rIdx} className="hover:bg-subtle">
               {Array.from({ length: colCount }, (_, cIdx) => (
                 <td
                   key={cIdx}
@@ -87,6 +87,8 @@ export function FilePreviewPane({
   mimeType,
   viewMode,
   onExtractedText,
+  onSelectionChange,
+  onContextMenuSelection,
 }: {
   path: string;
   category: PreviewCategory;
@@ -95,6 +97,10 @@ export function FilePreviewPane({
   mimeType?: string;
   viewMode: "preview" | "source";
   onExtractedText?: (text: string) => void;
+  onSelectionChange?: (selection: CodeSelectionRange | null) => void;
+  onContextMenuSelection?: (
+    selection: CodeSelectionRange & { x: number; y: number },
+  ) => void;
 }) {
   const [sheetIndex, setSheetIndex] = useState(0);
 
@@ -150,11 +156,14 @@ export function FilePreviewPane({
     }
   }, [binaryBase64, category]);
 
+  const onExtractedTextRef = useRef(onExtractedText);
+  onExtractedTextRef.current = onExtractedText;
+
   useEffect(() => {
-    if (officeParsed?.data?.text && onExtractedText) {
-      onExtractedText(officeParsed.data.text);
+    if (officeParsed?.data?.text && onExtractedTextRef.current) {
+      onExtractedTextRef.current(officeParsed.data.text);
     }
-  }, [officeParsed, onExtractedText]);
+  }, [officeParsed]);
 
   const delimited = useMemo(() => {
     if (
@@ -182,6 +191,8 @@ export function FilePreviewPane({
         path={path}
         value={category === "json" ? (prettyJson ?? textContent) : textContent}
         readOnly
+        onSelectionChange={onSelectionChange}
+        onContextMenuSelection={onContextMenuSelection}
       />
     );
   }
@@ -189,19 +200,45 @@ export function FilePreviewPane({
   // Markdown 富文本预览
   if (category === "markdown" && textContent !== undefined) {
     return (
-      <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
+      <div
+        className="min-h-0 flex-1 overflow-auto px-5 py-4"
+        onMouseUp={() => {
+          const sel = window.getSelection()?.toString().trim() ?? "";
+          onSelectionChange?.(
+            sel.length >= 3 ? { text: sel, startLine: 0, endLine: 0 } : null,
+          );
+        }}
+        onContextMenu={(e) => {
+          const sel = window.getSelection()?.toString().trim() ?? "";
+          if (sel.length >= 3 && onContextMenuSelection) {
+            e.preventDefault();
+            onContextMenuSelection({
+              text: sel,
+              startLine: 0,
+              endLine: 0,
+              x: e.clientX,
+              y: e.clientY,
+            });
+          }
+        }}
+      >
         <BotMarkdown content={textContent} />
       </div>
     );
   }
 
-  // HTML 沙箱实时预览
+  // HTML 沙箱实时预览（叠加 CSP 阻止外链请求，并保留前置 DOCTYPE 避免 quirks mode）
   if (category === "html" && textContent !== undefined) {
+    const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">`;
+    const doctypeMatch = textContent.match(/^\s*<!DOCTYPE[^>]*>/i);
+    const safeHtml = doctypeMatch
+      ? `${doctypeMatch[0]}${cspMeta}${textContent.slice(doctypeMatch[0].length)}`
+      : `${cspMeta}${textContent}`;
     return (
       <iframe
         title={path}
         sandbox=""
-        srcDoc={textContent}
+        srcDoc={safeHtml}
         className="min-h-0 w-full flex-1 border-0 bg-white"
       />
     );
@@ -221,7 +258,15 @@ export function FilePreviewPane({
 
   // JSON 格式化 + 高亮预览
   if (category === "json" && prettyJson !== null) {
-    return <CodeFileEditor path={path} value={prettyJson} readOnly />;
+    return (
+      <CodeFileEditor
+        path={path}
+        value={prettyJson}
+        readOnly
+        onSelectionChange={onSelectionChange}
+        onContextMenuSelection={onContextMenuSelection}
+      />
+    );
   }
 
   // Office DOCX / XLSX / PPTX
@@ -256,7 +301,7 @@ export function FilePreviewPane({
                   className={cn(
                     "whitespace-nowrap rounded-control px-2.5 py-1 text-[11.5px] transition-colors",
                     idx === sheetIndex
-                      ? "bg-accent/15 font-medium text-accent"
+                      ? "bg-action-soft font-medium text-action"
                       : "text-fg-2 hover:bg-subtle hover:text-fg-1",
                   )}
                 >
@@ -281,7 +326,7 @@ export function FilePreviewPane({
           {sections.map((slide, idx) => (
             <section
               key={idx}
-              className="space-y-2 rounded-panel border border-border bg-subtle/40 p-4"
+              className="space-y-2 rounded-panel border border-border bg-subtle p-4"
             >
               <div className="text-[11px] font-medium text-fg-3">
                 {slide.title}
@@ -365,6 +410,8 @@ export function FilePreviewPane({
       value={textContent ?? ""}
       readOnly
       wrap={category === "text" && !hasLanguageSupport(path)}
+      onSelectionChange={onSelectionChange}
+      onContextMenuSelection={onContextMenuSelection}
     />
   );
 }

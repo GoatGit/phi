@@ -15,7 +15,9 @@
 
   function syncThemeIcon() {
     if (!themeBtn) return;
-    themeBtn.innerHTML = root.getAttribute('data-theme') === 'dark' ? sunIcon : moonIcon;
+    var isDark = root.getAttribute('data-theme') === 'dark';
+    themeBtn.innerHTML = isDark ? sunIcon : moonIcon;
+    themeBtn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
   }
 
   syncThemeIcon();
@@ -37,46 +39,55 @@
     });
   }
 
-  document.querySelectorAll('.m-tab-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var target = btn.getAttribute('data-pane');
-      document.querySelectorAll('.m-tab-btn').forEach(function (b) {
-        b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
-      });
-      document.querySelectorAll('[data-pane-panel]').forEach(function (p) {
-        p.classList.toggle('active', p.getAttribute('data-pane-panel') === target);
-      });
+  var reducedMotion =
+    window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var heroCaption = document.getElementById('hero-shot-caption');
+  var heroTabs = Array.prototype.slice.call(document.querySelectorAll('.hero-shot-tab'));
+
+  if (reducedMotion) {
+    document.querySelectorAll('[data-shot-panel]').forEach(function (p) {
+      if (p.tagName === 'VIDEO' && p.pause) p.pause();
     });
-  });
+  }
 
-  var arenaCards = document.querySelectorAll('[data-arena-card]');
-  var arenaReply = document.getElementById('arena-reply');
-  arenaCards.forEach(function (card) {
-    var pickBtn = card.querySelector('.m-pick-btn');
-    if (!pickBtn) return;
-    pickBtn.addEventListener('click', function () {
-      var pickedLabel = pickBtn.getAttribute('data-picked-label') || pickBtn.textContent;
-      var optionLabel = pickBtn.getAttribute('data-option-label') || pickBtn.textContent;
-      var tagPicked = pickBtn.getAttribute('data-tag-picked') || '';
-      var tagOption = pickBtn.getAttribute('data-tag-option') || '';
-      var replyTpl = arenaReply ? arenaReply.getAttribute('data-reply-template') || '' : '';
+  function activateHeroTab(btn, focusTab) {
+    var target = btn.getAttribute('data-shot');
+    heroTabs.forEach(function (b) {
+      var selected = b === btn;
+      b.setAttribute('aria-selected', selected ? 'true' : 'false');
+      b.setAttribute('tabindex', selected ? '0' : '-1');
+    });
+    if (focusTab && btn.focus) btn.focus();
+    document.querySelectorAll('[data-shot-panel]').forEach(function (p) {
+      var active = p.getAttribute('data-shot-panel') === target;
+      p.classList.toggle('active', active);
+      if (active && heroCaption) {
+        var nextCap = p.getAttribute('data-caption');
+        if (nextCap) heroCaption.textContent = nextCap;
+      }
+      if (p.tagName === 'VIDEO') {
+        if (active && !reducedMotion) p.play && p.play().catch(function () {});
+        else p.pause && p.pause();
+      }
+    });
+  }
 
-      arenaCards.forEach(function (c) {
-        var active = c === card;
-        c.classList.toggle('picked', active);
-        var tag = c.querySelector('[data-pick-tag]');
-        if (tag) {
-          if (tagPicked && tagOption) tag.textContent = active ? tagPicked : tagOption;
-          tag.classList.toggle('hot', active);
-        }
-        var b = c.querySelector('.m-pick-btn');
-        if (b) {
-          b.textContent = active ? (b.getAttribute('data-picked-label') || pickedLabel) : (b.getAttribute('data-option-label') || optionLabel);
-        }
-      });
-      var title = card.querySelector('b span');
-      if (arenaReply && title && replyTpl) {
-        arenaReply.textContent = replyTpl.replace('{title}', title.textContent);
+  heroTabs.forEach(function (btn, idx) {
+    btn.setAttribute('tabindex', btn.getAttribute('aria-selected') === 'true' ? '0' : '-1');
+    btn.addEventListener('click', function () {
+      activateHeroTab(btn, false);
+    });
+    btn.addEventListener('keydown', function (e) {
+      if (!heroTabs.length) return;
+      var nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % heroTabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + heroTabs.length) % heroTabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = heroTabs.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        activateHeroTab(heroTabs[nextIdx], true);
       }
     });
   });

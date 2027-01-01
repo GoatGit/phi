@@ -35,7 +35,13 @@ function hookLabel(hook: PluginHook, t: (key: string) => string): string {
  * 只处理清单插件：一句话说清它是干什么的，然后才是启停、优先级与试跑。
  * 插件名已经在页签上，这里不再重复一遍。
  */
-export function PluginDetailPage({ entry }: { entry: PluginCenterEntry }) {
+export function PluginDetailPage({
+  entry,
+  children,
+}: {
+  entry: PluginCenterEntry;
+  children?: React.ReactNode;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -89,6 +95,25 @@ export function PluginDetailPage({ entry }: { entry: PluginCenterEntry }) {
     .filter(Boolean)
     .join(" · ");
 
+  if (children) {
+    return (
+      <div className={cn(pluginPageClass, "space-y-4")}>
+        <section className="flex items-center justify-between gap-4 rounded-panel border border-border bg-surface p-4">
+          <div>
+            <h2 className="text-section">{entry.title}</h2>
+            <p className="text-body text-fg-2">{entry.description}</p>
+          </div>
+          <Switch
+            checked={plugin.enabled}
+            disabled={busy}
+            aria-label={t("pluginCenter.detail.enable")}
+            onCheckedChange={(next) => void toggle(next)}
+          />
+        </section>
+        {plugin.enabled && children}
+      </div>
+    );
+  }
   return (
     <div className={cn(pluginPageClass, "space-y-4")}>
       <section className="space-y-2">

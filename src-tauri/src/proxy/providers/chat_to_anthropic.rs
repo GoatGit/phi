@@ -401,7 +401,9 @@ fn effort_level(effort: &str) -> Option<&'static str> {
 
 /// Anthropic Messages 响应 → Chat Completions 响应。
 pub(crate) fn anthropic_response_to_chat(body: Value) -> Result<Value, ProxyError> {
-    if body.get("type").and_then(Value::as_str) == Some("error") || body.get("error").is_some() {
+    if body.get("type").and_then(Value::as_str) == Some("error")
+        || body.get("error").is_some_and(|e| !e.is_null())
+    {
         let error = body.get("error").unwrap_or(&body);
         let message = error
             .get("message")
@@ -585,19 +587,25 @@ fn anthropic_usage_to_chat(usage: Option<&Value>) -> Value {
         .get("output_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let mut result = json!({
-        "prompt_tokens": input,
-        "completion_tokens": output,
-        "total_tokens": input + output
-    });
-    let mut details = serde_json::Map::new();
-    if let Some(cached) = usage.get("cache_read_input_tokens").and_then(Value::as_u64) {
-        details.insert("cached_tokens".into(), json!(cached));
-    }
-    if let Some(created) = usage
+    let cached = usage
+        .get("cache_read_input_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let created = usage
         .get("cache_creation_input_tokens")
         .and_then(Value::as_u64)
-    {
+        .unwrap_or(0);
+    let total_prompt = input.saturating_add(cached).saturating_add(created);
+    let mut result = json!({
+        "prompt_tokens": total_prompt,
+        "completion_tokens": output,
+        "total_tokens": total_prompt.saturating_add(output)
+    });
+    let mut details = serde_json::Map::new();
+    if cached > 0 {
+        details.insert("cached_tokens".into(), json!(cached));
+    }
+    if created > 0 {
         details.insert("cache_creation_tokens".into(), json!(created));
     }
     if !details.is_empty() {
@@ -832,9 +840,9 @@ mod tests {
             "read"
         );
         assert_eq!(result["choices"][0]["finish_reason"], "tool_calls");
-        assert_eq!(result["usage"]["prompt_tokens"], 12);
+        assert_eq!(result["usage"]["prompt_tokens"], 15);
         assert_eq!(result["usage"]["completion_tokens"], 5);
-        assert_eq!(result["usage"]["total_tokens"], 17);
+        assert_eq!(result["usage"]["total_tokens"], 20);
         assert_eq!(result["usage"]["prompt_tokens_details"]["cached_tokens"], 3);
         assert_eq!(
             result["choices"][0]["message"]["reasoning_content"],

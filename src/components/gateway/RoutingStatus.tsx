@@ -169,6 +169,7 @@ export function RoutingFilterBar({
                   "rate_limit",
                   "upstream_unavailable",
                   "request_rejected",
+                  "client_closed",
                   "timeout",
                   "circuit_open",
                   "configuration",
@@ -490,7 +491,7 @@ export function RoutingStatus({
                       "flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-panel border px-3 py-2 text-start text-body break-words transition-colors",
                       selected
                         ? "border-action bg-action-soft text-fg-1"
-                        : "bg-surface hover:border-action/60 hover:bg-subtle",
+                        : "bg-surface hover:border-action hover:bg-subtle",
                     )}
                   >
                     <span className="font-medium">

@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 pub const LEAD_BOT_ID: &str = "lead";
 /// 默认 Lead Bot 的头像键（与看板 Lead 使用的 `router` 派生头像保持一致）。
 pub const LEAD_BOT_DEFAULT_AVATAR: &str = "avatar-05";
-/// 群组最大成员数上限，防止单轮扇出失控。
-pub const MAX_GROUP_MEMBERS: usize = 8;
+/// 群组最大逻辑编制上限（支持部门级大群按需点名/路由）。
+pub const MAX_GROUP_MEMBERS: usize = 32;
+/// `@all` 单轮直接并发扇出硬上限，防止大群误触同时烧光额度。
+pub const MAX_DIRECT_FANOUT: usize = 8;
 /// 同题竞跑（Arena）单轮并发候选上限。
 pub const MAX_ARENA_MEMBERS: usize = 4;
 /// 自动接力（Relay）最小跳数。
@@ -202,6 +204,15 @@ pub struct BotThread {
     pub target_id: String,
     pub title: String,
     pub workspace_root: Option<String>,
+    /// 稍后提醒截止时间戳（毫秒）。仅管理用户注意力，不影响后台 Bot 执行。
+    #[serde(default)]
+    pub snoozed_until: Option<i64>,
+    /// 标记完成时间戳（毫秒）。仅归档出待办视图，不影响后台 Bot 执行。
+    #[serde(default)]
+    pub done_at: Option<i64>,
+    /// 最近一次已触发的「延后到期恢复提醒」对应的 `snoozed_until` 值（用于跨重启去重）。
+    #[serde(default)]
+    pub snooze_notified_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -266,6 +277,41 @@ pub enum BotAttachment {
         model: String,
         #[serde(rename = "workspaceKey")]
         workspace_key: Option<String>,
+    },
+    /// 聊天附件不可变原件快照引用（Discussion #130）。
+    SnapshotRef {
+        #[serde(rename = "attachmentId")]
+        attachment_id: String,
+        #[serde(rename = "origName")]
+        orig_name: String,
+        mime: String,
+        sha256: String,
+        #[serde(rename = "sizeBytes")]
+        size_bytes: u64,
+        #[serde(rename = "snapshotPath")]
+        snapshot_path: String,
+        #[serde(rename = "derivedFromId", default)]
+        derived_from_id: Option<String>,
+    },
+    /// 用户显式 `!命令` 本地直跑证据卡（Discussion #127）。
+    LocalCommand {
+        #[serde(rename = "handleId")]
+        handle_id: String,
+        command: String,
+        cwd: String,
+        host: String,
+        status: String,
+        #[serde(default)]
+        pid: Option<u32>,
+        #[serde(rename = "exitCode", default)]
+        exit_code: Option<i32>,
+        #[serde(rename = "durationMs")]
+        duration_ms: u64,
+        stdout: String,
+        stderr: String,
+        truncated: bool,
+        #[serde(rename = "logPath")]
+        log_path: String,
     },
 }
 

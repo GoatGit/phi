@@ -32,7 +32,7 @@ pub const CANONICAL_ENGINES: &[(&str, &str)] = &[
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("gemini", "Gemini CLI"),
-    ("antigravity", "Antigravity"),
+    ("antigravity", "Antigravity CLI"),
     ("opencode", "OpenCode"),
 ];
 
@@ -67,6 +67,10 @@ pub struct EngineCatalogEntry {
     pub available_models: Vec<String>,
     pub configured: bool,
     pub node_id: String,
+    #[serde(default)]
+    pub is_routed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_label: Option<String>,
 }
 
 fn default_host_display_name() -> String {
@@ -379,6 +383,9 @@ pub fn normalize_router_settings_for_bots(settings: &mut RouterSettings) {
         settings
             .agents
             .insert(0, crate::bots::commands::default_lead_bot());
+        if !settings.worker_apps.iter().any(|w| w == LEAD_BOT_ID) {
+            settings.worker_apps.insert(0, LEAD_BOT_ID.to_string());
+        }
     }
 }
 
@@ -451,13 +458,9 @@ pub fn extract_provider_models(app: &AppType, provider: &crate::provider::Provid
 
 /// 只读查找某引擎当前启用的供应商行（绝不产生修改本地 settings.json 的副作用）。
 fn current_provider_readonly(db: &Database, app: &AppType) -> Option<crate::provider::Provider> {
-    if let Some(local_id) = crate::settings::get_current_provider(app) {
-        if let Ok(Some(provider)) = db.get_provider_by_id(&local_id, app.as_str()) {
-            return Some(provider);
-        }
-    }
-    let db_id = db.get_current_provider(app.as_str()).ok()??;
-    db.get_provider_by_id(&db_id, app.as_str()).ok().flatten()
+    crate::mode::current::provider_in_use(db, app)
+        .ok()
+        .flatten()
 }
 
 /// 采集单个底层引擎在当前数据库中的真实已配置模型（SSOT）：
@@ -483,6 +486,74 @@ pub fn engine_models_in_db(db: &Database, app: &AppType) -> Vec<String> {
     models
 }
 
+/// 解析 `agy models` 输出，提取展示名（如 `Gemini Neon (High)`、`Claude Opus 5.5 (Medium)`）。
+/// 兼容 spinner `\r` 刷新前缀，按 `<slug><2+空格><Display Name>` 提取并去重。
+pub fn parse_agy_models_output(output: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw_line in output.lines() {
+        let segment = raw_line.rsplit('\r').next().unwrap_or(raw_line).trim();
+        if segment.is_empty() || segment.starts_with("Fetching") || segment.starts_with("Error") {
+            continue;
+        }
+        // `agy models` 行格式：`<slug>   <Display Name>`
+        let mut parts = segment.splitn(2, |c: char| c.is_whitespace());
+        let Some(_slug) = parts.next() else { continue };
+        let Some(display) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !out.iter().any(|existing: &String| existing == display) {
+            out.push(display.to_string());
+        }
+    }
+    out
+}
+
+/// 探测本机 `agy models` 的实时可用模型列表（带 5 分钟内存缓存，避免每次打开下拉都起子进程）。
+#[cfg(not(test))]
+fn discover_agy_models() -> Vec<String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    type AgyModelCache = OnceLock<Mutex<Option<(Instant, Vec<String>)>>>;
+    static CACHE: AgyModelCache = OnceLock::new();
+    const TTL: Duration = Duration::from_secs(300);
+
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, ref list)) = *guard {
+            if ts.elapsed() < TTL {
+                return list.clone();
+            }
+        }
+    }
+
+    let Some(agy_bin) = crate::bots::engine::find_agy_binary() else {
+        return Vec::new();
+    };
+    let mut cmd = std::process::Command::new(agy_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = match cmd.arg("models").output() {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
+        _ => return Vec::new(),
+    };
+    let parsed = parse_agy_models_output(&output);
+    if !parsed.is_empty() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((Instant::now(), parsed.clone()));
+        }
+    }
+    parsed
+}
+
+#[cfg(test)]
+fn discover_agy_models() -> Vec<String> {
+    Vec::new()
+}
+
 /// 采集本机全部 5 个底层引擎的实时模型与就绪状态目录（SSOT）。
 pub fn list_engine_catalog(db: &Database) -> Result<Vec<EngineCatalogEntry>, AppError> {
     list_engine_catalog_in(&get_app_config_dir(), db)
@@ -495,20 +566,63 @@ pub fn list_engine_catalog_in(
     let node = load_or_create_node_identity_in(config_root)?;
 
     let mut entries = Vec::with_capacity(CANONICAL_ENGINES.len());
+    let gateway_catalog = db.gateway_catalog().ok();
     for (id, label) in CANONICAL_ENGINES {
-        let models = id
-            .parse::<AppType>()
-            .ok()
-            .map(|app| engine_models_in_db(db, &app))
-            .unwrap_or_default();
+        let routed_group = gateway_catalog
+            .as_ref()
+            .and_then(|cat| crate::gateway::routing::app_routed_group(cat, id));
+        let is_routed = routed_group.is_some();
+        let route_label = routed_group.map(|g| g.name.clone());
+        let routed_models = gateway_catalog
+            .as_ref()
+            .filter(|_| is_routed)
+            .map(|cat| crate::gateway::routing::app_routed_models(cat, id))
+            .filter(|list| !list.is_empty());
 
-        // 与执行链路 resolve_bot_model_for_db 保持单一来源（SSOT），避免输入框与消息气泡模型不一致
-        let mut probe_bot = crate::super_agent::model::RouterAgent::default();
-        probe_bot.app_id = (*id).to_string();
-        let active_model = crate::bots::engine::resolve_bot_model_for_db(db, &probe_bot)
-            .ok()
-            .or_else(|| models.first().cloned());
-        let configured = !models.is_empty() || active_model.is_some();
+        let models = if let Some(routed) = routed_models {
+            // 已在「路由」里接入启用组/订阅的引擎，统一以路由组模型为准，
+            // 不再把本机 CLI 原生模型（如 agy models）混到前面冒充已路由模型。
+            routed
+        } else {
+            let mut db_models = id
+                .parse::<AppType>()
+                .ok()
+                .map(|app| engine_models_in_db(db, &app))
+                .unwrap_or_default();
+            if *id == "antigravity" {
+                let live = discover_agy_models();
+                if !live.is_empty() {
+                    // `agy models` 是官方实时清单；去重合并（兼容 `Gemini 4 Neon` 与 `Gemini Neon`）
+                    let mut merged = live;
+                    for m in db_models {
+                        let norm = m
+                            .strip_prefix("Gemini 4 ")
+                            .map(|r| format!("Gemini {r}"))
+                            .unwrap_or_else(|| m.clone());
+                        if !merged.iter().any(|e| e == &m || e == &norm) {
+                            merged.push(m);
+                        }
+                    }
+                    db_models = merged;
+                }
+            }
+            db_models
+        };
+
+        // 与执行链路 resolve_bot_model_for_db 保持单一来源（SSOT），但绝不拿全局 episode_model
+        // 把未配置任何模型的引擎伪造成「已配置」。
+        let active_model = if models.is_empty() {
+            None
+        } else {
+            let probe_bot = crate::super_agent::model::RouterAgent {
+                app_id: (*id).to_string(),
+                ..Default::default()
+            };
+            crate::bots::engine::resolve_bot_model_for_db(db, &probe_bot)
+                .ok()
+                .or_else(|| models.first().cloned())
+        };
+        let configured = !models.is_empty();
 
         entries.push(EngineCatalogEntry {
             id: (*id).to_string(),
@@ -517,7 +631,27 @@ pub fn list_engine_catalog_in(
             available_models: models,
             configured,
             node_id: node.node_id.clone(),
+            is_routed,
+            route_label,
         });
     }
     Ok(entries)
+}
+
+#[cfg(test)]
+mod agy_models_tests {
+    use super::parse_agy_models_output;
+
+    #[test]
+    fn parses_agy_models_with_spinner_prefix_and_dedups() {
+        let raw = "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high            Gemini Neon (High)\ngemini-4-carbon-high          Gemini Carbon (High)\nclaude-opus-5-5-medium        Claude Opus 5.5 (Medium)\ngemini-4-neon-high            Gemini Neon (High)\n";
+        assert_eq!(
+            parse_agy_models_output(raw),
+            vec![
+                "Gemini Neon (High)".to_string(),
+                "Gemini Carbon (High)".to_string(),
+                "Claude Opus 5.5 (Medium)".to_string(),
+            ]
+        );
+    }
 }

@@ -47,10 +47,8 @@ export function useApiKeyState({
 
     // 从配置中提取 API Key（如果不存在则返回空字符串）
     const extracted = getApiKeyFromConfig(initialConfig, appType);
-    if (extracted !== apiKey) {
-      setApiKey(extracted);
-    }
-  }, [initialConfig, appType, apiKey]);
+    setApiKey((prev) => (extracted !== prev ? extracted : prev));
+  }, [initialConfig, appType]);
 
   const handleApiKeyChange = useCallback(
     (key: string) => {

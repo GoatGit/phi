@@ -32,18 +32,36 @@ pub fn validate_server_spec(spec: &Value) -> Result<(), AppError> {
         }
     }
     if is_http {
-        let url = spec.get("url").and_then(|x| x.as_str()).unwrap_or("");
-        if url.trim().is_empty() {
+        let url = spec
+            .get("url")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        if url.is_empty() {
             return Err(AppError::McpValidation(
                 "http 类型的 MCP 服务器缺少 url 字段".into(),
             ));
         }
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err(AppError::McpValidation(
+                "http 类型的 MCP 服务器 url 必须以 http:// 或 https:// 开头".into(),
+            ));
+        }
     }
     if is_sse {
-        let url = spec.get("url").and_then(|x| x.as_str()).unwrap_or("");
-        if url.trim().is_empty() {
+        let url = spec
+            .get("url")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim();
+        if url.is_empty() {
             return Err(AppError::McpValidation(
                 "sse 类型的 MCP 服务器缺少 url 字段".into(),
+            ));
+        }
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err(AppError::McpValidation(
+                "sse 类型的 MCP 服务器 url 必须以 http:// 或 https:// 开头".into(),
             ));
         }
     }

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { deferAfterMenuClose } from "@/components/bots/taskCommands";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
@@ -32,6 +33,7 @@ import {
 } from "@/components/icons/phiIconSet";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { taskSpecsApi, type TaskSpec } from "@/lib/api/taskSpecs";
+import { subscribeRouterUpdated } from "@/lib/routerEvents";
 import { patternLabel, triggerLabel } from "@/components/bots/taskCommands";
 import { Button } from "@/components/ui/button";
 import {
@@ -71,6 +73,7 @@ import { AgentFlowView } from "./AgentFlowView";
 import { AutoRouterPanel, RouterAgentDialog } from "./AutoRouterPanel";
 import { ReviewQueue } from "./ReviewQueue";
 import { RunStateBadge } from "./RunStateBadge";
+import { stalledMinutesLabel } from "@/lib/contextBudget";
 import {
   blankAgent,
   resolveRouterAgents,
@@ -168,8 +171,14 @@ export function TaskBoardPage({
     controlledRoot !== undefined ? controlledRoot : readStoredRoot(),
   );
   const [board, setBoard] = useState<TaskBoard | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [allTaskSpecs, setAllTaskSpecs] = useState<TaskSpec[]>([]);
   const [specBusyId, setSpecBusyId] = useState<string | null>(null);
+  const [showAllSpecs, setShowAllSpecs] = useState(false);
+  const [showHistoricalOnce, setShowHistoricalOnce] = useState(false);
+  const [deleteSpecTarget, setDeleteSpecTarget] = useState<TaskSpec | null>(
+    null,
+  );
   const [specsByBoardTask, setSpecsByBoardTask] = useState<
     Map<string, TaskSpec>
   >(() => new Map());
@@ -223,16 +232,32 @@ export function TaskBoardPage({
 
   const active = workspaces.find((entry) => entry.root === activeRoot) ?? null;
 
+  const mountedRef = useRef(true);
+  const activeRootRef = useRef<string | null>(activeRoot);
+  activeRootRef.current = activeRoot;
+  const boardSeqRef = useRef(0);
+  const taskSpecsSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const pickingWorkspaceRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadWorkspaces = useCallback(async () => {
     const list = await tasksApi.workspaces();
-    setWorkspaces(list);
+    if (mountedRef.current) setWorkspaces(list);
     return list;
   }, []);
 
   const refreshTaskSpecs = useCallback(() => {
+    const seq = ++taskSpecsSeqRef.current;
     void taskSpecsApi
       .list()
       .then((specs) => {
+        if (!mountedRef.current || seq !== taskSpecsSeqRef.current) return;
         setAllTaskSpecs(specs);
         const map = new Map<string, TaskSpec>();
         for (const s of specs) {
@@ -245,7 +270,14 @@ export function TaskBoardPage({
 
   const loadBoard = useCallback(
     async (root: string) => {
+      const seq = ++boardSeqRef.current;
       const next = await tasksApi.board(root);
+      if (
+        !mountedRef.current ||
+        seq !== boardSeqRef.current ||
+        activeRootRef.current !== root
+      )
+        return next;
       setBoard(next);
       refreshTaskSpecs();
       return next;
@@ -259,30 +291,55 @@ export function TaskBoardPage({
     let unlisten: (() => void) | null = null;
     void listen("taskspec:updated", () => {
       if (!disposed) refreshTaskSpecs();
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
     };
   }, [refreshTaskSpecs]);
 
+  const onWorkspacesChangedRef = useRef(onWorkspacesChanged);
+  onWorkspacesChangedRef.current = onWorkspacesChanged;
+
   useEffect(() => {
     let disposed = false;
     void (async () => {
       setLoading(true);
       setBoard(null);
+      setBoardError(null);
       setDetail(null);
       try {
         const list = await loadWorkspaces();
         if (disposed) return;
         if (controlledRoot !== undefined) {
+          activeRootRef.current = controlledRoot;
           setActiveRoot(controlledRoot);
           const target = list.find((entry) => entry.root === controlledRoot);
-          if (target?.valid) {
-            await loadBoard(target.root);
+          const canAutoOpen =
+            target &&
+            (target.valid || !target.error || target.error === "no-backlog");
+          if (target && canAutoOpen) {
+            try {
+              await loadBoard(target.root);
+              if (!target.valid && !disposed) {
+                await loadWorkspaces();
+                onWorkspacesChangedRef.current?.();
+              }
+            } catch (error) {
+              if (!disposed) {
+                setBoard(null);
+                if (String(error) !== "no-backlog") {
+                  const msg = taskErrorMessage(error, t);
+                  setBoardError(msg);
+                  toast.error(msg);
+                }
+              }
+            }
           }
           return;
         }
@@ -292,6 +349,7 @@ export function TaskBoardPage({
           list.find((entry) => entry.valid) ??
           null;
         if (preferred) {
+          activeRootRef.current = preferred.root;
           setActiveRoot(preferred.root);
           await loadBoard(preferred.root);
         }
@@ -307,8 +365,10 @@ export function TaskBoardPage({
   }, [controlledRoot, loadWorkspaces, loadBoard, t]);
 
   const selectWorkspace = async (root: string) => {
+    activeRootRef.current = root;
     setActiveRoot(root);
     setDetail(null);
+    detailSeqRef.current += 1;
     try {
       localStorage.setItem(ROOT_STORAGE_KEY, root);
     } catch {
@@ -316,9 +376,20 @@ export function TaskBoardPage({
     }
     try {
       await loadBoard(root);
+      if (
+        mountedRef.current &&
+        activeRootRef.current === root &&
+        workspaces.some((entry) => entry.root === root && !entry.valid)
+      ) {
+        await loadWorkspaces();
+        if (mountedRef.current && activeRootRef.current === root)
+          onWorkspacesChangedRef.current?.();
+      }
     } catch (error) {
-      setBoard(null);
-      toast.error(taskErrorMessage(error, t));
+      if (mountedRef.current && activeRootRef.current === root) {
+        setBoard(null);
+        toast.error(taskErrorMessage(error, t));
+      }
     }
   };
 
@@ -327,10 +398,20 @@ export function TaskBoardPage({
     if (!root) return;
     try {
       await loadBoard(root);
-      if (detail) {
-        setDetail(await tasksApi.detail(root, detail.task.id));
+      const currentTaskId = openTaskIdRef.current;
+      if (currentTaskId && activeRootRef.current === root) {
+        const seq = ++detailSeqRef.current;
+        const nextDetail = await tasksApi.detail(root, currentTaskId);
+        if (
+          mountedRef.current &&
+          seq === detailSeqRef.current &&
+          activeRootRef.current === root &&
+          openTaskIdRef.current === currentTaskId
+        )
+          setDetail(nextDetail);
       }
     } catch (error) {
+      if (!mountedRef.current || activeRootRef.current !== root) return;
       if (String(error) === "stale-fingerprint") {
         toast.info(t("tasks.errors.stale"));
         await loadBoard(root);
@@ -341,7 +422,14 @@ export function TaskBoardPage({
   };
 
   const handleAddWorkspace = async () => {
-    const directory = await settingsApi.pickDirectory().catch(() => null);
+    if (pickingWorkspaceRef.current) return;
+    pickingWorkspaceRef.current = true;
+    let directory: string | null = null;
+    try {
+      directory = await settingsApi.pickDirectory().catch(() => null);
+    } finally {
+      pickingWorkspaceRef.current = false;
+    }
     if (!directory) return;
     try {
       const info = await tasksApi.addWorkspace(directory);
@@ -349,7 +437,7 @@ export function TaskBoardPage({
       await selectWorkspace(info.root);
     } catch (error) {
       if (String(error) === "no-backlog") {
-        setInitTarget(directory);
+        await handleInit(directory);
         return;
       }
       toast.error(taskErrorMessage(error, t));
@@ -526,6 +614,21 @@ export function TaskBoardPage({
 
   const handleArchive = (task: TaskCard) => setArchiveTarget(task);
 
+  const handleSpecDeleteConfirm = async () => {
+    if (!deleteSpecTarget) return;
+    const spec = deleteSpecTarget;
+    setSpecBusyId(spec.id);
+    try {
+      await taskSpecsApi.remove(spec.id);
+      refreshTaskSpecs();
+      setDeleteSpecTarget(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSpecBusyId(null);
+    }
+  };
+
   const confirmArchive = async () => {
     const task = archiveTarget;
     setArchiveTarget(null);
@@ -580,25 +683,54 @@ export function TaskBoardPage({
   // 轮询只在看板/详情真的开着时跑；用户正在编辑输入框也不受影响——
   // 这里只替换 detail 数据，排期编辑器的本地状态留在组件里。
   const openTaskId = detail?.task.id ?? null;
+  const openTaskIdRef = useRef<string | null>(openTaskId);
+  openTaskIdRef.current = openTaskId;
   useEffect(() => {
     if (!activeRoot) return;
+    let alive = true;
     const root = activeRoot;
-    const timer = window.setInterval(() => {
+    const refreshBoard = () => {
+      const bSeq = ++boardSeqRef.current;
       void tasksApi
         .board(root)
-        .then(setBoard)
+        .then((nextBoard) => {
+          if (
+            alive &&
+            mountedRef.current &&
+            bSeq === boardSeqRef.current &&
+            activeRootRef.current === root
+          )
+            setBoard(nextBoard);
+        })
         .catch(() => {
           // 轮询失败不打扰用户：下一次刷新会再试，手动刷新仍有明确报错。
         });
-      if (openTaskId) {
+      const currentTaskId = openTaskIdRef.current;
+      if (currentTaskId) {
+        const dSeq = ++detailSeqRef.current;
         void tasksApi
-          .detail(root, openTaskId)
-          .then(setDetail)
+          .detail(root, currentTaskId)
+          .then((nextDetail) => {
+            if (
+              alive &&
+              mountedRef.current &&
+              dSeq === detailSeqRef.current &&
+              activeRootRef.current === root &&
+              openTaskIdRef.current === currentTaskId
+            )
+              setDetail(nextDetail);
+          })
           .catch(() => {});
       }
-    }, BOARD_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [activeRoot, openTaskId]);
+    };
+    const timer = window.setInterval(refreshBoard, BOARD_REFRESH_MS);
+    const unsub = subscribeRouterUpdated(refreshBoard);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      unsub();
+    };
+  }, [activeRoot]);
 
   const renderEmptyState = () => (
     <div className="flex min-h-0 flex-1 items-center justify-center p-8">
@@ -711,6 +843,32 @@ export function TaskBoardPage({
       );
     }
     if (!board) {
+      if (active && boardError) {
+        return (
+          <div className="p-6">
+            <Notice
+              tone="danger"
+              title={t("tasks.loadFailed", { defaultValue: "加载看板失败" })}
+              actions={
+                <Button
+                  size="compact"
+                  variant="outline"
+                  onClick={() => {
+                    setBoardError(null);
+                    void loadBoard(active.root).catch((err) => {
+                      setBoardError(taskErrorMessage(err, t));
+                    });
+                  }}
+                >
+                  {t("common.retry", { defaultValue: "重试" })}
+                </Button>
+              }
+            >
+              {boardError}
+            </Notice>
+          </div>
+        );
+      }
       // 登记过但一个都打不开时，不要停在「正在读取」上
       return active ? (
         <div className="p-6 text-caption text-fg-3">{t("tasks.loading")}</div>
@@ -725,7 +883,17 @@ export function TaskBoardPage({
           activeRoot={activeRoot}
           busy={busy}
           onOpenTask={(taskId) => void openTaskById(taskId)}
-          refreshKey={(router.status?.runs ?? []).length}
+          refreshKey={(router.status?.runs ?? []).reduce(
+            (acc, r) => {
+              const sig = `${r.taskId}:${r.state}:${r.updatedAt}`;
+              let h = acc;
+              for (let i = 0; i < sig.length; i += 1) {
+                h = (h * 31 + sig.charCodeAt(i)) | 0;
+              }
+              return h;
+            },
+            (router.status?.runs ?? []).length,
+          )}
         />
       );
     }
@@ -820,13 +988,23 @@ export function TaskBoardPage({
       activeRoot &&
         activeRoot.replace(/\\/g, "/").endsWith("/workspace/default"),
     );
-    const visibleSpecs = allTaskSpecs.filter((spec) => {
+    const wsSpecs = allTaskSpecs.filter((spec) => {
       // 只集中展示属于当前工作区的自动化/协作任务（未绑定目录的旧规则归入默认工作区）
-      const matchesWs = spec.workspaceRoot
+      return spec.workspaceRoot
         ? spec.workspaceRoot === activeRoot
         : isDefaultWs;
-      if (!matchesWs) return false;
-      if (boardFilter === "all") return true;
+    });
+    const isHistoricalOnce = (spec: TaskSpec) =>
+      spec.triggerKind === "once" && !spec.activeRunId;
+    const totalHistoricalOnceCount = wsSpecs.filter(isHistoricalOnce).length;
+    const hiddenOnceCount =
+      boardFilter === "all" && !showHistoricalOnce
+        ? totalHistoricalOnceCount
+        : 0;
+    const visibleSpecs = wsSpecs.filter((spec) => {
+      if (boardFilter === "all") {
+        return showHistoricalOnce || !isHistoricalOnce(spec);
+      }
       if (boardFilter === "needs_you") {
         return (
           spec.lastStatus === "awaiting_user" ||
@@ -886,28 +1064,16 @@ export function TaskBoardPage({
       }
     };
 
-    const handleSpecDelete = async (spec: TaskSpec) => {
-      setSpecBusyId(spec.id);
-      try {
-        await taskSpecsApi.remove(spec.id);
-        refreshTaskSpecs();
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
-      } finally {
-        setSpecBusyId(null);
-      }
-    };
-
     const filterChips: Array<{
       id: typeof boardFilter;
       label: string;
     }> = [
-      { id: "all", label: "全部" },
-      { id: "needs_you", label: "等你看" },
-      { id: "timer", label: "定时" },
-      { id: "signal", label: "信号" },
-      { id: "arena", label: "竞跑" },
-      { id: "relay", label: "接力" },
+      { id: "all", label: t("tasks.boardFilters.all") },
+      { id: "needs_you", label: t("tasks.boardFilters.needs_you") },
+      { id: "timer", label: t("tasks.boardFilters.timer") },
+      { id: "signal", label: t("tasks.boardFilters.signal") },
+      { id: "arena", label: t("tasks.boardFilters.arena") },
+      { id: "relay", label: t("tasks.boardFilters.relay") },
     ];
 
     return (
@@ -926,121 +1092,148 @@ export function TaskBoardPage({
               className={cn(
                 "rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
                 boardFilter === chip.id
-                  ? "border-accent bg-accent/15 font-medium text-accent"
-                  : "border-border bg-surface/60 text-fg-2 hover:text-fg-1",
+                  ? "border-action bg-action-soft font-medium text-action"
+                  : "border-border bg-surface text-fg-2 hover:text-fg-1",
               )}
             >
               {chip.label}
             </button>
           ))}
+          {totalHistoricalOnceCount > 0 && boardFilter === "all" && (
+            <button
+              type="button"
+              aria-pressed={showHistoricalOnce}
+              onClick={() => setShowHistoricalOnce((prev) => !prev)}
+              className="rounded-full px-2 py-0.5 text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              {showHistoricalOnce
+                ? "收起历史单次规则"
+                : `已隐藏 ${hiddenOnceCount} 条历史单次规则`}
+            </button>
+          )}
         </div>
         {visibleSpecs.length > 0 && (
           <div
             className={cn("flex flex-wrap gap-2", embedded ? "px-0.5" : "px-4")}
           >
-            {visibleSpecs.map((spec) => {
-              const busySpec = specBusyId === spec.id;
-              const status = spec.activeRunId ? "running" : spec.lastStatus;
-              const canResume =
-                status === "interrupted" ||
-                status === "awaiting_user" ||
-                status === "error" ||
-                status === "cancelled";
-              return (
-                <div
-                  key={spec.id}
-                  className="flex min-w-[240px] max-w-[360px] flex-1 flex-col gap-1.5 rounded-control border border-border bg-surface p-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-body font-medium text-fg-1">
-                        {spec.title}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-fg-3">
-                        <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">
-                          {triggerLabel(spec.triggerKind)} ·{" "}
-                          {patternLabel(spec.pattern)}
-                        </span>
-                        {spec.scheduleExpr && (
-                          <span className="font-mono text-fg-2">
-                            {spec.scheduleExpr}
+            {(showAllSpecs ? visibleSpecs : visibleSpecs.slice(0, 6)).map(
+              (spec) => {
+                const busySpec = specBusyId === spec.id;
+                const status = spec.activeRunId ? "running" : spec.lastStatus;
+                const canResume =
+                  status === "interrupted" ||
+                  status === "awaiting_user" ||
+                  status === "error" ||
+                  status === "cancelled";
+                return (
+                  <div
+                    key={spec.id}
+                    className="flex min-w-[240px] max-w-[360px] flex-1 flex-col gap-1.5 rounded-control border border-border bg-surface p-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-body font-medium text-fg-1">
+                          {spec.title}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-fg-3">
+                          <span className="rounded bg-action-soft px-1.5 py-0.5 text-action">
+                            {triggerLabel(spec.triggerKind)} ·{" "}
+                            {patternLabel(spec.pattern)}
                           </span>
-                        )}
-                        {spec.signalSource && (
-                          <span className="font-mono text-fg-2">
-                            {spec.signalSource}
-                            {spec.signalFilter ? `:${spec.signalFilter}` : ""}
-                          </span>
-                        )}
-                        <span>{spec.runCount} 次</span>
+                          {spec.scheduleExpr && (
+                            <span className="font-mono text-fg-2">
+                              {spec.scheduleExpr}
+                            </span>
+                          )}
+                          {spec.signalSource && (
+                            <span className="font-mono text-fg-2">
+                              {spec.signalSource}
+                              {spec.signalFilter ? `:${spec.signalFilter}` : ""}
+                            </span>
+                          )}
+                          <span>{spec.runCount} 次</span>
+                        </div>
                       </div>
-                    </div>
-                    <span
-                      className={cn(
-                        "shrink-0 rounded px-1.5 py-0.5 text-[10px]",
-                        status === "running"
-                          ? "bg-accent/15 text-accent"
+                      <span
+                        className={cn(
+                          "shrink-0 rounded px-1.5 py-0.5 text-[10px]",
+                          status === "running"
+                            ? "bg-action-soft text-accent"
+                            : status === "awaiting_user"
+                              ? "bg-warning-soft text-warning"
+                              : status === "interrupted" || status === "error"
+                                ? "bg-danger-soft text-danger-text"
+                                : spec.enabled
+                                  ? "bg-success-soft text-success"
+                                  : "bg-subtle text-fg-3",
+                        )}
+                      >
+                        {status === "running"
+                          ? "运行中"
                           : status === "awaiting_user"
-                            ? "bg-warning/15 text-warning"
-                            : status === "interrupted" || status === "error"
-                              ? "bg-danger/15 text-danger-text"
-                              : spec.enabled
-                                ? "bg-success/15 text-success"
-                                : "bg-subtle text-fg-3",
+                            ? "待确认"
+                            : status === "interrupted"
+                              ? "已中断"
+                              : status === "error"
+                                ? "失败"
+                                : spec.enabled
+                                  ? "启用"
+                                  : "暂停"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busySpec || Boolean(spec.activeRunId)}
+                        onClick={() => void handleSpecRunNow(spec)}
+                        className="rounded border border-border bg-subtle px-2 py-0.5 text-[10.5px] text-fg-1 hover:bg-selected disabled:opacity-50"
+                      >
+                        立即触发
+                      </button>
+                      {canResume && (
+                        <button
+                          type="button"
+                          disabled={busySpec}
+                          onClick={() => void handleSpecResume(spec)}
+                          className="rounded border border-action bg-action-soft px-2 py-0.5 text-[10.5px] text-action hover:bg-action-soft disabled:opacity-50"
+                        >
+                          续做
+                        </button>
                       )}
-                    >
-                      {status === "running"
-                        ? "运行中"
-                        : status === "awaiting_user"
-                          ? "待确认"
-                          : status === "interrupted"
-                            ? "已中断"
-                            : status === "error"
-                              ? "失败"
-                              : spec.enabled
-                                ? "启用"
-                                : "暂停"}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busySpec || Boolean(spec.activeRunId)}
-                      onClick={() => void handleSpecRunNow(spec)}
-                      className="rounded border border-border bg-subtle px-2 py-0.5 text-[10.5px] text-fg-1 hover:bg-surface-alt disabled:opacity-50"
-                    >
-                      立即触发
-                    </button>
-                    {canResume && (
                       <button
                         type="button"
                         disabled={busySpec}
-                        onClick={() => void handleSpecResume(spec)}
-                        className="rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10.5px] text-accent hover:bg-accent/20 disabled:opacity-50"
+                        onClick={() => void handleSpecToggle(spec)}
+                        className="rounded px-2 py-0.5 text-[10.5px] text-fg-2 hover:bg-subtle disabled:opacity-50"
                       >
-                        续做
+                        {spec.enabled ? "暂停" : "启用"}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busySpec}
-                      onClick={() => void handleSpecToggle(spec)}
-                      className="rounded px-2 py-0.5 text-[10.5px] text-fg-2 hover:bg-subtle disabled:opacity-50"
-                    >
-                      {spec.enabled ? "暂停" : "启用"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busySpec}
-                      onClick={() => void handleSpecDelete(spec)}
-                      className="ms-auto rounded px-1.5 py-0.5 text-[10.5px] text-danger-text hover:bg-subtle disabled:opacity-50"
-                    >
-                      删除
-                    </button>
+                      <button
+                        type="button"
+                        disabled={busySpec}
+                        onClick={() => setDeleteSpecTarget(spec)}
+                        className="ms-auto rounded px-1.5 py-0.5 text-[10.5px] text-danger-text hover:bg-subtle disabled:opacity-50"
+                      >
+                        删除
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              },
+            )}
+            {visibleSpecs.length > 6 && (
+              <div className="flex items-center px-1 text-[11px] text-fg-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAllSpecs((v) => !v)}
+                  className="text-action hover:underline"
+                >
+                  {showAllSpecs
+                    ? "收起多余规则"
+                    : `展开全部规则（共 ${visibleSpecs.length} 条）`}
+                </button>
+              </div>
+            )}
           </div>
         )}
         <DndContext
@@ -1093,37 +1286,66 @@ export function TaskBoardPage({
   };
 
   const openDetail = async (task: TaskCard) => {
-    if (!activeRoot) return;
+    const root = activeRootRef.current;
+    if (!root) return;
+    const seq = ++detailSeqRef.current;
     try {
       setFocusDiscussion(false);
-      setDetail(await tasksApi.detail(activeRoot, task.id));
+      const next = await tasksApi.detail(root, task.id);
+      if (
+        !mountedRef.current ||
+        seq !== detailSeqRef.current ||
+        activeRootRef.current !== root
+      )
+        return;
+      setDetail(next);
       // 运行态一起带出来：抽屉开着时不该等下一次轮询才看到状态。
       void router.refresh();
     } catch (error) {
-      toast.error(taskErrorMessage(error, t));
+      if (mountedRef.current && seq === detailSeqRef.current) {
+        toast.error(taskErrorMessage(error, t));
+      }
     }
   };
 
   /** 调度动作统一反馈；开始/确认完成可能同步更新任务列。 */
   const runRouterAction = async (action: () => Promise<void>) => {
     if (busy) return;
+    const rootAtStart = activeRootRef.current;
+    const taskIdAtStart = openTaskIdRef.current;
     setBusy(true);
     try {
       await action();
     } catch (error) {
-      toast.error(
-        t("tasks.router.actionFailed", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-    } finally {
-      setBusy(false);
-      await router.refresh();
-      if (activeRoot && detail) {
-        const taskId = detail.task.id;
-        setDetail(
-          await tasksApi.detail(activeRoot, taskId).catch(() => detail),
+      if (mountedRef.current) {
+        toast.error(
+          t("tasks.router.actionFailed", {
+            error: taskErrorMessage(error, t),
+          }),
         );
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+      await router.refresh();
+      if (
+        mountedRef.current &&
+        rootAtStart &&
+        taskIdAtStart &&
+        activeRootRef.current === rootAtStart &&
+        openTaskIdRef.current === taskIdAtStart
+      ) {
+        const seq = ++detailSeqRef.current;
+        const next = await tasksApi
+          .detail(rootAtStart, taskIdAtStart)
+          .catch(() => null);
+        if (
+          next &&
+          mountedRef.current &&
+          seq === detailSeqRef.current &&
+          activeRootRef.current === rootAtStart &&
+          openTaskIdRef.current === taskIdAtStart
+        )
+          setDetail(next);
       }
     }
   };
@@ -1152,6 +1374,7 @@ export function TaskBoardPage({
   const handleSendDiscussion = async (): Promise<boolean> => {
     if (!activeRoot || !detail) return false;
     const root = activeRoot;
+    const taskId = detail.task.id;
     const statuses = board?.statuses ?? [];
     const index = statuses.indexOf(detail.task.status);
     const next = index >= 0 ? statuses[index + 1] : undefined;
@@ -1161,25 +1384,45 @@ export function TaskBoardPage({
       toast.error(t("tasks.discussion.noNextStatus"));
       return false;
     }
+    const isStillViewing = () =>
+      mountedRef.current &&
+      activeRootRef.current === root &&
+      openTaskIdRef.current === taskId;
     setBusy(true);
     try {
       const fresh = await tasksApi.setStatus(
         root,
-        detail.task.id,
+        taskId,
         next,
         detail.task.fingerprint,
       );
-      setDetail(fresh);
-      setFocusDiscussion(false);
+      if (isStillViewing()) {
+        setDetail(fresh);
+        setFocusDiscussion(false);
+      }
+      // 发送任务后自动派发执行，不用再手动点一次「开始」。
+      try {
+        await superAgentApi.start(root, fresh.task.id);
+        toast.success(t("tasks.router.started"));
+      } catch (startErr) {
+        toast.warning(
+          `任务已转入待执行，但自动启动失败：${taskErrorMessage(startErr, t)}`,
+        );
+      }
       await loadBoard(root);
-      toast.success(t("tasks.discussion.sent"));
+      await tasksApi
+        .detail(root, fresh.task.id)
+        .then((nextDetail) => {
+          if (isStillViewing()) setDetail(nextDetail);
+        })
+        .catch(() => {});
       return true;
     } catch (error) {
       toast.error(taskErrorMessage(error, t));
       if (String(error) === "stale-fingerprint") await loadBoard(root);
       return false;
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -1202,7 +1445,13 @@ export function TaskBoardPage({
         message,
         fresh.task.fingerprint,
       );
-      setDetail(next);
+      if (
+        mountedRef.current &&
+        activeRootRef.current === root &&
+        openTaskIdRef.current === taskId
+      ) {
+        setDetail(next);
+      }
       await loadBoard(root);
       return true;
     } catch (error) {
@@ -1286,12 +1535,22 @@ export function TaskBoardPage({
 
   /** 从原任务跳到它派生出的某一轮讨论。 */
   const openTaskById = async (taskId: string) => {
-    if (!activeRoot) return;
+    const root = activeRootRef.current;
+    if (!root) return;
+    const seq = ++detailSeqRef.current;
     try {
       setFocusDiscussion(false);
-      setDetail(await tasksApi.detail(activeRoot, taskId));
+      const next = await tasksApi.detail(root, taskId);
+      if (
+        !mountedRef.current ||
+        seq !== detailSeqRef.current ||
+        activeRootRef.current !== root
+      )
+        return;
+      setDetail(next);
     } catch (error) {
-      toast.error(taskErrorMessage(error, t));
+      if (mountedRef.current && seq === detailSeqRef.current)
+        toast.error(taskErrorMessage(error, t));
     }
   };
 
@@ -1415,11 +1674,11 @@ export function TaskBoardPage({
     });
   };
 
-  /** 在文件管理器中显示产物。路径由后端校验必须在仓库内。 */
-  const handleRevealArtifact = (path: string) => {
+  /** 在文件管理器中显示产物。路径由后端校验必须在仓库或其独立工作树内。 */
+  const handleRevealArtifact = (path: string, taskId?: string) => {
     if (!activeRoot) return;
     void tasksApi
-      .revealArtifact(activeRoot, path)
+      .revealArtifact(activeRoot, path, taskId ?? detail?.task.id)
       .catch((error) => toast.error(taskErrorMessage(error, t)));
   };
 
@@ -1467,15 +1726,17 @@ export function TaskBoardPage({
             ))}
           </div>
         )}
-        <AutoRouterPanel
-          status={router.status}
-          statuses={board?.statuses ?? []}
-          roots={workspaces.map((entry) => entry.root)}
-          terminalApps={terminalApps}
-          error={router.error}
-          onSave={router.saveSettings}
-          onRunNow={router.runNow}
-        />
+        {viewMode !== "review" && (
+          <AutoRouterPanel
+            status={router.status}
+            statuses={board?.statuses ?? []}
+            roots={workspaces.map((entry) => entry.root)}
+            terminalApps={terminalApps}
+            error={router.error}
+            onSave={router.saveSettings}
+            onRunNow={router.runNow}
+          />
+        )}
         {!isControlledRoot && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1520,7 +1781,11 @@ export function TaskBoardPage({
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void handleAddWorkspace()}>
+              <DropdownMenuItem
+                onSelect={() =>
+                  deferAfterMenuClose(() => void handleAddWorkspace())
+                }
+              >
                 <FolderPlus
                   aria-hidden="true"
                   className="h-3.5 w-3.5 shrink-0"
@@ -1542,16 +1807,18 @@ export function TaskBoardPage({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        <HoverTip content={t("tasks.refresh")}>
-          <Button
-            variant="ghost"
-            size="icon-compact"
-            aria-label={t("tasks.refresh")}
-            onClick={() => void reload()}
-          >
-            <RefreshCw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-          </Button>
-        </HoverTip>
+        {viewMode !== "review" && (
+          <HoverTip content={t("tasks.refresh")}>
+            <Button
+              variant="ghost"
+              size="icon-compact"
+              aria-label={t("tasks.refresh")}
+              onClick={() => void reload()}
+            >
+              <RefreshCw data-icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+            </Button>
+          </HoverTip>
+        )}
       </>
     ) : null;
 
@@ -1566,9 +1833,15 @@ export function TaskBoardPage({
       )}
     >
       {embedded ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {headerActions}
-        </div>
+        !(
+          viewMode === "review" &&
+          controlledViewMode !== undefined &&
+          isControlledRoot
+        ) && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {headerActions}
+          </div>
+        )
       ) : (
         <AppPageHeader
           variant="page"
@@ -1614,6 +1887,28 @@ export function TaskBoardPage({
         allowedAgents={allowedAgents}
         onAssign={(agentId, start) => {
           if (detail) assignTask(detail.task, agentId, start);
+        }}
+        onEnableAndStart={(agentId) => {
+          if (!activeRoot || !detail) return;
+          const taskId = detail.task.id;
+          const root = activeRoot;
+          void runRouterAction(async () => {
+            const latest = await superAgentApi.settings();
+            await router.saveSettings({
+              ...latest,
+              ...withAgentEnabled(latest, agentId, true),
+            });
+            await superAgentApi.start(root, taskId);
+            await loadBoard(root);
+            toast.success(t("tasks.router.started"));
+            const status = await superAgentApi.status().catch(() => null);
+            const started = status?.runs.find(
+              (entry) => entry.taskId === taskId && entry.root === root,
+            );
+            if (started?.sessionId && started.workerApp) {
+              await handleOpenSession(started.workerApp, started.sessionId);
+            }
+          });
         }}
         onResolve={(decision) => {
           if (!activeRoot || !detail) return;
@@ -1715,6 +2010,24 @@ export function TaskBoardPage({
         pending={busy}
         onConfirm={() => void confirmArchive()}
         onCancel={() => setArchiveTarget(null)}
+      />
+      <ConfirmDialog
+        isOpen={deleteSpecTarget !== null}
+        title="删除任务规则？"
+        message={
+          deleteSpecTarget
+            ? `确定要删除「${deleteSpecTarget.title || deleteSpecTarget.id}」吗？删除后将不再按定时或信号触发。`
+            : ""
+        }
+        confirmText="删除"
+        cancelText={t("common.cancel")}
+        pending={
+          deleteSpecTarget !== null && specBusyId === deleteSpecTarget.id
+        }
+        onConfirm={() => void handleSpecDeleteConfirm()}
+        onCancel={() => {
+          if (!specBusyId) setDeleteSpecTarget(null);
+        }}
       />
       <ConfirmDialog
         isOpen={Boolean(discardTarget)}
@@ -1951,9 +2264,20 @@ function TaskCardView({
           )}
         >
           {(!compact || run?.state === "failed") && <RunStateBadge run={run} />}
+          {run &&
+            (run.state === "dispatched" || run.state === "working") &&
+            (() => {
+              const stalled = stalledMinutesLabel(run.updatedAt, Date.now());
+              if (!stalled) return null;
+              return (
+                <span className="shrink-0 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                  {stalled}
+                </span>
+              );
+            })()}
           <span className="font-mono">{task.id}</span>
           {linkedSpec && !compact ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-1.5 py-[1px] text-[10px] text-accent">
+            <span className="inline-flex items-center gap-1 rounded-full bg-action-soft px-1.5 py-[1px] text-[10px] text-action">
               {triggerLabel(linkedSpec.triggerKind)} ·{" "}
               {patternLabel(linkedSpec.pattern)}
             </span>

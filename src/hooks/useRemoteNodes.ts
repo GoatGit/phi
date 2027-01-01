@@ -35,9 +35,14 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
   const [loading, setLoading] = useState(false);
   const seqRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const backoffRef = useRef(3_000);
+  const backoffRef = useRef(10_000);
+  const lastLoadAtRef = useRef(0);
+  const inFlightRef = useRef(false);
 
   const load = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    lastLoadAtRef.current = Date.now();
     const seq = ++seqRef.current;
     setLoading(true);
     try {
@@ -49,7 +54,7 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
         setBots([]);
         setGroups([]);
         setWorkspaces([]);
-        backoffRef.current = 3_000;
+        backoffRef.current = 10_000;
         return;
       }
       setHasPairedNodes(true);
@@ -65,60 +70,88 @@ export function useRemoteNodes(pollMs = 25_000): RemoteNodesSnapshot {
         const okLists = botRes.value.filter((g) => g.ok);
         okLists.forEach((g) => online.add(g.nodeId));
         setBots(okLists.flatMap((g) => g.bots));
-      } else {
-        setBots([]);
       }
       if (grpRes.status === "fulfilled") {
         const okLists = grpRes.value.filter((g) => g.ok);
         okLists.forEach((g) => online.add(g.nodeId));
         setGroups(okLists.flatMap((g) => g.groups));
-      } else {
-        setGroups([]);
       }
       if (wsRes.status === "fulfilled") {
         const okLists = wsRes.value.filter((g) => g.ok);
         okLists.forEach((g) => online.add(g.nodeId));
         setWorkspaces(okLists.flatMap((g) => g.workspaces));
-      } else {
-        setWorkspaces([]);
       }
 
       setOnlineNodeIds(Array.from(online));
-      if (online.size === 0) {
-        // 已配对但暂时无在线响应（对方可能正在重启或网络切换），快速退避重试
+      if (
+        online.size === 0 &&
+        (typeof document === "undefined" ||
+          document.visibilityState === "visible")
+      ) {
+        // 已配对但暂时无在线响应（对方可能正在重启或网络切换），仅在窗口可见时退避重试
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         const delay = backoffRef.current;
         backoffRef.current = Math.min(delay * 2, pollMs);
-        retryTimerRef.current = setTimeout(() => void load(), delay);
+        retryTimerRef.current = setTimeout(() => {
+          if (
+            typeof document === "undefined" ||
+            document.visibilityState === "visible"
+          ) {
+            void load();
+          }
+        }, delay);
       } else {
-        backoffRef.current = 3_000;
+        backoffRef.current = 10_000;
       }
     } catch {
       // ignore in non-Tauri test environments
     } finally {
-      if (seq === seqRef.current) setLoading(false);
+      if (seq === seqRef.current) {
+        inFlightRef.current = false;
+        setLoading(false);
+      }
     }
   }, [pollMs]);
 
   useEffect(() => {
     void load();
-    const timer = setInterval(() => void load(), pollMs);
+    const timer = setInterval(() => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      )
+        return;
+      void load();
+    }, pollMs);
     const onWake = () => {
-      backoffRef.current = 3_000;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      )
+        return;
+      if (Date.now() - lastLoadAtRef.current < 5_000) return;
+      backoffRef.current = 10_000;
       void load();
     };
     window.addEventListener("focus", onWake);
     window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
+      seqRef.current += 1;
+      inFlightRef.current = false;
       clearInterval(timer);
-      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       window.removeEventListener("focus", onWake);
       window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
     };
   }, [load, pollMs]);
 
   const refresh = useCallback(() => {
-    backoffRef.current = 3_000;
+    backoffRef.current = 10_000;
     void load();
   }, [load]);
 

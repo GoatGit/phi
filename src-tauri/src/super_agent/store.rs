@@ -213,7 +213,46 @@ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), AppError>
             at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_event_log_dedupe
-            ON event_log(root, trigger_id, fingerprint, at);",
+            ON event_log(root, trigger_id, fingerprint, at);
+        CREATE TABLE IF NOT EXISTS task_plans (
+            id TEXT PRIMARY KEY,
+            dedupe_key TEXT UNIQUE,
+            title TEXT NOT NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            mode TEXT NOT NULL,
+            root TEXT NOT NULL,
+            thread_id TEXT,
+            schedule_kind TEXT,
+            schedule_expr TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            cycle INTEGER NOT NULL DEFAULT 1,
+            last_cycle_at INTEGER,
+            next_cycle_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS task_plan_steps (
+            plan_id TEXT NOT NULL,
+            step_key TEXT NOT NULL,
+            step_order INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            assignee_bot_id TEXT,
+            depends_on_json TEXT NOT NULL DEFAULT '[]',
+            acceptance_json TEXT NOT NULL DEFAULT '[]',
+            shared_files_json TEXT NOT NULL DEFAULT '[]',
+            gate TEXT NOT NULL DEFAULT 'auto',
+            current_task_id TEXT,
+            current_cycle INTEGER NOT NULL DEFAULT 1,
+            gate_status TEXT NOT NULL DEFAULT 'none',
+            gate_note TEXT,
+            gate_notified_task_id TEXT,
+            PRIMARY KEY (plan_id, step_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_task_plans_status
+            ON task_plans(status);
+        CREATE INDEX IF NOT EXISTS idx_task_plan_steps_task
+            ON task_plan_steps(current_task_id);",
     )
     .map_err(error)
 }
@@ -303,16 +342,46 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(error)
     }
 
+    fn map_task_run_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRun> {
+        let state: String = row.get(2)?;
+        let evidence: Option<String> = row.get(17)?;
+        Ok(TaskRun {
+            task_id: row.get(0)?,
+            root: row.get(1)?,
+            state: RunState::parse(&state).unwrap_or(RunState::Idle),
+            worker_app: row.get(3)?,
+            session_id: row.get(4)?,
+            attempts: row.get::<_, i64>(5)? as u32,
+            detail: row.get(6)?,
+            card_fingerprint: row.get(7)?,
+            shadow: row.get::<_, i64>(8)? != 0,
+            updated_at: row.get(9)?,
+            agent_id: row.get(10)?,
+            agent_name: row.get(11)?,
+            agent_model: row.get(12)?,
+            backend: row.get(13)?,
+            started_at: row.get(14)?,
+            ended_at: row.get(15)?,
+            exit_code: row.get::<_, Option<i64>>(16)?.map(|code| code as i32),
+            evidence: evidence.and_then(|raw| serde_json::from_str(&raw).ok()),
+        })
+    }
+
     /// 一张卡的运行态。必须带仓库：任务 id 只在仓库内唯一。
     pub(crate) fn router_run(
         &self,
         root: &str,
         task_id: &str,
     ) -> Result<Option<TaskRun>, AppError> {
-        Ok(self
-            .router_runs()?
-            .into_iter()
-            .find(|run| run.task_id == task_id && run.root == root))
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn.prepare(
+            "SELECT r.task_id, r.root, r.state, r.worker_app, r.session_id, r.attempts, r.detail, r.card_fingerprint, r.shadow, r.updated_at, a.agent_id, a.agent_name, a.model, r.backend, r.started_at, r.ended_at, r.exit_code, r.evidence FROM router_task_runs r LEFT JOIN router_run_agents a ON a.root = r.root AND a.task_id = r.task_id WHERE r.root = ?1 AND r.task_id = ?2",
+        ).map_err(error)?;
+        match statement.query_row(params![root, task_id], Self::map_task_run_row) {
+            Ok(run) => Ok(Some(run)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(err) => Err(error(err)),
+        }
     }
 
     /// 写运行态。`attempts` 由调用方给绝对值，不在 SQL 里自增，
@@ -466,31 +535,20 @@ impl Database {
         detail: Option<&str>,
         at: i64,
     ) -> Result<(), AppError> {
-        let existing = self.router_run(root, task_id)?;
-        let (worker, session, attempts, fingerprint, shadow) = match &existing {
-            Some(run) => (
-                run.worker_app.as_deref(),
-                run.session_id.as_deref(),
-                run.attempts,
-                run.card_fingerprint.as_deref(),
-                run.shadow,
-            ),
-            None => (None, None, 0, None, false),
-        };
-        self.put_router_run(
-            root,
-            task_id,
-            RunWrite {
-                state,
-                worker_app: worker,
-                session_id: session,
-                attempts,
-                detail,
-                card_fingerprint: fingerprint,
-                shadow,
-            },
-            at,
+        let conn = lock_conn!(self.conn);
+        conn.execute(
+            "INSERT INTO router_task_runs
+                (task_id, root, state, worker_app, session_id, attempts, detail,
+                 card_fingerprint, shadow, updated_at)
+             VALUES (?1, ?2, ?3, NULL, NULL, 0, ?4, NULL, 0, ?5)
+             ON CONFLICT(root, task_id) DO UPDATE SET
+                state = excluded.state,
+                detail = excluded.detail,
+                updated_at = excluded.updated_at",
+            params![task_id, root, state.as_str(), detail, at],
         )
+        .map_err(error)?;
+        Ok(())
     }
 
     // --------------------------------------------------------------- leases
@@ -529,6 +587,23 @@ impl Database {
         )
         .map_err(error)?;
         Ok(())
+    }
+
+    #[allow(dead_code)] // 预留给后续 tick/commands 租约 holder 栅栏改造
+    pub(crate) fn release_router_lease_if_holder(
+        &self,
+        root: &str,
+        task_id: &str,
+        holder: &str,
+    ) -> Result<bool, AppError> {
+        let conn = lock_conn!(self.conn);
+        let changed = conn
+            .execute(
+                "DELETE FROM router_leases WHERE root = ?1 AND task_id = ?2 AND holder = ?3",
+                params![root, task_id, holder],
+            )
+            .map_err(error)?;
+        Ok(changed > 0)
     }
 
     // --------------------------------------------------------------- traces
@@ -632,6 +707,22 @@ impl Database {
         })
     }
 
+    /// 统计今日网关累计花费（USD），供 `I-001` 日预算熔断使用。
+    pub fn router_today_cost_usd(&self, now_ms: i64) -> Result<f64, AppError> {
+        let since_sec = start_of_today_ms(now_ms) / 1000;
+        let conn = lock_conn!(self.conn);
+        let total: f64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(CAST(total_cost_usd AS REAL)), 0.0)
+                 FROM proxy_request_logs
+                 WHERE created_at >= ?1",
+                params![since_sec],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        Ok(total.max(0.0))
+    }
+
     // -------------------------------------------------------------- schedules
 
     /// 一张卡上一次被排期触发的时刻（毫秒）。没跑过就是 `None`。
@@ -693,14 +784,15 @@ impl Database {
         nodes: &[crate::super_agent::model::PlanNode],
     ) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(error)?;
+        tx.execute(
             "DELETE FROM router_plan_nodes WHERE task_id = ?1",
             params![task_id],
         )
         .map_err(error)?;
         for node in nodes {
             let depends_on = serde_json::to_string(&node.depends_on).map_err(error)?;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO router_plan_nodes
                     (task_id, node_id, title, worker_app, depends_on, state)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -715,6 +807,7 @@ impl Database {
             )
             .map_err(error)?;
         }
+        tx.commit().map_err(error)?;
         Ok(())
     }
 
@@ -871,14 +964,16 @@ impl Database {
         at: i64,
     ) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        let tx = conn.unchecked_transaction().map_err(error)?;
         for id in ids {
-            conn.execute(
+            tx.execute(
                 "UPDATE review_notes SET sent_at = ?4
                   WHERE root = ?1 AND task_id = ?2 AND id = ?3",
                 params![root, task_id, id, at],
             )
             .map_err(error)?;
         }
+        tx.commit().map_err(error)?;
         Ok(())
     }
 
@@ -943,7 +1038,39 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(error)
     }
 
+    /// 全局最近的控制面 / 自动治理系统操作审计记录（按时间倒序）。
+    pub(crate) fn recent_control_audit(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<crate::super_agent::control::AuditEntry>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let mut statement = conn
+            .prepare(
+                "SELECT root, task_id, caller_kind, caller_id, tool, summary, ok, error, at
+                   FROM control_audit
+                  ORDER BY at DESC, id DESC LIMIT ?1",
+            )
+            .map_err(error)?;
+        let rows = statement
+            .query_map(params![limit as i64], |row| {
+                Ok(crate::super_agent::control::AuditEntry {
+                    root: row.get(0)?,
+                    task_id: row.get(1)?,
+                    caller_kind: row.get(2)?,
+                    caller_id: row.get(3)?,
+                    tool: row.get(4)?,
+                    summary: row.get(5)?,
+                    ok: row.get::<_, i64>(6)? != 0,
+                    error: row.get(7)?,
+                    at: row.get(8)?,
+                })
+            })
+            .map_err(error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(error)
+    }
+
     /// 某个调用者自 `since` 以来已经写了多少次（R-CT-6）。
+    #[allow(dead_code)] // 保留给单元测试与排查查询
     pub(crate) fn control_write_count(
         &self,
         caller_kind: &str,
@@ -960,6 +1087,38 @@ impl Database {
             )
             .map_err(error)?;
         Ok(count as usize)
+    }
+
+    /// 在单事务内原子校验并计入控制面写额度，消除 check-then-insert 竞态。
+    pub(crate) fn try_charge_control_write(
+        &self,
+        caller_kind: &str,
+        caller_id: &str,
+        since: i64,
+        at: i64,
+        limit: usize,
+    ) -> Result<Result<(), usize>, AppError> {
+        let conn = lock_conn!(self.conn);
+        let tx = conn.unchecked_transaction().map_err(error)?;
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM control_writes
+                  WHERE caller_kind = ?1 AND caller_id = ?2 AND at >= ?3",
+                params![caller_kind, caller_id, since],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        let used = count as usize;
+        if used >= limit {
+            return Ok(Err(used));
+        }
+        tx.execute(
+            "INSERT INTO control_writes (caller_kind, caller_id, at) VALUES (?1, ?2, ?3)",
+            params![caller_kind, caller_id, at],
+        )
+        .map_err(error)?;
+        tx.commit().map_err(error)?;
+        Ok(Ok(()))
     }
 
     /// 记一次写：先计数再执行，超限的请求不会留下计数。
@@ -980,7 +1139,7 @@ impl Database {
 
     // ------------------------------------------------------------- events (R-EV)
 
-    /// 同一条事件在窗口内已经处理过吗（R-EV-3）。
+    /// 仅成功建卡或复用才消费去重窗口，跳过与失败保留审计记录并允许重试。
     pub(crate) fn event_seen(
         &self,
         root: &str,
@@ -992,7 +1151,8 @@ impl Database {
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM event_log
-                  WHERE root = ?1 AND trigger_id = ?2 AND fingerprint = ?3 AND at >= ?4",
+                  WHERE root = ?1 AND trigger_id = ?2 AND fingerprint = ?3 AND at >= ?4
+                    AND task_id IS NOT NULL AND detail IN ('created', 'reused')",
                 params![root, trigger_id, fingerprint, since],
                 |row| row.get(0),
             )

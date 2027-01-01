@@ -100,16 +100,15 @@ describe("AutoRouterSection", () => {
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
-  it("确认表单提交选择，不会通过开始按钮绕过确认", async () => {
+  it("确认按钮直接提交选择，不会通过开始按钮绕过确认", async () => {
     const user = userEvent.setup();
     const onResolve = vi.fn();
     renderSection({ run: { ...run, state: "needs-you" }, onResolve });
     expect(
       screen.queryByRole("button", { name: zh.tasks.router.start }),
     ).toBeNull();
-    await user.selectOptions(screen.getByRole("combobox"), "complete");
     await user.click(
-      screen.getByRole("button", { name: zh.tasks.router.confirmSubmit }),
+      screen.getByRole("button", { name: zh.tasks.router.confirmComplete }),
     );
     expect(onResolve).toHaveBeenCalledWith("complete");
   });
@@ -117,7 +116,10 @@ describe("AutoRouterSection", () => {
   it("忙碌时确认不可提交，已完成任务没有重复开始入口", () => {
     renderSection({ run: { ...run, state: "needs-you" }, busy: true });
     expect(
-      screen.getByRole("button", { name: zh.tasks.router.confirmSubmit }),
+      screen.getByRole("button", { name: zh.tasks.router.confirmContinue }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: zh.tasks.router.confirmComplete }),
     ).toBeDisabled();
   });
 
@@ -161,6 +163,7 @@ describe("AutoRouterSection", () => {
       onAssign,
     });
 
+    await user.click(screen.getByRole("button", { name: "转交 Bot" }));
     await user.selectOptions(
       screen.getByLabelText(zh.tasks.router.assignTitle),
       "writer",
@@ -185,15 +188,31 @@ describe("AutoRouterSection", () => {
       onAssign: vi.fn(),
     });
     expect(
-      screen.getByText(
-        zh.tasks.router.unknownAssignee.replace("{{id}}", "ghost"),
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        zh.tasks.router.assignUnknownHint.replace("{{id}}", "ghost"),
-      ),
-    ).toBeInTheDocument();
+      screen.getAllByText(
+        new RegExp(
+          zh.tasks.router.unknownAssignee.replace("{{id}}", "ghost"),
+        ),
+      ).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("原 Bot 不可用，点击转交")).toBeInTheDocument();
+  });
+
+  it("旧 ID 已不在配置中但运行记录保留了可读名时，优先显示可读名而不报错", () => {
+    renderSection({
+      run: {
+        ...run,
+        state: "done",
+        agentId: "agent-uwyfe5",
+        agentName: "文档调研员",
+        workerApp: "codex",
+      },
+      assignees: ["agent-uwyfe5"],
+      agents: [],
+      allowedAgents: [],
+      onAssign: vi.fn(),
+    });
+    expect(screen.getByText(/文档调研员/)).toBeInTheDocument();
+    expect(screen.queryByText(/已移除：agent-uwyfe5/)).toBeNull();
   });
 
   it("已完成任务不给「指派并开工」：它已经结束了", () => {

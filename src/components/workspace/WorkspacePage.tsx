@@ -1,10 +1,11 @@
+import { WorkspaceDock, DockSelect, useWorkspaceDock } from "./WorkspaceDock";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { humanizeError } from "@/utils/errorUtils";
 import { useTranslation } from "react-i18next";
 import { Columns2, FolderX, X } from "@/components/icons/phiIconSet";
 import {
   PhiFolder as Folder,
   PhiFolderGit as FolderGit2,
-  PhiFolderOpen as FolderOpen,
   PhiPlus as Plus,
   PhiTerminal as TerminalIcon,
 } from "@/components/icons/PhiIcons";
@@ -13,6 +14,11 @@ import type { BotGroup, ThreadTargetKind } from "@/lib/api/bots";
 import type { RouterAgent } from "@/lib/api/superAgent";
 import type { TaskWorkspace } from "@/lib/api/tasks";
 import type { WorkspaceTab } from "@/lib/navigation";
+import {
+  getWorkspaceShellOverride,
+  setWorkspaceShellOverride,
+  type ShellOverride,
+} from "@/lib/workspaceShell";
 import { WorkspaceBotsMenu } from "./WorkspaceBotsMenu";
 import { WorkspaceChatView } from "./WorkspaceChatView";
 import { RepoFilesBrowser } from "./RepoFilesBrowser";
@@ -24,7 +30,6 @@ import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, getAppDisplayName } from "@/components/shell/AppGlyph";
 import { PageTabs } from "@/components/ui/page-tabs";
 import { Button } from "@/components/ui/button";
-import { HoverTip } from "@/components/ui/hover-tip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,6 +62,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 export interface WorkspacePageProps {
+  visualAvailable?: boolean;
   workspace: TaskWorkspace;
   tab: WorkspaceTab;
   onTabChange: (tab: WorkspaceTab) => void;
@@ -114,6 +120,7 @@ export interface WorkspacePageProps {
  * 普通目录可以直接在「终端」和「会话」里使用，进看板时按需一步初始化。
  */
 export function WorkspacePage({
+  visualAvailable = false,
   workspace,
   tab,
   onTabChange,
@@ -142,7 +149,14 @@ export function WorkspacePage({
   onSummonBotForWorkspace,
 }: WorkspacePageProps) {
   const { t } = useTranslation();
+  const dock = useWorkspaceDock(workspace.root);
   const [launching, setLaunching] = useState(false);
+  const [shellCfg, setShellCfg] = useState(() =>
+    getWorkspaceShellOverride(workspace.root),
+  );
+  useEffect(() => {
+    setShellCfg(getWorkspaceShellOverride(workspace.root));
+  }, [workspace.root]);
   const [splitState, setSplitState] = useState<WorkspaceSplitState>({
     trees: {},
     activePaneByRoot: {},
@@ -241,7 +255,7 @@ export function WorkspacePage({
         onSelectWorkspaceTerminal(session.id);
       }
     } catch (error) {
-      toast.error(String(error));
+      toast.error(humanizeError(error));
     } finally {
       setLaunching(false);
     }
@@ -263,7 +277,7 @@ export function WorkspacePage({
         onSelectWorkspaceTerminal(created.id);
       }
     } catch (error) {
-      toast.error(String(error));
+      toast.error(humanizeError(error));
     } finally {
       setLaunching(false);
     }
@@ -289,6 +303,7 @@ export function WorkspacePage({
     rootSessions,
     handleLaunchCli,
     handleSplitCli,
+    handleCloseWorkspaceSession,
     onSelectWorkspaceTerminal,
     requestClose: terminals.requestClose,
   });
@@ -302,6 +317,7 @@ export function WorkspacePage({
     rootSessions,
     handleLaunchCli,
     handleSplitCli,
+    handleCloseWorkspaceSession,
     onSelectWorkspaceTerminal,
     requestClose: terminals.requestClose,
   };
@@ -321,7 +337,7 @@ export function WorkspacePage({
         return true;
       }
       if (action === "close") {
-        if (target) ctx.requestClose(target);
+        if (target) ctx.handleCloseWorkspaceSession(target);
         return true;
       }
       if (action.startsWith("split:")) {
@@ -407,18 +423,6 @@ export function WorkspacePage({
       >
         {displayName}
       </span>
-      {!isMissing && (
-        <HoverTip content={`${t("tasks.worktree.reveal")} · ${workspace.root}`}>
-          <button
-            type="button"
-            aria-label={t("tasks.worktree.reveal")}
-            onClick={() => onRevealWorkspace(workspace.root)}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-          >
-            <FolderOpen aria-hidden className="h-3.5 w-3.5" />
-          </button>
-        </HoverTip>
-      )}
     </div>
   );
 
@@ -507,21 +511,6 @@ export function WorkspacePage({
               );
             })}
           </div>
-
-          {canSpawn &&
-            terminals.hasSavedLayout &&
-            rootSessions.length === 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="compact"
-                disabled={launching}
-                onClick={() => void terminals.restoreSavedLayout()}
-                className="shrink-0 text-[11.5px] text-fg-2 hover:text-fg-1"
-              >
-                恢复上次布局
-              </Button>
-            )}
 
           {canSpawn && activeTerminal && (
             <DropdownMenu>
@@ -637,6 +626,17 @@ export function WorkspacePage({
               </p>
               {canSpawn && (
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
+                  {terminals.hasSavedLayout && (
+                    <Button
+                      type="button"
+                      variant="solid"
+                      size="compact"
+                      disabled={launching}
+                      onClick={() => void terminals.restoreSavedLayout()}
+                    >
+                      恢复上次布局
+                    </Button>
+                  )}
                   {supportedApps.slice(0, 6).map((appId) => (
                     <Button
                       key={appId}
@@ -658,6 +658,73 @@ export function WorkspacePage({
     );
   };
 
+  const renderPanel = (tab: WorkspaceTab) =>
+    isMissing ? (
+      renderMissingNotice()
+    ) : tab === "chat" ? (
+      <WorkspaceChatView
+        key={workspace.root}
+        workspace={workspace}
+        workspaces={allWorkspaces ?? [workspace]}
+        bots={bots}
+        groups={botGroups}
+        onEditBot={(b) => onEditBot?.(b)}
+        onEditGroup={(g) => onEditGroup?.(g)}
+        onUpdateBotEngine={onUpdateBotEngine}
+        onCreateBot={onCreateBot}
+        onCreateGroup={onCreateGroup}
+        onOpenBoardTab={() => onTabChange("board")}
+        onOpenFilesTab={() => onTabChange("files")}
+        onOpenTerminal={(appId) => {
+          void onStartSession(workspace.root, appId || "claude", "").catch(
+            (err) => toast.error(humanizeError(err)),
+          );
+        }}
+      />
+    ) : tab === "board" ? (
+      <TaskBoardPage
+        embedded
+        controlledRoot={workspace.root}
+        defaultViewMode="board"
+        hideReviewInSwitch
+        hidePluginGuide
+        terminalApps={terminals.supportedApps}
+        onStartSession={onStartSession}
+        onOpenSession={onOpenSession}
+        onOpenWorker={onOpenWorker}
+        liveSessionIds={liveSessionIds}
+        onWorkspacesChanged={onWorkspacesChanged}
+      />
+    ) : tab === "review" ? (
+      <TaskBoardPage
+        embedded
+        controlledRoot={workspace.root}
+        controlledViewMode="review"
+        hidePluginGuide
+        terminalApps={terminals.supportedApps}
+        onStartSession={onStartSession}
+        onOpenSession={onOpenSession}
+        onOpenWorker={onOpenWorker}
+        liveSessionIds={liveSessionIds}
+        onWorkspacesChanged={onWorkspacesChanged}
+      />
+    ) : tab === "files" ? (
+      <RepoFilesBrowser
+        root={workspace.root}
+        onRevealWorkspace={isMissing ? undefined : onRevealWorkspace}
+        bots={bots}
+        onWorkspacesChanged={onWorkspacesChanged}
+        onOpenTerminal={() => onTabChange("terminal")}
+      />
+    ) : tab === "terminal" ? (
+      renderTerminalTab()
+    ) : (
+      <SessionManagerPage
+        appId="claude"
+        workspaceRoot={workspace.root}
+        onOpenTerminalSettings={onOpenSettingsApps}
+      />
+    );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <AppPageHeader
@@ -682,7 +749,7 @@ export function WorkspacePage({
                     ? `${t("workspace.tabReview")} (${reviewCount})`
                     : t("workspace.tabReview"),
               },
-              { value: "files", label: "文件" },
+              { value: "files", label: t("dock.files") },
               {
                 value: "terminal",
                 label:
@@ -695,16 +762,70 @@ export function WorkspacePage({
         }
         actions={
           <div className="flex items-center gap-1.5">
+            {!isMissing && (
+              <DockSelect layout={dock} browser={visualAvailable} />
+            )}
             {tab === "terminal" && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onTabChange("sessions")}
-                className="h-7 px-2 text-caption text-fg-2 hover:text-fg-1"
-              >
-                {t("workspace.tabSessions")}
-              </Button>
+              <>
+                <select
+                  aria-label="工作区 Shell"
+                  value={shellCfg.shell}
+                  onChange={(e) => {
+                    const nextShell = e.target.value as ShellOverride;
+                    const next = {
+                      shell: nextShell,
+                      ...(nextShell === "wsl" && shellCfg.wslDistro
+                        ? { wslDistro: shellCfg.wslDistro }
+                        : {}),
+                    };
+                    try {
+                      setWorkspaceShellOverride(workspace.root, next);
+                      setShellCfg(next);
+                    } catch (err) {
+                      toast.error(
+                        err instanceof Error ? err.message : String(err),
+                      );
+                    }
+                  }}
+                  className="h-7 rounded-control border border-border bg-surface px-1.5 text-caption text-fg-2 focus:border-border-strong focus:outline-none"
+                >
+                  <option value="auto">Shell: 自动</option>
+                  <option value="wsl">WSL2</option>
+                  <option value="powershell">PowerShell</option>
+                  <option value="cmd">CMD</option>
+                  <option value="sh">sh</option>
+                </select>
+                {shellCfg.shell === "wsl" && (
+                  <input
+                    type="text"
+                    aria-label="WSL 发行版"
+                    value={shellCfg.wslDistro ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setShellCfg((prev) => ({ ...prev, wslDistro: val }));
+                      try {
+                        setWorkspaceShellOverride(workspace.root, {
+                          shell: "wsl",
+                          wslDistro: val,
+                        });
+                      } catch {
+                        // 等待输入合法名称后再持久化
+                      }
+                    }}
+                    placeholder="默认发行版"
+                    className="h-7 w-24 rounded-control border border-border bg-surface px-1.5 font-mono text-[11px] text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
+                  />
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onTabChange("sessions")}
+                  className="h-7 px-2 text-caption text-fg-2 hover:text-fg-1"
+                >
+                  {t("workspace.tabSessions")}
+                </Button>
+              </>
             )}
             {!isMissing &&
             tab !== "chat" &&
@@ -728,65 +849,15 @@ export function WorkspacePage({
         aria-labelledby={`workspace-tab-${tab}`}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        {isMissing ? (
-          renderMissingNotice()
-        ) : tab === "chat" ? (
-          <WorkspaceChatView
-            key={workspace.root}
-            workspace={workspace}
-            workspaces={allWorkspaces ?? [workspace]}
-            bots={bots}
-            groups={botGroups}
-            onEditBot={(b) => onEditBot?.(b)}
-            onEditGroup={(g) => onEditGroup?.(g)}
-            onUpdateBotEngine={onUpdateBotEngine}
-            onCreateBot={onCreateBot}
-            onCreateGroup={onCreateGroup}
-            onOpenBoardTab={() => onTabChange("board")}
-            onOpenTerminal={(appId) => {
-              void onStartSession(workspace.root, appId || "claude", "").catch(
-                (err) => toast.error(String(err)),
-              );
-            }}
-          />
-        ) : tab === "board" ? (
-          <TaskBoardPage
-            embedded
-            controlledRoot={workspace.root}
-            defaultViewMode="board"
-            hideReviewInSwitch
-            hidePluginGuide
-            terminalApps={terminals.supportedApps}
-            onStartSession={onStartSession}
-            onOpenSession={onOpenSession}
-            onOpenWorker={onOpenWorker}
-            liveSessionIds={liveSessionIds}
-            onWorkspacesChanged={onWorkspacesChanged}
-          />
-        ) : tab === "review" ? (
-          <TaskBoardPage
-            embedded
-            controlledRoot={workspace.root}
-            controlledViewMode="review"
-            hidePluginGuide
-            terminalApps={terminals.supportedApps}
-            onStartSession={onStartSession}
-            onOpenSession={onOpenSession}
-            onOpenWorker={onOpenWorker}
-            liveSessionIds={liveSessionIds}
-            onWorkspacesChanged={onWorkspacesChanged}
-          />
-        ) : tab === "files" ? (
-          <RepoFilesBrowser root={workspace.root} />
-        ) : tab === "terminal" ? (
-          renderTerminalTab()
-        ) : (
-          <SessionManagerPage
-            appId="claude"
-            workspaceRoot={workspace.root}
-            onOpenTerminalSettings={onOpenSettingsApps}
-          />
-        )}
+        <WorkspaceDock
+          root={workspace.root}
+          layout={dock}
+          tab={tab}
+          browser={visualAvailable}
+          render={renderPanel}
+        >
+          {renderPanel(tab)}
+        </WorkspaceDock>
       </div>
     </div>
   );

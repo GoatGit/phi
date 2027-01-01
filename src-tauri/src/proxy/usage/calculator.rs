@@ -127,6 +127,22 @@ impl CostCalculator {
     ) -> Option<CostBreakdown> {
         pricing.map(|p| Self::calculate_for_app(app_type, usage, p, cost_multiplier))
     }
+
+    pub fn try_calculate_with_semantics(
+        usage: &TokenUsage,
+        pricing: Option<&ModelPricing>,
+        cost_multiplier: Decimal,
+        input_includes_cache_read: bool,
+    ) -> Option<CostBreakdown> {
+        pricing.map(|p| {
+            Self::calculate_with_cache_semantics(
+                usage,
+                p,
+                cost_multiplier,
+                input_includes_cache_read,
+            )
+        })
+    }
 }
 
 impl ModelPricing {

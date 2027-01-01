@@ -352,28 +352,32 @@ pub(super) fn session_exit_hook_for_plugin(
 /// 它们不是用户安装的：清单写在代码里，但启用状态仍读 `plugins-state.json`，
 /// 所以「停用」与磁盘插件走同一条路，不需要另一套开关。
 fn builtin_plugins() -> Vec<LoadedPlugin> {
-    [("report-card", "Report card", "report-card", 10)]
-        .into_iter()
-        .map(|(id, name, panel, order)| LoadedPlugin {
-            manifest: PluginManifest {
-                id: id.to_string(),
-                name: name.to_string(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
-                hooks: vec![PluginHook::Panel],
-                kind: PluginKind::Feature,
-                panel: Some(PanelDeclaration {
-                    entry: panel.to_string(),
-                    title: None,
-                    order: Some(order),
-                }),
-                ..PluginManifest::default()
-            },
-            dir: PathBuf::new(),
-            script: None,
-            enabled: true,
-            builtin: true,
-        })
-        .collect()
+    [
+        ("report-card", "Report card", 10, true),
+        ("visual-studio", "Visual Studio", 15, false),
+    ]
+    .into_iter()
+    .map(|(id, name, order, enabled)| LoadedPlugin {
+        manifest: PluginManifest {
+            id: id.to_string(),
+            name: name.to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            hooks: vec![PluginHook::Panel],
+            kind: PluginKind::Feature,
+            panel: Some(PanelDeclaration {
+                entry: id.to_string(),
+                title: None,
+                order: Some(order),
+            }),
+            enabled_by_default: enabled,
+            ..PluginManifest::default()
+        },
+        dir: PathBuf::new(),
+        script: None,
+        enabled,
+        builtin: true,
+    })
+    .collect()
 }
 
 fn dir_name(dir: &Path) -> String {
@@ -691,6 +695,28 @@ mod tests {
         assert_eq!(registry.active_panels().count(), 0);
         // 停用只是不挂面板，清单还在，插件中心才能重新启用
         assert!(registry.get("report-card").is_some());
+    }
+
+    #[test]
+    fn visual_studio_requires_explicit_activation() {
+        let root = tempfile::tempdir().unwrap();
+        let mut overrides = PluginOverrides::default();
+        for enabled in [false, true, false] {
+            let registry =
+                PluginRegistry::discover(root.path(), &overrides).with_builtin_plugins(&overrides);
+            let plugin = registry.get("visual-studio").unwrap();
+            assert!(plugin.builtin);
+            assert!(plugin.manifest.validate().is_ok());
+            assert_eq!(plugin.enabled, enabled);
+            assert_eq!(
+                registry
+                    .active_panels()
+                    .any(|p| p.manifest.id == "visual-studio"),
+                enabled
+            );
+            assert!(registry.active_request_plugins().next().is_none());
+            overrides.set("visual-studio", !enabled);
+        }
     }
 
     #[test]

@@ -76,6 +76,7 @@ export function PageTabs<T extends string>({
           : large
             ? "flex h-11 items-end gap-5 border-b border-border"
             : "flex h-9 items-end gap-4 border-b border-border",
+        "min-w-0 overflow-x-auto no-scrollbar",
         className,
       )}
     >
@@ -84,7 +85,7 @@ export function PageTabs<T extends string>({
         role="tablist"
         aria-label={rest["aria-label"]}
         className={cn(
-          "relative flex h-full items-end",
+          "relative flex h-full shrink-0 items-end",
           small ? "gap-3" : "gap-4",
         )}
       >
@@ -112,11 +113,11 @@ export function PageTabs<T extends string>({
               onClick={() => onValueChange(item.value)}
               onKeyDown={onKeyDown}
               className={cn(
-                "h-full whitespace-nowrap border-b-2 px-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-fg-3",
+                "h-full whitespace-nowrap border-b-2 px-0.5 transition-colors focus-visible:outline-none focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring disabled:text-fg-3",
                 small
                   ? "inline-flex items-center gap-1.5 text-caption"
                   : large
-                    ? "-mb-px text-page"
+                    ? "-mb-px text-strong"
                     : "-mb-px text-body",
                 "border-transparent",
                 selected

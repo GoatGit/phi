@@ -551,7 +551,13 @@ describe("terminal workspaces", () => {
       if (count > 0) {
         fireEvent.click(screen.getAllByRole("tab")[1]);
         const split = screen.getByRole("button", { name: "分屏" });
-        expect(newTab.nextElementSibling).toBe(split);
+        if (count >= 16) {
+          const badge = newTab.nextElementSibling!;
+          expect(badge).toHaveTextContent(`PTY ${count}/32`);
+          expect(badge.nextElementSibling).toBe(split);
+        } else {
+          expect(newTab.nextElementSibling).toBe(split);
+        }
         fireEvent.click(screen.getByRole("tab", { name: "配置" }));
       }
     },

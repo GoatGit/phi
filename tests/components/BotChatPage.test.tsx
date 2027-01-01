@@ -331,6 +331,7 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     });
     await userEvent.click(continueBtn);
     expect(sendSpy).toHaveBeenCalledWith("thr-1", null, true, {
+      attachedPaths: [],
       maxHops: 2,
       mode: "relay",
     });
@@ -408,6 +409,7 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     await userEvent.type(composer, "对比两种缓存策略");
     await userEvent.click(screen.getByRole("button", { name: zh.bots.send }));
     expect(sendSpy).toHaveBeenCalledWith("thr-dynamic", "对比两种缓存策略", false, {
+      attachedPaths: [],
       mode: "arena",
       maxHops: undefined,
     });
@@ -422,6 +424,7 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     await userEvent.type(composer, "按方案落地");
     await userEvent.click(screen.getByRole("button", { name: zh.bots.send }));
     expect(sendSpy).toHaveBeenLastCalledWith("thr-dynamic", "按方案落地", false, {
+      attachedPaths: [],
       mode: "relay",
       maxHops: 3,
     });
@@ -531,6 +534,7 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
       "对比架构方案",
       false,
       {
+        attachedPaths: [],
         mode: "arena",
         maxHops: undefined,
         contenderBotIds: ["pm", "agent-uwyfe5"],

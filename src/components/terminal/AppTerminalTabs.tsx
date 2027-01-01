@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { AppId } from "@/lib/api";
 import type { TerminalWorkspace } from "./useTerminalWorkspace";
-import type { SplitDirection } from "./splitTree";
+import { pickSmartSplitDirection, type SplitDirection } from "./splitTree";
 import {
   Dialog,
   DialogContent,
@@ -94,7 +94,7 @@ export function AppTerminalTabs({
                 role="tab"
                 aria-selected={workspace.current?.id === session.id}
                 className="flex h-full min-w-0 items-center gap-2 ps-3 pe-1 text-body"
-                title={`${session.launchCwd} · ${t(`terminal.phase.${session.phase}`)}`}
+                title={`会话 ${session.id.slice(0, 8)} · ${session.appId} · ${session.launchCwd} · ${t(`terminal.phase.${session.phase}`)}${session.phase === "running" ? "（活跃进程运行中，退出或关闭页签后回收）" : ""}`}
                 onClick={() => workspace.select(session.id)}
               >
                 <span
@@ -134,6 +134,19 @@ export function AppTerminalTabs({
       >
         ＋
       </Button>
+      {workspace.sessions.length >= 16 && (
+        <span
+          title="当前活跃终端 PTY 会话数 / 上限（32）"
+          className={cn(
+            "shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-medium",
+            workspace.sessions.length >= 28
+              ? "bg-danger-soft text-danger-text"
+              : "bg-warning-soft text-warning-text",
+          )}
+        >
+          PTY {workspace.sessions.length}/32
+        </span>
+      )}
       {/* 没有可分屏的窗格时整个下拉不渲染：悬空的禁用按钮在页头上是个噪音 */}
       {splitTarget && (
         <DropdownMenu>
@@ -163,6 +176,20 @@ export function AppTerminalTabs({
               <Columns2 className="h-4 w-4 -scale-x-100" />
               {t("terminal.split.left")}
               <span className="ms-auto text-caption text-fg-3">⌥⌘D</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => {
+                const box = rail.current?.getBoundingClientRect();
+                split(
+                  pickSmartSplitDirection(
+                    box?.width || window.innerWidth,
+                    window.innerHeight,
+                  ),
+                );
+              }}
+            >
+              <Columns2 className="h-4 w-4 text-action" />
+              智能分屏（按宽高比）
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => split("up")}>
               <Rows2 className="h-4 w-4 -scale-y-100" />

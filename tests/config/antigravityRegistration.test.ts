@@ -27,7 +27,7 @@ describe("antigravity app registration", () => {
     expect(APP_IDS).toContain("antigravity");
     expect(SIDEBAR_CANDIDATE_APP_IDS).toContain("antigravity");
     expect(DEFAULT_VISIBLE_APPS.antigravity).toBe(true);
-    expect(APP_ICON_MAP.antigravity.label).toBe("Antigravity");
+    expect(APP_ICON_MAP.antigravity.label).toBe("Antigravity CLI");
     expect(APP_DISPLAY_NAME.antigravity).toBe("Antigravity CLI");
     expect(getAppIconName("antigravity")).toBe("antigravity");
   });

@@ -204,6 +204,7 @@ export function useSettings(): UseSettingsResult {
           mergedSettings.openclawConfigDir,
         );
         const sanitizedPiDir = sanitizeDir(mergedSettings.piConfigDir);
+        const sanitizedHermesDir = sanitizeDir(mergedSettings.hermesConfigDir);
         const payload: Settings = {
           ...mergedSettings,
           claudeConfigDir: sanitizedClaudeDir,
@@ -213,14 +214,20 @@ export function useSettings(): UseSettingsResult {
           opencodeConfigDir: sanitizedOpencodeDir,
           openclawConfigDir: sanitizedOpenclawDir,
           piConfigDir: sanitizedPiDir,
+          hermesConfigDir: sanitizedHermesDir,
           language: mergedSettings.language,
         };
 
-        // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
+        // 在 mutate 之前从实时缓存捕获上一次持久化的状态，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
+        const prevLiveSettings = queryClient.getQueryData<Settings>([
           "settings",
-        ])?.enableClaudePluginIntegration;
+        ]);
+        const prevPluginEnabled =
+          prevLiveSettings?.enableClaudePluginIntegration;
+        const prevLaunchOnStartup = prevLiveSettings?.launchOnStartup;
+        const prevSkipClaudeOnboarding =
+          prevLiveSettings?.skipClaudeOnboarding ?? false;
 
         // 保存到配置文件
         await saveMutation.mutateAsync(payload);
@@ -228,7 +235,7 @@ export function useSettings(): UseSettingsResult {
         // 如果开机自启状态改变，调用系统 API
         if (
           payload.launchOnStartup !== undefined &&
-          payload.launchOnStartup !== data?.launchOnStartup
+          payload.launchOnStartup !== prevLaunchOnStartup
         ) {
           try {
             await settingsApi.setAutoLaunch(payload.launchOnStartup);
@@ -247,7 +254,7 @@ export function useSettings(): UseSettingsResult {
         const nextSkipClaudeOnboarding = updates.skipClaudeOnboarding;
         if (
           nextSkipClaudeOnboarding !== undefined &&
-          nextSkipClaudeOnboarding !== (data?.skipClaudeOnboarding ?? false)
+          nextSkipClaudeOnboarding !== prevSkipClaudeOnboarding
         ) {
           try {
             if (nextSkipClaudeOnboarding) {
@@ -308,7 +315,7 @@ export function useSettings(): UseSettingsResult {
         throw error;
       }
     },
-    [data, queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
+    [queryClient, saveMutation, settings, syncClaudePluginIfChanged, t],
   );
 
   // 完整保存设置（用于 Advanced 标签页的手动保存）
@@ -333,14 +340,30 @@ export function useSettings(): UseSettingsResult {
           mergedSettings.openclawConfigDir,
         );
         const sanitizedPiDir = sanitizeDir(mergedSettings.piConfigDir);
+        const sanitizedHermesDir = sanitizeDir(mergedSettings.hermesConfigDir);
         const previousAppDir = initialAppConfigDir;
-        const previousClaudeDir = sanitizeDir(data?.claudeConfigDir);
-        const previousCodexDir = sanitizeDir(data?.codexConfigDir);
-        const previousGeminiDir = sanitizeDir(data?.geminiConfigDir);
-        const previousGrokDir = sanitizeDir(data?.grokConfigDir);
-        const previousOpencodeDir = sanitizeDir(data?.opencodeConfigDir);
-        const previousOpenclawDir = sanitizeDir(data?.openclawConfigDir);
-        const previousPiDir = sanitizeDir(data?.piConfigDir);
+        const prevLiveSettings = queryClient.getQueryData<Settings>([
+          "settings",
+        ]);
+        const prevLaunchOnStartup = prevLiveSettings?.launchOnStartup;
+        const previousClaudeDir = sanitizeDir(
+          prevLiveSettings?.claudeConfigDir,
+        );
+        const previousCodexDir = sanitizeDir(prevLiveSettings?.codexConfigDir);
+        const previousGeminiDir = sanitizeDir(
+          prevLiveSettings?.geminiConfigDir,
+        );
+        const previousGrokDir = sanitizeDir(prevLiveSettings?.grokConfigDir);
+        const previousOpencodeDir = sanitizeDir(
+          prevLiveSettings?.opencodeConfigDir,
+        );
+        const previousOpenclawDir = sanitizeDir(
+          prevLiveSettings?.openclawConfigDir,
+        );
+        const previousPiDir = sanitizeDir(prevLiveSettings?.piConfigDir);
+        const previousHermesDir = sanitizeDir(
+          prevLiveSettings?.hermesConfigDir,
+        );
         const payload: Settings = {
           ...mergedSettings,
           claudeConfigDir: sanitizedClaudeDir,
@@ -350,14 +373,14 @@ export function useSettings(): UseSettingsResult {
           opencodeConfigDir: sanitizedOpencodeDir,
           openclawConfigDir: sanitizedOpenclawDir,
           piConfigDir: sanitizedPiDir,
+          hermesConfigDir: sanitizedHermesDir,
           language: mergedSettings.language,
         };
 
         // 在 mutate 之前从实时缓存捕获上一次持久化的插件集成状态，
         // 避免 closure 里的 data 因 React 尚未 re-render 而滞后
-        const prevPluginEnabled = queryClient.getQueryData<Settings>([
-          "settings",
-        ])?.enableClaudePluginIntegration;
+        const prevPluginEnabled =
+          prevLiveSettings?.enableClaudePluginIntegration;
 
         await saveMutation.mutateAsync(payload);
 
@@ -368,7 +391,7 @@ export function useSettings(): UseSettingsResult {
         // 只在开机自启状态真正改变时调用系统 API
         if (
           payload.launchOnStartup !== undefined &&
-          payload.launchOnStartup !== data?.launchOnStartup
+          payload.launchOnStartup !== prevLaunchOnStartup
         ) {
           try {
             await settingsApi.setAutoLaunch(payload.launchOnStartup);
@@ -383,7 +406,8 @@ export function useSettings(): UseSettingsResult {
         }
 
         // Claude Code 初次安装确认：开=写入 hasCompletedOnboarding=true；关=删除该字段
-        const prevSkipClaudeOnboarding = data?.skipClaudeOnboarding ?? false;
+        const prevSkipClaudeOnboarding =
+          prevLiveSettings?.skipClaudeOnboarding ?? false;
         const nextSkipClaudeOnboarding = payload.skipClaudeOnboarding ?? false;
         if (nextSkipClaudeOnboarding !== prevSkipClaudeOnboarding) {
           try {
@@ -440,6 +464,7 @@ export function useSettings(): UseSettingsResult {
         const opencodeDirChanged = sanitizedOpencodeDir !== previousOpencodeDir;
         const openclawDirChanged = sanitizedOpenclawDir !== previousOpenclawDir;
         const piDirChanged = sanitizedPiDir !== previousPiDir;
+        const hermesDirChanged = sanitizedHermesDir !== previousHermesDir;
         if (
           !pluginSynced &&
           (claudeDirChanged ||
@@ -447,7 +472,8 @@ export function useSettings(): UseSettingsResult {
             geminiDirChanged ||
             grokDirChanged ||
             opencodeDirChanged ||
-            openclawDirChanged)
+            openclawDirChanged ||
+            hermesDirChanged)
         ) {
           const syncResult = await syncCurrentProvidersLiveSafe();
           if (!syncResult.ok) {

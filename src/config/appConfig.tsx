@@ -32,8 +32,8 @@ export const APP_IDS: AppId[] = [
 ];
 
 /**
- * 默认只显示三个核心 CLI；其余应用（含 coexist 模式的五个）在
- * 设置 → 通用 → 侧栏应用入口 里手动开启。老用户已保存的 visibleApps 不受影响。
+ * 默认展示全部 12 个内建主入口（其余 20 个可路由工具通过本地网关接入）。
+ * 老用户已保存的 visibleApps 不受影响。
  */
 export const DEFAULT_VISIBLE_APPS: VisibleApps = {
   claude: true,
@@ -91,7 +91,21 @@ export type LocalRoutableAppId =
   | "droid"
   | "kimi"
   | "atomcode"
-  | "omo";
+  | "omo"
+  | "cursorcli"
+  | "cline"
+  | "copilotcli"
+  | "kirocli"
+  | "goose"
+  | "aider"
+  | "qodercli"
+  | "workbuddy"
+  | "qwencode"
+  | "deepseekcli"
+  | "kilocode"
+  | "ampcli"
+  | "auggie"
+  | "customcli";
 
 export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "commandcode",
@@ -100,6 +114,20 @@ export const LOCAL_ROUTABLE_APP_IDS: LocalRoutableAppId[] = [
   "kimi",
   "atomcode",
   "omo",
+  "cursorcli",
+  "cline",
+  "copilotcli",
+  "kirocli",
+  "goose",
+  "aider",
+  "qodercli",
+  "workbuddy",
+  "qwencode",
+  "deepseekcli",
+  "kilocode",
+  "ampcli",
+  "auggie",
+  "customcli",
 ];
 
 export function isLocalRoutableAppId(
@@ -148,6 +176,20 @@ export const LOCAL_ROUTABLE_APP_LABELS: Record<string, string> = {
   kimi: "Kimi Code",
   atomcode: "AtomCode",
   omo: "OmO",
+  cursorcli: "Cursor CLI",
+  cline: "Cline",
+  copilotcli: "GitHub Copilot CLI",
+  kirocli: "Kiro CLI",
+  goose: "Goose",
+  aider: "Aider",
+  qodercli: "Qoder CLI",
+  workbuddy: "WorkBuddy / CodeBuddy",
+  qwencode: "Qwen Code",
+  deepseekcli: "DeepSeek Harness",
+  kilocode: "Kilocode",
+  ampcli: "Amp",
+  auggie: "Auggie",
+  customcli: "Custom CLI",
   typesafe: "System One",
 };
 
@@ -159,6 +201,20 @@ export const LOCAL_ROUTABLE_APP_ICONS: Record<LocalRoutableAppId, string> = {
   kimi: "kimi",
   atomcode: "atomcode",
   omo: "omo",
+  cursorcli: "cursor",
+  cline: "cline",
+  copilotcli: "githubcopilot",
+  kirocli: "kiro",
+  goose: "goose",
+  aider: "aider",
+  qodercli: "qoder",
+  workbuddy: "workbuddy",
+  qwencode: "qwen",
+  deepseekcli: "deepseek",
+  kilocode: "kilocode",
+  ampcli: "amp",
+  auggie: "auggie",
+  customcli: "terminal",
 };
 
 export function isRoutableAppId(appId: string): appId is RoutableAppId {
@@ -260,11 +316,11 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
   },
   // Antigravity CLI 是 Gemini CLI 的继任者，图标用它与众不同的配色，避免与 Gemini 混淆。
   antigravity: {
-    label: "Antigravity",
+    label: "Antigravity CLI",
     icon: (
       <ProviderIcon
         icon="antigravity"
-        name="Antigravity"
+        name="Antigravity CLI"
         size={14}
         showFallback={false}
       />

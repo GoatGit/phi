@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -12,7 +12,7 @@ import {
   RefreshCw,
   RotateCw,
   Trash2,
-} from "lucide-react";
+} from "@/components/icons/phiIconSet";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,7 +30,7 @@ import { patternLabel, triggerLabel } from "./taskCommands";
 import { cn } from "@/lib/utils";
 
 const STATUS_META: Record<string, { label: string; cls: string }> = {
-  running: { label: "运行中", cls: "bg-accent/15 text-accent" },
+  running: { label: "运行中", cls: "bg-action-soft text-action" },
   ok: { label: "已完成", cls: "bg-success-soft text-success-text" },
   awaiting_user: {
     label: "待人工确认",
@@ -44,11 +44,14 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 function StatusBadge({ status }: { status?: string | null }) {
   if (!status) return null;
   const meta = STATUS_META[status] ?? {
-    label: status,
+    label: "状态未知",
     cls: "bg-surface text-fg-3",
   };
   return (
-    <span className={cn("rounded px-1.5 py-0.5 text-[10px]", meta.cls)}>
+    <span
+      title={status}
+      className={cn("rounded px-1.5 py-0.5 text-[10px]", meta.cls)}
+    >
       {meta.label}
     </span>
   );
@@ -74,28 +77,59 @@ export function TaskRulesSheet({
   const [runningId, setRunningId] = useState<string | null>(null);
   const [resumingRunId, setResumingRunId] = useState<string | null>(null);
   const [expandedSpecId, setExpandedSpecId] = useState<string | null>(null);
+  const expandedSpecIdRef = useRef<string | null>(null);
+  expandedSpecIdRef.current = expandedSpecId;
+  const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const loadSeqRef = useRef(0);
+  const runsSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [runsBySpec, setRunsBySpec] = useState<Record<string, TaskSpecRun[]>>(
     {},
   );
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const list = await taskSpecsApi.list({ nodeId, targetKind, targetId });
+      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current)
+        return;
       setSpecs(list);
     } catch (e) {
+      if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current)
+        return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current) setLoading(false);
     }
   }, [nodeId, targetId, targetKind]);
 
   const loadRuns = useCallback(
     async (specId: string) => {
+      const seq = ++runsSeqRef.current;
       try {
         const list = await taskSpecsApi.runs(specId, 12, nodeId);
+        if (
+          !mountedRef.current ||
+          !openRef.current ||
+          seq !== runsSeqRef.current
+        )
+          return;
         setRunsBySpec((prev) => ({ ...prev, [specId]: list }));
       } catch (e) {
+        if (
+          !mountedRef.current ||
+          !openRef.current ||
+          seq !== runsSeqRef.current
+        )
+          return;
         toast.error(e instanceof Error ? e.message : String(e));
       }
     },
@@ -103,7 +137,11 @@ export function TaskRulesSheet({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      loadSeqRef.current += 1;
+      runsSeqRef.current += 1;
+      return;
+    }
     void load();
   }, [open, load]);
 
@@ -113,7 +151,7 @@ export function TaskRulesSheet({
       // 远端规则打开时轻量轮询保持状态同步
       const timer = setInterval(() => {
         void load();
-        if (expandedSpecId) void loadRuns(expandedSpecId);
+        if (expandedSpecIdRef.current) void loadRuns(expandedSpecIdRef.current);
       }, 5000);
       return () => clearInterval(timer);
     }
@@ -122,16 +160,18 @@ export function TaskRulesSheet({
     void listen("taskspec:updated", () => {
       if (disposed) return;
       void load();
-      if (expandedSpecId) void loadRuns(expandedSpecId);
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
+      if (expandedSpecIdRef.current) void loadRuns(expandedSpecIdRef.current);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
     };
-  }, [open, nodeId, expandedSpecId, load, loadRuns]);
+  }, [open, nodeId, load, loadRuns]);
 
   const handleToggle = async (spec: TaskSpec) => {
     try {
@@ -169,11 +209,12 @@ export function TaskRulesSheet({
         toast.error(run.error || "执行失败");
       }
       await load();
-      if (expandedSpecId === spec.id) await loadRuns(spec.id);
+      if (expandedSpecIdRef.current === spec.id) await loadRuns(spec.id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      if (mountedRef.current)
+        toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setRunningId(null);
+      if (mountedRef.current) setRunningId(null);
     }
   };
 
@@ -239,7 +280,7 @@ export function TaskRulesSheet({
               return (
                 <div
                   key={spec.id}
-                  className="space-y-1.5 rounded-panel border border-border bg-surface-alt/40 p-2.5"
+                  className="space-y-1.5 rounded-panel border border-border bg-subtle p-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

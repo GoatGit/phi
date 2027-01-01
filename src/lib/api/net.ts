@@ -54,6 +54,8 @@ export interface RemoteEngineEntry {
   availableModels: string[];
   configured: boolean;
   nodeId: string;
+  isRouted?: boolean;
+  routeLabel?: string | null;
 }
 
 export interface RemoteEngineCatalog {
@@ -157,6 +159,9 @@ export const netApi = {
   async start(): Promise<NetStatus> {
     return await invoke("net_start");
   },
+  async stop(): Promise<NetStatus> {
+    return await invoke("net_stop");
+  },
   async pairCreate(origin?: string): Promise<PairCreateResult> {
     return await invoke("net_pair_create", { origin: origin ?? null });
   },
@@ -184,6 +189,20 @@ export const netApi = {
   async pingNode(nodeId: string): Promise<PingResult> {
     return await invoke("net_ping_node", { nodeId });
   },
+  async getRelayConfig(): Promise<{
+    url: string | null;
+    envOverride: string | null;
+    effective: string;
+  }> {
+    return await invoke("net_get_relay_config");
+  },
+  async setRelayConfig(url: string | null): Promise<{
+    url: string | null;
+    envOverride: string | null;
+    effective: string;
+  }> {
+    return await invoke("net_set_relay_config", { url });
+  },
   async remoteEngines(nodeId: string): Promise<RemoteEngineCatalog> {
     return await invoke("net_remote_engines", { nodeId });
   },
@@ -194,19 +213,23 @@ export const netApi = {
     nodeId: string;
     appId: string;
     botId?: string;
+    model?: string | null;
     system?: string;
     prompt: string;
     requestId?: string;
     threadId?: string | null;
+    workspaceRoot?: string | null;
   }): Promise<RemoteBotInvokeResult> {
     return await invoke("net_remote_bot_invoke", {
       nodeId: params.nodeId,
       appId: params.appId,
       botId: params.botId ?? null,
+      model: params.model ?? null,
       system: params.system ?? null,
       prompt: params.prompt,
       requestId: params.requestId ?? null,
       threadId: params.threadId ?? null,
+      workspaceRoot: params.workspaceRoot ?? null,
     });
   },
   async remoteWorkspaces(nodeId: string): Promise<RemoteWorkspaceList> {
@@ -222,6 +245,7 @@ export const netApi = {
     nodeId: string;
     groupId: string;
     threadId?: string | null;
+    workspaceRoot?: string | null;
     content?: string | null;
     mode?: string | null;
     maxHops?: number | null;
@@ -232,6 +256,7 @@ export const netApi = {
       nodeId: params.nodeId,
       groupId: params.groupId,
       threadId: params.threadId ?? null,
+      workspaceRoot: params.workspaceRoot ?? null,
       content: params.content ?? null,
       mode: params.mode ?? null,
       maxHops: params.maxHops ?? null,
@@ -306,7 +331,14 @@ export const netApi = {
     nodeId: string,
     targetKind: "bot" | "group",
     targetId: string,
-  ): Promise<Array<{ id: string; title: string; updatedAt: number }>> {
+  ): Promise<
+    Array<{
+      id: string;
+      title: string;
+      workspaceRoot?: string | null;
+      updatedAt: number;
+    }>
+  > {
     return await invoke("net_remote_thread_list", {
       nodeId,
       targetKind,
@@ -417,4 +449,39 @@ export const netApi = {
   async remotePtyClose(sessionId: string): Promise<boolean> {
     return await invoke("net_remote_pty_close", { sessionId });
   },
+  async peerCall<T = Record<string, unknown>>(
+    nodeId: string,
+    op: string,
+    payload?: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<T> {
+    return await invoke("net_peer_call", {
+      nodeId,
+      op,
+      payload: payload ?? {},
+      timeoutMs: timeoutMs ?? null,
+    });
+  },
 };
+
+/**
+ * 将 Tauri `invoke` 抛出的字符串或 Error 转为对用户可读的远端错误提示，
+ * 避免 `err instanceof Error` 吞掉 `unsupported-op:...` / `permission-denied:...` 等原始原因。
+ */
+export function formatRemotePeerError(err: unknown, fallback: string): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : String(err ?? "");
+  const clean = raw.trim();
+  if (!clean) return fallback;
+  if (clean.includes("unsupported-op:")) {
+    return "对端 PHI 版本过旧（暂不支持此功能），请升级对端至 v2.0.3+";
+  }
+  if (clean.includes("permission-denied:")) {
+    return `${fallback}：对端未开启对应权限`;
+  }
+  return clean;
+}

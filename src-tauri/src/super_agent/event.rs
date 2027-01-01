@@ -212,8 +212,27 @@ pub(crate) fn handle(
         task_id,
         detail,
     };
+    // 同一进程内按规范化工作区路径串行执行查重、工作树写入和记账。固定锁表避免随事件数量增长。
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::sync::Mutex;
+    let canonical_root = std::path::Path::new(&trigger.root)
+        .canonicalize()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| trigger.root.trim().to_string());
+    static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let mut hasher = DefaultHasher::new();
+    canonical_root.hash(&mut hasher);
+    let _guard = match LOCKS[hasher.finish() as usize % LOCKS.len()].lock() {
+        Ok(guard) => guard,
+        Err(_) => return outcome("failed", None, Some("delivery-lock-unavailable".into())),
+    };
     let window = trigger.dedupe_minutes.max(0).saturating_mul(60 * 1000);
-    match db.event_seen(&trigger.root, &trigger.id, &event.fingerprint, now - window) {
+    match db.event_seen(
+        &canonical_root,
+        &trigger.id,
+        &event.fingerprint,
+        now.saturating_sub(window),
+    ) {
         Ok(true) => {
             log::info!(
                 "event duplicated trigger={} fingerprint={}",
@@ -225,10 +244,11 @@ pub(crate) fn handle(
         Ok(false) => {}
         Err(error) => {
             log::warn!("event dedupe lookup failed trigger={}: {error}", trigger.id);
+            return outcome("failed", None, Some("dedupe-unavailable".into()));
         }
     }
     let origin = EventOrigin {
-        root: &trigger.root,
+        root: &canonical_root,
         trigger_id: &trigger.id,
         kind: &trigger.kind,
         fingerprint: &event.fingerprint,
@@ -271,6 +291,8 @@ pub(crate) fn handle(
             None,
         ) {
             log::warn!("event append to open card failed task={task_id}: {error}");
+            let _ = db.record_event(origin, Some(&task_id), Some("append-failed"), now);
+            return outcome("failed", Some(task_id), Some(error));
         }
         let _ = db.record_event(origin, Some(&task_id), Some("reused"), now);
         return outcome("reused", Some(task_id), None);
@@ -531,19 +553,60 @@ pub(crate) fn pull_requests(payload: &serde_json::Value) -> Vec<PullRequest> {
     out
 }
 
-/// 仓库的 `owner/name`：先看配置，再问 git remote。
+fn validate_repo_slug(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split('/');
+    let owner = parts.next()?;
+    let name = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let is_valid = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if !is_valid(owner) || !is_valid(name) {
+        return None;
+    }
+    Some(format!("{owner}/{name}"))
+}
+
+fn validate_github_api_base(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = url::Url::parse(trimmed).map_err(|_| "invalid-github-api-url".to_string())?;
+    let host = parsed.host_str().unwrap_or_default();
+    let is_loopback = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1";
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+        return Err("insecure-github-api-url".into());
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("invalid-github-api-url".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 仓库的 `owner/name`：先看配置（严格校验防路径/查询注入），再问 git remote。
 pub(crate) fn repository_slug(root: &str, configured: &str) -> Option<String> {
     let configured = configured.trim();
     if !configured.is_empty() {
-        return Some(configured.to_string());
+        return validate_repo_slug(configured);
     }
     let dir = std::path::Path::new(root);
-    let output = std::process::Command::new("git")
-        .arg("-C")
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
         .arg(dir)
         .args(["remote", "get-url", "origin"])
-        .output()
-        .ok()?;
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = crate::super_agent::worktree::run_bounded(cmd, "git", 10).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -551,15 +614,36 @@ pub(crate) fn repository_slug(root: &str, configured: &str) -> Option<String> {
     parse_remote(&url)
 }
 
-/// `git@github.com:o/n.git` / `https://github.com/o/n.git` → `o/n`。
+/// `git@github.com:o/n.git` / `https://github.com/o/n.git` / `ssh://git@github.com:22/o/n.git` → `o/n`。
 pub(crate) fn parse_remote(url: &str) -> Option<String> {
     let cleaned = url.trim().trim_end_matches(".git");
-    let path = cleaned
-        .split("github.com:")
-        .nth(1)
-        .or_else(|| cleaned.split("github.com/").nth(1))?;
+    let path = if let Ok(parsed) = url::Url::parse(cleaned) {
+        let host = parsed.host_str()?;
+        if !host.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        parsed.path().to_string()
+    } else if let Some(rest) = cleaned.strip_prefix("git@") {
+        let (host, path) = rest.split_once(':')?;
+        if !host.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        path.to_string()
+    } else {
+        return None;
+    };
     let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     if parts.len() < 2 {
+        return None;
+    }
+    let is_valid_slug_part = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if !is_valid_slug_part(parts[0]) || !is_valid_slug_part(parts[1]) {
         return None;
     }
     Some(format!("{}/{}", parts[0], parts[1]))
@@ -576,10 +660,13 @@ fn github_token() -> Option<String> {
             }
         }
     }
-    let output = std::process::Command::new("gh")
-        .args(["auth", "token"])
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new("gh");
+    cmd.env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .args(["auth", "token"]);
+    let output = crate::super_agent::worktree::run_bounded(cmd, "gh", 10).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -660,8 +747,10 @@ async fn poll_trigger(
     trigger: &EventTrigger,
     outcomes: &mut Vec<EventOutcome>,
 ) -> Result<(), String> {
-    let base = std::env::var("PHI_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".into());
-    let pulls_url = format!("{base}/repos/{slug}/pulls?state=open&per_page=50");
+    let base_raw =
+        std::env::var("PHI_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".into());
+    let base = validate_github_api_base(&base_raw)?;
+    let pulls_url = format!("{base}/repos/{slug}/pulls?state=open&per_page=100");
     let open_pulls = get(client, &pulls_url, token).await?;
     for pull in pull_requests(&open_pulls) {
         let event = match trigger.kind.as_str() {
@@ -669,7 +758,10 @@ async fn poll_trigger(
                 if pull.sha.is_empty() {
                     continue;
                 }
-                let url = format!("{base}/repos/{slug}/commits/{}/check-runs", pull.sha);
+                let url = format!(
+                    "{base}/repos/{slug}/commits/{}/check-runs?per_page=100",
+                    pull.sha
+                );
                 let payload = get(client, &url, token).await?;
                 let failures = failed_checks(&payload);
                 if failures.is_empty() {
@@ -696,13 +788,16 @@ async fn poll_trigger(
                     fingerprint: format!(
                         "pr:{}:checks:{}:{}",
                         pull.number,
-                        &pull.sha[..pull.sha.len().min(12)],
+                        pull.sha.chars().take(12).collect::<String>(),
                         names.join(",")
                     ),
                 }
             }
             "pr-review" => {
-                let url = format!("{base}/repos/{slug}/pulls/{}/reviews", pull.number);
+                let url = format!(
+                    "{base}/repos/{slug}/pulls/{}/reviews?per_page=100",
+                    pull.number
+                );
                 let payload = get(client, &url, token).await?;
                 let requests = change_requests(&payload);
                 let Some(latest) = latest_change_request(&requests) else {

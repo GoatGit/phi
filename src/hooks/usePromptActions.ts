@@ -229,6 +229,10 @@ export function usePromptActions(
         }
       }
 
+      const target = visiblePrompts[id];
+      if (!enabled) {
+        if (!target) throw new Error(`Prompt ${id} not found`);
+      }
       const previousPrompts = visiblePrompts;
       const mutationGeneration = reloadGenerationRef.current;
 

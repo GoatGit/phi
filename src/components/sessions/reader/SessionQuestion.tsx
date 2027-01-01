@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { Copy } from "@/components/icons/phiIconSet";
+import { Copy, GoldenFinger } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -71,7 +71,7 @@ export const SessionQuestion = memo(function SessionQuestion({
   forceExpanded,
 }: SessionQuestionProps) {
   const { t } = useTranslation();
-  const { searchQuery, onCopy } = useReaderContext();
+  const { searchQuery, onCopy, onGoldenFinger } = useReaderContext();
   const [expanded, setExpanded] = useState(false);
   const text = question.text;
   const long = text.length > COLLAPSE_THRESHOLD;
@@ -88,6 +88,25 @@ export const SessionQuestion = memo(function SessionQuestion({
         <span className="sr-only">
           {t("sessionManager.you", { defaultValue: "你" })}
         </span>
+        {onGoldenFinger && text.trim() && (
+          <HoverTip content="金手指 · 接棒为任务">
+            <button
+              type="button"
+              aria-label="金手指：从这条提问接棒为任务"
+              onClick={() => onGoldenFinger(text, false)}
+              className={cn(
+                rowIconButton,
+                "h-5 w-5 text-action group-hover/question:opacity-100",
+              )}
+            >
+              <GoldenFinger
+                aria-hidden
+                className="h-3.5 w-3.5"
+                strokeWidth={1.65}
+              />
+            </button>
+          </HoverTip>
+        )}
         <HoverTip
           content={t("sessionManager.copyShort", { defaultValue: "复制" })}
         >

@@ -328,6 +328,20 @@ describe("routing flow model", () => {
       "kimi",
       "atomcode",
       "omo",
+      "cursorcli",
+      "cline",
+      "copilotcli",
+      "kirocli",
+      "goose",
+      "aider",
+      "qodercli",
+      "workbuddy",
+      "qwencode",
+      "deepseekcli",
+      "kilocode",
+      "ampcli",
+      "auggie",
+      "customcli",
     ]);
     expect(apps[0]).toMatchObject({
       lane: null,
@@ -412,6 +426,20 @@ describe("routing flow model", () => {
       "kimi",
       "atomcode",
       "omo",
+      "cursorcli",
+      "cline",
+      "copilotcli",
+      "kirocli",
+      "goose",
+      "aider",
+      "qodercli",
+      "workbuddy",
+      "qwencode",
+      "deepseekcli",
+      "kilocode",
+      "ampcli",
+      "auggie",
+      "customcli",
     ]);
   });
 
@@ -700,7 +728,7 @@ describe("routing flow diagram", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "gateway.flow.moreApps" }),
     );
-    expect(list.children).toHaveLength(18);
+    expect(list.children).toHaveLength(ROUTABLE_APP_IDS.length);
     // 展开后列表在自己的框里滚动：整列撑高会把另外三列推到一屏之外，
     // 连线全变成贴边的竖线（以前就是这样）。
     expect(list).toHaveAttribute("data-scroll", "true");
@@ -842,7 +870,7 @@ describe("routing flow diagram", () => {
       screen.getByRole("button", { name: "gateway.flow.moreApps" }),
     );
     // 展开后补齐剩下的应用与连线。
-    expect(appList.children).toHaveLength(18);
+    expect(appList.children).toHaveLength(ROUTABLE_APP_IDS.length);
     expect(
       regionOf(container, "app").querySelectorAll('[data-state="static"]'),
     ).toHaveLength(1);

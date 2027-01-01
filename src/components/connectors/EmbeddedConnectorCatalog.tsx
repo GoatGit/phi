@@ -19,7 +19,7 @@ import {
   type EmbeddedCatalogPage,
   type GhAuthStatus,
 } from "@/lib/api/connectors";
-import { cn } from "@/lib/utils";
+import { cn, safeHttpUrl } from "@/lib/utils";
 import { ConnectorLogo } from "./ConnectorLogo";
 
 const FILTERS = [
@@ -121,17 +121,22 @@ export function EmbeddedConnectorCatalog({
     authType: "api_key" | "custom_credential",
   ) => {
     if (!selected) return;
+    const targetService = selected.service;
     setCredSaving(true);
     setCredError(null);
     try {
       const msg = await connectorsApi.openConnectorConnectCredential({
-        service: selected.service,
+        service: targetService,
         authType,
         values: credValues,
       });
       toast.success(msg);
       setCredValues({});
-      setSelected((prev) => (prev ? { ...prev, connected: true } : prev));
+      setSelected((prev) =>
+        prev && prev.service === targetService
+          ? { ...prev, connected: true }
+          : prev,
+      );
       void loadCatalog({ q: query, f: filter, off: offset });
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
@@ -208,9 +213,15 @@ export function EmbeddedConnectorCatalog({
     return () => clearTimeout(timer);
   }, [query, filter, offset]);
 
+  const catalogOptsRef = useRef({ q: query, f: filter, off: offset, zh });
+  catalogOptsRef.current = { q: query, f: filter, off: offset, zh };
+
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<{ service?: string }>("connector-oauth-completed", (event) => {
+      if (disposed) return;
+      const opts = catalogOptsRef.current;
       const svc = event.payload?.service;
       if (svc) {
         const lower = svc.toLowerCase();
@@ -221,22 +232,24 @@ export function EmbeddedConnectorCatalog({
         );
       }
       toast.success(
-        zh
+        opts.zh
           ? `${svc ? svc.toUpperCase() : "连接器"} 授权已完成，正在更新列表`
           : `${svc ? svc.toUpperCase() : "Connector"} authorized, refreshing…`,
       );
-      void loadCatalog({ q: query, f: filter, off: offset });
+      void loadCatalog({ q: opts.q, f: opts.f, off: opts.off });
     })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) fn();
+        else unlisten = fn;
       })
       .catch(() => {
         // 忽略非 Tauri 单测环境
       });
     return () => {
+      disposed = true;
       unlisten?.();
     };
-  }, [query, filter, offset, zh]);
+  }, []);
 
   const totalPages = page
     ? Math.max(1, Math.ceil(page.filteredTotal / PAGE_SIZE))
@@ -462,17 +475,20 @@ export function EmbeddedConnectorCatalog({
                       : "Connect via OAuth"}
                 </Button>
               )}
-              {selected.homepageUrl && (
-                <a
-                  href={selected.homepageUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-action hover:underline"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  {zh ? "官网" : "Homepage"}
-                </a>
-              )}
+              {(() => {
+                const safeHomepage = safeHttpUrl(selected.homepageUrl);
+                return safeHomepage ? (
+                  <a
+                    href={safeHomepage}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-action hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    {zh ? "官网" : "Homepage"}
+                  </a>
+                ) : null;
+              })()}
               <button
                 type="button"
                 onClick={() => setSelected(null)}

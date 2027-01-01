@@ -21,15 +21,56 @@ const pending = new Map();
 let nextId = 0;
 let finished = false;
 
+const TOOL_CALL_TIMEOUT_MS = 60_000;
+
 function write(frame) {
   process.stdout.write(`${JSON.stringify(frame)}\n`);
+}
+
+function writeAndFlush(frame) {
+  return new Promise((resolve) => {
+    const line = `${JSON.stringify(frame)}\n`;
+    const cleanup = () => {
+      process.stdout.off("drain", onDone);
+      process.stdout.off("error", onDone);
+      process.stdout.off("close", onDone);
+    };
+    const onDone = () => {
+      cleanup();
+      resolve();
+    };
+    if (!process.stdout.write(line)) {
+      process.stdout.once("drain", onDone);
+      process.stdout.once("error", onDone);
+      process.stdout.once("close", onDone);
+    } else {
+      resolve();
+    }
+  });
+}
+
+function rejectAllPending(code, message) {
+  for (const [, waiter] of pending) {
+    if (waiter.timer) clearTimeout(waiter.timer);
+    const error = new Error(message);
+    error.code = code;
+    waiter.reject(error);
+  }
+  pending.clear();
 }
 
 /** 调一个 Rust 侧的工具。失败时抛出的错误里带 code，调用方自己应变。 */
 function callTool(name, args = {}) {
   const id = `c${++nextId}`;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      if (!pending.has(id)) return;
+      pending.delete(id);
+      const error = new Error(`tool call timed out: ${name}`);
+      error.code = "tool_timeout";
+      reject(error);
+    }, TOOL_CALL_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
     write({ type: "tool.call", id, name, args });
   });
 }
@@ -38,6 +79,7 @@ function onFrame(frame) {
   if (frame.type !== "tool.result") return;
   const waiter = pending.get(frame.id);
   if (!waiter) return;
+  if (waiter.timer) clearTimeout(waiter.timer);
   pending.delete(frame.id);
   if (frame.ok) {
     waiter.resolve(frame.result);
@@ -128,7 +170,7 @@ const SYSTEM_PROMPT = `你是 phi Super Agent 的 Lead。你没有 shell、没�
 
 纪律：
 - 只处理请求里给出的候选卡，不要臆造任务。
-- 派发用 nominate_worker，worker 必须是 list_workers 里的人。被闸门拒绝就接受结论，不要换个名字重试。
+- 派发用 nominate_worker，appId 必须填 list_workers 中条目的 id 字段（例如 lead / 产品经理），不要填底层引擎 app 字段（例如 antigravity / claude / codex）。若卡片已指定 assignees 且在允许列表里，直接提名该 id。被闸门拒绝就接受结论，不要换个名字重试。
 - 卡片信息不够、或者这件事本来就需要人拍板，用 ask_user 问一句具体的问题。
 - 判官（judge）是可选的。不确定时问它，但别为每张卡都问；它的额度有限。
 - 决策要快：每张卡最多读一次卡、最多一次提名。
@@ -146,13 +188,17 @@ function textResult(text) {
  * 身份签的令牌，所以这里不需要任何供应商 key。
  */
 function channelModel(channel) {
+  const hasEffort = Boolean(
+    channel.reasoningEffort &&
+      ["low", "medium", "high", "xhigh", "max"].includes(channel.reasoningEffort),
+  );
   return {
     id: channel.model,
     name: channel.model,
     api: "openai-completions",
     provider: "phi",
     baseUrl: channel.baseUrl,
-    reasoning: false,
+    reasoning: hasEffort,
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: channel.contextWindow ?? 200000,
@@ -242,9 +288,9 @@ async function loadMcpTools(mcpServers) {
         return;
       }
       const headers = {
+        ...(srv.headers && typeof srv.headers === "object" ? srv.headers : {}),
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
-        ...(srv.headers && typeof srv.headers === "object" ? srv.headers : {}),
       };
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
@@ -369,11 +415,19 @@ async function replyDiscussion(request) {
           .join(", ")}${mcpTools.length > 8 ? " 等" : ""}）。涉及邮件、文档、消息或仓库查询时，请直接调用对应工具获取真实结果后再回复，不要再声称没有权限。`
       : "";
 
+  const thinkingLevel =
+    channel.reasoningEffort === "xhigh" || channel.reasoningEffort === "max"
+      ? "xhigh"
+      : ["low", "medium", "high"].includes(channel.reasoningEffort)
+        ? channel.reasoningEffort
+        : undefined;
+
   const agent = new Agent({
     initialState: {
       systemPrompt: `${request.system ?? ""}${extraHint}`,
       model: channelModel(channel),
       tools: mcpTools,
+      ...(thinkingLevel ? { thinkingLevel } : {}),
     },
     streamFn: streamSimple,
     getApiKey: () => channel.apiKey,
@@ -519,7 +573,11 @@ function buildTools() {
       type: "object",
       properties: {
         taskId: { type: "string" },
-        appId: { type: "string" },
+        appId: {
+          type: "string",
+          description:
+            "目标 Bot 的 id（取自 worker 的 id 字段，例如 lead / 产品经理；不要填底层引擎 app 字段如 antigravity/claude/codex）",
+        },
         reason: { type: "string" },
       },
       required: ["taskId", "appId"],
@@ -562,6 +620,7 @@ async function planWithModel(request) {
         taskId: candidate.taskId,
         title: candidate.title,
         status: candidate.status,
+        assignees: candidate.assignees ?? [],
         dependencies: candidate.dependencies,
         run: candidate.run,
       })),
@@ -598,6 +657,10 @@ async function runEpisode(request) {
   await finish(`${request.candidates?.length ?? 0} 张卡`);
 }
 
+lines.on("close", () => {
+  rejectAllPending("stdin_closed", "stdin closed before tool result arrived");
+});
+
 lines.on("line", (line) => {
   const text = line.trim();
   if (!text) return;
@@ -619,7 +682,7 @@ lines.on("line", (line) => {
   if (frame.type === "discussion.request") {
     replyDiscussion(frame)
       .catch((error) =>
-        write({
+        writeAndFlush({
           type: "discussion.error",
           id: frame.id,
           message: error?.message ?? String(error),
@@ -627,7 +690,7 @@ lines.on("line", (line) => {
       )
       .finally(() => {
         lines.close();
-        process.exit(0);
+        process.exitCode = 0;
       });
     return;
   }
@@ -639,6 +702,6 @@ lines.on("line", (line) => {
     .finally(() => {
       // 收尾即退出：一次 episode 一个进程，不留上下文给下一轮。
       lines.close();
-      process.exit(0);
+      process.exitCode = 0;
     });
 });
