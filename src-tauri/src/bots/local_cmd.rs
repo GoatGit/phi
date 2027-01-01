@@ -397,8 +397,22 @@ pub async fn run_local_command_with_hook(
             out_task.abort();
             err_task.abort();
         } else {
-            let _ = out_task.await;
-            let _ = err_task.await;
+            // 若 shell 已退出但孙进程仍持有 stdout/stderr 管道，有界排空后显式 abort 读取任务，
+            // 避免句柄永久卡死在 Running 并无法回收。
+            let out_abort = out_task.abort_handle();
+            let err_abort = err_task.abort_handle();
+            let drain = tokio::time::timeout(Duration::from_millis(300), async {
+                let _ = out_task.await;
+                let _ = err_task.await;
+            })
+            .await;
+            if drain.is_err() {
+                out_abort.abort();
+                err_abort.abort();
+                if let Ok(mut g) = h_wait.lock() {
+                    g.truncated = true;
+                }
+            }
         }
         let final_snapshot = if let Ok(mut g) = h_wait.lock() {
             g.duration_ms = g.started_at.elapsed().as_millis() as u64;
@@ -459,8 +473,7 @@ pub fn cancel_local_command(handle_id: &str) -> Result<bool, String> {
         guard.kill_tx.take()
     };
     if let Some(tx) = tx {
-        let _ = tx.send(());
-        Ok(true)
+        Ok(tx.send(()).is_ok())
     } else {
         Ok(false)
     }
@@ -597,5 +610,38 @@ mod tests {
         let evidence = format_command_evidence_text(&res);
         assert!(evidence.contains("非授权指令"));
         assert!(evidence.contains(&res.log_path));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn grandchild_holding_pipes_does_not_hang_handle_in_running() {
+        let tmp = TempDir::new().expect("tmp");
+        let res = run_local_command(
+            "sleep 30 >/dev/null 2>&1 & echo spawned",
+            tmp.path().to_str(),
+            false,
+            5_000,
+            Some(tmp.path()),
+        )
+        .await
+        .expect("run");
+        assert_eq!(res.status, LocalCmdStatus::Done);
+        assert!(res.stdout.contains("spawned"));
+
+        let res_pipe = tokio::time::timeout(
+            Duration::from_secs(3),
+            run_local_command(
+                "echo started; (sleep 5 &) ; exit 0",
+                tmp.path().to_str(),
+                false,
+                500,
+                Some(tmp.path()),
+            ),
+        )
+        .await
+        .expect("must not hang waiting for grandchild EOF")
+        .expect("run pipe");
+        assert_eq!(res_pipe.status, LocalCmdStatus::Done);
+        assert_eq!(res_pipe.exit_code, Some(0));
     }
 }

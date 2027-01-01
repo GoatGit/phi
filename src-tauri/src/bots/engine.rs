@@ -1073,13 +1073,13 @@ pub(crate) fn resolve_authorized_mcp_servers_from_db(
             .unwrap_or_default();
         // 内嵌 OpenConnector 的 Bearer Token 仅在内存注入给 sidecar，避免落盘泄漏到 SQLite 或外部 CLI 配置
         let is_embedded = srv.tags.iter().any(|t| t == "embedded");
-        if is_embedded
-            && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"))
-        {
-            if let Some(tok) = crate::connectors::embedded_runtime_token() {
-                headers
-                    .entry("Authorization".to_string())
-                    .or_insert_with(|| serde_json::Value::String(format!("Bearer {tok}")));
+        if is_embedded {
+            if let Some((port, tok)) = crate::connectors::embedded_runtime_credentials() {
+                if should_inject_embedded_token(url, port) {
+                    headers
+                        .entry("Authorization".to_string())
+                        .or_insert_with(|| serde_json::Value::String(format!("Bearer {tok}")));
+                }
             }
         }
         if !headers.is_empty() {
@@ -1088,6 +1088,21 @@ pub(crate) fn resolve_authorized_mcp_servers_from_db(
         out.push(entry);
     }
     out
+}
+
+/// 严格校验 URL 是否指向当前内嵌运行时 loopback `/mcp` 端点。
+fn should_inject_embedded_token(url: &str, expected_port: u16) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "http"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost"))
+        && parsed.port() == Some(expected_port)
+        && parsed.path() == "/mcp"
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
 }
 
 fn resolve_authorized_mcp_servers(
@@ -1831,6 +1846,29 @@ pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(crate) async fn invoke_bot_chat_for_remote(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+    thread_id: Option<&str>,
+    workspace_root: Option<&str>,
+    allow_writes: bool,
+) -> Result<(String, i64, String), String> {
+    invoke_bot_chat_inner(
+        app,
+        bot,
+        system,
+        prompt,
+        thread_id,
+        workspace_root,
+        &[],
+        allow_writes,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn invoke_bot_chat_inner(
     app: &tauri::AppHandle,
     bot: &RouterAgent,
@@ -1929,6 +1967,7 @@ pub async fn send_message(
         contender_bot_ids,
         &[],
         true,
+        true,
     )
     .await
 }
@@ -1944,6 +1983,7 @@ pub(crate) async fn send_message_for_remote(
     max_hops_override: Option<u32>,
     contender_bot_ids: Option<&[String]>,
     allow_connectors: bool,
+    allow_writes: bool,
 ) -> Result<SendMessageResult, AppError> {
     send_message_with_attachments_impl(
         app,
@@ -1956,6 +1996,7 @@ pub(crate) async fn send_message_for_remote(
         contender_bot_ids,
         &[],
         allow_connectors,
+        allow_writes,
     )
     .await
 }
@@ -1983,6 +2024,7 @@ pub async fn send_message_with_attachments(
         contender_bot_ids,
         attached_paths,
         true,
+        true,
     )
     .await
 }
@@ -1999,6 +2041,7 @@ async fn send_message_with_attachments_impl(
     contender_bot_ids: Option<&[String]>,
     attached_paths: &[String],
     allow_connectors: bool,
+    allow_writes: bool,
 ) -> Result<SendMessageResult, AppError> {
     let thread = db
         .get_bot_thread(thread_id)?
@@ -2175,7 +2218,7 @@ async fn send_message_with_attachments_impl(
                     Some(thread_id),
                     workspace_root,
                     attached_paths,
-                    true,
+                    allow_writes,
                 )
                 .await
                 {
@@ -2343,7 +2386,7 @@ async fn send_message_with_attachments_impl(
                                     thread_id_owned.as_deref(),
                                     ws_owned.as_deref(),
                                     &attached_owned,
-                                    true,
+                                    allow_writes,
                                 )
                                 .await;
                                 (idx, bot, res)
@@ -2455,7 +2498,7 @@ async fn send_message_with_attachments_impl(
                                     None,
                                     ws_owned.as_deref(),
                                     &attached_owned,
-                                    true,
+                                    allow_writes,
                                 )
                                 .await;
                                 (idx, bot, res)
@@ -2651,7 +2694,7 @@ async fn send_message_with_attachments_impl(
                                         Some(&thread_id_owned),
                                         ws_owned.as_deref(),
                                         &attached_owned,
-                                        true,
+                                        allow_writes,
                                     )
                                     .await
                                 }
@@ -3399,5 +3442,42 @@ mod tests {
             true
         )
         .is_none());
+    }
+
+    #[test]
+    fn embedded_token_injection_rejects_spoofed_urls_and_wrong_port() {
+        let port = 18765;
+        assert!(should_inject_embedded_token(
+            "http://127.0.0.1:18765/mcp",
+            port
+        ));
+        assert!(should_inject_embedded_token(
+            "http://localhost:18765/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://127.0.0.1:18765@evil.example/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://localhost:18765.evil.example/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://user:pass@127.0.0.1:18765/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "https://127.0.0.1:18765/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://127.0.0.1:9999/mcp",
+            port
+        ));
+        assert!(!should_inject_embedded_token(
+            "http://127.0.0.1:18765/other",
+            port
+        ));
     }
 }

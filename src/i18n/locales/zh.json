@@ -4257,7 +4257,8 @@
       "command": "命令",
       "args": "参数",
       "env": "环境",
-      "url": "地址"
+      "url": "地址",
+      "parseError": "无法解析 MCP 配置：{{error}}"
     },
     "prompt": {
       "title": "导入系统提示词",
@@ -4290,7 +4291,8 @@
     "risk": {
       "envHijack": "该配置包含可改变进程加载行为的环境变量（如注入动态库、替换 CA 证书），请确认来源可信。",
       "privateEndpoint": "该地址指向本机或内网。若非你自建的本地服务，请勿导入。",
-      "shellCommand": "该配置通过 shell 执行一整段命令，实际运行的内容在参数里，请逐行核对。"
+      "shellCommand": "该配置通过 shell 执行一整段命令，实际运行的内容在参数里，请逐行核对。",
+      "extraExecutionConfig": "该配置包含额外执行目录、请求头或认证字段（如 cwd / headers / bearer_token_env_var），导入后将直接生效，请逐项核对。"
     }
   },
   "iconPicker": {

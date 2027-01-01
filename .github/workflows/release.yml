@@ -105,7 +105,7 @@ jobs:
       # 订阅引擎（subscriptions/bridge）是 Go 侧车，tauri build 的 beforeBuildCommand
       # 会用 go build 出 src-tauri/binaries 里的二进制；CI runner 默认没有 Go。
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: subscriptions/bridge/go.mod
           cache-dependency-path: subscriptions/bridge/go.sum
@@ -125,7 +125,7 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "src-tauri -> target"
           shared-key: "release-${{ matrix.os }}-${{ matrix.arch || 'default' }}"
@@ -427,7 +427,7 @@ jobs:
       # 订阅引擎（subscriptions/bridge）是 Go 侧车，tauri build 的 beforeBuildCommand
       # 会用 go build 出 src-tauri/binaries 里的二进制；CI runner 默认没有 Go。
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: subscriptions/bridge/go.mod
           cache-dependency-path: subscriptions/bridge/go.sum
@@ -448,7 +448,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "src-tauri -> target"
           shared-key: "release-${{ matrix.target }}"
@@ -500,7 +500,7 @@ jobs:
 
       - name: Set up Python for embedded Ghostty
         if: steps.ghostty-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 

@@ -117,19 +117,17 @@ export function ThreadAttentionActions({
       <button
         type="button"
         title={
-          isDone
-            ? t("bots.attention.reopen")
-            : t("bots.attention.markDone")
+          isDone ? t("bots.attention.reopen") : t("bots.attention.markDone")
         }
         aria-label={
-          isDone
-            ? t("bots.attention.reopen")
-            : t("bots.attention.markDone")
+          isDone ? t("bots.attention.reopen") : t("bots.attention.markDone")
         }
         onClick={() => onToggleDone(thread.id, !isDone)}
         className={cn(
           "rounded p-1 transition-colors hover:bg-subtle",
-          isDone ? "text-emerald-600 dark:text-emerald-400" : "text-fg-3 hover:text-fg-1",
+          isDone
+            ? "text-emerald-600 dark:text-emerald-400"
+            : "text-fg-3 hover:text-fg-1",
         )}
       >
         <CheckCircle2 className="h-3 w-3" />

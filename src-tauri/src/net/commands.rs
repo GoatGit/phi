@@ -150,6 +150,45 @@ pub async fn net_pair_create(
     })
 }
 
+fn resolve_pair_accept_origin(
+    explicit_origin: Option<&str>,
+    uri_origin: Option<&str>,
+) -> Result<String, String> {
+    let base = broker_origin(explicit_origin.map(str::to_string));
+    if let Some(raw_uri) = uri_origin.map(str::trim).filter(|s| !s.is_empty()) {
+        let norm_uri = raw_uri.trim_end_matches('/');
+        if !crate::net::protocol::is_allowed_broker_origin(norm_uri)
+            || !norm_uri.eq_ignore_ascii_case(&base)
+        {
+            return Err(
+                "untrusted-pairing-origin: 配对二维码指定了非默认或未授权的服务地址，已拒绝静默连接"
+                    .into(),
+            );
+        }
+    }
+    Ok(base)
+}
+
+fn validate_paired_peer_node_id(
+    peer_node_id: &str,
+    local_node_id: &str,
+    expected_node_id: Option<&str>,
+) -> Result<String, String> {
+    let clean_peer = peer_node_id.trim();
+    if clean_peer.parse::<iroh::EndpointId>().is_err() {
+        return Err("invalid-peer-node-id: 配对服务返回了非法的节点 ID".into());
+    }
+    if clean_peer == local_node_id.trim() {
+        return Err("cannot_pair_with_self".into());
+    }
+    if let Some(expected) = expected_node_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if clean_peer != expected {
+            return Err("pairing-node-id-mismatch: 配对响应节点 ID 与二维码不一致".into());
+        }
+    }
+    Ok(clean_peer.to_string())
+}
+
 #[tauri::command]
 pub async fn net_pair_accept(
     state: State<'_, AppState>,
@@ -159,7 +198,7 @@ pub async fn net_pair_accept(
     let parsed = phi_mesh_core::protocol::PairingPayload::parse_input(&code)?;
     let clean_code = parsed.code.as_str();
     let node_id = ensure_started(state.db.clone()).await?;
-    let base = broker_origin(origin.or(parsed.origin));
+    let base = resolve_pair_accept_origin(origin.as_deref(), parsed.origin.as_deref())?;
     let resp = http_client()?
         .post(format!("{base}/pair/accept"))
         .json(&json!({
@@ -187,8 +226,10 @@ pub async fn net_pair_accept(
     let peer = data
         .peer
         .ok_or_else(|| "配对服务未返回对方信息".to_string())?;
+    let validated_node_id =
+        validate_paired_peer_node_id(&peer.node_id, &node_id, parsed.node_id.as_deref())?;
     let node = TrustedNode {
-        node_id: peer.node_id,
+        node_id: validated_node_id,
         display_name: peer.display_name,
         platform: peer.platform,
         paired_at_ms: chrono::Utc::now().timestamp_millis(),
@@ -1993,5 +2034,44 @@ mod peer_call_allowlist_tests {
                 "ALLOWED_PEER_CALL_OPS missing {required}"
             );
         }
+    }
+
+    #[test]
+    fn pair_accept_rejects_untrusted_origin_and_invalid_or_mismatched_peer_node_id() {
+        let default = crate::net::protocol::DEFAULT_NET_BROKER_ORIGIN;
+        // Untrusted URI origin without explicit confirmation must be rejected.
+        assert!(super::resolve_pair_accept_origin(None, Some("https://attacker.example")).is_err());
+        // Matching default origin or explicitly passed origin is allowed.
+        assert_eq!(
+            super::resolve_pair_accept_origin(None, Some(default)).unwrap(),
+            default
+        );
+        assert_eq!(
+            super::resolve_pair_accept_origin(
+                Some("https://custom.example"),
+                Some("https://custom.example/")
+            )
+            .unwrap(),
+            "https://custom.example"
+        );
+        assert!(super::resolve_pair_accept_origin(
+            Some("https://custom.example"),
+            Some("https://other.example")
+        )
+        .is_err());
+
+        let local_id = iroh::SecretKey::from_bytes(&[1u8; 32]).public().to_string();
+        let peer_id = iroh::SecretKey::from_bytes(&[2u8; 32]).public().to_string();
+        let other_id = iroh::SecretKey::from_bytes(&[3u8; 32]).public().to_string();
+
+        assert!(
+            super::validate_paired_peer_node_id("not-an-endpoint-id", &local_id, None).is_err()
+        );
+        assert!(super::validate_paired_peer_node_id(&local_id, &local_id, None).is_err());
+        assert!(super::validate_paired_peer_node_id(&peer_id, &local_id, Some(&other_id)).is_err());
+        assert_eq!(
+            super::validate_paired_peer_node_id(&peer_id, &local_id, Some(&peer_id)).unwrap(),
+            peer_id
+        );
     }
 }
