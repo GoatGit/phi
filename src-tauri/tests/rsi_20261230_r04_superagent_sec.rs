@@ -78,5 +78,8 @@ fn remove_skips_before_remove_hook_when_archived_and_rejects_bad_branch() {
         Some("phi/bad..ref"),
     );
     assert_eq!(bad_res.unwrap_err(), "invalid-branch-name");
-    assert!(wt2.is_dir(), "worktree dir must stay intact on invalid branch ref");
+    assert!(
+        wt2.is_dir(),
+        "worktree dir must stay intact on invalid branch ref"
+    );
 }

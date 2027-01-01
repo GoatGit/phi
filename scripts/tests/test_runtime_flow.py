@@ -21,6 +21,7 @@ class FlowTest(unittest.TestCase):
         self.script = scripts / "runtime_flow.py"
         root = self.home / ".local/share/phi"
         root.mkdir(parents=True)
+        root.chmod(0o700)
         shutil.copy(scripts / "runtime_jobs.py", root)
         config = self.home / ".config/phi/jobs.json"
         config.parent.mkdir(parents=True)
@@ -90,22 +91,26 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(lost["steps"][0]["id"], done["steps"][0]["id"])
         self.assertEqual(self.seen.read_text(), "build review ")
 
+    def seed_state(self, state):
+        flows = self.home / ".local/share/phi/flows"
+        folder = flows / "sample"
+        folder.mkdir(parents=True, exist_ok=True)
+        flows.chmod(0o700)
+        folder.chmod(0o700)
+        state_path = folder / "state.json"
+        state_path.write_text(json.dumps(state))
+        state_path.chmod(0o600)
+
     def test_cancel_before_start_ack_does_not_launch_anything(self):
-        folder = self.home / ".local/share/phi/flows/sample"
-        folder.mkdir(parents=True)
-        state = dict(version=1, id="sample", status="running",
-                     steps=[dict(id="before", job="review", status="dispatching")])
-        (folder / "state.json").write_text(json.dumps(state))
+        self.seed_state(dict(version=1, id="sample", status="running",
+                             steps=[dict(id="before", job="review", status="dispatching")]))
         self.call("cancel")
         self.wait("cancelled")
         self.assertFalse(self.seen.exists())
 
     def test_abandoned_worker_is_never_relaunched(self):
-        folder = self.home / ".local/share/phi/flows/sample"
-        folder.mkdir(parents=True)
-        state = dict(version=1, id="sample", status="running",
-                     steps=[dict(id="gone", job="review", status="starting")])
-        (folder / "state.json").write_text(json.dumps(state))
+        self.seed_state(dict(version=1, id="sample", status="running",
+                             steps=[dict(id="gone", job="review", status="starting")]))
         self.call("resume")
         self.wait("failed")
         self.assertFalse(self.seen.exists())
@@ -121,11 +126,8 @@ class FlowTest(unittest.TestCase):
 
     def test_lost_start_receipt_reuses_the_worker(self):
         root = self.home / ".local/share/phi"
-        folder = root / "flows/sample"
-        folder.mkdir(parents=True)
-        state = dict(version=1, id="sample", status="running",
-                     steps=[dict(id="bound", job="review", status="dispatching")])
-        (folder / "state.json").write_text(json.dumps(state))
+        self.seed_state(dict(version=1, id="sample", status="running",
+                             steps=[dict(id="bound", job="review", status="dispatching")]))
         # The start reached the worker, but the scheduler never recorded the reply.
         subprocess.run([sys.executable, "-I", str(root / "runtime_jobs.py"),
                         "start", "review", "bound"], check=True, capture_output=True,
