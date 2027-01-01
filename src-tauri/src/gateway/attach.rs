@@ -435,6 +435,18 @@ async fn connect_local_selected(
     // 两次快照用途不同：current_values 用于本次失败回滚（恢复到尝试前的原生配置），
     // saved 是退出路由时要放回的用户原值，重连时不能被 PHI 自己写的值覆盖。
     let current_values = local_apps::stash(&plan).map_err(|error| error.to_string())?;
+    let mut provider_files: Vec<(std::path::PathBuf, Option<Vec<u8>>)> = Vec::new();
+    for file in &plan.provider {
+        if provider_files.iter().any(|(path, _)| path == &file.path) {
+            continue;
+        }
+        let bytes = match std::fs::read(&file.path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("读取 {} 现有配置失败: {error}", spec.label)),
+        };
+        provider_files.push((file.path.clone(), bytes));
+    }
     let record = record_of_id(spec.id);
     let saved = if record.previous_values.is_empty() {
         current_values.clone()
@@ -463,6 +475,30 @@ async fn connect_local_selected(
     // 供应商行恢复成尝试前的样子。
     let rollback = |state: &AppState| {
         let _ = local_apps::restore(&current_values);
+        for (path, bytes) in &provider_files {
+            match bytes {
+                Some(raw) => {
+                    if let Err(error) = crate::config::atomic_write(path, raw) {
+                        log::warn!(
+                            "[GATEWAY] {} 回滚恢复配置文件 {} 失败: {error}",
+                            spec.id,
+                            path.display()
+                        );
+                    }
+                }
+                None => {
+                    if let Err(error) = std::fs::remove_file(path) {
+                        if error.kind() != std::io::ErrorKind::NotFound {
+                            log::warn!(
+                                "[GATEWAY] {} 回滚删除新建配置文件 {} 失败: {error}",
+                                spec.id,
+                                path.display()
+                            );
+                        }
+                    }
+                }
+            }
+        }
         match &previous_provider {
             Some(previous) => {
                 let _ = state.db.save_provider(spec.id, previous);
@@ -827,5 +863,106 @@ mod tests {
             .expect("fetch")
             .expect("row survives a failed reconnect");
         assert_eq!(after.settings_config, before.settings_config);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial]
+    async fn failed_first_local_connect_removes_provider_file_entry() {
+        use crate::mode::controller::mode_tests::{
+            seed_gateway_group, state_without_providers, Home,
+        };
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let _home = Home::new();
+        let state = state_without_providers().await;
+        let commandcode = crate::config::get_home_dir().join(".commandcode");
+        fs::create_dir_all(&commandcode).expect("commandcode dir");
+        fs::write(commandcode.join("providers.json"), r#"{"provider":{}}"#)
+            .expect("seed providers");
+        fs::write(commandcode.join("settings.json"), r#"{}"#).expect("seed settings");
+        seed_gateway_group(&state, "commandcode", "m").await;
+
+        let device = crate::config::get_home_dir().join(".phi");
+        fs::create_dir_all(&device).expect("device dir");
+        let original = fs::metadata(&device).expect("metadata").permissions();
+        fs::set_permissions(&device, fs::Permissions::from_mode(0o500))
+            .expect("read-only device dir");
+        let error = connect_local(&state, "commandcode", "root", None)
+            .await
+            .expect_err("first connect must fail when live-state is read-only");
+        fs::set_permissions(&device, original).expect("restore permissions");
+        assert!(error.contains("接入状态"), "unexpected error: {error}");
+
+        let id = local_apps::provider_id("commandcode");
+        assert!(state
+            .db
+            .get_provider_by_id(&id, "commandcode")
+            .expect("fetch")
+            .is_none());
+        let providers: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(commandcode.join("providers.json")).expect("read providers"),
+        )
+        .expect("parse providers");
+        assert!(
+            providers["provider"].get("phi-route-commandcode").is_none(),
+            "provider entry leaked into providers.json: {providers}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial]
+    async fn failed_local_reconnect_restores_provider_file_entry() {
+        use crate::mode::controller::mode_tests::{
+            seed_gateway_group, state_without_providers, Home,
+        };
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let _home = Home::new();
+        let state = state_without_providers().await;
+        let commandcode = crate::config::get_home_dir().join(".commandcode");
+        fs::create_dir_all(&commandcode).expect("commandcode dir");
+        fs::write(commandcode.join("providers.json"), r#"{"provider":{}}"#)
+            .expect("seed providers");
+        fs::write(commandcode.join("settings.json"), r#"{}"#).expect("seed settings");
+        seed_gateway_group(&state, "commandcode", "m").await;
+        connect_local(&state, "commandcode", "root", None)
+            .await
+            .expect("first connect");
+
+        let mut catalog = state.db.gateway_catalog().expect("catalog");
+        catalog
+            .groups
+            .iter_mut()
+            .find(|group| group.id == "root")
+            .expect("group")
+            .members[0]
+            .model = "n".into();
+        state
+            .db
+            .save_gateway_catalog(catalog)
+            .expect("save catalog");
+
+        let device = crate::config::get_home_dir().join(".phi");
+        fs::create_dir_all(&device).expect("device dir");
+        let original = fs::metadata(&device).expect("metadata").permissions();
+        fs::set_permissions(&device, fs::Permissions::from_mode(0o500))
+            .expect("read-only device dir");
+        let error = connect_local(&state, "commandcode", "root", None)
+            .await
+            .expect_err("reconnect must fail when live-state is read-only");
+        fs::set_permissions(&device, original).expect("restore permissions");
+        assert!(error.contains("接入状态"), "unexpected error: {error}");
+
+        let providers: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(commandcode.join("providers.json")).expect("read providers"),
+        )
+        .expect("parse providers");
+        let models = &providers["provider"]["phi-route-commandcode"]["models"];
+        assert!(
+            models.to_string().contains("\"m\"") && !models.to_string().contains("\"n\""),
+            "providers.json drifted on failed reconnect: {providers}"
+        );
     }
 }
