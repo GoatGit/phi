@@ -334,6 +334,7 @@ enum CallerError {
 ///
 /// 所有入口（HTTP / stdio MCP / 命令行）最后都落到这里，所以鉴权、限流、审计
 /// 只有一份实现。
+#[allow(dead_code)]
 pub async fn call(
     app: &tauri::AppHandle,
     tool: &str,
@@ -512,6 +513,7 @@ fn write_blocked(tool: &str, settings: &RouterSettings) -> bool {
 /// 窗口取「这一次运行有多久」：调用者是某次运行的 worker 时，从它开始跑的那一刻
 /// 算起；其它调用者（智能体、命令行）按最近一小时算。这样「一次运行内最多写 N 次」
 /// 是真的按运行算，而不是按一个拍脑袋的固定窗口。
+#[cfg(test)]
 fn charge_write(db: &Database, caller: &Caller, tool: &str) -> Result<(), String> {
     charge_write_with_auth(db, caller, tool, true)
 }
@@ -789,6 +791,7 @@ fn task_create(db: &Database, args: &Value, caller: &Caller) -> Result<Value, St
 ///
 /// 判据是卡片上的归属：写了归属而且不是它，就拒绝。没写归属的卡不拦——
 /// 那本来就是「谁都能接」的活。
+#[cfg(test)]
 pub(crate) fn ensure_allowed(
     db: &Database,
     root: &str,
