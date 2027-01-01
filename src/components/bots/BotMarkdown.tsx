@@ -3,6 +3,61 @@ import { Check, Copy } from "@/components/icons/phiIconSet";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
+function RemoteMarkdownImage({ src, alt }: { src: string; alt: string }) {
+  const { t } = useTranslation();
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const label =
+    alt || t("sessionManager.remoteImage", { defaultValue: "远程图片" });
+
+  if (failedSrc === src) {
+    return (
+      <a
+        href={src}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-action underline decoration-action/40 underline-offset-2 hover:decoration-action break-all"
+      >
+        {label}
+      </a>
+    );
+  }
+
+  if (loadedSrc === src) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        title={src}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFailedSrc(src)}
+        className="my-1.5 block max-h-96 max-w-full rounded-control border border-border object-contain"
+      />
+    );
+  }
+
+  const loadLabel = t("sessionManager.reader.image.loadRemote", {
+    defaultValue: "加载远程图片",
+  });
+  return (
+    <button
+      type="button"
+      title={src}
+      aria-label={`${loadLabel}: ${label}`}
+      onClick={() => setLoadedSrc(src)}
+      className="my-1.5 flex max-w-full flex-col items-start gap-0.5 rounded-control border border-dashed border-border-strong bg-subtle px-3 py-2 text-left text-xs text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="max-w-full break-all font-medium">{label}</span>
+      <span className="max-w-full break-all font-mono text-[11px] text-fg-3">
+        {src}
+      </span>
+      <span className="text-fg-3">{loadLabel}</span>
+    </button>
+  );
+}
+
 type Block =
   | { kind: "code"; lang: string; code: string }
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -290,12 +345,10 @@ function renderInline(text: string): ReactNode[] {
           if (safeSrc) {
             flushPlain(i);
             nodes.push(
-              <img
+              <RemoteMarkdownImage
                 key={key++}
                 src={safeSrc}
                 alt={imgLink.label}
-                loading="lazy"
-                className="my-1.5 block max-h-96 max-w-full rounded-control border border-border object-contain"
               />,
             );
             i = imgLink.end;
