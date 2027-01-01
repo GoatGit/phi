@@ -1000,7 +1000,7 @@ pub async fn execute_task_spec(
     spec: &TaskSpec,
     trigger_reason: &str,
 ) -> Result<TaskSpecRun, String> {
-    execute_task_spec_inner(app, db, spec, trigger_reason, None, None, false, 1).await
+    execute_task_spec_inner(app, db, spec, trigger_reason, None, None, false, 1, true).await
 }
 
 pub async fn execute_task_spec_with_options(
@@ -1009,6 +1009,18 @@ pub async fn execute_task_spec_with_options(
     spec: &TaskSpec,
     trigger_reason: &str,
     idempotency_key: Option<&str>,
+) -> Result<TaskSpecRun, String> {
+    execute_task_spec_with_options_and_connectors(app, db, spec, trigger_reason, idempotency_key, true)
+        .await
+}
+
+pub async fn execute_task_spec_with_options_and_connectors(
+    app: &tauri::AppHandle,
+    db: &Database,
+    spec: &TaskSpec,
+    trigger_reason: &str,
+    idempotency_key: Option<&str>,
+    allow_connectors: bool,
 ) -> Result<TaskSpecRun, String> {
     execute_task_spec_inner(
         app,
@@ -1019,6 +1031,7 @@ pub async fn execute_task_spec_with_options(
         None,
         false,
         1,
+        allow_connectors,
     )
     .await
 }
@@ -1028,6 +1041,15 @@ pub async fn resume_task_spec_run(
     app: &tauri::AppHandle,
     db: &Database,
     run_id: &str,
+) -> Result<TaskSpecRun, String> {
+    resume_task_spec_run_with_connectors(app, db, run_id, true).await
+}
+
+pub async fn resume_task_spec_run_with_connectors(
+    app: &tauri::AppHandle,
+    db: &Database,
+    run_id: &str,
+    allow_connectors: bool,
 ) -> Result<TaskSpecRun, String> {
     let prev = db
         .get_task_spec_run(run_id)
@@ -1047,6 +1069,7 @@ pub async fn resume_task_spec_run(
         prev.thread_id.as_deref(),
         continue_relay,
         prev.attempt + 1,
+        allow_connectors,
     )
     .await
 }
@@ -1061,6 +1084,7 @@ async fn execute_task_spec_inner(
     reuse_thread_id: Option<&str>,
     continue_relay: bool,
     attempt: i64,
+    allow_connectors: bool,
 ) -> Result<TaskSpecRun, String> {
     let started = Instant::now();
     let thread_id = match reuse_thread_id {
@@ -1104,7 +1128,7 @@ async fn execute_task_spec_inner(
 
     let mut awaiting_user = false;
     let outcome = if spec.target_kind == ThreadTargetKind::Group {
-        crate::bots::engine::send_message(
+        crate::bots::engine::send_message_for_remote(
             app,
             db,
             &thread_id,
@@ -1113,6 +1137,7 @@ async fn execute_task_spec_inner(
             mode_override,
             spec.max_hops,
             contender_override.as_deref(),
+            allow_connectors,
         )
         .await
         .map(|res| {
@@ -1143,7 +1168,8 @@ async fn execute_task_spec_inner(
             .ok()
             .and_then(|s| s.agents.into_iter().find(|a| a.id == spec.target_id));
         match bot_opt {
-            Some(bot) => {
+            Some(mut bot) => {
+                crate::bots::engine::enforce_remote_connector_policy(&mut bot, allow_connectors);
                 let ws = spec.workspace_root.as_deref();
                 let mem = crate::bots::store::compose_dual_memory_prompt(&bot.id, ws);
                 let sys = crate::bots::engine::compose_bot_system_prompt(

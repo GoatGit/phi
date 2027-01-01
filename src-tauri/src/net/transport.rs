@@ -1748,12 +1748,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_CREATE => {
-            if !peer_can_tasks(db, remote_id) {
+            if let Err(err) = check_remote_taskspec_write_perms(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:tasks".into()),
+                    error: Some(err.into()),
                 };
             }
             let mut input: crate::bots::task_specs::CreateTaskSpecInput =
@@ -1768,6 +1768,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         };
                     }
                 };
+            if let Err(err) = validate_remote_taskspec_trigger(input.trigger_kind) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err.into()),
+                };
+            }
             match input
                 .workspace_root
                 .as_deref()
@@ -1809,12 +1817,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_TOGGLE => {
-            if !peer_can_tasks(db, remote_id) {
+            if let Err(err) = check_remote_taskspec_write_perms(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
                     ok: false,
                     payload: json!({}),
-                    error: Some("permission-denied:tasks".into()),
+                    error: Some(err.into()),
                 };
             }
             let id = req.payload.get("id").and_then(Value::as_str).unwrap_or("");
@@ -1823,6 +1831,18 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .get("enabled")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            if enabled {
+                if let Some(existing) = db.get_task_spec(id).ok().flatten() {
+                    if let Err(err) = validate_remote_taskspec_trigger(existing.trigger_kind) {
+                        return MeshResponse {
+                            id: req.id,
+                            ok: false,
+                            payload: json!({}),
+                            error: Some(err.into()),
+                        };
+                    }
+                }
+            }
             match db.toggle_task_spec(id, enabled) {
                 Ok(spec) => {
                     if let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() {
@@ -1905,14 +1925,17 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_RESUME => {
-            if !peer_can_tasks(db, remote_id) {
-                return MeshResponse {
-                    id: req.id,
-                    ok: false,
-                    payload: json!({}),
-                    error: Some("permission-denied:tasks".into()),
-                };
-            }
+            let allow_connectors = match check_remote_taskspec_write_perms(db, remote_id) {
+                Ok(v) => v,
+                Err(err) => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(err.into()),
+                    };
+                }
+            };
             let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
                 return MeshResponse {
                     id: req.id,
@@ -1926,7 +1949,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .get("runId")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            match crate::bots::task_specs::resume_task_spec_run(&app_handle, db, run_id).await {
+            match crate::bots::task_specs::resume_task_spec_run_with_connectors(
+                &app_handle,
+                db,
+                run_id,
+                allow_connectors,
+            )
+            .await
+            {
                 Ok(run) => MeshResponse {
                     id: req.id,
                     ok: true,
@@ -1942,14 +1972,17 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TASKSPEC_RUN => {
-            if !peer_can_tasks(db, remote_id) {
-                return MeshResponse {
-                    id: req.id,
-                    ok: false,
-                    payload: json!({}),
-                    error: Some("permission-denied:tasks".into()),
-                };
-            }
+            let allow_connectors = match check_remote_taskspec_write_perms(db, remote_id) {
+                Ok(v) => v,
+                Err(err) => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(err.into()),
+                    };
+                }
+            };
             let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
                 return MeshResponse {
                     id: req.id,
@@ -1974,12 +2007,13 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: Some("task-spec-not-found".into()),
                 };
             };
-            match crate::bots::task_specs::execute_task_spec_with_options(
+            match crate::bots::task_specs::execute_task_spec_with_options_and_connectors(
                 &app_handle,
                 db,
                 &spec,
                 "remote-manual",
                 idem_key.as_deref(),
+                allow_connectors,
             )
             .await
             {
@@ -4995,6 +5029,31 @@ pub async fn ping_peer_with_options(
     }
 }
 
+fn check_remote_taskspec_write_perms(
+    db: &Database,
+    remote_id: &str,
+) -> Result<bool, &'static str> {
+    if !peer_can_tasks(db, remote_id) {
+        return Err("permission-denied:tasks");
+    }
+    if !peer_can_chat(db, remote_id) {
+        return Err("permission-denied:chat");
+    }
+    Ok(peer_can_connectors(db, remote_id))
+}
+
+fn validate_remote_taskspec_trigger(
+    trigger_kind: crate::bots::task_specs::TriggerKind,
+) -> Result<(), &'static str> {
+    match trigger_kind {
+        crate::bots::task_specs::TriggerKind::Once => Ok(()),
+        crate::bots::task_specs::TriggerKind::Timer
+        | crate::bots::task_specs::TriggerKind::Signal => {
+            Err("permission-denied:remote-persistent-trigger")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5578,6 +5637,61 @@ mod tests {
         assert_eq!(
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
             1
+        );
+    }
+
+    #[test]
+    fn taskspec_rpcs_enforce_chat_connectors_and_block_persistent_triggers() {
+        let db = crate::Database::memory().expect("db");
+        let node = crate::net::protocol::TrustedNode {
+            node_id: "peer-tasks-only".into(),
+            display_name: "tasks-only".into(),
+            platform: "macos".into(),
+            paired_at_ms: 0,
+            last_seen_ms: None,
+            last_rtt_ms: None,
+            last_path: None,
+            permissions: crate::net::protocol::NodePermissions {
+                chat: false,
+                tasks: true,
+                connectors: false,
+                terminal: false,
+            },
+        };
+        crate::net::trust::upsert_trusted_node(&db, node).expect("upsert node");
+
+        assert_eq!(
+            check_remote_taskspec_write_perms(&db, "peer-tasks-only"),
+            Err("permission-denied:chat"),
+            "tasks-only peer without chat permission must be rejected"
+        );
+        assert_eq!(
+            validate_remote_taskspec_trigger(crate::bots::task_specs::TriggerKind::Timer),
+            Err("permission-denied:remote-persistent-trigger")
+        );
+        assert_eq!(
+            validate_remote_taskspec_trigger(crate::bots::task_specs::TriggerKind::Signal),
+            Err("permission-denied:remote-persistent-trigger")
+        );
+        assert!(
+            validate_remote_taskspec_trigger(crate::bots::task_specs::TriggerKind::Once).is_ok()
+        );
+
+        crate::net::trust::update_node_permissions(
+            &db,
+            "peer-tasks-only",
+            crate::net::protocol::NodePermissions {
+                chat: true,
+                tasks: true,
+                connectors: false,
+                terminal: false,
+            },
+        )
+        .expect("update perms");
+        assert_eq!(
+            check_remote_taskspec_write_perms(&db, "peer-tasks-only"),
+            Ok(false),
+            "peer without connectors must receive allow_connectors=false"
         );
     }
 }
