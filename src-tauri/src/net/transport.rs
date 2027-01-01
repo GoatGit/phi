@@ -3316,6 +3316,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TERMINAL_EXEC => {
+            let term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
             if !peer_can_terminal(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -3374,6 +3375,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .kill_on_drop(true);
             #[cfg(unix)]
             cmd.process_group(0);
+            if term_revoke_rx.has_changed().unwrap_or(false) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:terminal-revoked".into()),
+                };
+            }
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
@@ -3420,18 +3429,17 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
                 (buf, truncated)
             });
-            let stdout_abort = stdout_task.abort_handle();
-            let stderr_abort = stderr_task.abort_handle();
-            let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
-                let status = child.wait().await?;
-                let (out_bytes, out_trunc) = stdout_task.await.unwrap_or_default();
-                let (err_bytes, err_trunc) = stderr_task.await.unwrap_or_default();
-                Ok::<_, std::io::Error>((status, out_bytes, out_trunc, err_bytes, err_trunc))
-            })
+            let wait_res = wait_terminal_exec_child(
+                child,
+                stdout_task,
+                stderr_task,
+                term_revoke_rx,
+                Duration::from_secs(30),
+            )
             .await;
             let elapsed_ms = started.elapsed().as_millis() as i64;
             match wait_res {
-                Ok(Ok((status, out_bytes, out_trunc, err_bytes, err_trunc))) => {
+                Ok((status, out_bytes, out_trunc, err_bytes, err_trunc)) => {
                     let (stdout, _) = truncate_utf8_bytes(&out_bytes, EXEC_CAP);
                     let (stderr, _) = truncate_utf8_bytes(&err_bytes, EXEC_CAP);
                     MeshResponse {
@@ -3447,27 +3455,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         error: None,
                     }
                 }
-                Ok(Err(e)) => {
-                    stdout_abort.abort();
-                    stderr_abort.abort();
-                    MeshResponse {
-                        id: req.id,
-                        ok: false,
-                        payload: json!({}),
-                        error: Some(format!("terminal-spawn-failed:{e}")),
-                    }
-                }
-                Err(_) => {
-                    stdout_abort.abort();
-                    stderr_abort.abort();
-                    kill_child_group(&mut child).await;
-                    MeshResponse {
-                        id: req.id,
-                        ok: false,
-                        payload: json!({}),
-                        error: Some("terminal-timeout".into()),
-                    }
-                }
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
             }
         }
         other => {
@@ -5116,6 +5109,56 @@ pub async fn ping_peer_with_options(
     }
 }
 
+async fn wait_terminal_exec_child(
+    mut child: tokio::process::Child,
+    stdout_task: tokio::task::JoinHandle<(Vec<u8>, bool)>,
+    stderr_task: tokio::task::JoinHandle<(Vec<u8>, bool)>,
+    mut term_revoke_rx: tokio::sync::watch::Receiver<u64>,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, bool, Vec<u8>, bool), String> {
+    let stdout_abort = stdout_task.abort_handle();
+    let stderr_abort = stderr_task.abort_handle();
+    if term_revoke_rx.has_changed().unwrap_or(false) {
+        stdout_abort.abort();
+        stderr_abort.abort();
+        kill_child_group(&mut child).await;
+        let _ = child.wait().await;
+        return Err("permission-denied:terminal-revoked".into());
+    }
+    let sleep = tokio::time::sleep(timeout);
+    tokio::pin!(sleep);
+    let status = tokio::select! {
+        res = child.wait() => match res {
+            Ok(status) => status,
+            Err(e) => {
+                stdout_abort.abort();
+                stderr_abort.abort();
+                kill_child_group(&mut child).await;
+                let _ = child.wait().await;
+                return Err(format!("terminal-spawn-failed:{e}"));
+            }
+        },
+        _ = &mut sleep => {
+            stdout_abort.abort();
+            stderr_abort.abort();
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            return Err("terminal-timeout".into());
+        }
+        changed = term_revoke_rx.changed() => {
+            let _ = changed;
+            stdout_abort.abort();
+            stderr_abort.abort();
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            return Err("permission-denied:terminal-revoked".into());
+        }
+    };
+    let (out_bytes, out_trunc) = stdout_task.await.unwrap_or_default();
+    let (err_bytes, err_trunc) = stderr_task.await.unwrap_or_default();
+    Ok((status, out_bytes, out_trunc, err_bytes, err_trunc))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5698,6 +5741,45 @@ mod tests {
         assert_eq!(
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
             1
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminal_exec_aborts_on_peer_revocation() {
+        let peer_id = "peer-term-revoke-test";
+        let rx = subscribe_peer_watch(peer_terminal_watches(), peer_id).await;
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-lc")
+            .arg("sleep 3")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .process_group(0);
+        let child = cmd.spawn().expect("spawn sleep");
+        let stdout_task = tokio::spawn(async { (Vec::new(), false) });
+        let stderr_task = tokio::spawn(async { (Vec::new(), false) });
+
+        let started = Instant::now();
+        let revoker = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            revoke_peer_terminal_sessions(peer_id).await;
+        });
+
+        let res =
+            wait_terminal_exec_child(child, stdout_task, stderr_task, rx, Duration::from_secs(5))
+                .await;
+        revoker.await.expect("revoker");
+        assert_eq!(
+            res.err().as_deref(),
+            Some("permission-denied:terminal-revoked"),
+            "terminal.exec must abort immediately when peer is revoked"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "abort took too long: {:?}",
+            started.elapsed()
         );
     }
 
