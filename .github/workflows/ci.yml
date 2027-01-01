@@ -25,7 +25,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Check documentation, metadata and tracked local-data paths
@@ -46,7 +46,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Verify credential detection and safe reporting
@@ -67,7 +67,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: subscriptions/bridge/go.mod
           cache-dependency-path: subscriptions/bridge/go.sum
@@ -280,7 +280,7 @@ jobs:
       # 轮换后的 npm 签名密钥（"Cannot find matching keyid"），setup 前就失败了。
       # 版本仍以 package.json 的 packageManager 为唯一来源。
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Get pnpm store directory
         id: pnpm-store
@@ -363,7 +363,7 @@ jobs:
       # 侧车二进制；缺了 build script 会直接失败，cargo fmt/clippy/test 全部过不去。
       # release.yml 也是先 setup-go 再 build，这里是同一个前提。
       - name: Setup Go for the subscription sidecar
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: subscriptions/bridge/go.mod
           cache-dependency-path: subscriptions/bridge/go.sum
@@ -408,7 +408,7 @@ jobs:
       # 只缓存依赖：本仓库的 crate 每次都要重编，缓存它只会让缓存变大、恢复变慢。
       # key 自带 OS、rustc 版本和 Cargo.lock；shared-key 让 WSL2 job 能读到 Windows 这份。
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           shared-key: backend
@@ -427,7 +427,7 @@ jobs:
 
       - name: Set up Python for embedded Ghostty and recovery drills
         if: runner.os == 'macOS' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -493,7 +493,7 @@ jobs:
 
       # 同 backend job：sidecar 二进制缺失时 build script 先失败。
       - name: Setup Go for the subscription sidecar
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: subscriptions/bridge/go.mod
           cache-dependency-path: subscriptions/bridge/go.sum
@@ -516,7 +516,7 @@ jobs:
         run: node scripts/build-sidecar.mjs
 
       - name: Setup WSL2
-        uses: Vampire/setup-wsl@d1da7f2c0322a5ee4f24975344f67fc0f5baf364 # v7
+        uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7
         with:
           distribution: Ubuntu-24.04
           wsl-version: 2
@@ -524,7 +524,7 @@ jobs:
       # 只恢复不保存：这里只编 lib 测试，若由它先存，同 key 的 Windows 缓存就只剩一小半。
       # 完整缓存由 backend 矩阵的 Windows job 保存（同一个 shared-key）。
       - name: Restore Rust dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           shared-key: backend

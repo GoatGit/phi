@@ -1054,10 +1054,7 @@ fn untracked_files(dir: &Path, excludes: &[String]) -> Vec<DiffFile> {
         if path.ends_with('/') || excluded(path, excludes) {
             continue;
         }
-        let added = std::fs::read_to_string(dir.join(path))
-            .map(|content| content.lines().count() as i64)
-            // 二进制 / 读不了：行数记 0，文件本身仍然列出来。
-            .unwrap_or(0);
+        let added = count_untracked_lines(dir, path);
         files.push(DiffFile {
             path: path.to_string(),
             added,
@@ -1066,6 +1063,65 @@ fn untracked_files(dir: &Path, excludes: &[String]) -> Vec<DiffFile> {
         });
     }
     files
+}
+
+fn count_untracked_lines(dir: &Path, rel_str: &str) -> i64 {
+    let rel = Path::new(rel_str);
+    if rel_str.is_empty()
+        || rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return 0;
+    }
+    let joined = dir.join(rel);
+    let Ok(meta) = std::fs::symlink_metadata(&joined) else {
+        return 0;
+    };
+    if !meta.file_type().is_file() || meta.len() > MAX_FILE_VIEW_BYTES as u64 {
+        return 0;
+    }
+    let (Ok(real_dir), Ok(real_path)) =
+        (std::fs::canonicalize(dir), std::fs::canonicalize(&joined))
+    else {
+        return 0;
+    };
+    if !real_path.starts_with(&real_dir) {
+        return 0;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let Ok(file) = opts.open(&real_path) else {
+        return 0;
+    };
+    let Ok(open_meta) = file.metadata() else {
+        return 0;
+    };
+    if !open_meta.is_file() || open_meta.len() > MAX_FILE_VIEW_BYTES as u64 {
+        return 0;
+    }
+    let mut raw = Vec::new();
+    if file
+        .take((MAX_FILE_VIEW_BYTES + 1) as u64)
+        .read_to_end(&mut raw)
+        .is_err()
+        || raw.len() > MAX_FILE_VIEW_BYTES
+    {
+        return 0;
+    }
+    // 二进制 / 非 UTF-8：行数记 0，文件本身仍然列出来。
+    std::str::from_utf8(&raw)
+        .map(|content| content.lines().count() as i64)
+        .unwrap_or(0)
 }
 
 fn excluded(path: &str, excludes: &[String]) -> bool {
@@ -2162,6 +2218,65 @@ mod tests {
                 validate_safe_branch_name(bad).is_err(),
                 "expected branch name {bad:?} to be rejected"
             );
+        }
+    }
+
+    #[test]
+    fn untracked_files_skips_symlink_and_bounds_oversized_file() {
+        let temp = repo();
+        let huge_lines = (MAX_FILE_VIEW_BYTES / 10) + 100;
+        std::fs::write(
+            temp.path().join("huge.log"),
+            "012345678\n".repeat(huge_lines),
+        )
+        .expect("write huge");
+        let base = head(temp.path());
+        #[cfg(unix)]
+        {
+            let target = tempfile::NamedTempFile::new().expect("target");
+            std::fs::write(target.path(), "a\nb\nc\n").expect("write target");
+            std::os::unix::fs::symlink(target.path(), temp.path().join("link.txt"))
+                .expect("symlink");
+            std::os::unix::fs::symlink("/dev/zero", temp.path().join("zero_link"))
+                .expect("zero symlink");
+            let diff = run_diff(
+                Some(&temp.path().to_string_lossy()),
+                Some(&base),
+                "backlog/tasks/task-1.md",
+            );
+            let link_entry = diff
+                .files
+                .iter()
+                .find(|f| f.path == "link.txt")
+                .expect("symlink still listed");
+            assert_eq!(link_entry.added, 0, "symlink must not be read");
+            let zero_entry = diff
+                .files
+                .iter()
+                .find(|f| f.path == "zero_link")
+                .expect("zero symlink still listed");
+            assert_eq!(zero_entry.added, 0, "device symlink must not be read");
+            let huge_entry = diff
+                .files
+                .iter()
+                .find(|f| f.path == "huge.log")
+                .expect("huge file still listed");
+            assert_eq!(huge_entry.added, 0, "oversized file must not be read");
+            let _ = target;
+        }
+        #[cfg(not(unix))]
+        {
+            let diff = run_diff(
+                Some(&temp.path().to_string_lossy()),
+                Some(&base),
+                "backlog/tasks/task-1.md",
+            );
+            let huge_entry = diff
+                .files
+                .iter()
+                .find(|f| f.path == "huge.log")
+                .expect("huge file still listed");
+            assert_eq!(huge_entry.added, 0, "oversized file must not be read");
         }
     }
 }

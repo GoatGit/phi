@@ -1898,10 +1898,11 @@ fn record_pool_connected_service(db: &Database, service: &str) {
     }
 }
 
-/// 仅在内存中读取当前内嵌 OpenConnector 的 loopback runtime_token，绝不序列化到磁盘配置。
-pub(crate) fn embedded_runtime_token() -> Option<String> {
+/// 仅在内存中读取当前内嵌 OpenConnector 的 loopback 端口与 runtime_token，绝不序列化到磁盘配置。
+pub(crate) fn embedded_runtime_credentials() -> Option<(u16, String)> {
     let slot = embedded_slot().lock().ok()?;
-    slot.secrets.as_ref().map(|s| s.runtime_token.clone())
+    let token = slot.secrets.as_ref().map(|s| s.runtime_token.clone())?;
+    Some((slot.port, token))
 }
 
 pub(crate) fn remove_pool_connected_service(db: &Database, service: &str) {

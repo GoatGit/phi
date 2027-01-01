@@ -298,7 +298,9 @@ pub fn compute_next_run_at(expr: &str, base_ms: i64) -> Option<i64> {
     let interval_candidate = raw.strip_prefix("every ").map(str::trim).unwrap_or(&raw);
     if let Some(secs) = parse_duration_secs(interval_candidate) {
         if secs >= 60 {
-            return Some(base_ms + secs * 1000);
+            return secs
+                .checked_mul(1000)
+                .and_then(|ms| base_ms.checked_add(ms));
         }
     }
 
@@ -375,20 +377,20 @@ pub fn is_recurring_expr(expr: &str) -> bool {
 
 fn parse_duration_secs(s: &str) -> Option<i64> {
     let s = s.trim();
-    if s.len() < 2 {
+    let (num_str, factor) = if let Some(rest) = s.strip_suffix('m') {
+        (rest, 60_i64)
+    } else if let Some(rest) = s.strip_suffix('h') {
+        (rest, 3600_i64)
+    } else if let Some(rest) = s.strip_suffix('d') {
+        (rest, 86400_i64)
+    } else {
         return None;
-    }
-    let (num_str, unit) = s.split_at(s.len() - 1);
+    };
     let value: i64 = num_str.trim().parse().ok()?;
     if value <= 0 {
         return None;
     }
-    match unit {
-        "m" => Some(value * 60),
-        "h" => Some(value * 3600),
-        "d" => Some(value * 86400),
-        _ => None,
-    }
+    value.checked_mul(factor)
 }
 
 const SPEC_SELECT: &str = "SELECT id, title, prompt, trigger_kind, pattern, target_kind, target_id,
@@ -1152,6 +1154,7 @@ async fn execute_task_spec_inner(
             spec.max_hops,
             contender_override.as_deref(),
             allow_connectors,
+            true,
         )
         .await
         .map(|res| {
@@ -1744,5 +1747,42 @@ mod tests {
                 panic!("duplicate idempotency_key while running must return Existing")
             }
         }
+    }
+
+    #[test]
+    fn parse_duration_handles_multibyte_utf8_and_overflow_without_panic() {
+        let base_ms = 1_700_000_000_000_i64;
+        for expr in [
+            "30分",
+            "1小时",
+            "every 1小时",
+            "1天",
+            "每周一",
+            "m",
+            "h",
+            "d",
+        ] {
+            assert_eq!(parse_duration_secs(expr), None, "expr={expr}");
+            assert!(
+                !is_recurring_expr(expr) || expr.starts_with("every "),
+                "expr={expr}"
+            );
+        }
+        assert_eq!(compute_next_run_at("every 1小时", base_ms), None);
+        assert_eq!(
+            compute_next_run_at("1小时", base_ms),
+            Some(base_ms + 3_600_000)
+        );
+        assert_eq!(compute_next_run_at("99999999999999999m", base_ms), None);
+        assert_eq!(compute_next_run_at("99999999999999999h", base_ms), None);
+        assert_eq!(compute_next_run_at("99999999999999999d", base_ms), None);
+        assert_eq!(
+            compute_next_run_at("every 15m", base_ms),
+            Some(base_ms + 15 * 60 * 1000)
+        );
+        assert_eq!(
+            compute_next_run_at("2h", base_ms),
+            Some(base_ms + 2 * 3600 * 1000)
+        );
     }
 }
