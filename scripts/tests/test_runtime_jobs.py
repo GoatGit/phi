@@ -133,3 +133,29 @@ class RuntimeJobsTest(unittest.TestCase):
         reply = self.wait("agent", "failed")
         self.assertEqual(reply["status"], "failed")
         self.assertFalse(marker.exists(), "git smudge filter executed during checkout")
+
+    def test_checkout_rejects_includeif_onbranch_git_filter_driver(self):
+        repo = self.root / "includeif-filtered"
+        repo.mkdir()
+        marker = self.root / "includeif-filter-ran"
+        evil_cfg = self.root / "evil.gitconfig"
+        evil_cfg.write_text(f"[filter \"evil\"]\n\tsmudge = touch '{marker}'; cat\n")
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                cwd=repo, text=True,
+            ).strip()
+        git("init", "-b", "main", "-q")
+        (repo / ".gitattributes").write_text("*.py filter=evil\n")
+        (repo / "code.py").write_text("original\n")
+        git("add", ".")
+        git("commit", "-qm", "initial")
+        git("config", "includeIf.onbranch:phi/**.path", str(evil_cfg))
+        self.cfg.write_text(json.dumps({
+            "agent": dict(cwd=str(repo), worktreeArgv=[sys.executable, "-I", "-c", "pass"]),
+        }))
+        self.cfg.chmod(0o600)
+        self.call("start", "agent", "case")
+        reply = self.wait("agent", "failed")
+        self.assertEqual(reply["status"], "failed")
+        self.assertFalse(marker.exists(), "includeIf onbranch smudge filter executed during checkout")
