@@ -5154,8 +5154,28 @@ async fn wait_terminal_exec_child(
             return Err("permission-denied:terminal-revoked".into());
         }
     };
-    let (out_bytes, out_trunc) = stdout_task.await.unwrap_or_default();
-    let (err_bytes, err_trunc) = stderr_task.await.unwrap_or_default();
+    let (out_bytes, out_trunc, err_bytes, err_trunc) = tokio::select! {
+        res = async {
+            let out = stdout_task.await.unwrap_or_default();
+            let err = stderr_task.await.unwrap_or_default();
+            (out.0, out.1, err.0, err.1)
+        } => res,
+        _ = &mut sleep => {
+            stdout_abort.abort();
+            stderr_abort.abort();
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            return Err("terminal-timeout".into());
+        }
+        changed = term_revoke_rx.changed() => {
+            let _ = changed;
+            stdout_abort.abort();
+            stderr_abort.abort();
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            return Err("permission-denied:terminal-revoked".into());
+        }
+    };
     Ok((status, out_bytes, out_trunc, err_bytes, err_trunc))
 }
 
@@ -5780,6 +5800,73 @@ mod tests {
             started.elapsed() < Duration::from_secs(2),
             "abort took too long: {:?}",
             started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminal_exec_timeout_and_revoke_fire_when_grandchild_holds_pipes() {
+        let spawn_holder = || {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.arg("-lc")
+                .arg("sleep 10 & echo spawned")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .process_group(0);
+            let mut child = cmd.spawn().expect("spawn holder");
+            let stdout = child.stdout.take().expect("stdout");
+            let stderr = child.stderr.take().expect("stderr");
+            let stdout_task = tokio::spawn(async move {
+                let mut reader = stdout;
+                let mut buf = Vec::new();
+                let _ = tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut buf).await;
+                (buf, false)
+            });
+            let stderr_task = tokio::spawn(async move {
+                let mut reader = stderr;
+                let mut buf = Vec::new();
+                let _ = tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut buf).await;
+                (buf, false)
+            });
+            (child, stdout_task, stderr_task)
+        };
+
+        // 1. Timeout must still fire even after parent shell exits while grandchild holds pipes.
+        let peer_id = "peer-term-pipe-timeout";
+        let rx = subscribe_peer_watch(peer_terminal_watches(), peer_id).await;
+        let (child, out_t, err_t) = spawn_holder();
+        let started = Instant::now();
+        let res =
+            wait_terminal_exec_child(child, out_t, err_t, rx, Duration::from_millis(200)).await;
+        assert_eq!(res.err().as_deref(), Some("terminal-timeout"));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
+
+        // 2. Peer revocation must also cancel the open-pipe drain.
+        let peer_rev = "peer-term-pipe-revoke";
+        let rx_rev = subscribe_peer_watch(peer_terminal_watches(), peer_rev).await;
+        let (child2, out_t2, err_t2) = spawn_holder();
+        let revoker = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            revoke_peer_terminal_sessions(peer_rev).await;
+        });
+        let started_rev = Instant::now();
+        let res_rev =
+            wait_terminal_exec_child(child2, out_t2, err_t2, rx_rev, Duration::from_secs(5)).await;
+        revoker.await.expect("revoker");
+        assert_eq!(
+            res_rev.err().as_deref(),
+            Some("permission-denied:terminal-revoked")
+        );
+        assert!(
+            started_rev.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started_rev.elapsed()
         );
     }
 
