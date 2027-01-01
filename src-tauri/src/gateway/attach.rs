@@ -537,8 +537,13 @@ pub async fn disconnect_local(state: &AppState, app_id: &str) -> Result<(), Stri
         )
         .err()
     };
-    let restore_error = (!restore_errors.is_empty())
-        .then(|| format!("恢复 {} 原配置失败（已保留未恢复快照）: {}", spec.label, restore_errors.join("; ")));
+    let restore_error = (!restore_errors.is_empty()).then(|| {
+        format!(
+            "恢复 {} 原配置失败（已保留未恢复快照）: {}",
+            spec.label,
+            restore_errors.join("; ")
+        )
+    });
     let mut removal_error = None;
     if state
         .db
@@ -551,7 +556,11 @@ pub async fn disconnect_local(state: &AppState, app_id: &str) -> Result<(), Stri
         }
     }
     log::info!("[GATEWAY] {} 退出路由", spec.id);
-    if let Some(error) = restore_error.or(record_error).or(remove_error).or(removal_error) {
+    if let Some(error) = restore_error
+        .or(record_error)
+        .or(remove_error)
+        .or(removal_error)
+    {
         return Err(error);
     }
     Ok(())
