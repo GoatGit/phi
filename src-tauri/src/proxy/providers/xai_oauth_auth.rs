@@ -956,20 +956,15 @@ fn validate_xai_endpoint(value: &str) -> Result<(), XaiOAuthError> {
 async fn read_json_response(
     response: reqwest::Response,
 ) -> Result<serde_json::Value, XaiOAuthError> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_OAUTH_RESPONSE_BYTES as u64)
-    {
-        return Err(XaiOAuthError::ParseError(
-            "OAuth 响应超过大小限制".to_string(),
-        ));
-    }
-    let bytes = response.bytes().await?;
-    if bytes.len() > MAX_OAUTH_RESPONSE_BYTES {
-        return Err(XaiOAuthError::ParseError(
-            "OAuth 响应超过大小限制".to_string(),
-        ));
-    }
+    let bytes = crate::proxy::hyper_client::ProxyResponse::Reqwest(response)
+        .bytes_with_limit(MAX_OAUTH_RESPONSE_BYTES)
+        .await
+        .map_err(|err| match err {
+            crate::proxy::error::ProxyError::ResponseBodyTooLarge(_) => {
+                XaiOAuthError::ParseError("OAuth 响应超过大小限制".to_string())
+            }
+            other => XaiOAuthError::NetworkError(other.to_string()),
+        })?;
     serde_json::from_slice(&bytes)
         .map_err(|_| XaiOAuthError::ParseError("OAuth 响应不是有效 JSON".to_string()))
 }
@@ -1351,5 +1346,56 @@ mod tests {
         assert!(manager.list_accounts().await.is_empty());
         assert!(manager.access_tokens.read().await.is_empty());
         assert!(!data_dir.path().join("xai_oauth_auth.json").exists());
+    }
+
+    #[tokio::test]
+    async fn read_json_response_aborts_chunked_oversized_body() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let written = Arc::new(AtomicUsize::new(0));
+        let written_server = Arc::clone(&written);
+
+        tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut req_buf = [0u8; 1024];
+            let _ = socket.read(&mut req_buf).await;
+            let header = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+            if socket.write_all(header).await.is_err() {
+                return;
+            }
+            let chunk = vec![b'a'; 16 * 1024];
+            let chunk_header = format!("{:x}\r\n", chunk.len());
+            for _ in 0..128 {
+                if socket.write_all(chunk_header.as_bytes()).await.is_err()
+                    || socket.write_all(&chunk).await.is_err()
+                    || socket.write_all(b"\r\n").await.is_err()
+                {
+                    break;
+                }
+                written_server.fetch_add(chunk.len(), Ordering::Relaxed);
+                tokio::task::yield_now().await;
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+
+        let response = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{port}/oauth"))
+            .send()
+            .await
+            .unwrap();
+        let err = read_json_response(response).await.unwrap_err();
+        assert!(matches!(err, XaiOAuthError::ParseError(_)));
+        assert!(
+            written.load(Ordering::Relaxed) < 1024 * 1024,
+            "chunked response should abort before writing 1 MiB, wrote {}",
+            written.load(Ordering::Relaxed)
+        );
     }
 }
