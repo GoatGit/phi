@@ -22,6 +22,8 @@ const MEMORY_DIR: &str = ".phi/agents";
 const ARCHIVE: &str = "memory.archive.md";
 const MEMORY: &str = "memory.md";
 const PERSONA: &str = "persona.md";
+/// 单份记忆文件读取上限，避免超大文件或设备节点拖垮内存与提示词。
+pub(crate) const MAX_MEMORY_READ_BYTES: u64 = 1024 * 1024;
 
 /// 智能体 id → 目录名。只保留 `[a-z0-9-]`：id 来自界面输入，它不能变成路径穿越。
 pub(crate) fn slug(agent_id: &str) -> String {
@@ -45,21 +47,125 @@ pub(crate) fn dir(root: &str, agent_id: &str) -> PathBuf {
     Path::new(root).join(MEMORY_DIR).join(slug(agent_id))
 }
 
+/// 逐级校验 `.phi`、`.phi/agents`、`.phi/agents/<slug>` 非软链且规范化路径严格落在 `root` 内。
+pub(crate) fn checked_dir(root: &str, agent_id: &str) -> Result<PathBuf, String> {
+    let root_path = Path::new(root);
+    let root_canon = std::fs::canonicalize(root_path).map_err(|e| format!("memory-root:{e}"))?;
+    let agent_slug = slug(agent_id);
+    let components = [".phi", "agents", agent_slug.as_str()];
+    let mut cur = root_path.to_path_buf();
+    let mut check_existing = true;
+    for comp in components {
+        cur.push(comp);
+        if !check_existing {
+            continue;
+        }
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!("memory-symlink-rejected:{}", cur.display()));
+                }
+                if !meta.is_dir() {
+                    return Err(format!("memory-dir-invalid:{}", cur.display()));
+                }
+                let canon = std::fs::canonicalize(&cur).map_err(|e| format!("memory-path:{e}"))?;
+                if !canon.starts_with(&root_canon) {
+                    return Err(format!("memory-path-escape:{}", cur.display()));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                check_existing = false;
+            }
+            Err(e) => return Err(format!("memory-path:{e}")),
+        }
+    }
+    Ok(cur)
+}
+
+/// 校验目标记忆文件及其所有父目录非软链、非特殊文件且规范化路径严格落在 `root` 内。
+pub(crate) fn checked_file(root: &str, agent_id: &str, file_name: &str) -> Result<PathBuf, String> {
+    if file_name.is_empty()
+        || file_name == "."
+        || file_name == ".."
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains('\0')
+    {
+        return Err("memory-invalid-filename".into());
+    }
+    let root_canon = std::fs::canonicalize(root).map_err(|e| format!("memory-root:{e}"))?;
+    let path = checked_dir(root, agent_id)?.join(file_name);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("memory-symlink-rejected:{}", path.display()));
+            }
+            if !meta.is_file() {
+                return Err(format!("memory-not-regular-file:{}", path.display()));
+            }
+            let canon = std::fs::canonicalize(&path).map_err(|e| format!("memory-path:{e}"))?;
+            if !canon.starts_with(&root_canon) {
+                return Err(format!("memory-path-escape:{}", path.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("memory-path:{e}")),
+    }
+    Ok(path)
+}
+
+fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("memory-read:{e}")),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(format!("memory-symlink-rejected:{}", path.display()));
+    }
+    if !meta.is_file() {
+        return Err(format!("memory-not-regular-file:{}", path.display()));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!("memory-file-too-large:{}", path.display()));
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("memory-read:{e}"))?;
+    let open_meta = file.metadata().map_err(|e| format!("memory-read:{e}"))?;
+    if !open_meta.is_file() || open_meta.len() > max_bytes {
+        return Err(format!("memory-file-too-large:{}", path.display()));
+    }
+    let mut buf = Vec::new();
+    let n = file
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("memory-read:{e}"))?;
+    if (n as u64) > max_bytes {
+        return Err(format!("memory-file-too-large:{}", path.display()));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|e| format!("memory-utf8:{e}"))
+}
+
 pub(crate) fn read_persona(root: &str, agent_id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(dir(root, agent_id).join(PERSONA)).ok()?;
+    let path = checked_file(root, agent_id, PERSONA).ok()?;
+    let text = read_file_bounded(&path, MAX_MEMORY_READ_BYTES).ok()??;
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 /// 读 `memory.md`（不截断）。注入时按上限取尾部，见 [`injection`]。
 pub(crate) fn read_memory(root: &str, agent_id: &str) -> Option<String> {
-    let text = std::fs::read_to_string(dir(root, agent_id).join(MEMORY)).ok()?;
+    let path = checked_file(root, agent_id, MEMORY).ok()?;
+    let text = read_file_bounded(&path, MAX_MEMORY_READ_BYTES).ok()??;
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 pub(crate) fn write_persona(root: &str, agent_id: &str, text: &str) -> Result<(), String> {
-    write_file(&dir(root, agent_id).join(PERSONA), text)
+    let path = checked_file(root, agent_id, PERSONA)?;
+    write_file(&path, text)
 }
 
 /// 拼进派发提示词的那一段（R-MEM-2）。
@@ -125,10 +231,12 @@ pub(crate) fn append(
     lesson: &Lesson<'_>,
     limit: usize,
 ) -> Result<String, String> {
-    let directory = dir(root, agent_id);
+    let directory = checked_dir(root, agent_id)?;
+    let path = checked_file(root, agent_id, MEMORY)?;
+    let archive_path = checked_file(root, agent_id, ARCHIVE)?;
+    let current = read_file_bounded(&path, MAX_MEMORY_READ_BYTES)?.unwrap_or_default();
+    let mut previous = read_file_bounded(&archive_path, MAX_MEMORY_READ_BYTES)?.unwrap_or_default();
     std::fs::create_dir_all(&directory).map_err(|error| format!("memory-dir:{error}"))?;
-    let path = directory.join(MEMORY);
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
     // 文件头单独一行：归档按 `## ` 切块，第一块永远是头，不能是「最旧的那条经验」，
     // 否则最旧的一条会被当成头永远留着，归档里永远看不到它（R-MEM-4）。
     let mut next = if current.trim().is_empty() {
@@ -157,8 +265,6 @@ pub(crate) fn append(
     let (kept, archived) = split_for_limit(&next, limit);
     write_file(&path, &kept)?;
     if !archived.trim().is_empty() {
-        let archive_path = directory.join(ARCHIVE);
-        let mut previous = std::fs::read_to_string(&archive_path).unwrap_or_default();
         if !previous.is_empty() && !previous.ends_with('\n') {
             previous.push('\n');
         }
@@ -316,5 +422,69 @@ mod tests {
         let injected = injection(&root, "engineer", 500).expect("injection");
         assert!(injected.contains("TASK-5"));
         assert!(!injected.contains("TASK-0"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_and_oversized_memory_files_are_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let ws = temp();
+        let outside = temp();
+        let secret = outside.path().join("secret.md");
+        std::fs::write(&secret, "TOP_SECRET").expect("secret");
+        let root = ws.path().to_string_lossy().into_owned();
+
+        // 1. 软链文件 persona.md 指向外部文件
+        let agent_dir = dir(&root, "lead");
+        std::fs::create_dir_all(&agent_dir).expect("mkdir");
+        symlink(&secret, agent_dir.join(PERSONA)).expect("symlink persona");
+        assert!(
+            read_persona(&root, "lead").is_none(),
+            "symlinked persona.md must not be read"
+        );
+        assert!(
+            write_persona(&root, "lead", "overwrite").is_err(),
+            "symlinked persona.md must not be written"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&secret).expect("read secret"),
+            "TOP_SECRET"
+        );
+
+        // 2. 软链父目录 .phi/agents/symlead 指向外部目录
+        let agents_root = ws.path().join(MEMORY_DIR);
+        symlink(outside.path(), agents_root.join("symlead")).expect("symlink dir");
+        std::fs::write(outside.path().join(MEMORY), "OUTSIDE_MEM").expect("outside mem");
+        assert!(
+            read_memory(&root, "symlead").is_none(),
+            "memory under symlinked parent dir must not be read"
+        );
+        assert!(
+            append(
+                &root,
+                "symlead",
+                &Lesson {
+                    task_id: "T-1",
+                    text: "evil",
+                },
+                0,
+            )
+            .is_err(),
+            "append under symlinked parent dir must fail"
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.path().join(MEMORY)).expect("read outside"),
+            "OUTSIDE_MEM"
+        );
+
+        // 3. 超大文件（> 1 MiB）不得读入内存
+        let big_dir = dir(&root, "bigbot");
+        std::fs::create_dir_all(&big_dir).expect("mkdir big");
+        std::fs::write(big_dir.join(PERSONA), vec![b'a'; 1024 * 1024 + 16]).expect("write big");
+        assert!(
+            read_persona(&root, "bigbot").is_none(),
+            "oversized persona.md must be rejected"
+        );
     }
 }
