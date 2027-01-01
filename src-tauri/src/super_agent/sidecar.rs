@@ -985,10 +985,61 @@ impl<'a> Session<'a> {
     }
 }
 
+const MAX_EXCERPT_BYTES: u64 = 64 * 1024;
+
 /// 卡片正文摘要。读不到就返回 None：摘要缺失不该让一次 episode 失败。
 fn read_excerpt(candidate: &Candidate) -> Option<String> {
-    let path = Path::new(&candidate.root).join(&candidate.file);
-    let text = std::fs::read_to_string(path).ok()?;
+    use std::io::Read as _;
+
+    let raw_file = candidate.file.trim().replace('\\', "/");
+    if raw_file.is_empty() {
+        return None;
+    }
+    let rel = Path::new(&raw_file);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return None;
+    }
+    let root = Path::new(&candidate.root);
+    let joined = root.join(rel);
+    if !std::fs::symlink_metadata(&joined)
+        .ok()?
+        .file_type()
+        .is_file()
+    {
+        return None;
+    }
+    let real_root = std::fs::canonicalize(root).ok()?;
+    let real_path = std::fs::canonicalize(&joined).ok()?;
+    if !real_path.starts_with(&real_root) {
+        return None;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts.open(&real_path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut buf = Vec::new();
+    file.take(MAX_EXCERPT_BYTES).read_to_end(&mut buf).ok()?;
+    let text = match std::str::from_utf8(&buf) {
+        Ok(s) => s,
+        Err(e) if e.error_len().is_none() => std::str::from_utf8(&buf[..e.valid_up_to()]).ok()?,
+        Err(_) => return None,
+    };
     let text = text.trim();
     if text.is_empty() {
         return None;
@@ -1644,5 +1695,53 @@ mod tests {
         // 有标题的那张被派发；没标题的那张转人工问一句。
         assert_eq!(outcome.decisions.decisions[0].action, Action::Dispatch);
         assert_eq!(outcome.decisions.decisions[1].action, Action::Ask);
+    }
+
+    #[test]
+    fn read_excerpt_blocks_traversal_symlink_and_bounds_large_file() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let root = base.path().join("workspace");
+        std::fs::create_dir_all(root.join("backlog/tasks")).expect("mkdir");
+        let secret = base.path().join("secret.md");
+        std::fs::write(&secret, "SECRET_EXCERPT_242").expect("secret");
+
+        let make_cand = |file: String| Candidate {
+            root: root.to_string_lossy().to_string(),
+            file,
+            ..candidate("TASK-1", "title")
+        };
+
+        assert_eq!(read_excerpt(&make_cand("../secret.md".into())), None);
+        assert_eq!(
+            read_excerpt(&make_cand(secret.to_string_lossy().to_string())),
+            None
+        );
+        #[cfg(unix)]
+        {
+            let link = root.join("backlog/tasks/link.md");
+            std::os::unix::fs::symlink(&secret, &link).expect("symlink");
+            assert_eq!(
+                read_excerpt(&make_cand("backlog/tasks/link.md".into())),
+                None
+            );
+        }
+
+        let big = root.join("backlog/tasks/big.md");
+        let mut content = String::from("hello task\n");
+        content.push_str(&"x".repeat(2 * 1024 * 1024));
+        std::fs::write(&big, content).expect("big");
+        let excerpt =
+            read_excerpt(&make_cand("backlog/tasks/big.md".into())).expect("valid prefix");
+        assert!(excerpt.starts_with("hello task"));
+        assert!(excerpt.chars().count() <= BODY_EXCERPT);
+
+        let utf8_edge = root.join("backlog/tasks/utf8.md");
+        let mut edge = "a".repeat(65_535);
+        edge.push('中');
+        edge.push_str("tail");
+        std::fs::write(&utf8_edge, edge).expect("utf8 edge");
+        let edge_excerpt =
+            read_excerpt(&make_cand("backlog/tasks/utf8.md".into())).expect("utf8 boundary safe");
+        assert_eq!(edge_excerpt.chars().count(), BODY_EXCERPT);
     }
 }
