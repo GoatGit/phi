@@ -61,7 +61,8 @@ export function LocalCmdConfirmBar({
             <Terminal className="h-3.5 w-3.5 shrink-0 text-action" />
             <span>{t("bots.localCmd.confirmTitle")}</span>
           </div>
-          <code className="block truncate rounded bg-subtle px-2 py-1 font-mono text-[11.5px] text-fg-1">
+          {/* 禁止单行截断：确认前必须能完整审阅含空白填充的命令尾部 */}
+          <code className="block max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-subtle px-2 py-1 font-mono text-[11.5px] text-fg-1">
             $ {command}
           </code>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-fg-3">

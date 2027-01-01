@@ -847,3 +847,69 @@ fn subdirect_groups_with_same_subscription_name_do_not_clash_in_validate_aliases
     c.groups = vec![g1, g2];
     assert!(validate_aliases(&c).is_ok());
 }
+
+#[test]
+fn request_model_is_prioritized_before_attempt_limit_in_plan() {
+    let mut c: Catalog = serde_json::from_value(json!({
+        "revision": 7,
+        "suppliers": [
+            {"id":"a","name":"A","endpoint":{"protocol":"openai_chat","baseUrl":"https://a.invalid"},"models":["gpt-5"]},
+            {"id":"b","name":"B","endpoint":{"protocol":"openai_chat","baseUrl":"https://b.invalid"},"models":["claude-x"]}
+        ],
+        "policies": [],
+        "groups": [{
+            "id":"root","name":"Root","appIds":["codex"],
+            "failover": false, "maxAttempts": 1,
+            "members":[
+                {"id":"m1","supplierId":"a","model":"gpt-5","weight":1},
+                {"id":"m2","supplierId":"b","model":"claude-x","weight":1}
+            ]
+        }]
+    }))
+    .unwrap();
+    let mut p = group_policy(&c, "codex", "root", "").unwrap();
+    p.request_model = "claude-x".into();
+    let rt = Runtime::default();
+    let decision = rt.plan(&c, &p, None, vec![], false).unwrap();
+    let first_avail = decision
+        .candidates
+        .iter()
+        .find(|cand| cand.available)
+        .expect("at least one available candidate");
+    assert_eq!(first_avail.model, "claude-x");
+    assert_eq!(first_avail.supplier_id, "b");
+    assert_eq!(
+        decision
+            .candidates
+            .iter()
+            .find(|cand| cand.model == "gpt-5")
+            .map(|cand| (cand.available, cand.reason.as_str())),
+        Some((false, "attempt_limit"))
+    );
+
+    // 4 members with default max_attempts = 3, requesting the 4th member
+    c = serde_json::from_value(json!({
+        "revision": 8,
+        "suppliers": [
+            {"id":"a","name":"A","endpoint":{"protocol":"openai_chat","baseUrl":"https://a.invalid"},"models":["model-1","model-2","model-3","model-4"]}
+        ],
+        "policies": [],
+        "groups": [{
+            "id":"root","name":"Root","appIds":["codex"],
+            "failover": true, "maxAttempts": 3,
+            "members":[
+                {"id":"m1","supplierId":"a","model":"model-1","weight":1},
+                {"id":"m2","supplierId":"a","model":"model-2","weight":1},
+                {"id":"m3","supplierId":"a","model":"model-3","weight":1},
+                {"id":"m4","supplierId":"a","model":"model-4","weight":1}
+            ]
+        }]
+    }))
+    .unwrap();
+    let mut p4 = group_policy(&c, "codex", "root", "").unwrap();
+    p4.request_model = "model-4".into();
+    let rt4 = Runtime::default();
+    let d4 = rt4.plan(&c, &p4, None, vec![], false).unwrap();
+    let first4 = d4.candidates.iter().find(|cand| cand.available).unwrap();
+    assert_eq!(first4.model, "model-4");
+}
