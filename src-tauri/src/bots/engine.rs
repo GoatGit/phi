@@ -1908,7 +1908,6 @@ pub(crate) async fn invoke_bot_chat_inner(
 /// 同一个群组可在同一对话流中随时切换 `@点名`、同题竞跑或自动接力；
 /// `continue_relay == true` 时固定按 `GroupMode::Relay` 续跑。
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub async fn send_message(
     app: &tauri::AppHandle,
     db: &Database,
@@ -2034,7 +2033,8 @@ async fn send_message_with_attachments_impl(
     .await
     .unwrap_or((None, None, None));
 
-    let mut settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
+    let mut settings =
+        ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
     if !allow_connectors {
         for agent in &mut settings.agents {
             enforce_remote_connector_policy(agent, false);
