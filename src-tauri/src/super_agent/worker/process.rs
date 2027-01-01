@@ -275,7 +275,11 @@ fn kill_pid(pid: u32, expected_start: Option<u64>) -> Result<(), String> {
         return Err(format!("process-kill-refused:{pid}"));
     }
     let Some(expected) = expected_start else {
-        // 缺少可验证的进程启动时间时不盲杀，防 PID 复用误伤无关进程或进程组。
+        // 缺少可验证的进程启动时间时不盲杀，防 PID 复用误伤无关进程或进程组；
+        // 若 PID 仍存活，显式报错，禁止静默 Ok(()) 导致误删归属记录与释放租约。
+        if pid_alive(pid) {
+            return Err(format!("process-cancel-unverified:{pid}"));
+        }
         return Ok(());
     };
     let mut system = System::new();
@@ -536,6 +540,24 @@ mod tests {
         assert!(
             matches!(probe_process(&session_id, Some(pid)), WorkerState::Exited(code) if code != 0),
             "被终止的子进程不能被当成 0 退出码"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_process_refuses_silent_noop_when_untracked_pid_is_alive() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 30"])
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let err = cancel_process("untracked-after-restart", Some(pid))
+            .expect_err("unverified live PID must return error instead of silent Ok");
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            err.contains("process-cancel-unverified"),
+            "unexpected error: {err}"
         );
     }
 }

@@ -229,6 +229,16 @@ impl Database {
         if secret.len() != 64 || id.len() != 36 {
             return Ok(None);
         }
+        self.revalidate_binding(id, &verifier(token))
+    }
+
+    /// Re-check a binding's stored verifier and enabled state on long-lived connections,
+    /// returning the latest persisted policy (`allowed_groups`, `project_id`, etc.).
+    pub fn revalidate_binding(
+        &self,
+        id: &str,
+        expected_verifier: &str,
+    ) -> Result<Option<Binding>, AppError> {
         let conn = lock_conn!(self.conn);
         let row: Option<(String, String)> = conn
             .query_row(
@@ -241,12 +251,16 @@ impl Database {
         let Some((expected, payload)) = row else {
             return Ok(None);
         };
-        if !equal(&expected, &verifier(token)) {
+        if !equal(&expected, expected_verifier) {
             return Ok(None);
         }
         let binding: Binding = serde_json::from_str(&payload).map_err(error)?;
         Ok(binding.enabled.then_some(binding))
     }
+}
+
+pub(crate) fn binding_verifier(token: &str) -> String {
+    verifier(token)
 }
 #[cfg(test)]
 mod tests {
