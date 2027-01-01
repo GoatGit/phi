@@ -58,6 +58,7 @@ pub(crate) fn read_memory(root: &str, agent_id: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn write_persona(root: &str, agent_id: &str, text: &str) -> Result<(), String> {
     write_file(&dir(root, agent_id).join(PERSONA), text)
 }
