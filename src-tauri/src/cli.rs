@@ -16,7 +16,7 @@ use crate::daemon::{
     read_configured_gateway_endpoint, run_foreground, run_gateway_foreground, start_detached,
     stop_daemon, DEFAULT_DAEMON_PORT,
 };
-use crate::super_agent::control::{endpoint, tools};
+use crate::super_agent::control::{cli_endpoint, endpoint, tools};
 
 /// `phi daemon` 子命令解析结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -513,12 +513,18 @@ fn caller() -> String {
     std::env::var("PHI_CALLER").unwrap_or_else(|_| "cli:phi".into())
 }
 
+fn mcp_caller() -> String {
+    std::env::var("PHI_CALLER").unwrap_or_default()
+}
+
 /// 控制面地址、令牌与一个当前线程的运行时。
 ///
 /// 刻意不用 `reqwest::blocking`：那会再拉一套独立的运行时；这里只是把
 /// 一次性的请求放进同一个 runtime 里跑完就丢。
-fn client() -> Result<(String, String, reqwest::Client, tokio::runtime::Runtime), String> {
-    let (port, token) = endpoint().ok_or_else(|| {
+fn client_with(
+    pair: Option<(u16, String)>,
+) -> Result<(String, String, reqwest::Client, tokio::runtime::Runtime), String> {
+    let (port, token) = pair.ok_or_else(|| {
         "phi 的控制面没有在运行：先在 phi 设置里打开「控制面」，或确认 phi 已经启动".to_string()
     })?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -534,7 +540,7 @@ fn client() -> Result<(String, String, reqwest::Client, tokio::runtime::Runtime)
 }
 
 fn call(tool: &str, arguments: Value) -> Result<Value, String> {
-    let (base, token, client, runtime) = client()?;
+    let (base, token, client, runtime) = client_with(cli_endpoint())?;
     let response = runtime.block_on(async {
         client
             .post(format!("{base}/control"))
@@ -596,7 +602,7 @@ fn interpret_response(status: u16, body: &str) -> Result<Value, String> {
 fn serve_stdio() -> i32 {
     use std::io::{BufRead, Write};
 
-    let (base, token, client, runtime) = match client() {
+    let (base, token, client, runtime) = match client_with(endpoint()) {
         Ok(parts) => parts,
         Err(error) => {
             eprintln!("{error}");
@@ -610,15 +616,19 @@ fn serve_stdio() -> i32 {
         if line.trim().is_empty() {
             continue;
         }
+        let caller_id = mcp_caller();
         let response = runtime.block_on(async {
-            client
+            let req = client
                 .post(format!("{base}/mcp"))
                 .header("x-phi-token", token.clone())
-                .header("x-phi-caller", caller())
                 .header("content-type", "application/json")
-                .body(line.clone())
-                .send()
-                .await
+                .body(line.clone());
+            let req = if caller_id.trim().is_empty() {
+                req
+            } else {
+                req.header("x-phi-caller", caller_id)
+            };
+            req.send().await
         });
         let req_id = serde_json::from_str::<Value>(&line)
             .ok()

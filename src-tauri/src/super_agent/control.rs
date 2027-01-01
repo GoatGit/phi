@@ -313,7 +313,7 @@ pub(crate) fn denied(tool: &str) -> Option<&'static str> {
 enum TokenTier {
     /// 共享 `control_token`：调用方自报身份，不可信为 `cli`，写操作计入共享令牌桶。
     Shared,
-    /// 仅写入本机 0600 `control.json` 的 `cliToken`：供本地 CLI 使用。
+    /// 仅写入本机 0600 `control-cli.json` 的 `cliToken`：供本地 CLI 使用。
     Cli,
 }
 
@@ -548,8 +548,6 @@ fn charge_write_with_auth(
                 minutes, tool
             ));
         }
-        let _ = db.record_control_write(&caller.kind, &caller.id, now);
-        return Ok(());
     }
     let since = if caller.kind == "run" {
         db.router_runs()
@@ -952,25 +950,38 @@ struct Running {
     handle: tauri::async_runtime::JoinHandle<()>,
 }
 
-/// 控制面写下的连接信息，给 `phi task` / `phi mcp` 用。
+/// 控制面写下的连接信息，给 `phi mcp` 等共享令牌调用方用。
 ///
-/// 放配置目录、权限 0600：它相当于同机通行证。不写进 sqlite 是因为命令行与
-/// stdio 子进程要读到它，而那时候没有 `Database` 句柄。
+/// 放配置目录、权限 0600：仅包含共享 `token`，绝不暴露 `cliToken`。
 fn endpoint_path() -> std::path::PathBuf {
     crate::config::get_app_config_dir().join("control.json")
 }
 
-pub fn endpoint() -> Option<(u16, String)> {
-    let raw = std::fs::read_to_string(endpoint_path()).ok()?;
-    let value: Value = serde_json::from_str(&raw).ok()?;
+/// 本机 CLI 专用连接信息（含独立 `cliToken`，权限 0600），与共享 `control.json` 分离。
+fn cli_endpoint_path() -> std::path::PathBuf {
+    crate::config::get_app_config_dir().join("control-cli.json")
+}
+
+fn parse_endpoint_field(raw: &str, token_key: &str) -> Option<(u16, String)> {
+    let value: Value = serde_json::from_str(raw).ok()?;
     let raw_port = value.get("port").and_then(Value::as_u64)?;
     let port = u16::try_from(raw_port).ok()?;
-    let token = value
-        .get("cliToken")
-        .or_else(|| value.get("token"))
-        .and_then(Value::as_str)?
-        .to_string();
+    let token = value.get(token_key).and_then(Value::as_str)?.to_string();
     (port > 0 && !token.is_empty()).then_some((port, token))
+}
+
+fn parse_shared_endpoint(raw: &str) -> Option<(u16, String)> {
+    parse_endpoint_field(raw, "token")
+}
+
+pub fn endpoint() -> Option<(u16, String)> {
+    let raw = std::fs::read_to_string(endpoint_path()).ok()?;
+    parse_shared_endpoint(&raw)
+}
+
+pub fn cli_endpoint() -> Option<(u16, String)> {
+    let raw = std::fs::read_to_string(cli_endpoint_path()).ok()?;
+    parse_endpoint_field(&raw, "cliToken")
 }
 
 /// 按设置启动或停掉控制面。设置保存后、应用启动时各调一次。
@@ -980,8 +991,10 @@ pub fn restart(app: &tauri::AppHandle, settings: &RouterSettings) {
         running.handle.abort();
     }
     let path = endpoint_path();
+    let cli_path = cli_endpoint_path();
     if !settings.control_enabled {
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&cli_path);
         return;
     }
     let token = if settings.control_token.trim().is_empty() {
@@ -1005,9 +1018,15 @@ pub fn restart(app: &tauri::AppHandle, settings: &RouterSettings) {
     while cli_token == token {
         cli_token = uuid::Uuid::new_v4().to_string();
     }
-    let display = json!({ "port": port, "token": token, "cliToken": cli_token });
-    if let Err(error) = write_endpoint(&path, &display.to_string()) {
+    let shared_display = json!({ "port": port, "token": token });
+    if let Err(error) = write_endpoint(&path, &shared_display.to_string()) {
         log::error!("control endpoint write failed: {error}");
+        return;
+    }
+    let cli_display = json!({ "port": port, "cliToken": cli_token });
+    if let Err(error) = write_endpoint(&cli_path, &cli_display.to_string()) {
+        log::error!("control cli endpoint write failed: {error}");
+        let _ = std::fs::remove_file(&path);
         return;
     }
     let app = app.clone();
@@ -1171,10 +1190,11 @@ fn resolve_http_caller(
     if tier == TokenTier::Shared && caller.kind == "cli" {
         return Err(CallerError::CliForbidden);
     }
+    let is_trusted_cli = tier == TokenTier::Cli && caller.kind == "cli";
     Ok(CallerAuth {
         caller,
-        trusted_cli: tier == TokenTier::Cli,
-        identity_bound: tier == TokenTier::Cli,
+        trusted_cli: is_trusted_cli,
+        identity_bound: is_trusted_cli,
     })
 }
 
@@ -1858,5 +1878,29 @@ mod tests {
         let cli_auth = resolve_http_caller(cli_tier, &cli_headers, None).expect("cli auth");
         assert!(cli_auth.trusted_cli && cli_auth.identity_bound);
         assert_eq!(cli_auth.caller.kind, "cli");
+
+        // 非 cli caller 即使持 cliToken 也不得获得 trusted_cli 或 identity_bound
+        let mut agent_headers = axum::http::HeaderMap::new();
+        agent_headers.insert(
+            "x-phi-token",
+            axum::http::HeaderValue::from_static("cli-tok"),
+        );
+        agent_headers.insert(
+            "x-phi-caller",
+            axum::http::HeaderValue::from_static("agent:bot-1"),
+        );
+        let agent_auth = resolve_http_caller(TokenTier::Cli, &agent_headers, None)
+            .expect("agent caller with cli token");
+        assert!(
+            !agent_auth.trusted_cli && !agent_auth.identity_bound,
+            "agent caller must not receive trusted_cli or identity_bound"
+        );
+
+        // shared endpoint 解析绝不回落到 cliToken
+        let endpoint_json = json!({ "port": 15822, "token": "shared-tok", "cliToken": "cli-tok" });
+        assert_eq!(
+            parse_shared_endpoint(&endpoint_json.to_string()),
+            Some((15822, "shared-tok".to_string()))
+        );
     }
 }
