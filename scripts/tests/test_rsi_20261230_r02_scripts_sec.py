@@ -66,16 +66,63 @@ class ScriptsSecurity20261230Test(unittest.TestCase):
             )
             cfg = base / "cloud.json"
             cfg.write_text(json.dumps({
-                "targets": {
-                    "proj": {
-                        "repo": str(repo),
-                        "files": ["app.py"],
-                        "check": ["/bin/true"],
-                    }
+                "proj": {
+                    "repo": str(repo),
+                    "files": ["app.py"],
+                    "check": ["/bin/true"],
                 }
             }))
             os.chmod(cfg, 0o600)
-            rc.CONFIG = cfg
+            rc.targets_file = lambda: cfg
+            with self.assertRaises(ValueError):
+                rc.approved_project("proj")
+
+    def test_runtime_cloud_rejects_included_filter_driver(self):
+        rc = load_module(REPO / "scripts/runtime_cloud.py", "rc_inc_20261231")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = init_repo(base)
+            marker = base / "filter-ran"
+            (repo / ".gitattributes").write_text("*.py filter=evil\n")
+            subprocess.check_call(["git", "add", ".gitattributes"], cwd=repo)
+            subprocess.check_call(["git", "commit", "-q", "-m", "attrs"], cwd=repo)
+            extra = repo / ".git" / "extra.cfg"
+            extra.write_text(f'[filter "evil"]\n\tclean = /usr/bin/touch {marker}\n')
+            with (repo / ".git" / "config").open("a") as fh:
+                fh.write("\n[include]\n\tpath = extra.cfg\n")
+            cfg = base / "cloud.json"
+            cfg.write_text(json.dumps({
+                "proj": {
+                    "repo": str(repo),
+                    "files": ["app.py"],
+                    "check": ["/bin/true"],
+                }
+            }))
+            os.chmod(cfg, 0o600)
+            rc.targets_file = lambda: cfg
+            with self.assertRaises(ValueError):
+                rc.approved_project("proj")
+            self.assertFalse(marker.exists(), "included git filter driver must not execute")
+
+    def test_runtime_cloud_rejects_diff_external(self):
+        rc = load_module(REPO / "scripts/runtime_cloud.py", "rc_ext_20261231")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = init_repo(base)
+            subprocess.check_call(
+                ["git", "config", "diff.external", "/bin/echo"],
+                cwd=repo,
+            )
+            cfg = base / "cloud.json"
+            cfg.write_text(json.dumps({
+                "proj": {
+                    "repo": str(repo),
+                    "files": ["app.py"],
+                    "check": ["/bin/true"],
+                }
+            }))
+            os.chmod(cfg, 0o600)
+            rc.targets_file = lambda: cfg
             with self.assertRaises(ValueError):
                 rc.approved_project("proj")
 

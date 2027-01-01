@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { DeepLinkImportRequest, deeplinkApi } from "@/lib/api/deeplink";
@@ -39,6 +39,12 @@ export function DeepLinkImportDialog() {
   const [request, setRequest] = useState<DeepLinkImportRequest | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [configStatus, setConfigStatus] = useState<
+    "ready" | "needs_fetch" | "fetching" | "error"
+  >("ready");
+  const [configError, setConfigError] = useState<string | null>(null);
+  // 递增序号，防止并发 deeplink 或关闭后慢响应覆盖新请求状态
+  const requestSeqRef = useRef(0);
 
   // 容错判断：MCP 导入结果可能缺少 type 字段
   const isMcpImportResult = (
@@ -58,26 +64,77 @@ export function DeepLinkImportDialog() {
     );
   };
 
-  const processIncomingRequest = useCallback(
-    async (incoming: DeepLinkImportRequest) => {
-      if (incoming.config || incoming.configUrl) {
-        try {
-          const mergedRequest = await deeplinkApi.mergeDeeplinkConfig(incoming);
-          setRequest(mergedRequest);
-        } catch (error) {
-          console.error("Failed to merge config:", error);
-          toast.error(t("deeplink.configMergeError"), {
-            description: error instanceof Error ? error.message : String(error),
-          });
-          setRequest(incoming);
+  const mergeRequestConfig = useCallback(
+    async (target: DeepLinkImportRequest, seq: number, isRemote: boolean) => {
+      setConfigError(null);
+      setConfigStatus("fetching");
+      try {
+        const mergedRequest = await deeplinkApi.mergeDeeplinkConfig(target);
+        if (seq !== requestSeqRef.current) return;
+        // 远程 configUrl 拉取后仍未填充 config 时阻止盲导，避免后端导入阶段静默重拉
+        if (
+          isRemote &&
+          !mergedRequest.config &&
+          Boolean(mergedRequest.configUrl?.trim())
+        ) {
+          const message = t("deeplink.configMergeError");
+          setConfigError(message);
+          setConfigStatus("error");
+          toast.error(message);
+          return;
         }
-      } else {
-        setRequest(incoming);
+        setRequest(mergedRequest);
+        setConfigStatus("ready");
+      } catch (error) {
+        if (seq !== requestSeqRef.current) return;
+        console.error("Failed to merge config:", error);
+        const message = error instanceof Error ? error.message : String(error);
+        setConfigError(message);
+        setConfigStatus("error");
+        toast.error(t("deeplink.configMergeError"), {
+          description: message,
+        });
       }
-      setIsOpen(true);
     },
     [t],
   );
+
+  const processIncomingRequest = useCallback(
+    async (incoming: DeepLinkImportRequest) => {
+      const seq = ++requestSeqRef.current;
+      setIsImporting(false);
+      setConfigError(null);
+
+      const hasEmbeddedConfig = Boolean(incoming.config);
+      const hasRemoteConfigUrl = Boolean(incoming.configUrl?.trim());
+
+      // 含 configUrl 且无内嵌 config 时先展示 URL 等待用户确认，避免零点击出站请求
+      if (!hasEmbeddedConfig && hasRemoteConfigUrl) {
+        setRequest(incoming);
+        setConfigStatus("needs_fetch");
+        setIsOpen(true);
+        return;
+      }
+
+      if (hasEmbeddedConfig) {
+        setRequest(incoming);
+        setIsOpen(true);
+        await mergeRequestConfig(incoming, seq, false);
+        return;
+      }
+
+      setRequest(incoming);
+      setConfigStatus("ready");
+      setIsOpen(true);
+    },
+    [mergeRequestConfig],
+  );
+
+  const handleFetchRemoteConfig = useCallback(() => {
+    if (!request) return;
+    const seq = ++requestSeqRef.current;
+    void mergeRequestConfig(request, seq, true);
+  }, [mergeRequestConfig, request]);
 
   useEffect(() => {
     // 主动拉取冷启动 / 轻量模式唤醒前已入队的 deeplink，避免事件早于挂载丢失
@@ -111,8 +168,12 @@ export function DeepLinkImportDialog() {
     };
   }, [processIncomingRequest, t]);
 
+  const isImportBlocked = configStatus !== "ready";
+  const needsRemoteConfigAction =
+    Boolean(request && !request.config && request.configUrl?.trim());
+
   const handleImport = async () => {
-    if (!request) return;
+    if (!request || isImportBlocked) return;
 
     setIsImporting(true);
 
@@ -222,8 +283,16 @@ export function DeepLinkImportDialog() {
     }
   };
 
+  const handleDialogOpenChange = (open: boolean) => {
+    if (!open) {
+      requestSeqRef.current += 1;
+      setIsImporting(false);
+    }
+    setIsOpen(open);
+  };
+
   const handleCancel = () => {
-    setIsOpen(false);
+    handleDialogOpenChange(false);
   };
 
   // Mask API key for display (show first 4 chars + ***)
@@ -296,7 +365,7 @@ export function DeepLinkImportDialog() {
   };
 
   return (
-    <Dialog open={isOpen && !!request} onOpenChange={setIsOpen}>
+    <Dialog open={isOpen && !!request} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="sm:max-w-[500px]" zIndex="top">
         {request && (
           <>
@@ -766,6 +835,43 @@ export function DeepLinkImportDialog() {
                   </div>
                 </>
               )}
+
+              {(needsRemoteConfigAction || configStatus === "error") && (
+                <div className="space-y-2 rounded-lg border border-border bg-subtle p-3 text-sm">
+                  {needsRemoteConfigAction && request.configUrl && (
+                    <>
+                      <p className="text-fg-2">
+                        {t("deeplink.configRemoteConfirm")}
+                      </p>
+                      <div className="font-mono text-xs text-fg-1 break-all">
+                        {request.configUrl}
+                      </div>
+                    </>
+                  )}
+                  {configError && (
+                    <div className="text-xs text-danger-text break-all">
+                      {configError}
+                    </div>
+                  )}
+                  {needsRemoteConfigAction && (
+                    <div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleFetchRemoteConfig}
+                        disabled={configStatus === "fetching"}
+                      >
+                        {configStatus === "fetching"
+                          ? t("deeplink.configFetching")
+                          : configStatus === "error"
+                            ? t("deeplink.configRetryFetch")
+                            : t("deeplink.configFetchPreview")}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <DialogFooter>
@@ -776,7 +882,10 @@ export function DeepLinkImportDialog() {
               >
                 {t("common.cancel")}
               </Button>
-              <Button onClick={handleImport} disabled={isImporting}>
+              <Button
+                onClick={handleImport}
+                disabled={isImporting || isImportBlocked}
+              >
                 {isImporting ? t("deeplink.importing") : t("deeplink.import")}
               </Button>
             </DialogFooter>
