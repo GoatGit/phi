@@ -1,4 +1,7 @@
-import { consumePendingBotDraft, PREFILL_BOT_DRAFT_EVENT } from "@/lib/sendToBot";
+import {
+  consumePendingBotDraft,
+  PREFILL_BOT_DRAFT_EVENT,
+} from "@/lib/sendToBot";
 import {
   LocalCmdConfirmBar,
   LocalCmdResultCard,
@@ -845,6 +848,7 @@ export function BotChatPage({
     null,
   );
   const statusSeqRef = useRef(0);
+  const targetSeqRef = useRef(0);
 
   const groupMembers = useMemo(() => {
     if (targetKind !== "group" || !group) return [];
@@ -1214,6 +1218,7 @@ export function BotChatPage({
 
   // 切换目标 Bot/Group 时重置旧线程并加载/创建首个线程
   useEffect(() => {
+    targetSeqRef.current += 1;
     if (!targetId) return;
     let cancelled = false;
     setLoadingThread(true);
@@ -1264,6 +1269,7 @@ export function BotChatPage({
 
     return () => {
       cancelled = true;
+      targetSeqRef.current += 1;
     };
   }, [targetKind, targetId, defaultWorkspace, lockedWorkspaceRoot]);
 
@@ -1437,6 +1443,7 @@ export function BotChatPage({
       requestAnimationFrame(() => textareaRef.current?.focus());
       return;
     }
+    const seq = targetSeqRef.current;
     try {
       const created = await botsApi.createThread(
         targetKind,
@@ -1444,12 +1451,15 @@ export function BotChatPage({
         "",
         lockedWorkspaceRoot ?? activeThread?.workspaceRoot ?? defaultWorkspace,
       );
+      if (targetSeqRef.current !== seq) return;
       setThreads((prev) => [created, ...prev]);
       setActiveThreadId(created.id);
       setMessages([]);
       requestAnimationFrame(() => textareaRef.current?.focus());
     } catch (err) {
-      toast.error(String(err));
+      if (targetSeqRef.current === seq) {
+        toast.error(String(err));
+      }
     }
   }, [
     targetId,
@@ -1484,11 +1494,13 @@ export function BotChatPage({
 
   const handleDeleteThread = useCallback(
     async (threadId: string) => {
+      const seq = targetSeqRef.current;
       try {
         await botsApi.deleteThread(threadId);
         draftsByThread.delete(threadId);
         attachmentsByThread.delete(threadId);
         persistDrafts(draftsByThread);
+        if (targetSeqRef.current !== seq) return;
         const remaining = threadsRef.current.filter((th) => th.id !== threadId);
         setThreads((prev) => prev.filter((th) => th.id !== threadId));
         if (remaining.length > 0) {
@@ -1502,12 +1514,15 @@ export function BotChatPage({
             "",
             defaultWorkspace,
           );
+          if (targetSeqRef.current !== seq) return;
           setThreads([fresh]);
           setActiveThreadId(fresh.id);
           setMessages([]);
         }
       } catch (err) {
-        toast.error(String(err));
+        if (targetSeqRef.current === seq) {
+          toast.error(String(err));
+        }
       }
     },
     [targetId, targetKind, defaultWorkspace],
@@ -2566,16 +2581,22 @@ export function BotChatPage({
           {!lockedWorkspaceRoot && (
             <DropdownMenuItem
               onSelect={() => {
+                const seq = targetSeqRef.current;
                 void botsApi
                   .createThread(targetKind, targetId, "", null)
                   .then((created) => {
+                    if (targetSeqRef.current !== seq) return;
                     setThreadFilter("active");
                     setThreads((prev) => [created, ...prev]);
                     setActiveThreadId(created.id);
                     setMessages([]);
                     requestAnimationFrame(() => textareaRef.current?.focus());
                   })
-                  .catch((err) => toast.error(String(err)));
+                  .catch((err) => {
+                    if (targetSeqRef.current === seq) {
+                      toast.error(String(err));
+                    }
+                  });
               }}
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
@@ -4353,7 +4374,10 @@ export function BotChatPage({
                         <div className="grid grid-cols-5 gap-1">
                           {(
                             [
-                              { value: null, label: t("bots.reasoningDefault") },
+                              {
+                                value: null,
+                                label: t("bots.reasoningDefault"),
+                              },
                               { value: "low", label: "Low" },
                               { value: "medium", label: "Med" },
                               { value: "high", label: "High" },

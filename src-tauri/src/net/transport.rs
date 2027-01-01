@@ -763,6 +763,17 @@ pub fn start_background_supervisor(db: Arc<Database>) {
 
 /// 解析远端对话请求的 `workspaceRoot`：仅允许已登记在 PC 上的工作区（防路径注入与未授权探测），
 /// 同时支持未初始化 `backlog/` 的普通已登记工作区与符号链接路径。
+fn enforce_remote_workspace_permission(
+    db: &Database,
+    remote_id: &str,
+    effective_ws: Option<&str>,
+) -> Result<(), String> {
+    if effective_ws.is_some() && !peer_can_tasks(db, remote_id) {
+        return Err("permission-denied:tasks".into());
+    }
+    Ok(())
+}
+
 fn resolve_requested_workspace(
     db: &Database,
     remote_id: &str,
@@ -770,6 +781,7 @@ fn resolve_requested_workspace(
     fallback: Option<String>,
 ) -> Result<Option<String>, String> {
     let Some(clean) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        enforce_remote_workspace_permission(db, remote_id, fallback.as_deref())?;
         return Ok(fallback);
     };
     if !peer_can_tasks(db, remote_id) {
@@ -2201,6 +2213,21 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
             };
 
+            let effective_group_ws = db
+                .get_bot_thread(&thread_id)
+                .ok()
+                .flatten()
+                .and_then(|t| t.workspace_root);
+            if let Err(e) =
+                enforce_remote_workspace_permission(db, remote_id, effective_group_ws.as_deref())
+            {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e),
+                };
+            }
             if let Some(ref key) = request_id {
                 match check_or_reserve_idempotency(key, &req.id).await {
                     Ok(Some(cached)) => return cached,
@@ -2238,6 +2265,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     max_hops_override,
                     None,
                     peer_can_connectors(db, remote_id),
+                    peer_can_tasks(db, remote_id),
                 );
                 if let Some(rx) = cancel_rx {
                     tokio::select! {
@@ -2524,21 +2552,29 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .and_then(|tid| db.get_bot_thread(tid).ok().flatten())
                     .and_then(|t| t.workspace_root)
                     .or_else(|| requested_bot_ws.clone());
-                let invoke_fut = crate::bots::engine::invoke_bot_chat_with_stream_and_workspace(
-                    &app_handle,
-                    &probe_bot,
-                    &effective_system,
-                    prompt,
-                    persisted_thread_id.as_deref(),
-                    effective_ws.as_deref(),
-                );
-                if let Some(rx) = cancel_rx {
-                    tokio::select! {
-                        res = invoke_fut => Some(res),
-                        Ok(()) = rx => None,
-                    }
+                if let Err(e) =
+                    enforce_remote_workspace_permission(db, remote_id, effective_ws.as_deref())
+                {
+                    Some(Err(e))
                 } else {
-                    Some(invoke_fut.await)
+                    let allow_writes = peer_can_tasks(db, remote_id);
+                    let invoke_fut = crate::bots::engine::invoke_bot_chat_for_remote(
+                        &app_handle,
+                        &probe_bot,
+                        &effective_system,
+                        prompt,
+                        persisted_thread_id.as_deref(),
+                        effective_ws.as_deref(),
+                        allow_writes,
+                    );
+                    if let Some(rx) = cancel_rx {
+                        tokio::select! {
+                            res = invoke_fut => Some(res),
+                            Ok(()) = rx => None,
+                        }
+                    } else {
+                        Some(invoke_fut.await)
+                    }
                 }
             };
             if let Some(ref k) = run_key {
@@ -3280,6 +3316,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             }
         }
         ops::TERMINAL_EXEC => {
+            let term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
             if !peer_can_terminal(db, remote_id) {
                 return MeshResponse {
                     id: req.id,
@@ -3338,6 +3375,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .kill_on_drop(true);
             #[cfg(unix)]
             cmd.process_group(0);
+            if term_revoke_rx.has_changed().unwrap_or(false) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some("permission-denied:terminal-revoked".into()),
+                };
+            }
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
@@ -3384,18 +3429,17 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 }
                 (buf, truncated)
             });
-            let stdout_abort = stdout_task.abort_handle();
-            let stderr_abort = stderr_task.abort_handle();
-            let wait_res = tokio::time::timeout(Duration::from_secs(30), async {
-                let status = child.wait().await?;
-                let (out_bytes, out_trunc) = stdout_task.await.unwrap_or_default();
-                let (err_bytes, err_trunc) = stderr_task.await.unwrap_or_default();
-                Ok::<_, std::io::Error>((status, out_bytes, out_trunc, err_bytes, err_trunc))
-            })
+            let wait_res = wait_terminal_exec_child(
+                child,
+                stdout_task,
+                stderr_task,
+                term_revoke_rx,
+                Duration::from_secs(30),
+            )
             .await;
             let elapsed_ms = started.elapsed().as_millis() as i64;
             match wait_res {
-                Ok(Ok((status, out_bytes, out_trunc, err_bytes, err_trunc))) => {
+                Ok((status, out_bytes, out_trunc, err_bytes, err_trunc)) => {
                     let (stdout, _) = truncate_utf8_bytes(&out_bytes, EXEC_CAP);
                     let (stderr, _) = truncate_utf8_bytes(&err_bytes, EXEC_CAP);
                     MeshResponse {
@@ -3411,27 +3455,12 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                         error: None,
                     }
                 }
-                Ok(Err(e)) => {
-                    stdout_abort.abort();
-                    stderr_abort.abort();
-                    MeshResponse {
-                        id: req.id,
-                        ok: false,
-                        payload: json!({}),
-                        error: Some(format!("terminal-spawn-failed:{e}")),
-                    }
-                }
-                Err(_) => {
-                    stdout_abort.abort();
-                    stderr_abort.abort();
-                    kill_child_group(&mut child).await;
-                    MeshResponse {
-                        id: req.id,
-                        ok: false,
-                        payload: json!({}),
-                        error: Some("terminal-timeout".into()),
-                    }
-                }
+                Err(err) => MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(err),
+                },
             }
         }
         other => {
@@ -5166,6 +5195,56 @@ fn prepare_remote_review_deliver(
     })
 }
 
+async fn wait_terminal_exec_child(
+    mut child: tokio::process::Child,
+    stdout_task: tokio::task::JoinHandle<(Vec<u8>, bool)>,
+    stderr_task: tokio::task::JoinHandle<(Vec<u8>, bool)>,
+    mut term_revoke_rx: tokio::sync::watch::Receiver<u64>,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, bool, Vec<u8>, bool), String> {
+    let stdout_abort = stdout_task.abort_handle();
+    let stderr_abort = stderr_task.abort_handle();
+    if term_revoke_rx.has_changed().unwrap_or(false) {
+        stdout_abort.abort();
+        stderr_abort.abort();
+        kill_child_group(&mut child).await;
+        let _ = child.wait().await;
+        return Err("permission-denied:terminal-revoked".into());
+    }
+    let sleep = tokio::time::sleep(timeout);
+    tokio::pin!(sleep);
+    let status = tokio::select! {
+        res = child.wait() => match res {
+            Ok(status) => status,
+            Err(e) => {
+                stdout_abort.abort();
+                stderr_abort.abort();
+                kill_child_group(&mut child).await;
+                let _ = child.wait().await;
+                return Err(format!("terminal-spawn-failed:{e}"));
+            }
+        },
+        _ = &mut sleep => {
+            stdout_abort.abort();
+            stderr_abort.abort();
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            return Err("terminal-timeout".into());
+        }
+        changed = term_revoke_rx.changed() => {
+            let _ = changed;
+            stdout_abort.abort();
+            stderr_abort.abort();
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            return Err("permission-denied:terminal-revoked".into());
+        }
+    };
+    let (out_bytes, out_trunc) = stdout_task.await.unwrap_or_default();
+    let (err_bytes, err_trunc) = stderr_task.await.unwrap_or_default();
+    Ok((status, out_bytes, out_trunc, err_bytes, err_trunc))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5748,6 +5827,79 @@ mod tests {
         assert_eq!(
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
             1
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminal_exec_aborts_on_peer_revocation() {
+        let peer_id = "peer-term-revoke-test";
+        let rx = subscribe_peer_watch(peer_terminal_watches(), peer_id).await;
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-lc")
+            .arg("sleep 3")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .process_group(0);
+        let child = cmd.spawn().expect("spawn sleep");
+        let stdout_task = tokio::spawn(async { (Vec::new(), false) });
+        let stderr_task = tokio::spawn(async { (Vec::new(), false) });
+
+        let started = Instant::now();
+        let revoker = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            revoke_peer_terminal_sessions(peer_id).await;
+        });
+
+        let res =
+            wait_terminal_exec_child(child, stdout_task, stderr_task, rx, Duration::from_secs(5))
+                .await;
+        revoker.await.expect("revoker");
+        assert_eq!(
+            res.err().as_deref(),
+            Some("permission-denied:terminal-revoked"),
+            "terminal.exec must abort immediately when peer is revoked"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "abort took too long: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn chat_only_peer_cannot_inherit_fallback_workspace() {
+        let db = Database::memory().expect("mem db");
+        let peer_id = "chat-only-peer";
+        crate::net::trust::upsert_trusted_node(
+            &db,
+            crate::net::protocol::TrustedNode {
+                node_id: peer_id.into(),
+                display_name: "phone".into(),
+                platform: "ios".into(),
+                paired_at_ms: 0,
+                permissions: crate::net::protocol::NodePermissions {
+                    chat: true,
+                    tasks: false,
+                    connectors: false,
+                    terminal: false,
+                },
+                last_seen_ms: None,
+                last_rtt_ms: None,
+                last_path: None,
+            },
+        )
+        .expect("upsert");
+
+        let err = resolve_requested_workspace(&db, peer_id, None, Some("/some/ws".into()))
+            .expect_err("chat-only peer must not inherit fallback workspace");
+        assert_eq!(err, "permission-denied:tasks");
+
+        assert_eq!(
+            resolve_requested_workspace(&db, peer_id, None, None).unwrap(),
+            None
         );
     }
 

@@ -963,10 +963,28 @@ pub(crate) fn save_temp_attachment_sync(
     base64_data: &str,
     max_bytes: usize,
 ) -> Result<(String, String), String> {
+    let dir = crate::config::get_app_config_dir().join("temp-attachments");
+    save_temp_attachment_in_dir(filename, base64_data, max_bytes, &dir)
+}
+
+fn save_temp_attachment_in_dir(
+    filename: &str,
+    base64_data: &str,
+    max_bytes: usize,
+    dir: &std::path::Path,
+) -> Result<(String, String), String> {
     use base64::Engine as _;
     let clean_name = sanitize_temp_attachment_name(filename)?;
+    let trimmed = base64_data.trim();
+    if trimmed.is_empty() {
+        return Err("empty-attachment".into());
+    }
+    let max_b64_len = max_bytes.div_ceil(3).saturating_mul(4);
+    if trimmed.len() > max_b64_len {
+        return Err("attachment-too-large".into());
+    }
     let decoded = base64::engine::general_purpose::STANDARD
-        .decode(base64_data.trim())
+        .decode(trimmed)
         .map_err(|_| "invalid-attachment-base64".to_string())?;
     if decoded.is_empty() {
         return Err("empty-attachment".into());
@@ -975,12 +993,22 @@ pub(crate) fn save_temp_attachment_sync(
         return Err("attachment-too-large".into());
     }
     use std::io::Write;
-    let dir = std::env::temp_dir().join("phi-attachments");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("attachment-dir-failed: {e}"))?;
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err("attachment-dir-unsafe".into());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(dir).map_err(|e| format!("attachment-dir-failed: {e}"))?;
+        }
+        Err(e) => return Err(format!("attachment-dir-failed: {e}")),
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("attachment-dir-perm-failed: {e}"))?;
     }
     let unique_name = format!("{}-{clean_name}", uuid::Uuid::new_v4());
     let target = dir.join(&unique_name);
@@ -1514,5 +1542,30 @@ mod tests {
         // 已落库后再到达的回调应直接返回消息 ID 以触发补写
         let post = slot_record_completion(&slot, done_snap).expect("post-insert callback");
         assert_eq!(post.0, mid);
+    }
+
+    #[test]
+    fn save_temp_attachment_rejects_oversized_base64_before_decode() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = tmp.path().join("temp-attachments");
+        // 非法 base64 字符但超长：若先 decode 会返回 invalid-attachment-base64，
+        // 先校验长度则必须直接返回 attachment-too-large。
+        let oversized = "!".repeat(64);
+        let err = save_temp_attachment_in_dir("a.png", &oversized, 16, &dir).unwrap_err();
+        assert_eq!(err, "attachment-too-large");
+        assert!(!dir.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_temp_attachment_rejects_symlink_dir() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let real = tmp.path().join("real");
+        std::fs::create_dir_all(&real).expect("real");
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        let err = save_temp_attachment_in_dir("a.png", "AQID", 1024, &link).unwrap_err();
+        assert_eq!(err, "attachment-dir-unsafe");
+        assert_eq!(std::fs::read_dir(&real).expect("read real").count(), 0);
     }
 }

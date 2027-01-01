@@ -109,3 +109,27 @@ class RuntimeJobsTest(unittest.TestCase):
         tree=self.root/".local/share/phi/jobs/case/checkout"
         self.assertEqual((tree/"code.py").read_text(),"original!")
         self.assertEqual(git("rev-parse","HEAD"),base)
+
+    def test_checkout_rejects_git_filter_and_diff_drivers(self):
+        repo = self.root / "filtered"
+        repo.mkdir()
+        marker = self.root / "filter-ran"
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                cwd=repo, text=True,
+            ).strip()
+        git("init", "-q")
+        (repo / ".gitattributes").write_text("*.py filter=evil\n")
+        (repo / "code.py").write_text("original\n")
+        git("add", ".")
+        git("commit", "-qm", "initial")
+        git("config", "filter.evil.smudge", f"touch '{marker}'; cat")
+        self.cfg.write_text(json.dumps({
+            "agent": dict(cwd=str(repo), worktreeArgv=[sys.executable, "-I", "-c", "pass"]),
+        }))
+        self.cfg.chmod(0o600)
+        self.call("start", "agent", "case")
+        reply = self.wait("agent", "failed")
+        self.assertEqual(reply["status"], "failed")
+        self.assertFalse(marker.exists(), "git smudge filter executed during checkout")

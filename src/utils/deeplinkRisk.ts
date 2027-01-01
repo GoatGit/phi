@@ -5,7 +5,11 @@
 // Ollama / LM Studio 的常规用法），拦下来会打断合法场景。真正的缺口是用户在
 // 点「导入」时看不到自己在同意什么——所以补的是可见性，不是黑名单。
 
-export type RiskKind = "envHijack" | "privateEndpoint" | "shellCommand";
+export type RiskKind =
+  | "envHijack"
+  | "privateEndpoint"
+  | "shellCommand"
+  | "extraExecutionConfig";
 
 const SENSITIVE_CONFIG_KEY_MARKERS = [
   "TOKEN",

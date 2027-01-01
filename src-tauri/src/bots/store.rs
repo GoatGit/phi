@@ -1485,9 +1485,12 @@ pub(crate) fn save_dual_memory_in(
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.contains('\0'))
                 .ok_or_else(|| AppError::InvalidInput("workspace-not-mounted".into()))?;
-            let dir = memory::dir(root, bot_id);
-            write_optional_file(&dir.join(PERSONA_FILE), persona)?;
-            write_optional_file(&dir.join(MEMORY_FILE), memory_text)?;
+            let persona_path =
+                memory::checked_file(root, bot_id, PERSONA_FILE).map_err(AppError::InvalidInput)?;
+            let memory_path =
+                memory::checked_file(root, bot_id, MEMORY_FILE).map_err(AppError::InvalidInput)?;
+            write_optional_file(&persona_path, persona)?;
+            write_optional_file(&memory_path, memory_text)?;
         }
         other => {
             return Err(AppError::InvalidInput(format!(
@@ -1551,6 +1554,16 @@ pub fn append_dual_memory_in(
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.contains('\0'))
                 .ok_or_else(|| AppError::InvalidInput("workspace-not-mounted".into()))?;
+            let memory_path =
+                memory::checked_file(root, bot_id, MEMORY_FILE).map_err(AppError::InvalidInput)?;
+            if let Ok(meta) = std::fs::symlink_metadata(&memory_path) {
+                if meta.len() > memory::MAX_MEMORY_READ_BYTES {
+                    return Err(AppError::InvalidInput(format!(
+                        "memory-file-too-large:{}",
+                        memory_path.display()
+                    )));
+                }
+            }
             let merged = if dual.workspace_memory.is_empty() {
                 block
             } else {
@@ -1742,5 +1755,72 @@ mod tests {
         assert!(db.get_bot_thread(&quick.id)?.is_none());
         assert!(db.get_bot_thread(&thr.id)?.is_some());
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_dual_memory_blocks_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let config = tempfile::tempdir().expect("config");
+        let ws = tempfile::tempdir().expect("ws");
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("secret.md");
+        std::fs::write(&secret, "HOST_SECRET").expect("write secret");
+        let ws_root = ws.path().to_string_lossy().into_owned();
+
+        // 1. persona.md 为指向外部文件的软链
+        let lead_dir = ws.path().join(".phi/agents/lead");
+        std::fs::create_dir_all(&lead_dir).expect("mkdir lead");
+        symlink(&secret, lead_dir.join(PERSONA_FILE)).expect("symlink persona");
+
+        let dual = read_dual_memory_in(config.path(), "lead", Some(&ws_root));
+        assert!(
+            dual.workspace_persona.is_empty(),
+            "symlinked workspace persona must read empty"
+        );
+        let save_err = save_dual_memory_in(
+            config.path(),
+            "lead",
+            "workspace",
+            Some(&ws_root),
+            "ATTACK",
+            "",
+        );
+        assert!(
+            save_err.is_err(),
+            "saving through symlinked persona must fail"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&secret).expect("secret"),
+            "HOST_SECRET"
+        );
+
+        // 2. 父目录 .phi/agents/lead2 为指向外部目录的软链
+        let agents_dir = ws.path().join(".phi/agents");
+        symlink(outside.path(), agents_dir.join("lead2")).expect("symlink parent");
+        std::fs::write(outside.path().join(MEMORY_FILE), "OUTSIDE_SECRET").expect("outside mem");
+
+        let dual2 = read_dual_memory_in(config.path(), "lead2", Some(&ws_root));
+        assert!(
+            dual2.workspace_memory.is_empty(),
+            "memory under symlinked dir must read empty"
+        );
+        let save_err2 = save_dual_memory_in(
+            config.path(),
+            "lead2",
+            "workspace",
+            Some(&ws_root),
+            "p",
+            "m",
+        );
+        assert!(
+            save_err2.is_err(),
+            "saving into symlinked parent dir must fail"
+        );
+        assert!(
+            !outside.path().join(PERSONA_FILE).exists(),
+            "outside dir must not be written"
+        );
     }
 }

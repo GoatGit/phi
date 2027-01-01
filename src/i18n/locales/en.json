@@ -4257,7 +4257,8 @@
       "command": "Command",
       "args": "Args",
       "env": "Env",
-      "url": "URL"
+      "url": "URL",
+      "parseError": "Failed to parse MCP config: {{error}}"
     },
     "prompt": {
       "title": "Import System Prompt",
@@ -4290,7 +4291,8 @@
     "risk": {
       "envHijack": "This config sets environment variables that change how processes load code (e.g. injecting libraries or replacing CA certificates). Import only from a source you trust.",
       "privateEndpoint": "This address points at localhost or a private network. Do not import unless it is your own local service.",
-      "shellCommand": "This config runs a full command line through a shell — what actually executes is in the arguments. Review each line."
+      "shellCommand": "This config runs a full command line through a shell — what actually executes is in the arguments. Review each line.",
+      "extraExecutionConfig": "This config includes extra execution directory, header, or auth fields (e.g. cwd / headers / bearer_token_env_var) that take effect immediately after import. Review each field."
     }
   },
   "iconPicker": {
