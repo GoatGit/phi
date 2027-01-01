@@ -459,6 +459,9 @@ async fn authenticate_inner(
     } else {
         None
     };
+    let binding_verifier = binding
+        .is_some()
+        .then(|| BindingVerifier(crate::access::binding_verifier(local)));
     let app = if let Some(app) = local_app {
         Some(app)
     } else if let Some(binding) = binding.as_ref() {
@@ -496,9 +499,15 @@ async fn authenticate_inner(
     if let Some(bot) = bot {
         request.extensions_mut().insert(bot);
     }
+    if let Some(verifier) = binding_verifier {
+        request.extensions_mut().insert(verifier);
+    }
     request.extensions_mut().insert(Identity { app, binding });
     next.run(request).await
 }
+
+#[derive(Clone)]
+pub(crate) struct BindingVerifier(pub(crate) String);
 
 #[derive(Clone)]
 pub struct Identity {

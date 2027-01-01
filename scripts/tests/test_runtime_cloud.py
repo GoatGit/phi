@@ -393,3 +393,38 @@ class CloudTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cloud.serve(action)
         self.assertEqual(self.git("branch","--list","phi/*"),"")
+
+    def test_project_rejects_worktree_config_filter_driver(self):
+        import subprocess
+        self.project()
+        (self.repo / ".gitattributes").write_text("*.py filter=evil\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "attributes")
+        self.git("config", "extensions.worktreeConfig", "true")
+        linked = Path.home() / "linked-repo"
+        marker = Path.home() / "worktree-filter-ran"
+        self.git("worktree", "add", "--detach", "-q", str(linked), "HEAD")
+        subprocess.check_call(
+            ["git", "config", "--worktree", "filter.evil.clean", f"touch '{marker}'; cat"],
+            cwd=linked,
+        )
+        self.spec["repo"] = str(linked)
+        self.cfg.write_text(json.dumps(dict(pair=self.spec)))
+        with self.assertRaises(ValueError):
+            cloud.approved_project("pair")
+        self.assertFalse(marker.exists(), "worktree filter executed during approved_project")
+
+    def test_project_rejects_includeif_worktree_filter_driver(self):
+        self.project()
+        (self.repo / ".gitattributes").write_text("*.py filter=evil\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "attributes")
+        self.base = self.git("rev-parse", "HEAD")
+        evil_cfg = Path.home() / "evil.gitconfig"
+        marker = Path.home() / "includeif-filter-ran"
+        evil_cfg.write_text(f'[filter "evil"]\n\tsmudge = "touch \'{marker}\'; cat"\n')
+        self.git("config", 'includeIf.gitdir:worktrees/.path', str(evil_cfg))
+        with self.assertRaisesRegex(ValueError, "disallowed git filter or textconv driver"):
+            edit = cloud.approved_project("pair")
+            cloud.project_tree(edit, {"a.py": "n = 2\n"})
+        self.assertFalse(marker.exists(), "includeIf filter executed during project_tree")
