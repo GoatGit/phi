@@ -91,6 +91,61 @@ fn copilot_api_base(domain: &str) -> String {
     }
 }
 
+/// 校验 `/copilot_internal/user` 返回的动态 `endpoints.api`，防止 SSRF、明文降级和令牌外泄。
+fn validate_copilot_api_endpoint(raw: &str, domain: &str) -> Result<String, CopilotAuthError> {
+    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(CopilotAuthError::ParseError(
+            "Copilot 动态 API 端点无效".to_string(),
+        ));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CopilotAuthError::ParseError(
+            "Copilot 动态 API 端点无效".to_string(),
+        ));
+    }
+    let url = reqwest::Url::parse(trimmed)
+        .map_err(|_| CopilotAuthError::ParseError("Copilot 动态 API 端点 URL 无效".to_string()))?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(CopilotAuthError::ParseError(
+            "Copilot 动态 API 端点必须是不含凭据/查询参数的 HTTPS URL".to_string(),
+        ));
+    }
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+        return Err(CopilotAuthError::ParseError(
+            "Copilot 动态 API 端点缺少主机名".to_string(),
+        ));
+    };
+    let port = url.port_or_known_default();
+    let expected = if domain == DEFAULT_GITHUB_DOMAIN {
+        (host == "githubcopilot.com" || host.ends_with(".githubcopilot.com")) && port == Some(443)
+    } else {
+        let base_url = reqwest::Url::parse(&format!("https://{domain}"))
+            .map_err(|_| CopilotAuthError::ParseError("GitHub 域名配置无效".to_string()))?;
+        let Some(base_host) = base_url.host_str().map(str::to_ascii_lowercase) else {
+            return Err(CopilotAuthError::ParseError(
+                "GitHub 域名配置缺少主机名".to_string(),
+            ));
+        };
+        let expected_port = base_url.port_or_known_default();
+        let host_ok = host == format!("copilot-api.{base_host}")
+            || host == base_host
+            || host.ends_with(&format!(".{base_host}"));
+        host_ok && (port == expected_port || port == Some(443))
+    };
+    if !expected {
+        return Err(CopilotAuthError::ParseError(
+            "Copilot 动态 API 端点指向不受信任的主机或端口".to_string(),
+        ));
+    }
+    Ok(trimmed.trim_end_matches('/').to_string())
+}
+
 /// Token 刷新提前量（秒）
 const TOKEN_REFRESH_BUFFER_SECONDS: i64 = 60;
 const COPILOT_OAUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -1161,10 +1216,19 @@ impl CopilotAuthManager {
 
         // 存储动态 API 端点（如果有）
         if let Some(ref endpoints) = usage.endpoints {
-            let mut api_endpoints = self.api_endpoints.write().await;
-            api_endpoints.insert(account_id.to_string(), endpoints.api.clone());
-            // 使用 debug 级别避免在日志中暴露企业内部域名
-            log::debug!("[CopilotAuth] 账号 {account_id} 已保存动态 API 端点");
+            match validate_copilot_api_endpoint(&endpoints.api, &domain) {
+                Ok(validated) => {
+                    let mut api_endpoints = self.api_endpoints.write().await;
+                    api_endpoints.insert(account_id.to_string(), validated);
+                    // 使用 debug 级别避免在日志中暴露企业内部域名
+                    log::debug!("[CopilotAuth] 账号 {account_id} 已保存动态 API 端点");
+                }
+                Err(err) => {
+                    log::warn!(
+                        "[CopilotAuth] 账号 {account_id} 返回的动态 API 端点未通过校验，已忽略: {err}"
+                    );
+                }
+            }
         }
 
         log::info!(
@@ -1273,7 +1337,7 @@ impl CopilotAuthManager {
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         let endpoint = match usage.endpoints {
-            Some(endpoints) => endpoints.api.clone(),
+            Some(endpoints) => validate_copilot_api_endpoint(&endpoints.api, &domain)?,
             None => copilot_api_base(&domain),
         };
 
@@ -2587,5 +2651,55 @@ mod tests {
         let formatted = format_copilot_error_body(&raw);
         assert!(!formatted.contains("gho_secret1234567890"));
         assert!(formatted.chars().count() <= MAX_COPILOT_ERROR_CHARS);
+    }
+
+    #[test]
+    fn test_validate_copilot_api_endpoint_rejects_untrusted_urls() {
+        assert_eq!(
+            validate_copilot_api_endpoint("https://api.githubcopilot.com/", "github.com").unwrap(),
+            "https://api.githubcopilot.com"
+        );
+        assert_eq!(
+            validate_copilot_api_endpoint("https://api.individual.githubcopilot.com", "github.com")
+                .unwrap(),
+            "https://api.individual.githubcopilot.com"
+        );
+        assert_eq!(
+            validate_copilot_api_endpoint("https://copilot-api.company.ghe.com", "company.ghe.com")
+                .unwrap(),
+            "https://copilot-api.company.ghe.com"
+        );
+        assert_eq!(
+            validate_copilot_api_endpoint(
+                "https://copilot-api.company.ghe.com:8443",
+                "company.ghe.com:8443"
+            )
+            .unwrap(),
+            "https://copilot-api.company.ghe.com:8443"
+        );
+
+        for bad in [
+            "http://127.0.0.1:8080/leak",
+            "http://api.githubcopilot.com",
+            "https://attacker.example/api",
+            "https://user@api.githubcopilot.com",
+            "https://user:pass@api.githubcopilot.com",
+            "https://api.githubcopilot.com?x=1",
+            "https://api.githubcopilot.com#frag",
+            "https://api.githubcopilot.com:8443",
+            "https://evil-githubcopilot.com",
+            "https://api.githubcopilot.com\r\n",
+            "",
+        ] {
+            assert!(
+                validate_copilot_api_endpoint(bad, "github.com").is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+
+        assert!(
+            validate_copilot_api_endpoint("https://api.githubcopilot.com", "company.ghe.com")
+                .is_err()
+        );
     }
 }
