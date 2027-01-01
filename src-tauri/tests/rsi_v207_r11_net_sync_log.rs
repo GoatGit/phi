@@ -32,7 +32,7 @@ fn transport_respects_user_paused_bounds_inbound_and_blocks_rce_writes() {
     let sw = src
         .find("fn is_sensitive_write_target(")
         .expect("is_sensitive_write_target");
-    let sw_body: String = src[sw..].chars().take(900).collect();
+    let sw_body = src[sw..].split("\n}\n").next().unwrap_or(&src[sw..]);
     for bad in [
         "\"build.rs\"",
         "\"package.json\"",
@@ -48,7 +48,7 @@ fn transport_respects_user_paused_bounds_inbound_and_blocks_rce_writes() {
     let ev = src
         .find("pub async fn evict_peer_connection(")
         .expect("evict_peer_connection");
-    let ev_body: String = src[ev..].chars().take(400).collect();
+    let ev_body = src[ev..].split("\n}\n").next().unwrap_or(&src[ev..]);
     assert!(
         ev_body.contains("dial_backoffs()"),
         "evict_peer_connection must remove backoff entry for revoked peer"
