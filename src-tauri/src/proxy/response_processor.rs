@@ -1659,7 +1659,14 @@ mod tests {
         let chunk = vec![b'a'; 512 * 1024];
 
         for _ in 0..8 {
-            let events = inspect_sse_chunk(&mut buffer, &mut rem, &mut dropping, &mut tail, &chunk, "test");
+            let events = inspect_sse_chunk(
+                &mut buffer,
+                &mut rem,
+                &mut dropping,
+                &mut tail,
+                &chunk,
+                "test",
+            );
             assert!(events.is_empty());
             assert!(
                 buffer.len() <= MAX_SSE_INSPECT_BUFFER_BYTES,
