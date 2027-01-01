@@ -1485,10 +1485,10 @@ pub(crate) fn save_dual_memory_in(
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.contains('\0'))
                 .ok_or_else(|| AppError::InvalidInput("workspace-not-mounted".into()))?;
-            let persona_path = memory::checked_file(root, bot_id, PERSONA_FILE)
-                .map_err(AppError::InvalidInput)?;
-            let memory_path = memory::checked_file(root, bot_id, MEMORY_FILE)
-                .map_err(AppError::InvalidInput)?;
+            let persona_path =
+                memory::checked_file(root, bot_id, PERSONA_FILE).map_err(AppError::InvalidInput)?;
+            let memory_path =
+                memory::checked_file(root, bot_id, MEMORY_FILE).map_err(AppError::InvalidInput)?;
             write_optional_file(&persona_path, persona)?;
             write_optional_file(&memory_path, memory_text)?;
         }
@@ -1554,8 +1554,8 @@ pub fn append_dual_memory_in(
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.contains('\0'))
                 .ok_or_else(|| AppError::InvalidInput("workspace-not-mounted".into()))?;
-            let memory_path = memory::checked_file(root, bot_id, MEMORY_FILE)
-                .map_err(AppError::InvalidInput)?;
+            let memory_path =
+                memory::checked_file(root, bot_id, MEMORY_FILE).map_err(AppError::InvalidInput)?;
             if let Ok(meta) = std::fs::symlink_metadata(&memory_path) {
                 if meta.len() > memory::MAX_MEMORY_READ_BYTES {
                     return Err(AppError::InvalidInput(format!(

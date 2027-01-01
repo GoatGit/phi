@@ -235,8 +235,7 @@ pub(crate) fn append(
     let path = checked_file(root, agent_id, MEMORY)?;
     let archive_path = checked_file(root, agent_id, ARCHIVE)?;
     let current = read_file_bounded(&path, MAX_MEMORY_READ_BYTES)?.unwrap_or_default();
-    let mut previous =
-        read_file_bounded(&archive_path, MAX_MEMORY_READ_BYTES)?.unwrap_or_default();
+    let mut previous = read_file_bounded(&archive_path, MAX_MEMORY_READ_BYTES)?.unwrap_or_default();
     std::fs::create_dir_all(&directory).map_err(|error| format!("memory-dir:{error}"))?;
     // 文件头单独一行：归档按 `## ` 切块，第一块永远是头，不能是「最旧的那条经验」，
     // 否则最旧的一条会被当成头永远留着，归档里永远看不到它（R-MEM-4）。
