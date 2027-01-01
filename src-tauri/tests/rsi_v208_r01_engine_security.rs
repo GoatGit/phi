@@ -57,12 +57,21 @@ fn bot_invoke_preserves_bot_engine_solo_taskspec_keeps_workspace_and_workers_pas
         .find("ops::BOT_INVOKE")
         .expect("BOT_INVOKE handler");
     let bi_body: String = transport[bi_start..].chars().take(3600).collect();
+    let helper_start = transport
+        .find("fn build_remote_invoke_bot(")
+        .expect("build_remote_invoke_bot helper");
+    let helper_body: String = transport[helper_start..]
+        .split("\n}\n")
+        .next()
+        .unwrap_or(&transport[helper_start..])
+        .to_string();
     assert!(
         !bi_body.contains(".unwrap_or(\"antigravity\")"),
         "BOT_INVOKE must not overwrite real bot.app_id with default antigravity when appId is omitted"
     );
     assert!(
-        bi_body.contains("b.chat_model = Some(m)"),
+        bi_body.contains("b.chat_model = Some(m)")
+            || helper_body.contains("b.chat_model = Some(m)"),
         "BOT_INVOKE must write requested model override into b.chat_model, not dead b.model"
     );
 

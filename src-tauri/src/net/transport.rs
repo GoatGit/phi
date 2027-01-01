@@ -306,15 +306,24 @@ async fn trigger_run_cancel(key: &str) -> bool {
 
 /// 杀掉子进程及其进程组（Unix 上通过 `kill -9 -<pid>` 清理孙进程）。
 async fn kill_child_group(child: &mut tokio::process::Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
     #[cfg(unix)]
     if let Some(pid) = child.id() {
-        let _ = tokio::process::Command::new("kill")
-            .args(["-KILL", &format!("-{pid}")])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .await;
+        if let Ok(pid_i32) = i32::try_from(pid) {
+            if pid_i32 > 1 {
+                // SAFETY: 仅在目标确实是独立进程组首进程且不同于当前进程组时发送 SIGKILL，
+                // 避免进程退出/PID 复用或外部 `kill` 参数差异误杀调用方进程组。
+                unsafe {
+                    let self_pgid = libc::getpgrp();
+                    let target_pgid = libc::getpgid(pid_i32);
+                    if target_pgid == pid_i32 && target_pgid != self_pgid {
+                        let _ = libc::kill(-target_pgid, libc::SIGKILL);
+                    }
+                }
+            }
+        }
     }
     let _ = child.kill().await;
 }
@@ -4323,12 +4332,11 @@ async fn handle_extended_op(
                 Ok(ws) => ws.root,
                 Err(e) => return Some(mesh_err(id, e)),
             };
-            let write_res = tokio::task::spawn_blocking(move || {
-                remote_fs_write(&ws_root, &rel, &content)
-            })
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r);
+            let write_res =
+                tokio::task::spawn_blocking(move || remote_fs_write(&ws_root, &rel, &content))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
             Some(match write_res {
                 Ok(()) => mesh_ok(id, json!({ "saved": true, "path": s("path") })),
                 Err(e) => mesh_err(id, e),
@@ -5640,8 +5648,7 @@ mod tests {
             allowed_connector_ids: None,
             ..Default::default()
         };
-        let (denied_bot, _, _) =
-            build_remote_invoke_bot(Some(real.clone()), None, None, "", false);
+        let (denied_bot, _, _) = build_remote_invoke_bot(Some(real.clone()), None, None, "", false);
         assert_eq!(denied_bot.allowed_connector_ids, Some(Vec::new()));
         assert!(
             crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &denied_bot)
@@ -5716,7 +5723,10 @@ mod tests {
             let normal = root.join("notes.txt");
             std::fs::write(&normal, "before").expect("write normal");
             remote_fs_write(&root, "notes.txt", "after").expect("write normal ok");
-            assert_eq!(std::fs::read_to_string(&normal).expect("read normal"), "after");
+            assert_eq!(
+                std::fs::read_to_string(&normal).expect("read normal"),
+                "after"
+            );
         }
     }
 }
