@@ -1016,7 +1016,9 @@ mod tests {
                 .unwrap();
         }
 
-        let page = db.ledger_page(crate::ledger::LedgerQuery::default()).unwrap();
+        let page = db
+            .ledger_page(crate::ledger::LedgerQuery::default())
+            .unwrap();
         assert_eq!(page.totals.attempts, 3);
         let mut by_state = std::collections::HashMap::new();
         for item in page.records {
