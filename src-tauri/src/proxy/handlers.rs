@@ -2969,6 +2969,7 @@ fn build_gemini_routing_body(body: &Value, uri_path: &str) -> Result<Value, Prox
     Ok(routing_body)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_gemini_for_app(
     state: ProxyState,
     uri: axum::http::Uri,
@@ -4941,8 +4942,9 @@ mod typesafe_tests {
             .expect_err("non-object JSON body must return InvalidRequest");
             assert!(matches!(err, ProxyError::InvalidRequest(_)), "got {err:?}");
         }
-        let null_ok = super::build_gemini_routing_body(&Value::Null, "/v1beta/models/gemini-2.5-pro")
-            .expect("null body allowed for GET endpoints");
+        let null_ok =
+            super::build_gemini_routing_body(&Value::Null, "/v1beta/models/gemini-2.5-pro")
+                .expect("null body allowed for GET endpoints");
         assert_eq!(null_ok["model"], "gemini-2.5-pro");
         let obj_ok = super::build_gemini_routing_body(
             &json!({"contents": []}),

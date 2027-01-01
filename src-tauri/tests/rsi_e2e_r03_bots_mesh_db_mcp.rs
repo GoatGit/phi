@@ -130,14 +130,19 @@ fn r03_net_transport_permissions_symlink_write_and_timeout_eviction() {
         );
     }
 
-    // 2. fs.write must canonicalize ws_root before is_sensitive_write_target
+    // 2. fs.write (or extracted remote_fs_write) must canonicalize ws_root before is_sensitive_write_target
     let fs_write = NET_TRANSPORT_RS
         .split("\"fs.write\" =>")
         .nth(1)
-        .and_then(|s| s.split("let write_res").next())
+        .and_then(|s| s.split("\"fs.read\" =>").next())
+        .unwrap_or("");
+    let remote_fs_write = NET_TRANSPORT_RS
+        .split("fn remote_fs_write(")
+        .nth(1)
+        .and_then(|s| s.split("\nfn ").next())
         .unwrap_or("");
     assert!(
-        fs_write.contains("canonicalize"),
+        fs_write.contains("canonicalize") || remote_fs_write.contains("canonicalize"),
         "fs.write must canonicalize ws_root for symlinked workspaces (e.g. macOS /var -> /private/var)"
     );
 
