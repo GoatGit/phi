@@ -34,7 +34,7 @@ async function start({ address, width }) {
   };
   for (const channel of ["chrome", "msedge", undefined]) {
     try {
-      browser = await chromium.launch({ ...options, channel, timeout: 5000 });
+      browser = await chromium.launch({ ...options, channel, timeout: 15000 });
       break;
     } catch {
       /* Try the next installed browser. */
@@ -86,7 +86,7 @@ async function start({ address, width }) {
   ctx.on("page", (child) => {
     if (child !== page) void child.close().catch(() => {});
   });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(15000);
   page.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
   const result = await page.goto(address, { waitUntil: "domcontentloaded" });
   if (
@@ -217,7 +217,7 @@ async function action(input) {
     type: "jpeg",
     quality: 86,
     animations: "disabled",
-    timeout: 4000,
+    timeout: 15000,
   });
   return { image: image.toString("base64"), ...page.viewportSize(), ...extra };
 }
