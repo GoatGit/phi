@@ -4535,8 +4535,16 @@ fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path
                 | ".claude"
                 | ".cursor"
                 | ".codex"
+                | ".gemini"
+                | ".agents"
+                | ".agents-rules"
+                | ".claude.json"
                 | ".mcp.json"
                 | "agents.md"
+                | "agents.local.md"
+                | "claude.md"
+                | "claude.local.md"
+                | "codex.md"
                 | "gemini.md"
                 | "backlog"
                 | ".backlog"
@@ -5830,6 +5838,14 @@ mod tests {
             ".codex/config.toml",
             "AGENTS.md",
             "GEMINI.md",
+            "CLAUDE.md",
+            "CLAUDE.local.md",
+            "AGENTS.local.md",
+            "CODEX.md",
+            ".gemini/settings.json",
+            ".claude.json",
+            ".agents-rules/rules/security.md",
+            ".agents/skills/demo/SKILL.md",
             ".envrc",
             ".gitmodules",
             ".gitattributes",
