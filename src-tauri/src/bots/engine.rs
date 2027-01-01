@@ -3411,8 +3411,14 @@ mod tests {
         let bad_dir = tmp.path().join("ws)inject");
         std::fs::create_dir_all(&bad_dir).expect("mkdir bad");
         let (ws, json) = build_agy_allow_settings(bad_dir.to_str(), &[], true);
-        assert!(ws.is_none(), "workspace with ')' must not enable accept-edits");
-        assert!(json.is_none(), "workspace with ')' must not emit allow rules");
+        assert!(
+            ws.is_none(),
+            "workspace with ')' must not enable accept-edits"
+        );
+        assert!(
+            json.is_none(),
+            "workspace with ')' must not emit allow rules"
+        );
 
         #[cfg(unix)]
         {
@@ -3442,7 +3448,9 @@ mod tests {
             let allow = parsed["permissions"]["allow"].as_array().expect("allow");
             let canon = std::fs::canonicalize(&real_dir).expect("canon");
             let cs = strip_windows_verbatim_prefix(&canon);
-            assert!(allow.iter().any(|v| v.as_str() == Some(&format!("write_file({cs})"))));
+            assert!(allow
+                .iter()
+                .any(|v| v.as_str() == Some(&format!("write_file({cs})"))));
             assert!(
                 !allow
                     .iter()
