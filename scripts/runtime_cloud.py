@@ -280,7 +280,7 @@ def approved_project(name):
             "config",
             "--includes",
             "--get-regexp",
-            r"^(filter\.|diff\.external$|diff\..*\.(textconv|command))",
+            r"^(filter\.|diff\.external$|diff\..*\.(textconv|command)|includeif\.)",
         ],
         cwd=repo,
         env={
