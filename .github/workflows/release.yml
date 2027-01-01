@@ -1243,7 +1243,7 @@ jobs:
           find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\0' | LC_ALL=C sort -z | xargs -0 -r sha256sum -- > SHA256SUMS.txt
           sha256sum --check --strict SHA256SUMS.txt
       - name: Upload Release Assets
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ github.ref_name }}
           name: PHI ${{ github.ref_name }}

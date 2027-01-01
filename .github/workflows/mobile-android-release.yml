@@ -142,7 +142,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: github.event_name == 'push' || inputs.publish_release == true
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
           name: "PHI Android ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}"
