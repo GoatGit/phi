@@ -134,7 +134,10 @@ export default function RemoteModel({
         setPrompt("");
       }
     } catch (error) {
-      console.warn("[RemoteModel] action failed", { action, error: String(error) });
+      console.warn("[RemoteModel] action failed", {
+        action,
+        error: String(error),
+      });
       if (mounted.current) {
         setFailed(true);
         setWriteFailed(
