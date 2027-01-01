@@ -60,7 +60,7 @@ export const BOT_ENGINE_OPTIONS = [
   { id: "claude", label: "Claude Code" },
   { id: "codex", label: "Codex" },
   { id: "gemini", label: "Gemini CLI" },
-  { id: "antigravity", label: "Antigravity" },
+  { id: "antigravity", label: "Antigravity CLI" },
   { id: "opencode", label: "OpenCode" },
 ] as const;
 
@@ -1158,6 +1158,35 @@ export function BotEditorDialog({
                 />
               </label>
             )}
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-subtle px-3 py-2.5">
+              <span className="min-w-0">
+                <span className="block text-[12.5px] font-medium text-fg-1">
+                  {i18n.language.toLowerCase().startsWith("zh")
+                    ? "直答模式（跳过委派与建卡）"
+                    : "Direct reply only (skip delegation & tasks)"}
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-relaxed text-fg-3">
+                  {i18n.language.toLowerCase().startsWith("zh")
+                    ? "开启后仅在对话中直接回复，不派发子任务、不创建任务卡，适合轻量日常问答"
+                    : "Reply directly in chat without dispatching workers or creating task cards"}
+                </span>
+              </span>
+              <Switch
+                checked={draft.directReplyOnly ?? false}
+                size="sm"
+                aria-label={
+                  i18n.language.toLowerCase().startsWith("zh")
+                    ? "直答模式"
+                    : "Direct reply only"
+                }
+                onCheckedChange={(checked) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    directReplyOnly: checked,
+                  }))
+                }
+              />
+            </label>
           </DialogBody>
 
           <DialogFooter className="gap-2 border-t border-border">

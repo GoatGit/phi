@@ -70,7 +70,12 @@ fn settings(shadow: bool) -> RouterSettings {
 /// 这正是生产里的形状：卡片不在版本里，新检出的工作树天然没有它们。
 fn git_workspace(count: usize, status: &str) -> Workspace {
     let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path().to_string_lossy().into_owned();
+    let root = temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     std::fs::write(temp.path().join("README.md"), "phi\n").expect("write");
     for args in [
         vec!["init", "-q"],
@@ -5020,4 +5025,123 @@ fn concurrent_webhook_replays_create_one_task() {
     });
     assert_eq!(actions.iter().filter(|a| *a == "created").count(), 1);
     assert_eq!(actions.iter().filter(|a| *a == "duplicate").count(), 99);
+}
+
+#[test]
+fn review_repair_verifies_head_and_resumes_only_once() {
+    use crate::super_agent::{
+        commands::{repair_check, RepairRequest},
+        model::{RunEvidence, VerifyCommand},
+        worktree,
+    };
+    let w = git_workspace(1, "In Progress");
+    let session = "3f2504e0-4f89-11d3-9a0c-0305e82c3505";
+    awaiting_review(&w, session);
+    let ws = crate::tasks::document::open(std::path::Path::new(&w.root)).unwrap();
+    let tree = worktree::ensure(&w.root, "TASK-1").unwrap().unwrap();
+    let current = repository::read(&ws, "TASK-1").unwrap();
+    repository::set_worktree(
+        &ws,
+        "TASK-1",
+        &tree.branch,
+        &tree.path,
+        1,
+        &tree.base,
+        &current.task.fingerprint,
+    )
+    .unwrap();
+    w.db.finish_router_run(
+        &w.root,
+        "TASK-1",
+        Some(1),
+        Some(&RunEvidence {
+            reported: true,
+            commands: vec![VerifyCommand {
+                command: "untrusted-command".into(),
+                status: "fail".into(),
+                note: "untrusted-output".into(),
+            }],
+        }),
+        2,
+    )
+    .unwrap();
+    let item = crate::super_agent::commands::review_queue(&w.db)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut r:RepairRequest=serde_json::from_value(serde_json::json!({
+     "root":w.root,"taskId":"TASK-1","sessionId":session,"updatedAt":item.updated_at,"head":"0".repeat(40),"check":0
+    })).unwrap();
+    assert!(repair_check(&w.db, &r).is_err());
+    r.target.head = item.repair_head.unwrap();
+    repair_check(&w.db, &r).unwrap();
+    assert!(repair_check(&w.db, &r).is_err());
+    let run = w.db.router_run(&w.root, "TASK-1").unwrap().unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.session_id.as_deref(), Some(session));
+    let card = repository::read(&ws, "TASK-1").unwrap().body;
+    assert!(card.contains(&r.target.head));
+    assert!(!card.contains("untrusted-"));
+}
+
+#[test]
+fn pr_repair_rejects_resolved_and_replayed_nodes_without_local_failures() {
+    use super::{
+        commands::{apply_pr_repair, PrSelection, RepairTarget},
+        pr_repair::{Finding, Report},
+        worktree,
+    };
+    let w = git_workspace(1, "In Progress");
+    let session = "3f2504e0-4f89-11d3-9a0c-0305e82c3505";
+    awaiting_review(&w, session);
+    let ws = crate::tasks::document::open(std::path::Path::new(&w.root)).unwrap();
+    let tree = worktree::ensure(&w.root, "TASK-1").unwrap().unwrap();
+    let current = repository::read(&ws, "TASK-1").unwrap();
+    repository::set_worktree(
+        &ws,
+        "TASK-1",
+        &tree.branch,
+        &tree.path,
+        1,
+        &tree.base,
+        &current.task.fingerprint,
+    )
+    .unwrap();
+    let item = super::commands::review_queue(&w.db).unwrap().pop().unwrap();
+    let target = RepairTarget {
+        root: w.root.clone(),
+        task_id: "TASK-1".into(),
+        session_id: session.into(),
+        updated_at: item.updated_at,
+        head: item.repair_head.unwrap(),
+    };
+    let selection: PrSelection =
+        serde_json::from_value(serde_json::json!({"number":42,"id":"check_1"})).unwrap();
+    let report = |number| Report {
+        number,
+        findings: vec![Finding {
+            id: "check_1".into(),
+            thread: false,
+            label: "untrusted-message".into(),
+        }],
+    };
+    assert!(apply_pr_repair(&w.db, &target, &selection, report(43)).is_err());
+    assert!(apply_pr_repair(
+        &w.db,
+        &target,
+        &selection,
+        Report {
+            number: 42,
+            findings: vec![]
+        }
+    )
+    .is_err());
+    assert_eq!(repository::read(&ws, "TASK-1").unwrap().body, current.body);
+    apply_pr_repair(&w.db, &target, &selection, report(42)).unwrap();
+    assert!(apply_pr_repair(&w.db, &target, &selection, report(42)).is_err());
+    let body = repository::read(&ws, "TASK-1").unwrap().body;
+    assert!(body.contains("check_1") && !body.contains("untrusted-message"));
+    let run = w.db.router_run(&w.root, "TASK-1").unwrap().unwrap();
+    assert_eq!(run.state, RunState::Queued);
+    assert_eq!(run.session_id.as_deref(), Some(session));
 }

@@ -26,6 +26,8 @@ import {
   type DeliverMode,
   type ReviewItem,
   type ReviewNote,
+  type PrReport,
+  type RepairTarget,
 } from "@/lib/api/superAgent";
 import { cn } from "@/lib/utils";
 import {
@@ -113,6 +115,7 @@ export function ReviewQueue({
       visible.filter(
         (item) =>
           item.state === "done" &&
+          !item.evidence?.commands.some((c) => c.status === "fail") &&
           !item.branch &&
           item.files === 0 &&
           item.unsentNotes === 0,
@@ -316,7 +319,10 @@ export function ReviewQueue({
       setNotes(nextNotes);
   };
 
+  const workingRef = useRef(false);
   const run = async (action: () => Promise<unknown>, done: string) => {
+    if (workingRef.current) return;
+    workingRef.current = true;
     setWorking(true);
     try {
       await action();
@@ -325,6 +331,7 @@ export function ReviewQueue({
     } catch (reason: unknown) {
       if (mountedRef.current) toast.error(String(reason));
     } finally {
+      workingRef.current = false;
       if (mountedRef.current) setWorking(false);
     }
   };
@@ -1023,6 +1030,26 @@ export function ReviewQueue({
             <h3 className="m-0 text-body font-medium text-fg-1">
               {t("tasks.review.checks")}
             </h3>
+            {current.repairHead && current.sessionId && (
+              <PrFindings
+                key={JSON.stringify([
+                  current.root,
+                  current.taskId,
+                  current.updatedAt,
+                  current.repairHead,
+                  current.sessionId,
+                ])}
+                target={{
+                  root: current.root,
+                  taskId: current.taskId,
+                  head: current.repairHead,
+                  sessionId: current.sessionId,
+                  updatedAt: current.updatedAt,
+                }}
+                disabled={working || busy}
+                run={run}
+              />
+            )}
             {current.evidence && current.evidence.reported ? (
               current.evidence.commands.length > 0 ? (
                 <ul className="m-0 flex list-none flex-col gap-1 p-0 text-caption">
@@ -1055,6 +1082,45 @@ export function ReviewQueue({
                           </span>
                         ) : null}
                       </span>
+                      {command.status === "fail" &&
+                        current.repairHead &&
+                        current.sessionId && (
+                          <Button
+                            type="button"
+                            size="compact"
+                            variant="outline"
+                            disabled={working || busy}
+                            title={current.repairHead}
+                            onClick={() => {
+                              const {
+                                root,
+                                taskId,
+                                sessionId,
+                                updatedAt,
+                                repairHead,
+                              } = current;
+                              if (!sessionId || !repairHead) return;
+                              void run(async () => {
+                                try {
+                                  await superAgentApi.repairCheck({
+                                    root,
+                                    taskId,
+                                    sessionId,
+                                    updatedAt,
+                                    head: repairHead,
+                                    check: index,
+                                  });
+                                } catch (error) {
+                                  if (String(error).includes("review-changed"))
+                                    throw t("firstSteps.stale");
+                                  throw error;
+                                }
+                              }, t("firstSteps.queued"));
+                            }}
+                          >
+                            {t("firstSteps.repair")}
+                          </Button>
+                        )}
                     </li>
                   ))}
                 </ul>
@@ -1181,6 +1247,111 @@ export function ReviewQueue({
         onConfirm={() => void handleBatchAccept()}
         onCancel={() => setConfirmBatchAccept(false)}
       />
+    </div>
+  );
+}
+
+function PrFindings({
+  target,
+  disabled,
+  run,
+}: {
+  target: RepairTarget;
+  disabled: boolean;
+  run: (action: () => Promise<unknown>, done: string) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [report, setReport] = useState<PrReport | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const aliveRef = useRef(true);
+  const inspectSeqRef = useRef(0);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      inspectSeqRef.current += 1;
+    };
+  }, []);
+  function explain(reason: unknown) {
+    const code = String(reason);
+    if (code.includes("review-changed")) return t("firstSteps.stale");
+    if (code.includes("review-open-pr-required")) return t("prChecks.missing");
+    if (
+      code.includes("review-ambiguous-pr") ||
+      code.includes("review-incomplete")
+    ) {
+      return t("prChecks.incomplete");
+    }
+    console.warn("[PrFindings] unexpected error", { error: code });
+    return t("prChecks.failed");
+  }
+  async function inspect() {
+    const seq = ++inspectSeqRef.current;
+    setLoading(true);
+    setReport(null);
+    setError("");
+    try {
+      const next = await superAgentApi.prFindings(target);
+      if (aliveRef.current && seq === inspectSeqRef.current) setReport(next);
+    } catch (e) {
+      if (aliveRef.current && seq === inspectSeqRef.current)
+        setError(explain(e));
+    } finally {
+      if (aliveRef.current && seq === inspectSeqRef.current) setLoading(false);
+    }
+  }
+  return (
+    <div className="space-y-1 text-caption">
+      <Button
+        type="button"
+        variant="outline"
+        size="compact"
+        disabled={disabled || loading}
+        onClick={() => void inspect()}
+      >
+        {t(loading ? "prChecks.loading" : "prChecks.inspect")}
+      </Button>
+      <div aria-live="polite">
+        {error && <p className="text-warning-text">{error}</p>}
+        {report && (
+          <>
+            <p className="font-mono text-fg-3">
+              PR #{report.number} · {target.head.slice(0, 8)}
+            </p>
+            {report.findings.length === 0 && <p>{t("prChecks.empty")}</p>}
+            {report.findings.map((f) => (
+              <div key={f.id} className="flex items-center gap-2 py-1">
+                <span className="min-w-0 flex-1 break-all">
+                  {t(f.thread ? "prChecks.thread" : "prChecks.check")} ·{" "}
+                  <bdi>{f.label}</bdi>
+                </span>
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="outline"
+                  disabled={disabled || loading}
+                  onClick={() =>
+                    void run(async () => {
+                      try {
+                        await superAgentApi.repairPr(target, {
+                          number: report.number,
+                          id: f.id,
+                        });
+                        if (aliveRef.current) setReport(null);
+                      } catch (e) {
+                        throw explain(e);
+                      }
+                    }, t("firstSteps.queued"))
+                  }
+                >
+                  {t("firstSteps.repair")}
+                </Button>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -50,6 +50,7 @@ pub fn default_lead_bot() -> RouterAgent {
         chat_model: None,
         reasoning_effort: None,
         can_escalate_to_user: true,
+        direct_reply_only: false,
         allowed_skill_ids: None,
     }
 }
@@ -1012,6 +1013,372 @@ pub async fn bot_save_temp_attachment(
     .map_err(|e| format!("attachment-task-failed: {e}"))?
 }
 
+// --------------------------------------------------------- #129 Snooze / Done / Quick Chat
+
+#[tauri::command]
+pub async fn bot_thread_set_snooze(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread_id: String,
+    snoozed_until: Option<i64>,
+) -> Result<BotThread, String> {
+    let thread = state
+        .db
+        .set_bot_thread_snooze(&thread_id, snoozed_until)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "bot:thread-updated",
+        serde_json::json!({
+            "threadId": thread.id,
+            "targetKind": thread.target_kind.as_str(),
+            "targetId": thread.target_id,
+        }),
+    );
+    Ok(thread)
+}
+
+#[tauri::command]
+pub async fn bot_thread_set_done(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread_id: String,
+    done: bool,
+) -> Result<BotThread, String> {
+    let thread = state
+        .db
+        .set_bot_thread_done(&thread_id, done)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "bot:thread-updated",
+        serde_json::json!({
+            "threadId": thread.id,
+            "targetKind": thread.target_kind.as_str(),
+            "targetId": thread.target_id,
+        }),
+    );
+    Ok(thread)
+}
+
+#[tauri::command]
+pub async fn bot_threads_claim_due_snoozed(
+    state: State<'_, AppState>,
+) -> Result<Vec<BotThread>, String> {
+    state
+        .db
+        .claim_due_snoozed_threads(crate::super_agent::store::now_ms())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn bot_threads_delete_quick_chats(state: State<'_, AppState>) -> Result<usize, String> {
+    state
+        .db
+        .delete_quick_chat_threads()
+        .map_err(|e| e.to_string())
+}
+
+// --------------------------------------------------------- #130 Attachment Snapshots
+
+#[tauri::command]
+pub async fn bot_attachment_snapshot_save(
+    state: State<'_, AppState>,
+    thread_id: String,
+    filename: String,
+    base64_data: String,
+    mime: Option<String>,
+    derived_from_id: Option<String>,
+    retention_days: Option<i64>,
+) -> Result<crate::bots::attachments::AttachmentSnapshot, String> {
+    use base64::Engine as _;
+    const MAX_BASE64_LEN: usize = 25 * 1024 * 1024 * 4 / 3 + 16;
+    if base64_data.len() > MAX_BASE64_LEN {
+        return Err("attachment-too-large".into());
+    }
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(base64_data.trim())
+            .map_err(|_| "invalid-attachment-base64".to_string())?;
+        let base_dir = crate::bots::attachments::default_base_dir();
+        db.snapshot_attachment_bytes_in(
+            &base_dir,
+            &thread_id,
+            &filename,
+            &decoded,
+            mime.as_deref().unwrap_or(""),
+            None,
+            derived_from_id,
+            retention_days,
+            crate::super_agent::store::now_ms(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("attachment-task-failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn bot_attachment_snapshot_verify(
+    state: State<'_, AppState>,
+    snapshot_id: String,
+) -> Result<crate::bots::attachments::AttachmentIntegrityReport, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        db.verify_attachment_snapshot(&snapshot_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("attachment-task-failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn bot_attachment_snapshot_list(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<Vec<crate::bots::attachments::AttachmentIntegrityReport>, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        db.list_thread_attachment_reports(&thread_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("attachment-task-failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn bot_attachment_working_copy(
+    state: State<'_, AppState>,
+    snapshot_id: String,
+    scope_key: String,
+) -> Result<crate::bots::attachments::AttachmentWorkingCopy, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let base_dir = crate::bots::attachments::default_base_dir();
+        db.prepare_attachment_working_copy_in(&base_dir, &snapshot_id, &scope_key)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("attachment-task-failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn bot_attachment_snapshot_delete(
+    state: State<'_, AppState>,
+    snapshot_id: String,
+) -> Result<crate::bots::attachments::AttachmentSnapshot, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        db.delete_attachment_snapshot(&snapshot_id, crate::bots::attachments::DELETE_REASON_USER)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("attachment-task-failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn bot_attachment_storage_usage(
+    state: State<'_, AppState>,
+) -> Result<crate::bots::attachments::AttachmentStorageUsage, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.attachment_storage_usage().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| format!("attachment-task-failed: {e}"))?
+}
+
+// --------------------------------------------------------- #127 Local `!command` Runner
+
+fn local_cmd_status_str(status: crate::bots::local_cmd::LocalCmdStatus) -> &'static str {
+    match status {
+        crate::bots::local_cmd::LocalCmdStatus::Running => "running",
+        crate::bots::local_cmd::LocalCmdStatus::Done => "done",
+        crate::bots::local_cmd::LocalCmdStatus::Failed => "failed",
+        crate::bots::local_cmd::LocalCmdStatus::Cancelled => "cancelled",
+    }
+}
+
+fn local_cmd_to_attachment(
+    res: &crate::bots::local_cmd::LocalCmdResult,
+) -> crate::bots::model::BotAttachment {
+    crate::bots::model::BotAttachment::LocalCommand {
+        handle_id: res.handle_id.clone(),
+        command: res.command.clone(),
+        cwd: res.cwd.clone(),
+        host: res.host.clone(),
+        status: local_cmd_status_str(res.status).to_string(),
+        pid: res.pid,
+        exit_code: res.exit_code,
+        duration_ms: res.duration_ms,
+        stdout: res.stdout.clone(),
+        stderr: res.stderr.clone(),
+        truncated: res.truncated,
+        log_path: res.log_path.clone(),
+    }
+}
+
+enum LocalCmdMsgSlot {
+    Pending(Option<crate::bots::local_cmd::LocalCmdResult>),
+    Inserted(String),
+}
+
+fn slot_record_completion(
+    slot: &std::sync::Mutex<LocalCmdMsgSlot>,
+    final_res: crate::bots::local_cmd::LocalCmdResult,
+) -> Option<(String, crate::bots::local_cmd::LocalCmdResult)> {
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    match &mut *guard {
+        LocalCmdMsgSlot::Pending(stashed) => {
+            *stashed = Some(final_res);
+            None
+        }
+        LocalCmdMsgSlot::Inserted(id) => Some((id.clone(), final_res)),
+    }
+}
+
+fn persist_local_cmd_message(
+    db: &crate::database::Database,
+    thread_id: &str,
+    slot: &std::sync::Mutex<LocalCmdMsgSlot>,
+    initial_res: &crate::bots::local_cmd::LocalCmdResult,
+) -> Result<(String, crate::bots::local_cmd::LocalCmdResult), String> {
+    let pre_final = {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut *guard {
+            LocalCmdMsgSlot::Pending(stashed) => stashed.take(),
+            LocalCmdMsgSlot::Inserted(_) => None,
+        }
+    };
+    let effective = pre_final.unwrap_or_else(|| initial_res.clone());
+    let evidence = crate::bots::local_cmd::format_command_evidence_text(&effective);
+    let inserted = db
+        .insert_bot_message(BotMessage {
+            id: String::new(),
+            thread_id: thread_id.to_string(),
+            sender_kind: crate::bots::model::MessageSenderKind::User,
+            sender_bot_id: None,
+            sender_name: "local-cmd".to_string(),
+            content: evidence,
+            attachments: vec![local_cmd_to_attachment(&effective)],
+            status: crate::bots::model::MessageStatus::Done,
+            hop_index: 0,
+            duration_ms: Some(effective.duration_ms as i64),
+            created_at: 0,
+        })
+        .map_err(|e| format!("local-cmd-persist-failed: {e}"))?;
+
+    let late_final = {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let stashed = match &mut *guard {
+            LocalCmdMsgSlot::Pending(s) => s.take(),
+            LocalCmdMsgSlot::Inserted(_) => None,
+        };
+        *guard = LocalCmdMsgSlot::Inserted(inserted.id.clone());
+        stashed
+    };
+
+    if let Some(late) = late_final {
+        let late_evidence = crate::bots::local_cmd::format_command_evidence_text(&late);
+        if let Err(err) = db.update_local_cmd_message(
+            &inserted.id,
+            &late_evidence,
+            local_cmd_to_attachment(&late),
+            late.duration_ms as i64,
+        ) {
+            log::warn!("failed to persist late local command completion: {err}");
+        }
+        return Ok((inserted.id, late));
+    }
+    Ok((inserted.id, effective))
+}
+
+#[tauri::command]
+pub async fn bot_run_local_command(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread_id: String,
+    command: String,
+    workspace_root: Option<String>,
+    is_remote: Option<bool>,
+    wait_threshold_ms: Option<u64>,
+) -> Result<crate::bots::local_cmd::LocalCmdResult, String> {
+    let trimmed_tid = thread_id.trim().to_string();
+    let thread = if trimmed_tid.is_empty() {
+        None
+    } else {
+        state
+            .db
+            .get_bot_thread(&trimmed_tid)
+            .map_err(|e| e.to_string())?
+    };
+
+    let msg_id_slot = std::sync::Arc::new(std::sync::Mutex::new(LocalCmdMsgSlot::Pending(None)));
+    let hook_slot = msg_id_slot.clone();
+    let hook_db = state.db.clone();
+    let hook_app = app.clone();
+    let hook_thread = thread.clone();
+
+    let on_complete: Box<dyn FnOnce(crate::bots::local_cmd::LocalCmdResult) + Send> =
+        Box::new(move |final_res| {
+            if let (Some((mid, done_res)), Some(thr)) =
+                (slot_record_completion(&hook_slot, final_res), hook_thread)
+            {
+                let evidence = crate::bots::local_cmd::format_command_evidence_text(&done_res);
+                if let Err(err) = hook_db.update_local_cmd_message(
+                    &mid,
+                    &evidence,
+                    local_cmd_to_attachment(&done_res),
+                    done_res.duration_ms as i64,
+                ) {
+                    log::warn!("failed to persist local command completion: {err}");
+                }
+                let _ = hook_app.emit(
+                    "bot:thread-updated",
+                    serde_json::json!({
+                        "threadId": thr.id,
+                        "targetKind": thr.target_kind.as_str(),
+                        "targetId": thr.target_id,
+                    }),
+                );
+            }
+        });
+
+    let mut res = crate::bots::local_cmd::run_local_command_with_hook(
+        &command,
+        workspace_root.as_deref(),
+        is_remote.unwrap_or(false),
+        wait_threshold_ms.unwrap_or(crate::bots::local_cmd::DEFAULT_WAIT_THRESHOLD_MS),
+        None,
+        Some(on_complete),
+    )
+    .await?;
+
+    if let Some(thr) = thread {
+        let (_mid, persisted_res) =
+            persist_local_cmd_message(&state.db, &thr.id, &msg_id_slot, &res)?;
+        res = persisted_res;
+        let _ = app.emit(
+            "bot:thread-updated",
+            serde_json::json!({
+                "threadId": thr.id,
+                "targetKind": thr.target_kind.as_str(),
+                "targetId": thr.target_id,
+            }),
+        );
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn bot_poll_local_command(
+    handle_id: String,
+) -> Result<crate::bots::local_cmd::LocalCmdResult, String> {
+    crate::bots::local_cmd::poll_local_command(&handle_id)
+}
+
+#[tauri::command]
+pub async fn bot_cancel_local_command(handle_id: String) -> Result<bool, String> {
+    crate::bots::local_cmd::cancel_local_command(&handle_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1085,5 +1452,67 @@ mod tests {
         assert!(sanitize_temp_attachment_name("a/b.png").is_err());
         assert!(sanitize_temp_attachment_name(".hidden").is_err());
         assert!(sanitize_temp_attachment_name("").is_err());
+    }
+
+    #[test]
+    fn local_cmd_completion_before_insert_is_not_lost() {
+        let db = Database::memory().expect("memory db");
+        let thr = db
+            .create_bot_thread(ThreadTargetKind::Bot, "lead", Some("cmd".into()), None)
+            .expect("thread");
+        let slot = std::sync::Mutex::new(LocalCmdMsgSlot::Pending(None));
+
+        let running_snap = crate::bots::local_cmd::LocalCmdResult {
+            handle_id: "h-1".into(),
+            command: "echo ok".into(),
+            cwd: "/tmp".into(),
+            host: "local".into(),
+            status: crate::bots::local_cmd::LocalCmdStatus::Running,
+            pid: Some(123),
+            exit_code: None,
+            duration_ms: 100,
+            stdout: String::new(),
+            stderr: String::new(),
+            truncated: false,
+            log_path: "/tmp/h-1.log".into(),
+        };
+        let done_snap = crate::bots::local_cmd::LocalCmdResult {
+            status: crate::bots::local_cmd::LocalCmdStatus::Done,
+            exit_code: Some(0),
+            duration_ms: 150,
+            stdout: "hello\n".into(),
+            ..running_snap.clone()
+        };
+
+        // 模拟 on_complete 在 insert_bot_message 之前到达
+        assert!(slot_record_completion(&slot, done_snap.clone()).is_none());
+
+        let (mid, persisted) =
+            persist_local_cmd_message(&db, &thr.id, &slot, &running_snap).expect("persist");
+        assert_eq!(
+            persisted.status,
+            crate::bots::local_cmd::LocalCmdStatus::Done,
+            "persisted snapshot must carry terminal status"
+        );
+        let msgs = db.list_bot_messages(&thr.id).expect("list");
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].id, mid);
+        match &msgs[0].attachments[0] {
+            crate::bots::model::BotAttachment::LocalCommand {
+                status,
+                exit_code,
+                stdout,
+                ..
+            } => {
+                assert_eq!(status, "done");
+                assert_eq!(*exit_code, Some(0));
+                assert_eq!(stdout, "hello\n");
+            }
+            other => panic!("unexpected attachment: {other:?}"),
+        }
+
+        // 已落库后再到达的回调应直接返回消息 ID 以触发补写
+        let post = slot_record_completion(&slot, done_snap).expect("post-insert callback");
+        assert_eq!(post.0, mid);
     }
 }

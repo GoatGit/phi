@@ -39,7 +39,9 @@ describe("positioning copy, onboarding, release template, flatpak, and docs alig
     expect(meta).toContain("Multi-bot workbench");
     expect(meta).not.toContain("CC Switch");
 
-    expect(read("docs/known-limitations.md")).toContain("v2.0.7");
+    expect(read("docs/known-limitations.md")).toContain(
+      `v${JSON.parse(read("package.json")).version}`,
+    );
     expect(read("docs/known-limitations.md")).not.toContain(
       "当前不会自动下载或安装更新",
     );

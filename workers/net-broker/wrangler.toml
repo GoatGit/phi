@@ -8,6 +8,7 @@ routes = [
 
 [vars]
 BROKER_ORIGIN = "https://phi-net.semibot.ai"
+PUSH_REQUIRE_SIGNATURE = "true"
 
 [[durable_objects.bindings]]
 name = "PAIRING_HUB"

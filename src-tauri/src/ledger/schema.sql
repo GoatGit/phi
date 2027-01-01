@@ -41,3 +41,11 @@ CREATE TABLE IF NOT EXISTS ledger_daily_dimensions(
 CREATE TABLE IF NOT EXISTS ledger_request_rollups(
   request_id TEXT PRIMARY KEY REFERENCES route_decisions(request_id),payload TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS dispatch_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1),payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dispatch_log(
+  seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, request_id TEXT NOT NULL REFERENCES route_decisions(request_id),
+  attempt INTEGER, binding TEXT NOT NULL, estimate TEXT NOT NULL, actual TEXT, payload TEXT NOT NULL,
+  UNIQUE(request_id,attempt)
+);
+CREATE INDEX IF NOT EXISTS dispatch_window ON dispatch_log(ts) WHERE attempt IS NOT NULL;

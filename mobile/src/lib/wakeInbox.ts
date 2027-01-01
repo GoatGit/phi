@@ -20,7 +20,9 @@ export function mergeWakeInbox(
   for (const event of [...previous, ...events]) {
     if (
       !localId ||
-      !event?.id ||
+      typeof event?.id !== "string" ||
+      !event.id.trim() ||
+      typeof event.fromNodeId !== "string" ||
       event.targetNodeId !== localId ||
       !trusted.includes(event.fromNodeId) ||
       !Object.prototype.hasOwnProperty.call(wakeRoutes, event.kind) ||
@@ -30,7 +32,13 @@ export function mergeWakeInbox(
     )
       continue;
     const { id, fromNodeId, targetNodeId, kind, createdAt } = event;
-    valid.set(id, { id, fromNodeId, targetNodeId, kind, createdAt });
+    valid.set(`${fromNodeId}\u0000${id}`, {
+      id,
+      fromNodeId,
+      targetNodeId,
+      kind,
+      createdAt,
+    });
   }
   return [...valid.values()]
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -47,4 +55,15 @@ export function permittedWakeEvents(
     const node = nodes.find((item) => item.nodeId === event.fromNodeId);
     return node?.permissions?.[wakeRoutes[event.kind].tab] === true;
   });
+}
+
+/** A stale notice must not silently open the first unrelated workspace. */
+export function wakeTargetRoot(
+  eventId: string | undefined,
+  focus: { root: string; taskId: string } | null | undefined,
+  roots: string[],
+  previous: string,
+): string {
+  if (eventId) return focus?.taskId && roots.includes(focus.root) ? focus.root : "";
+  return roots.includes(previous) ? previous : roots[0] ?? "";
 }

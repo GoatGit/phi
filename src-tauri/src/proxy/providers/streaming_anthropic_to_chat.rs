@@ -68,7 +68,7 @@ impl ChatStreamState {
         }
         if self.cache_creation_tokens > 0 {
             details.insert(
-                "cache_creation_tokens".into(),
+                "cache_write_tokens".into(),
                 json!(self.cache_creation_tokens),
             );
         }

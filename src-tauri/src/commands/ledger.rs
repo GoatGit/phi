@@ -216,3 +216,15 @@ pub async fn diagnose_adapters(
     .map_err(|e| e.to_string())?
     .map_err(|_| "adapter state unavailable".into())
 }
+
+#[tauri::command]
+pub async fn dispatch_pool(
+    state: State<'_, AppState>,
+    update: Option<crate::ledger::pool::Policy>,
+) -> Result<crate::ledger::pool::Snapshot, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.pool(update))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}

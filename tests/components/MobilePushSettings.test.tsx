@@ -80,12 +80,10 @@ it.each([true, false])(
       doneTasks: 1,
     }));
     writeMobileCache("workspaces:test-pc", [{ root: "stale" }]);
-    const work = vi
-      .spyOn(mobileApi, "remoteWorkspaces")
-      .mockResolvedValue({
-        workspaces,
-        focus: { root: visible ? "second" : "removed", taskId: "a" },
-      });
+    const work = vi.spyOn(mobileApi, "remoteWorkspaces").mockResolvedValue({
+      workspaces,
+      focus: { root: visible ? "second" : "removed", taskId: "a" },
+    });
     vi.spyOn(mobileApi, "remoteTaskSpecs").mockResolvedValue({ specs: [] });
     const tasks = vi.spyOn(mobileApi, "remoteTasks").mockResolvedValue({
       tasks: [
@@ -94,20 +92,19 @@ it.each([true, false])(
       ],
     });
     render(<TasksTab node={node} wakeEventId="wake-1" />);
-    await waitFor(() =>
-      expect(tasks).toHaveBeenCalledWith(
-        node.nodeId,
-        visible ? "second" : "first",
-      ),
-    );
-    await screen.findByText("Target task");
-    expect(work).toHaveBeenCalledWith(node.nodeId, "wake-1");
-    expect(tasks).toHaveBeenCalledTimes(1);
-    if (visible)
+    if (visible) {
+      await screen.findByText("Target task");
+      expect(tasks).toHaveBeenCalledWith(node.nodeId, "second");
+      expect(tasks).toHaveBeenCalledTimes(1);
       expect(screen.getByText("本次通知").parentElement).toHaveTextContent(
         "Target task",
       );
-    else expect(screen.queryByText("本次通知")).toBeNull();
+    } else {
+      await screen.findByText(/通知对应的任务已不可用/);
+      expect(tasks).not.toHaveBeenCalled();
+      expect(screen.queryByText("本次通知")).toBeNull();
+    }
+    expect(work).toHaveBeenCalledWith(node.nodeId, "wake-1");
     localStorage.clear();
   },
 );

@@ -102,6 +102,7 @@ import {
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import {
+  supplierCompatibleWith,
   supplierDirectCompatible,
   useGatewayErrorMessage,
 } from "./useGatewayCatalog";
@@ -190,6 +191,13 @@ function useAppRouteOptions(app: ProxyAppId, catalog: GatewayCatalog) {
     const isSubscription = Boolean(
       subscriptionIdFromBase(supplier.endpoint.baseUrl),
     );
+    const subCompatible =
+      isSubscription &&
+      supplierCompatibleWith(
+        app,
+        supplier.endpoint.protocol,
+        supplier.endpoint.baseUrl,
+      );
     const direct = supplierDirectCompatible(
       app,
       supplier.endpoint.protocol,
@@ -201,11 +209,13 @@ function useAppRouteOptions(app: ProxyAppId, catalog: GatewayCatalog) {
         : `supplier/${supplier.id}`,
       label: supplier.name,
       note: isSubscription
-        ? t("gateway.connections.subscriptionNeedsRoute")
+        ? subCompatible
+          ? t("gateway.connections.subscriptionNeedsRoute")
+          : t("gateway.connections.supplierNeedsRoute")
         : direct
           ? supplier.endpoint.protocol
           : t("gateway.connections.supplierNeedsRoute"),
-      disabled: !direct && !isSubscription,
+      disabled: !direct && !subCompatible,
     };
   });
   if (connection.startsWith("provider/")) {
@@ -547,6 +557,13 @@ function useProviderAppRouteOptions(
     const isSubscription = Boolean(
       subscriptionIdFromBase(supplier.endpoint.baseUrl),
     );
+    const subCompatible =
+      isSubscription &&
+      supplierCompatibleWith(
+        app,
+        supplier.endpoint.protocol,
+        supplier.endpoint.baseUrl,
+      );
     const direct = supplierDirectCompatible(
       app,
       supplier.endpoint.protocol,
@@ -558,11 +575,13 @@ function useProviderAppRouteOptions(
         : `supplier/${supplier.id}`,
       label: supplier.name,
       note: isSubscription
-        ? t("gateway.connections.subscriptionNeedsRoute")
+        ? subCompatible
+          ? t("gateway.connections.subscriptionNeedsRoute")
+          : t("gateway.connections.supplierNeedsRoute")
         : direct
           ? supplier.endpoint.protocol
           : t("gateway.connections.supplierNeedsRoute"),
-      disabled: !direct && !isSubscription,
+      disabled: !direct && !subCompatible,
     };
   });
   directOptions.push({

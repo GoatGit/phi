@@ -31,6 +31,8 @@ export interface JobIdentity {
 }
 export type JobAction = "start" | "status" | "cancel";
 export interface JobReply {
+  base?: string;
+  branch?: string;
   id: string;
   job: string;
   version: 1;
@@ -96,6 +98,9 @@ export interface RemoteModelResult {
     passed: boolean;
     applied: boolean;
     reverted: boolean;
+    base?: string;
+    branch?: string;
+    attempts?: number;
   } | null;
   id: string;
   model: string;
@@ -105,15 +110,27 @@ export interface RemoteModelResult {
   usage: { input: number; output: number; total: number } | null;
 }
 export const remoteModelCatalog = (alias: string) =>
-  invoke<{ models: string[]; targets?: string[] }>("remote_model", {
-    alias,
-    request: { action: "catalog" },
-  });
+  invoke<{ models: string[]; targets?: string[]; projects?: string[] }>(
+    "remote_model",
+    {
+      alias,
+      request: { action: "catalog" },
+    },
+  );
 export const remoteModel = (
   alias: string,
   request:
     | { action: "status"; id: string }
-    | { action: "apply" | "undo"; id: string; digest: string }
+    | { action: "apply" | "undo" | "deliver"; id: string; digest: string }
+    | {
+        action: "project";
+        id: string;
+        model: string;
+        prompt: string;
+        target: string;
+        repair: boolean;
+        turn: 1;
+      }
     | {
         action: "propose";
         id: string;

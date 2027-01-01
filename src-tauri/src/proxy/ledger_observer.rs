@@ -35,6 +35,7 @@ struct Active {
     app: String,
     app_handle: Option<tauri::AppHandle>,
     binding: Option<crate::access::Binding>,
+    bot_id: Option<String>,
     attempt: Mutex<Option<u64>>,
     /// 外部接入密钥的请求会额外写一条用量明细，供用量页按密钥统计。
     logging: bool,
@@ -119,6 +120,14 @@ pub struct UsageReporter {
 }
 impl UsageReporter {
     pub fn report(&self, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
+        self.report_as(&self.active.app, usage, state)
+    }
+
+    pub fn report_fresh(&self, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
+        self.report_as("claude", usage, state)
+    }
+
+    fn report_as(&self, app: &str, usage: TokenUsage, state: &str) -> Result<(), ProxyError> {
         persist(
             &self.active.db,
             self.active.db.ledger_settle(
@@ -126,7 +135,7 @@ impl UsageReporter {
                 self.no,
                 state,
                 None,
-                Some(normalized(&self.active.app, usage)),
+                Some(normalized(app, usage)),
                 false, // The outer body observer records actual downstream commitment.
             ),
         )
@@ -153,6 +162,12 @@ pub fn current_attempt() -> Option<u64> {
 }
 pub fn request_id() -> Option<String> {
     ACTIVE.try_with(|active| active.id.clone()).ok()
+}
+pub(crate) fn bot_id() -> Option<String> {
+    ACTIVE
+        .try_with(|active| active.bot_id.clone())
+        .ok()
+        .flatten()
 }
 pub fn session_namespace() -> Option<String> {
     ACTIVE
@@ -464,9 +479,34 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
     if request.method() != http::Method::POST {
         return next.run(request).await;
     }
-    let Some(identity) = request.extensions().get::<Identity>() else {
+    let Some(identity) = request.extensions().get::<Identity>().cloned() else {
         return next.run(request).await;
     };
+    let bot_id = request
+        .extensions()
+        .get::<crate::proxy::ingress::BotIdentity>()
+        .map(|bot| bot.0.clone());
+    observe_turn_with_bot(state, identity, bot_id, || next.run(request)).await
+}
+
+pub(crate) async fn observe_turn<F, Fut>(state: ProxyState, identity: Identity, run: F) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
+    observe_turn_with_bot(state, identity, None, run).await
+}
+
+pub(crate) async fn observe_turn_with_bot<F, Fut>(
+    state: ProxyState,
+    identity: Identity,
+    bot_id: Option<String>,
+    run: F,
+) -> Response
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Response>,
+{
     if !try_recover_ledger(&state.db) {
         return storage_error().into_response();
     }
@@ -482,7 +522,11 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         };
         record
     } else {
-        RequestRecord::new(identity.app, &format!("local:{}", identity.app), None)
+        let key = bot_id
+            .as_deref()
+            .map(|id| format!("bot:{id}"))
+            .unwrap_or_else(|| format!("local:{}", identity.app));
+        RequestRecord::new(identity.app, &key, None)
     };
     if persist(&state.db, state.db.ledger_start(&record)).is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE,Json(serde_json::json!({"error":{"type":"ledger_unavailable","message":"PHI could not persist request admission; no upstream call was made."}}))).into_response();
@@ -494,6 +538,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         app: identity.app.into(),
         app_handle: state.app_handle,
         binding: identity.binding.clone(),
+        bot_id,
         attempt: Mutex::new(None),
         logging,
         started: std::time::Instant::now(),
@@ -507,7 +552,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
         status: None,
         streaming: false,
     };
-    let response = ACTIVE.scope(active.clone(), next.run(request)).await;
+    let response = ACTIVE.scope(active.clone(), run()).await;
     let streaming = response
         .headers()
         .get("content-type")

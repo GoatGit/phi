@@ -24,10 +24,45 @@ def validate(action, key, jobs):
 
 
 def runtime():
-    spec = importlib.util.spec_from_file_location("runtime_jobs", ROOT / "runtime_jobs.py")
+    root_meta = ROOT.lstat()
+    if (
+        not stat.S_ISDIR(root_meta.st_mode)
+        or root_meta.st_uid != os.getuid()
+        or root_meta.st_mode & 0o022
+    ):
+        raise ValueError("unsafe runtime directory")
+    script = ROOT / "runtime_jobs.py"
+    meta = script.lstat()
+    if (
+        not stat.S_ISREG(meta.st_mode)
+        or meta.st_nlink != 1
+        or meta.st_uid != os.getuid()
+        or meta.st_mode & 0o022
+    ):
+        raise ValueError("unsafe runtime_jobs.py")
+    spec = importlib.util.spec_from_file_location("runtime_jobs", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def read_private_json(path: Path, max_bytes=1024 * 1024):
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        meta = os.fstat(fd)
+        if (
+            not stat.S_ISREG(meta.st_mode)
+            or meta.st_uid != os.getuid()
+            or meta.st_mode & 0o077
+            or meta.st_size > max_bytes
+        ):
+            raise ValueError("unsafe flow state file")
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = -1
+            return json.load(stream)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def advance(api, folder, state):
@@ -107,7 +142,7 @@ def serve(action, key, jobs):
         if action == "start":
             path.mkdir(exist_ok=True, mode=0o700)
         meta = path.lstat()
-        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o022:
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
             raise ValueError("unsafe flow directory")
     with (folder / "lease").open("a") as lease:
         try:
@@ -121,8 +156,8 @@ def serve(action, key, jobs):
                 time.sleep(.02)
                 if path.exists():
                     break
-        if path.exists():
-            state = json.loads(path.read_text())
+        if path.exists() or path.is_symlink():
+            state = read_private_json(path)
             if action == "start" and [s["job"] for s in state["steps"]] != jobs:
                 raise ValueError("flow ID already bound to a different plan")
             if state["status"] in FINAL:

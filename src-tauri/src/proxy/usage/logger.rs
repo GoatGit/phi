@@ -409,6 +409,42 @@ impl<'a> UsageLogger<'a> {
         provider_type: Option<String>,
         is_streaming: bool,
     ) -> Result<(), AppError> {
+        self.log_with_calculation_and_semantics(
+            request_id,
+            provider_id,
+            app_type,
+            model,
+            request_model,
+            pricing_model,
+            usage,
+            latency_ms,
+            first_token_ms,
+            status_code,
+            session_id,
+            provider_type,
+            is_streaming,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn log_with_calculation_and_semantics(
+        &self,
+        request_id: String,
+        provider_id: String,
+        app_type: String,
+        model: String,
+        request_model: String,
+        pricing_model: String,
+        usage: TokenUsage,
+        latency_ms: u64,
+        first_token_ms: Option<u64>,
+        status_code: u16,
+        session_id: Option<String>,
+        provider_type: Option<String>,
+        is_streaming: bool,
+        input_token_semantics: Option<i64>,
+    ) -> Result<(), AppError> {
         let pricing = self.get_model_pricing(&pricing_model)?;
 
         let has_usage = usage.input_tokens > 0
@@ -420,11 +456,16 @@ impl<'a> UsageLogger<'a> {
             log::warn!("[USG-002] 模型定价未找到，成本将记录为 0: {pricing_model}");
         }
 
-        let cost = CostCalculator::try_calculate_for_app(
-            &app_type,
+        let input_includes_cache = match input_token_semantics {
+            Some(INPUT_TOKEN_SEMANTICS_TOTAL) => true,
+            Some(INPUT_TOKEN_SEMANTICS_FRESH) => false,
+            _ => crate::services::sql_helpers::is_cache_inclusive_app(&app_type),
+        };
+        let cost = CostCalculator::try_calculate_with_semantics(
             &usage,
             pricing.as_ref(),
             Decimal::ONE,
+            input_includes_cache,
         );
 
         let log = RequestLog {
@@ -446,7 +487,7 @@ impl<'a> UsageLogger<'a> {
             cost_multiplier: "1".to_string(),
             binding_id: String::new(),
             binding_name: String::new(),
-            input_token_semantics: None,
+            input_token_semantics,
         };
 
         self.log_request(&log)

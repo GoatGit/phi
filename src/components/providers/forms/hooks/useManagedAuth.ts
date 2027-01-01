@@ -143,7 +143,9 @@ export function useManagedAuth(
       const interval = Math.max((response.interval || 5) + 3, 8) * 1000;
       const expiresAt = Date.now() + response.expires_in * 1000;
 
+      let pollingInFlight = false;
       const pollOnce = async () => {
+        if (pollingInFlight) return;
         if (request.generation !== flowGenerationRef.current) return;
         if (Date.now() > expiresAt) {
           stopPolling();
@@ -155,6 +157,7 @@ export function useManagedAuth(
           return;
         }
 
+        pollingInFlight = true;
         try {
           const newAccount = await authApi.authPollForAccount(
             authProvider,
@@ -195,6 +198,8 @@ export function useManagedAuth(
                 : errorMessage,
             );
           }
+        } finally {
+          pollingInFlight = false;
         }
       };
 

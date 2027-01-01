@@ -84,6 +84,21 @@ export function protocolCompatibleWith(app: string, protocol: string): boolean {
 }
 
 /**
+ * 与后端 gateway::compatible_supplier() 对齐：订阅供应商经本地订阅引擎
+ * 支持 Chat / Responses / Anthropic / Gemini 原生四协议，除决策协议外均可入组。
+ */
+export function supplierCompatibleWith(
+  app: string,
+  protocol: string,
+  baseUrl?: string,
+): boolean {
+  if (subscriptionIdFromBase(baseUrl) && app !== "typesafe") {
+    return true;
+  }
+  return protocolCompatibleWith(app, protocol);
+}
+
+/**
  * 与后端 gateway::direct_protocol_for 对齐：每个应用能直接消费的本地协议。
  * 转换类协议只能走本地路由，路由页据此禁用不可直连的池内供应商。
  */

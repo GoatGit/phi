@@ -183,6 +183,8 @@ export function VoiceInputButton({
   );
   const timerRef = useRef<number | null>(null);
   const startingRef = useRef(false);
+  const stoppingRef = useRef(false);
+  const settingsDirtyRef = useRef(false);
   const levelsRef = useRef<number[]>(new Array(WAVEFORM_BAR_COUNT).fill(0));
   const mountedRef = useRef(true);
 
@@ -231,6 +233,7 @@ export function VoiceInputButton({
   // 打开配置弹窗时回填已保存的配置（API Key 仅返回脱敏占位符，后端保存时保留真 Key）
   useEffect(() => {
     if (!quotaDialogOpen) return;
+    settingsDirtyRef.current = false;
     let active = true;
     void invoke<{
       baseUrl?: string | null;
@@ -238,7 +241,7 @@ export function VoiceInputButton({
       model?: string | null;
     }>("voice_get_settings")
       .then((s) => {
-        if (!active) return;
+        if (!active || settingsDirtyRef.current) return;
         setCustomBaseUrl(s.baseUrl ?? "");
         setCustomApiKey(s.apiKey ?? "");
         setCustomModel(s.model ?? "whisper-large-v3-turbo");
@@ -304,6 +307,8 @@ export function VoiceInputButton({
   );
 
   const handleStopAndTranscribe = useCallback(async () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
     clearTimer();
     levelsRef.current.fill(0);
     setRecording(false);
@@ -316,6 +321,8 @@ export function VoiceInputButton({
       if (!msg.includes("empty_audio")) {
         toast.error(`停止录音失败：${msg}`);
       }
+    } finally {
+      stoppingRef.current = false;
     }
   }, [clearTimer, runTranscribe]);
 
@@ -478,7 +485,10 @@ export function VoiceInputButton({
               </label>
               <Input
                 value={customBaseUrl}
-                onChange={(e) => setCustomBaseUrl(e.target.value)}
+                onChange={(e) => {
+                  settingsDirtyRef.current = true;
+                  setCustomBaseUrl(e.target.value);
+                }}
                 placeholder="https://api.groq.com/openai/v1"
               />
             </div>
@@ -489,7 +499,10 @@ export function VoiceInputButton({
               <Input
                 type="password"
                 value={customApiKey}
-                onChange={(e) => setCustomApiKey(e.target.value)}
+                onChange={(e) => {
+                  settingsDirtyRef.current = true;
+                  setCustomApiKey(e.target.value);
+                }}
                 placeholder="gsk_... / sk-..."
               />
             </div>
@@ -499,7 +512,10 @@ export function VoiceInputButton({
               </label>
               <Input
                 value={customModel}
-                onChange={(e) => setCustomModel(e.target.value)}
+                onChange={(e) => {
+                  settingsDirtyRef.current = true;
+                  setCustomModel(e.target.value);
+                }}
                 placeholder="whisper-large-v3-turbo"
               />
             </div>

@@ -74,13 +74,25 @@ impl Browser {
         }
         Ok(result)
     }
+
+    async fn shutdown(mut self) {
+        // Close stdin first so design-browser.mjs runs its finally block and closes Chromium cleanly.
+        drop(self.child.stdin.take());
+        if timeout(Duration::from_secs(2), self.child.wait())
+            .await
+            .is_err()
+        {
+            let _ = self.child.kill().await;
+            let _ = self.child.wait().await;
+        }
+    }
 }
 
 #[tauri::command]
 pub async fn visual_browser(
     app: tauri::AppHandle,
     session: String,
-    request: BrowserRequest,
+    mut request: BrowserRequest,
 ) -> Result<Value, String> {
     if uuid::Uuid::parse_str(&session).is_err() {
         return Err("invalid-session".into());
@@ -88,17 +100,26 @@ pub async fn visual_browser(
     let mut slot = SESSION.lock().await;
     if request.op == "close" {
         if slot.as_ref().is_some_and(|s| s.id == session) {
-            slot.take();
+            if let Some(old) = slot.take() {
+                old.shutdown().await;
+            }
         }
         return Ok(Value::Null);
     }
     super::design_preview::ensure_enabled()?;
     if request.op == "start" {
-        super::design_preview::local_url(request.address.as_deref().ok_or("invalid-url")?)?;
+        if slot.as_ref().is_some_and(|s| s.id != session) {
+            return Err("busy".into());
+        }
+        let url =
+            super::design_preview::local_url(request.address.as_deref().ok_or("invalid-url")?)?;
         if !matches!(request.width, Some(390 | 768 | 1280)) {
             return Err("invalid-width".into());
         }
-        slot.take();
+        request.address = Some(url.to_string());
+        if let Some(old) = slot.take() {
+            old.shutdown().await;
+        }
         *slot = Some(Browser::open(&app, session.clone())?);
     }
     let browser = slot.as_mut().filter(|s| s.id == session).ok_or("closed")?;
@@ -106,7 +127,9 @@ pub async fn visual_browser(
         .await
         .unwrap_or_else(|_| Err("timeout".into()));
     if result.is_err() {
-        slot.take();
+        if let Some(old) = slot.take() {
+            old.shutdown().await;
+        }
     }
     result
 }

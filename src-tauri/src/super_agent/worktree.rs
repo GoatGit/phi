@@ -15,6 +15,7 @@
 //! 不是 git 仓库的工作区没有工作树可言：`ensure` 返回 `None`，调用方按原地执行处理，
 //! 并把这件事写进运行详情——既不假装隔离成功，也不把原来的用法挡死。
 
+pub(crate) mod archive;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -375,7 +376,7 @@ fn repository_root(root: &str) -> Result<Option<PathBuf>, String> {
 }
 
 /// 仓库当前 HEAD 的提交号。取不到时返回空串：基线缺失不该让派发失败。
-fn head_commit(repo: &Path) -> String {
+pub(super) fn head_commit(repo: &Path) -> String {
     let Ok(output) = git(repo, &["rev-parse", "HEAD"]) else {
         return String::new();
     };
@@ -411,19 +412,22 @@ pub(super) fn run_bounded(
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("{name}-unavailable:{error}"))?;
-    let mut out_pipe = child.stdout.take();
-    let mut err_pipe = child.stderr.take();
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    const MAX_OUTPUT_BYTES: u64 = 8 * 1024 * 1024;
     let out_t = std::thread::spawn(move || {
         let mut v = Vec::new();
-        if let Some(ref mut p) = out_pipe {
-            let _ = std::io::Read::read_to_end(p, &mut v);
+        if let Some(p) = out_pipe {
+            let _ =
+                std::io::Read::read_to_end(&mut std::io::Read::take(p, MAX_OUTPUT_BYTES), &mut v);
         }
         v
     });
     let err_t = std::thread::spawn(move || {
         let mut v = Vec::new();
-        if let Some(ref mut p) = err_pipe {
-            let _ = std::io::Read::read_to_end(p, &mut v);
+        if let Some(p) = err_pipe {
+            let _ =
+                std::io::Read::read_to_end(&mut std::io::Read::take(p, MAX_OUTPUT_BYTES), &mut v);
         }
         v
     });
@@ -581,6 +585,9 @@ fn ensure_named(
     let Some(repo) = repository_root(root)? else {
         return Ok(None);
     };
+    if archive::pinned(&repo, tree_name)?.is_some() {
+        return Err("worktree-archived".into());
+    }
     let default_base = head_commit(&repo);
     let dir = repo.join(WORKTREES_DIR).join(tree_name);
     let path = dir.to_string_lossy().into_owned();
@@ -763,10 +770,18 @@ pub(crate) fn owns_path(root: &str, path: &str) -> bool {
     {
         return false;
     }
+    let base = repo.join(WORKTREES_DIR);
+    if let Ok(meta) = std::fs::symlink_metadata(&base) {
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+    }
     // `git rev-parse --show-toplevel` 给的是真实路径（macOS 上 `/var` 会变成
     // `/private/var`），而卡片里存的是当时写进去的那个前缀。两边都按「最近一个
-    // 存在的祖先」归一一次再比，否则临时目录建出来的仓会永远比不中。
-    resolve_nearest(&dir).starts_with(resolve_nearest(&repo.join(WORKTREES_DIR)))
+    // 存在的祖先」归一一次再比，且只接受 `.worktrees/` 的直接子路径。
+    let resolved_base = resolve_nearest(&base);
+    let resolved_dir = resolve_nearest(&dir);
+    resolved_dir != resolved_base && resolved_dir.parent() == Some(resolved_base.as_path())
 }
 
 /// 把路径归一到真实路径；路径本身不存在时，顺着父目录往上找到第一个存在的
@@ -840,6 +855,21 @@ pub fn remove(root: &str, path: &str, branch: Option<&str>) -> Result<(), String
             || real_dir.parent() != Some(real_base.as_path())
         {
             return Err("worktree-foreign-path".into());
+        }
+    }
+    if let Some(branch) = branch {
+        if branch.starts_with(BRANCH_PREFIX) {
+            validate_branch_ref(branch)?;
+        }
+    }
+    if let Some(name) = dir.file_name().and_then(|v| v.to_str()) {
+        if archive::pinned(&repo, name)?.is_some() {
+            return Err("worktree-archived".into());
+        }
+    }
+    if let Some(name) = branch.and_then(|b| b.strip_prefix(BRANCH_PREFIX)) {
+        if archive::pinned(&repo, name)?.is_some() {
+            return Err("worktree-archived".into());
         }
     }
     // 拆树前触发 beforeRemove 钩子（失败仅记日志，不阻断清理收敛）。
@@ -927,7 +957,7 @@ fn worktree_is_dirty(dir: &Path) -> bool {
     }
 }
 
-fn worktree_current_branch(dir: &Path) -> Option<String> {
+pub(super) fn worktree_current_branch(dir: &Path) -> Option<String> {
     let output = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
     if !output.status.success() {
         return None;
@@ -1150,6 +1180,14 @@ pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String
     let folder = slug(trimmed_name);
     if folder.is_empty() {
         return Err("invalid-worktree-name".into());
+    }
+    if archive::pinned(repo, &folder)?.is_some() {
+        return Err("worktree-archived".into());
+    }
+    if let Some(name) = clean_branch.strip_prefix(BRANCH_PREFIX) {
+        if archive::pinned(repo, name)?.is_some() {
+            return Err("worktree-archived".into());
+        }
     }
     let target_dir = repo.join(WORKTREES_DIR).join(&folder);
     if target_dir.exists() {

@@ -43,7 +43,8 @@ fn r03_worktree_containment_and_sensitive_artifact_guards() {
         "task_read_artifact must use bounded File::take instead of unbounded std::fs::read"
     );
     assert!(
-        read_fn.find("spawn_blocking").unwrap() < read_fn.find("within_workspace_or_worktree").unwrap(),
+        read_fn.find("spawn_blocking").unwrap()
+            < read_fn.find("within_workspace_or_worktree").unwrap(),
         "task_read_artifact must run DB/FS resolution inside spawn_blocking"
     );
 }

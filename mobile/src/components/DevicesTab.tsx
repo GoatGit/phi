@@ -77,6 +77,7 @@ export function DevicesTab({
   const selectedNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
 
   const handlePair = async (overrideInput?: string) => {
+    if (pairing) return;
     const raw = (overrideInput ?? pairInput).trim();
     const effectiveMode = /^phi:\/\/pair\?/i.test(raw) ? "link" : pairMode;
     const parsed = parsePairingInput(raw);
@@ -336,9 +337,9 @@ export function DevicesTab({
                 aria-label="配对链接"
                 className="pm-input pm-mono"
                 placeholder="phi://pair?code=..."
-                value={pairInput}
+                value={pairInput} disabled={pairing}
                 onChange={(e) => setPairInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && void handlePair()}
+                onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && void handlePair()}
               />
               <button
                 type="button"

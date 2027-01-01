@@ -601,11 +601,11 @@
     list-style: none;
   }
   .phi-flow-outlets .phi-flow-node {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-    /* 固定高度：出口数量少时右列被拉开成一大把高卡片，和图里左边的紧凑节点
-       不成比例，也让连线弧度夸张。 */
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    /* 固定最小高度：出口数量少时右列不至于拉成一大把高卡片，
+       展开模型列表时则垂直落在标题行下方，不再挤压供应商名称。 */
     min-height: 52px;
     padding: 8px 12px;
     text-align: start;
@@ -639,6 +639,8 @@
   }
   .phi-flow-status-icon[data-state="completed"] {
     flex: none;
+    width: 14px;
+    height: 14px;
     color: var(--success-text);
   }
   .phi-flow-key {

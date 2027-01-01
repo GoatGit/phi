@@ -74,6 +74,7 @@ fn daemon_self_heals_stale_pid_on_status_stop_and_start() {
         headless: true,
         gateway_port: None,
         gateway_url: None,
+        os_start_time: None,
     };
     fs::write(
         state_dir.join(DAEMON_STATE_FILENAME),

@@ -132,3 +132,29 @@ export function childPaneIds(rootId: string, tree: SplitNode | null): string[] {
   if (!tree || tree.kind === "pane") return [];
   return paneIds(tree).filter((id) => id !== rootId);
 }
+
+/** 统计某个子树沿指定轴串联的叶子份数，用于自动等比均衡分屏（I-087） */
+function axisSpanCount(node: SplitNode, axis: "x" | "y"): number {
+  if (node.kind === "pane") return 1;
+  if (node.axis === axis) {
+    return axisSpanCount(node.first, axis) + axisSpanCount(node.second, axis);
+  }
+  return Math.max(
+    axisSpanCount(node.first, axis),
+    axisSpanCount(node.second, axis),
+  );
+}
+
+/**
+ * 等比均衡整棵分屏树：沿同轴连续二分（如 3 列并排）会自动收敛为 1/3、1/3、1/3，
+ * 而不是 1/2、1/4、1/4；交叉轴（例如左右分栏里再上下分）互不影响。
+ */
+export function rebalanceSplitTree(tree: SplitNode): SplitNode {
+  if (tree.kind === "pane") return tree;
+  const first = rebalanceSplitTree(tree.first);
+  const second = rebalanceSplitTree(tree.second);
+  const leftWeight = axisSpanCount(first, tree.axis);
+  const rightWeight = axisSpanCount(second, tree.axis);
+  const ratio = clampRatio(leftWeight / (leftWeight + rightWeight));
+  return { ...tree, ratio, first, second };
+}

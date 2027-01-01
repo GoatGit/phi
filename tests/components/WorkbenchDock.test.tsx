@@ -502,3 +502,68 @@ it("requires a separate approval bound to the checked remote change", async () =
   });
   expect(screen.queryByLabelText(zh.jobs.modelPrompt)).toBeNull();
 });
+
+it("opts into one repair and publishes only the approved project branch", async () => {
+  const model = "deepseek-v4.1-flash-1214";
+  const digest = "f".repeat(64);
+  vi.spyOn(api, "remoteModelCatalog").mockResolvedValue({
+    models: [model],
+    projects: ["invoice"],
+  });
+  const call = vi
+    .spyOn(api, "remoteModel")
+    .mockImplementation(async (_, r) => ({
+      id: r.id,
+      model,
+      turn: 1,
+      status: "succeeded",
+      answer: "-old\n+fixed",
+      usage: { input: 10, output: 10, total: 20 },
+      review: {
+        target: "invoice",
+        passed: true,
+        applied: r.action === "deliver",
+        reverted: false,
+        digest,
+        base: "a".repeat(40),
+        attempts: 2,
+        branch: r.action === "deliver" ? "phi/review-" + r.id : undefined,
+      },
+    }));
+  render(<RemoteJobs root="project-review" />);
+  fireEvent.change(screen.getByLabelText(zh.jobs.alias), {
+    target: { value: "lab" },
+  });
+  fireEvent.click(screen.getByText(zh.jobs.modelTask));
+  fireEvent.click(screen.getByText(zh.jobs.loadModels));
+  fireEvent.change(await screen.findByLabelText(zh.jobs.modelChoice), {
+    target: { value: model },
+  });
+  fireEvent.change(screen.getByLabelText(zh.jobs.editTarget), {
+    target: { value: "invoice" },
+  });
+  const repair = screen.getByRole("checkbox", { name: zh.jobs.allowRepair });
+  expect(repair).not.toBeChecked();
+  fireEvent.click(repair);
+  fireEvent.change(screen.getByLabelText(zh.jobs.modelPrompt), {
+    target: { value: "fix pair" },
+  });
+  fireEvent.click(screen.getByText(zh.jobs.propose));
+  await screen.findByText(zh.jobs.checkPassed);
+  expect(call.mock.calls[0][1]).toMatchObject({
+    action: "project",
+    repair: true,
+    target: "invoice",
+  });
+  fireEvent.click(screen.getByText(zh.jobs.deliverBranch));
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("dialog")).toHaveTextContent("invoice");
+  fireEvent.click(screen.getByText(zh.jobs.confirmChange));
+  await screen.findByText("phi/review-" + call.mock.calls[0][1].id);
+  expect(call.mock.calls[1][1]).toEqual({
+    id: call.mock.calls[0][1].id,
+    action: "deliver",
+    digest,
+  });
+  expect(screen.queryByText(zh.jobs.undoChange)).toBeNull();
+});

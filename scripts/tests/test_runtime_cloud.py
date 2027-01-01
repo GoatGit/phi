@@ -223,3 +223,208 @@ class CloudTest(unittest.TestCase):
         with patch.object(cloud,"infer",return_value=("total = 2 # \u202e", None)):
             cloud.serve(req)
         self.assertEqual(self.status()["status"], "failed")
+
+    def project(self, repair=False):
+        import subprocess
+        import sys
+        self.repo = Path.home() / "repo"
+        self.repo.mkdir()
+        self.git = lambda *args: subprocess.check_output(
+            ["git", "-c", "user.name=Tester", "-c", "user.email=test@localhost",
+             "-c", "commit.gpgsign=false", *args], cwd=self.repo, text=True).strip()
+        self.git("init","-q")
+        for name in ("a", "b", "keep"):
+            (self.repo / (name+".py")).write_text("n = 1\n")
+        self.git("add", ".")
+        self.git("commit","-qm","base")
+        self.base = self.git("rev-parse","HEAD")
+        cfg = Path.home()/".config/phi/code-targets.json"
+        cfg.parent.mkdir(parents=True)
+        check = "import pathlib,sys;sys.exit(any(pathlib.Path(p).read_text().strip()!='n = 2' for p in ('a.py','b.py')))"
+        self.spec = dict(repo=str(self.repo), files=["a.py","b.py"], check=[sys.executable,"-I","-c",check])
+        self.cfg = cfg
+        cfg.write_text(json.dumps(dict(pair=self.spec)))
+        cfg.chmod(0o600)
+        return dict(self.start, action="project",target="pair",repair=repair)
+
+    def generate(self, req, *values):
+        with patch.object(cloud, "infer", side_effect=[
+            (json.dumps({"a.py":"n = 2","b.py":"n = "+str(v)}), dict(input=3,output=2,total=5))
+            for v in values]) as model:
+            cloud.serve(req)
+            cloud.serve(req)
+            self.assertEqual(model.call_count,len(values))
+        return self.status()
+
+    def test_project_repair_and_approved_delivery(self):
+        req = self.project(True)
+        (self.repo/"keep.py").write_text("uncommitted")
+        self.assertEqual(cloud.serve({"action":"catalog"})["projects"],["pair"])
+        result = self.generate(req,3,2)
+        review = result["review"]
+        self.assertTrue(review["passed"])
+        self.assertEqual(review["attempts"],2)
+        self.assertEqual(result["usage"]["total"],10)
+        self.assertEqual(self.git("worktree","list","--porcelain").count("worktree "),1)
+        self.assertEqual(self.git("branch","--list","phi/*"),"")
+        action = dict(action="deliver",id=req["id"],digest=review["digest"])
+        with self.assertRaises(ValueError):
+            cloud.serve(dict(action,digest="0"*64))
+        reply = cloud.serve(action)
+        self.assertEqual(cloud.serve(action),reply)
+        branch = reply["review"]["branch"]
+        self.assertEqual(self.git("rev-parse",branch+"^"),self.base)
+        self.assertEqual(self.git("diff","--name-only",self.base,branch),"a.py\nb.py")
+        self.assertEqual(self.git("show",branch+":b.py"),"n = 2")
+        self.assertEqual(self.git("rev-parse","HEAD"),self.base)
+        self.assertEqual((self.repo/"keep.py").read_text(),"uncommitted")
+        self.assertEqual((self.repo/"a.py").read_text(),"n = 1\n")
+
+    def test_project_no_implicit_retry_or_delivery_after_failed_check(self):
+        req = self.project()
+        review = self.generate(req,9)["review"]
+        self.assertFalse(review["passed"])
+        with self.assertRaises(ValueError):
+            cloud.serve(dict(action="deliver",id=req["id"],digest=review["digest"]))
+
+    def test_project_stale_head_blocks_delivery(self):
+        req = self.project()
+        review = self.generate(req,2)["review"]
+        self.git("commit","--allow-empty","-qm","moved")
+        with self.assertRaises(ValueError):
+            cloud.serve(dict(action="deliver",id=req["id"],digest=review["digest"]))
+
+    def test_project_protects_dirty_source_and_rejects_path_escape(self):
+        req = self.project()
+        (self.repo/"a.py").write_text("edited")
+        with self.assertRaises(ValueError):
+            cloud.serve(req)
+        self.spec["files"] = ["../price.py","b.py"]
+        self.cfg.write_text(json.dumps(dict(pair=self.spec)))
+        with self.assertRaises(ValueError):
+            cloud.serve(req)
+        self.assertEqual(self.calls,[])
+
+    def test_project_rejects_extra_model_files(self):
+        req = self.project(True)
+        with patch.object(cloud,"infer",return_value=(json.dumps({"../oops":"n = 2"}),None)) as model:
+            cloud.serve(req)
+            self.assertEqual(model.call_count,1)
+        self.assertEqual(self.status()["status"],"failed")
+        self.assertFalse((self.repo.parent/"oops").exists())
+
+    def test_project_staged_edit_blocks_delivery_even_when_bytes_restored(self):
+        req = self.project()
+        review = self.generate(req,2)["review"]
+        path = self.repo/"a.py"
+        path.write_text("staged")
+        self.git("add","a.py")
+        path.write_text("n = 1\n")
+        with self.assertRaises(ValueError):
+            cloud.serve(dict(action="deliver",id=req["id"],digest=review["digest"]))
+        self.assertEqual(self.git("show",":a.py"),"staged")
+        self.assertEqual(self.git("branch","--list","phi/*"),"")
+
+    def test_project_collision_preserves_existing_branch(self):
+        req = self.project()
+        review = self.generate(req,2)["review"]
+        branch = "phi/review-" + req["id"]
+        self.git("branch",branch,self.base)
+        with self.assertRaises(ValueError):
+            cloud.serve(dict(action="deliver",id=req["id"],digest=review["digest"]))
+        self.assertEqual(self.git("rev-parse",branch),self.base)
+
+    def test_project_stops_after_one_failed_repair(self):
+        req = self.project(True)
+        result = self.generate(req,3,4)
+        self.assertFalse(result["review"]["passed"])
+        self.assertEqual(result["review"]["attempts"],2)
+        self.assertEqual(result["usage"]["total"],10)
+
+    def test_project_checker_edit_invalidates_result(self):
+        req = self.project()
+        self.spec["check"][-1] = "from pathlib import Path;Path('keep.py').write_text('oops')"
+        self.cfg.write_text(json.dumps(dict(pair=self.spec)))
+        self.assertEqual(self.generate(req,2)["status"],"failed")
+        self.assertEqual((self.repo/"keep.py").read_text(),"n = 1\n")
+        self.assertEqual(self.git("worktree","list","--porcelain").count("worktree "),1)
+
+    def test_project_concurrent_delivery_creates_one_commit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        req = self.project()
+        review = self.generate(req,2)["review"]
+        action = dict(action="deliver",id=req["id"],digest=review["digest"])
+
+        def replay(_):
+            try:
+                return cloud.serve(action)
+            except ValueError:
+                # A nonblocking lease rejects requests while delivery is in progress.
+                return None
+
+        with patch.object(cloud,"git",wraps=cloud.git) as operations:
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                replies = list(pool.map(replay,range(100)))
+            self.assertTrue(any(replies))
+            receipt = cloud.serve(action)
+            self.assertTrue(all(r is None or r == receipt for r in replies))
+            for command in ("commit-tree","update-ref"):
+                self.assertEqual(sum(c.args[1] == command for c in operations.call_args_list),1)
+        self.assertEqual(self.git("branch","--list","phi/*"),receipt["review"]["branch"])
+
+    def test_project_recovers_after_ref_created_before_receipt_saved(self):
+        req = self.project()
+        review = self.generate(req,2)["review"]
+        action = dict(action="deliver",id=req["id"],digest=review["digest"])
+        save = cloud.save
+
+        def interrupted(folder, state):
+            if state["review"]["applied"]:
+                raise OSError("receipt lost")
+            save(folder,state)
+
+        with patch.object(cloud,"save",interrupted), self.assertRaises(OSError):
+            cloud.serve(action)
+        branch = "phi/review-" + req["id"]
+        commit = self.git("rev-parse",branch)
+        self.assertTrue(cloud.serve(action)["review"]["applied"])
+        self.assertEqual(self.git("rev-parse",branch),commit)
+        self.git("branch","-D",branch)
+        with self.assertRaises(ValueError):
+            cloud.serve(action)
+        self.assertEqual(self.git("branch","--list","phi/*"),"")
+
+    def test_project_rejects_worktree_config_filter_driver(self):
+        import subprocess
+        self.project()
+        (self.repo / ".gitattributes").write_text("*.py filter=evil\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "attributes")
+        self.git("config", "extensions.worktreeConfig", "true")
+        linked = Path.home() / "linked-repo"
+        marker = Path.home() / "worktree-filter-ran"
+        self.git("worktree", "add", "--detach", "-q", str(linked), "HEAD")
+        subprocess.check_call(
+            ["git", "config", "--worktree", "filter.evil.clean", f"touch '{marker}'; cat"],
+            cwd=linked,
+        )
+        self.spec["repo"] = str(linked)
+        self.cfg.write_text(json.dumps(dict(pair=self.spec)))
+        with self.assertRaises(ValueError):
+            cloud.approved_project("pair")
+        self.assertFalse(marker.exists(), "worktree filter executed during approved_project")
+
+    def test_project_rejects_includeif_worktree_filter_driver(self):
+        self.project()
+        (self.repo / ".gitattributes").write_text("*.py filter=evil\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "attributes")
+        self.base = self.git("rev-parse", "HEAD")
+        evil_cfg = Path.home() / "evil.gitconfig"
+        marker = Path.home() / "includeif-filter-ran"
+        evil_cfg.write_text(f'[filter "evil"]\n\tsmudge = "touch \'{marker}\'; cat"\n')
+        self.git("config", 'includeIf.gitdir:worktrees/.path', str(evil_cfg))
+        with self.assertRaisesRegex(ValueError, "disallowed git filter or textconv driver"):
+            edit = cloud.approved_project("pair")
+            cloud.project_tree(edit, {"a.py": "n = 2\n"})
+        self.assertFalse(marker.exists(), "includeIf filter executed during project_tree")

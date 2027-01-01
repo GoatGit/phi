@@ -47,8 +47,72 @@ export interface BotThread {
   targetId: string;
   title: string;
   workspaceRoot: string | null;
+  snoozedUntil?: number | null;
+  doneAt?: number | null;
+  snoozeNotifiedAt?: number | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export type AttachmentIntegrityStatus =
+  | "ok"
+  | "missing"
+  | "mismatch"
+  | "deleted"
+  | "expired";
+
+export interface AttachmentSnapshot {
+  id: string;
+  threadId: string;
+  origName: string;
+  mime: string;
+  sha256: string;
+  sizeBytes: number;
+  snapshotPath: string;
+  sourcePath: string | null;
+  derivedFromId: string | null;
+  deletedReason: string | null;
+  createdAt: number;
+  retentionUntil: number | null;
+}
+
+export interface AttachmentIntegrityReport {
+  snapshot: AttachmentSnapshot;
+  status: AttachmentIntegrityStatus;
+  actualSha256: string | null;
+  actualSizeBytes: number | null;
+}
+
+export interface AttachmentStorageUsage {
+  totalBytes: number;
+  activeCount: number;
+  deletedCount: number;
+  referencedThreadCount: number;
+}
+
+export interface AttachmentWorkingCopy {
+  snapshotId: string;
+  scopeKey: string;
+  path: string;
+  sha256: string;
+  sizeBytes: number;
+}
+
+export type LocalCmdStatus = "running" | "done" | "failed" | "cancelled";
+
+export interface LocalCmdResult {
+  handleId: string;
+  command: string;
+  cwd: string;
+  host: string;
+  status: LocalCmdStatus;
+  pid: number | null;
+  exitCode: number | null;
+  durationMs: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  logPath: string;
 }
 
 export interface ArenaCandidateReply {
@@ -94,6 +158,31 @@ export type BotAttachment =
       engineId: string;
       model: string;
       workspaceKey: string | null;
+    }
+  | {
+      kind: "snapshot-ref";
+      attachmentId: string;
+      origName: string;
+      mime: string;
+      sha256: string;
+      sizeBytes: number;
+      snapshotPath: string;
+      derivedFromId?: string | null;
+    }
+  | {
+      kind: "local-command";
+      handleId: string;
+      command: string;
+      cwd: string;
+      host: string;
+      status: LocalCmdStatus;
+      pid?: number | null;
+      exitCode?: number | null;
+      durationMs: number;
+      stdout: string;
+      stderr: string;
+      truncated: boolean;
+      logPath: string;
     };
 
 export interface BotMessage {
@@ -139,6 +228,8 @@ export interface EngineCatalogEntry {
   availableModels: string[];
   configured: boolean;
   nodeId: string;
+  isRouted?: boolean;
+  routeLabel?: string | null;
 }
 
 export interface BotDualMemory {
@@ -427,6 +518,68 @@ export const botsApi = {
   },
   saveTempAttachment(filename: string, base64Data: string): Promise<string> {
     return invoke("bot_save_temp_attachment", { filename, base64Data });
+  },
+  setThreadSnooze(
+    threadId: string,
+    snoozedUntil: number | null,
+  ): Promise<BotThread> {
+    return invoke("bot_thread_set_snooze", { threadId, snoozedUntil });
+  },
+  setThreadDone(threadId: string, done: boolean): Promise<BotThread> {
+    return invoke("bot_thread_set_done", { threadId, done });
+  },
+  claimDueSnoozedThreads(): Promise<BotThread[]> {
+    return invoke("bot_threads_claim_due_snoozed");
+  },
+  deleteQuickChatThreads(): Promise<number> {
+    return invoke("bot_threads_delete_quick_chats");
+  },
+  saveAttachmentSnapshot(params: {
+    threadId: string;
+    filename: string;
+    base64Data: string;
+    mime?: string;
+    derivedFromId?: string | null;
+    retentionDays?: number | null;
+  }): Promise<AttachmentSnapshot> {
+    return invoke("bot_attachment_snapshot_save", params);
+  },
+  verifyAttachmentSnapshot(
+    snapshotId: string,
+  ): Promise<AttachmentIntegrityReport> {
+    return invoke("bot_attachment_snapshot_verify", { snapshotId });
+  },
+  listThreadAttachments(
+    threadId: string,
+  ): Promise<AttachmentIntegrityReport[]> {
+    return invoke("bot_attachment_snapshot_list", { threadId });
+  },
+  prepareAttachmentWorkingCopy(
+    snapshotId: string,
+    scopeKey: string,
+  ): Promise<AttachmentWorkingCopy> {
+    return invoke("bot_attachment_working_copy", { snapshotId, scopeKey });
+  },
+  deleteAttachmentSnapshot(snapshotId: string): Promise<AttachmentSnapshot> {
+    return invoke("bot_attachment_snapshot_delete", { snapshotId });
+  },
+  attachmentStorageUsage(): Promise<AttachmentStorageUsage> {
+    return invoke("bot_attachment_storage_usage");
+  },
+  runLocalCommand(params: {
+    threadId: string;
+    command: string;
+    workspaceRoot: string | null;
+    isRemote?: boolean;
+    waitThresholdMs?: number;
+  }): Promise<LocalCmdResult> {
+    return invoke("bot_run_local_command", params);
+  },
+  pollLocalCommand(handleId: string): Promise<LocalCmdResult> {
+    return invoke("bot_poll_local_command", { handleId });
+  },
+  cancelLocalCommand(handleId: string): Promise<boolean> {
+    return invoke("bot_cancel_local_command", { handleId });
   },
 };
 

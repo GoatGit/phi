@@ -81,6 +81,9 @@ export default function VisualStudio({ host }: { host: VisualHost }) {
     }, t("visual.invalid"));
   }
 
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
   useEffect(() => {
     if (web) return;
     function paste(event: ClipboardEvent) {
@@ -88,15 +91,17 @@ export default function VisualStudio({ host }: { host: VisualHost }) {
       if (!file || job.current || event.defaultPrevented) return;
       if (
         event.target instanceof Element &&
-        event.target.closest('[role="dialog"], [contenteditable="true"]')
+        event.target.closest(
+          '[role="dialog"], [contenteditable="true"], input, textarea, select',
+        )
       )
         return;
       event.preventDefault();
-      load(file, "source");
+      loadRef.current(file, "source");
     }
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  });
+  }, [web]);
 
   function choose(slot: "source" | "after") {
     target.current = slot;

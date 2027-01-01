@@ -226,7 +226,10 @@ export function TaskRunCard({
                 if (onOpenWorker) {
                   await onOpenWorker(card.root!, card.taskId!);
                 } else {
-                  onOpenWorkspaceTerminal?.(card.root!, run?.workerApp ?? undefined);
+                  onOpenWorkspaceTerminal?.(
+                    card.root!,
+                    run?.workerApp ?? undefined,
+                  );
                 }
               } catch (err) {
                 toast.error(err instanceof Error ? err.message : String(err));

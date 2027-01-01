@@ -1,3 +1,4 @@
+import { WorktreeArchives } from "./WorktreeArchives";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -454,6 +455,9 @@ function WorktreeCleanupRow({
           </div>
         </div>
       )}
+      {roots.map((root) => (
+        <WorktreeArchives key={root} root={root} />
+      ))}
       {roots.length > 0 && (
         <div className="flex items-center gap-1.5 border-t border-border/60 pt-2">
           <span className="shrink-0 text-[10.5px] text-fg-3">

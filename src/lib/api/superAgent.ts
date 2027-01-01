@@ -61,6 +61,8 @@ export interface RouterAgent {
   reasoningEffort?: "low" | "medium" | "high" | "xhigh" | "max" | null;
   /** 层级协作上报权限硬策略：是否允许直接向用户发起 Needs You（默认 true）。 */
   canEscalateToUser?: boolean;
+  /** 直答模式（I-084）：为 true 时跳过委派与建卡，直接在对话中秒回。 */
+  directReplyOnly?: boolean;
   /** Bot 级技能权限（I-041）：null/未设置 = 继承全部；[] = 禁用全部；非空 = 仅允许清单内技能。 */
   allowedSkillIds?: string[] | null;
 }
@@ -154,6 +156,8 @@ export interface RouterSettings {
   controlPort: number;
   /** 控制面令牌：为空时后端生成一个并落盘。界面上只读展示，不必手填。 */
   controlToken: string;
+  /** 控制面的写入口（R-CT-5）：关着时只能读，建卡/改状态/批注/起停运行一律被拒。 */
+  controlWriteEnabled: boolean;
   /** 单个智能体在一次运行内的写操作上限（R-CT-6）。0 表示不限。 */
   controlWriteLimit: number;
   /** 每个智能体在这个仓库里的长期记忆（R-MEM）。 */
@@ -257,7 +261,19 @@ export interface ReviewAcceptance {
 }
 
 /** 审阅队列里的一项（R-RV-5）。 */
+export interface RepairTarget {
+  root: string;
+  taskId: string;
+  sessionId: string;
+  updatedAt: number;
+  head: string;
+}
+export interface PrReport {
+  number: number;
+  findings: Array<{ id: string; label: string; thread: boolean }>;
+}
 export interface ReviewItem {
+  repairHead?: string | null;
   root: string;
   taskId: string;
   title: string;
@@ -671,6 +687,12 @@ export const superAgentApi = {
       agentId: agentId ?? null,
     }),
   /** 审阅队列（R-RV-5）。 */
+  repairCheck: (request: RepairTarget & { check: number }) =>
+    invoke<void>("router_repair_check", { request }),
+  prFindings: (target: RepairTarget) =>
+    invoke<PrReport>("router_pr_findings", { target }),
+  repairPr: (target: RepairTarget, selection: { id: string; number: number }) =>
+    invoke<void>("router_repair_pr", { target, selection }),
   reviewQueue: () => invoke<ReviewItem[]>("router_review_queue"),
   reviewNotes: (root: string, taskId: string) =>
     invoke<ReviewNote[]>("router_review_notes", { root, taskId }),

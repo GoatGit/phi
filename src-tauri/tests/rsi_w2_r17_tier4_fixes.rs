@@ -53,8 +53,9 @@ fn tier4_p2_fixes_abort_stderr_unique_zellij_tmp_trimmed_voice_and_safe_draft() 
 
     let codex_hook =
         include_str!("../../src/components/providers/forms/hooks/useCodexConfigState.ts");
+    let compact_codex_hook: String = codex_hook.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        codex_hook.contains(".filter((id) => id !== t)"),
+        compact_codex_hook.contains(".filter((id)=>id!==t"),
         "useCodexConfigState must prune fired timer handles"
     );
 }

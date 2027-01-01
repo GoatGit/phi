@@ -57,7 +57,8 @@ interface WakeEventRecord {
 
 function permits(grants: SenderGrant[], event: WakeEventRecord) {
   const channel = event.kind === "group_reply" || event.kind === "await_user" ? "chat" : "tasks";
-  return grants.some((grant) => grant.nodeId === event.fromNodeId && grant[channel]);
+  const from = event.fromNodeId.trim().toLowerCase();
+  return grants.some((grant) => grant.nodeId.trim().toLowerCase() === from && grant[channel]);
 }
 
 const PAIR_TTL_MS = 60_000;
@@ -68,8 +69,18 @@ const PUSH_WEBHOOK_TIMEOUT_MS = 5_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 60;
 const SIGNATURE_MAX_SKEW_MS = 5 * 60_000;
-const MAX_SEEN_NONCES = 10_000;
+const MAX_NONCES_PER_NODE = 256;
+const MAX_DO_DELETE_BATCH = 128;
 const MAX_PUSH_BODY_BYTES = 64 * 1024;
+
+async function deleteChunked(
+  storage: DurableObjectStorage,
+  keys: string[],
+): Promise<void> {
+  for (let i = 0; i < keys.length; i += MAX_DO_DELETE_BATCH) {
+    await storage.delete(keys.slice(i, i + MAX_DO_DELETE_BATCH));
+  }
+}
 const HEADER_NODE_ID = "X-PHI-Node-Id";
 const HEADER_TIMESTAMP = "X-PHI-Timestamp";
 const HEADER_NONCE = "X-PHI-Nonce";
@@ -120,7 +131,47 @@ function checkPushAuth(request: Request, env: Env): boolean {
 
 function isSignatureRequired(env: Env): boolean {
   const raw = env.PUSH_REQUIRE_SIGNATURE?.trim().toLowerCase();
-  return raw === "true" || raw === "1";
+  return !(raw === "false" || raw === "0");
+}
+
+function normalizePushNodeId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const clean = value.trim().toLowerCase();
+  return /^[a-f0-9]{64}$/.test(clean) ? clean : null;
+}
+
+async function readBodyLimited(
+  request: Request,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const lenHeader = Number(request.headers.get("Content-Length") ?? "0");
+  if (Number.isFinite(lenHeader) && lenHeader > maxBytes) {
+    return null;
+  }
+  const reader = request.body?.getReader();
+  if (!reader) {
+    return new Uint8Array(0);
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 function decodeHexBytes(hex: string, expectedBytes: number): Uint8Array | null {
@@ -279,34 +330,86 @@ function generateSixDigitCode(): string {
 export class PairingHub {
   private state: DurableObjectState;
   private rateBuckets = new Map<string, { count: number; resetAt: number }>();
-  private seenNonces = new Map<string, number>();
 
   constructor(state: DurableObjectState) {
     this.state = state;
   }
 
-  private checkAndRecordNonce(
+  private async consumeNonce(
     nodeId: string,
     nonce: string,
     now: number,
-  ): boolean {
+  ): Promise<boolean> {
     if (!nodeId || !nonce) return true;
-    const key = `${nodeId}:${nonce}`;
-    const expiry = this.seenNonces.get(key);
-    if (expiry && expiry > now) {
+    const normalizedNode = nodeId.trim().toLowerCase();
+    const key = `nonce:${normalizedNode}:${nonce}`;
+    const existing = await this.state.storage.get<number>(key);
+    if (typeof existing === "number" && existing > now) {
       return false;
     }
-    if (this.seenNonces.size >= MAX_SEEN_NONCES) {
-      for (const [k, exp] of this.seenNonces) {
-        if (exp <= now) this.seenNonces.delete(k);
+    if (typeof this.state.storage.list === "function") {
+      const prefix = `nonce:${normalizedNode}:`;
+      const entries = await this.state.storage.list<number>({ prefix });
+      const live: Array<[string, number]> = [];
+      const expired: string[] = [];
+      for (const [k, exp] of entries) {
+        if (typeof exp !== "number" || exp <= now) expired.push(k);
+        else live.push([k, exp]);
       }
-      if (this.seenNonces.size >= MAX_SEEN_NONCES) {
-        const oldestKey = this.seenNonces.keys().next().value;
-        if (oldestKey) this.seenNonces.delete(oldestKey);
+      if (expired.length > 0) await deleteChunked(this.state.storage, expired);
+      if (live.length >= MAX_NONCES_PER_NODE) {
+        live.sort((a, b) => a[1] - b[1]);
+        const dropCount = live.length - MAX_NONCES_PER_NODE + 1;
+        await deleteChunked(
+          this.state.storage,
+          live.slice(0, dropCount).map(([k]) => k),
+        );
       }
     }
-    this.seenNonces.set(key, now + SIGNATURE_MAX_SKEW_MS);
+    const targetAlarm = now + SIGNATURE_MAX_SKEW_MS + 1_000;
+    await this.state.storage.put(key, now + SIGNATURE_MAX_SKEW_MS);
+    if (typeof this.state.storage.setAlarm === "function") {
+      const existingAlarm =
+        typeof this.state.storage.getAlarm === "function"
+          ? await this.state.storage.getAlarm().catch(() => null)
+          : null;
+      if (existingAlarm === null || existingAlarm === undefined || existingAlarm > targetAlarm) {
+        await this.state.storage.setAlarm(targetAlarm).catch(() => {});
+      }
+    }
     return true;
+  }
+
+  async alarm(): Promise<void> {
+    if (typeof this.state.storage.list !== "function") return;
+    const now = Date.now();
+    const expired: string[] = [];
+    let nextExpiry = Number.POSITIVE_INFINITY;
+    let startAfter: string | undefined;
+    let truncated = false;
+    for (let page = 0; page < 16; page += 1) {
+      const opts: DurableObjectListOptions = { prefix: "nonce:", limit: 512 };
+      if (startAfter) opts.startAfter = startAfter;
+      const entries = await this.state.storage.list<number>(opts);
+      if (entries.size === 0) break;
+      let lastKey: string | undefined;
+      for (const [k, exp] of entries) {
+        lastKey = k;
+        if (typeof exp !== "number" || exp <= now) expired.push(k);
+        else if (exp < nextExpiry) nextExpiry = exp;
+      }
+      if (entries.size < 512 || !lastKey) break;
+      startAfter = lastKey;
+      if (page === 15) truncated = true;
+    }
+    if (expired.length > 0) await deleteChunked(this.state.storage, expired);
+    if (typeof this.state.storage.setAlarm === "function") {
+      if (truncated && expired.length > 0) {
+        await this.state.storage.setAlarm(now + 1_000).catch(() => {});
+      } else if (Number.isFinite(nextExpiry)) {
+        await this.state.storage.setAlarm(nextExpiry + 1_000).catch(() => {});
+      }
+    }
   }
 
   private isRateLimited(key: string, now: number): boolean {
@@ -334,13 +437,8 @@ export class PairingHub {
     if (url.pathname.startsWith("/push/") && this.isRateLimited(`push:${clientIp}`, now)) {
       return json({ ok: false, error: "rate_limited" }, 429);
     }
-    if (url.pathname.startsWith("/push/")) {
-      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
-      const verifiedNonce = request.headers.get("X-PHI-Verified-Nonce")?.trim() ?? "";
-      if (verifiedNodeId && verifiedNonce && !this.checkAndRecordNonce(verifiedNodeId, verifiedNonce, now)) {
-        return json({ ok: false, error: "replayed_nonce" }, 409);
-      }
-    }
+    const verifiedNodeId = (request.headers.get("X-PHI-Verified-Node-Id") ?? "").trim().toLowerCase();
+    const verifiedNonce = request.headers.get("X-PHI-Verified-Nonce")?.trim() ?? "";
     if (url.pathname.startsWith("/pair/") && this.isRateLimited(`pair:${clientIp}`, now)) {
       return json({ ok: false, error: "rate_limited" }, 429);
     }
@@ -423,11 +521,11 @@ export class PairingHub {
     }
 
     if (request.method === "POST" && url.pathname === "/push/register") {
-      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const nodeId = normalizePushNodeId(body?.nodeId);
       if (
         !body ||
-        !isValidNodeId(body.nodeId) ||
+        !nodeId ||
         (body.platform !== "ios" && body.platform !== "android") ||
         typeof body.token !== "string" ||
         body.token.trim().length < 8 ||
@@ -435,20 +533,27 @@ export class PairingHub {
       ) {
         return json({ ok: false, error: "invalid_push_registration" }, 400);
       }
-      if (verifiedNodeId && body.nodeId.trim().toLowerCase() !== verifiedNodeId) {
+      if (verifiedNodeId && nodeId !== verifiedNodeId) {
         return json({ ok: false, error: "node_id_mismatch" }, 403);
       }
       const grants = body.allowedSenders;
       if (grants !== undefined && (!verifiedNodeId || !Array.isArray(grants) || grants.length > 256 ||
-          !grants.every(g => g && typeof g.nodeId === "string" && /^[a-f0-9]{64}$/.test(g.nodeId) &&
+          !grants.every(g => g && normalizePushNodeId(g.nodeId) !== null &&
             typeof g.chat === "boolean" && typeof g.tasks === "boolean"))) {
         return json({ok:false,error:"invalid_sender_grants"},400);
       }
-      const previous = await this.state.storage.get<PushTokenRecord>(`push:token:${body.nodeId.trim()}`);
+      if (verifiedNodeId && verifiedNonce && !(await this.consumeNonce(verifiedNodeId, verifiedNonce, now))) {
+        return json({ ok: false, error: "replayed_nonce" }, 409);
+      }
+      const previous = await this.state.storage.get<PushTokenRecord>(`push:token:${nodeId}`);
       if (previous?.allowedSenders && !verifiedNodeId) return json({ok:false,error:"signature_required"},401);
       const record: PushTokenRecord = {
-        allowedSenders: grants?.map(({nodeId, chat, tasks}: SenderGrant) => ({nodeId, chat, tasks})) ?? previous?.allowedSenders,
-        nodeId: body.nodeId.trim(),
+        allowedSenders: grants?.map(({nodeId: gId, chat, tasks}: SenderGrant) => ({
+          nodeId: gId.trim().toLowerCase(),
+          chat,
+          tasks,
+        })) ?? previous?.allowedSenders,
+        nodeId,
         platform: body.platform,
         token: body.token.trim(),
         updatedAt: now,
@@ -467,13 +572,15 @@ export class PairingHub {
     }
 
     if (request.method === "DELETE" && url.pathname === "/push/register") {
-      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
-      const nodeId = (url.searchParams.get("nodeId") ?? "").trim();
-      if (!isValidNodeId(nodeId)) {
+      const nodeId = normalizePushNodeId(url.searchParams.get("nodeId"));
+      if (!nodeId) {
         return json({ ok: false, error: "invalid_node_id" }, 400);
       }
-      if (verifiedNodeId && nodeId.toLowerCase() !== verifiedNodeId) {
+      if (verifiedNodeId && nodeId !== verifiedNodeId) {
         return json({ ok: false, error: "node_id_mismatch" }, 403);
+      }
+      if (verifiedNodeId && verifiedNonce && !(await this.consumeNonce(verifiedNodeId, verifiedNonce, now))) {
+        return json({ ok: false, error: "replayed_nonce" }, 409);
       }
       if (!verifiedNodeId && (await this.state.storage.get<PushTokenRecord>(`push:token:${nodeId}`))?.allowedSenders)
         return json({ok:false,error:"signature_required"},401);
@@ -483,7 +590,6 @@ export class PairingHub {
     }
 
     if (request.method === "POST" && url.pathname === "/push/wake") {
-      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (!body) {
         return json({ ok: false, error: "invalid_wake_payload" }, 400);
@@ -494,21 +600,26 @@ export class PairingHub {
           return json({ ok: false, error: "body_forbidden_on_control_plane" }, 400);
         }
       }
+      const fromNodeId = normalizePushNodeId(body.fromNodeId);
+      const targetNodeId = normalizePushNodeId(body.targetNodeId);
       if (
-        !isValidNodeId(body.fromNodeId) ||
-        !isValidNodeId(body.targetNodeId) ||
+        !fromNodeId ||
+        !targetNodeId ||
         typeof body.kind !== "string" ||
         !ALLOWED_WAKE_KINDS.has(body.kind as WakeEventKind)
       ) {
         return json({ ok: false, error: "invalid_wake_payload" }, 400);
       }
-      if (verifiedNodeId && body.fromNodeId.trim().toLowerCase() !== verifiedNodeId) {
+      if (verifiedNodeId && fromNodeId !== verifiedNodeId) {
         return json({ ok: false, error: "node_id_mismatch" }, 403);
+      }
+      if (verifiedNodeId && verifiedNonce && !(await this.consumeNonce(verifiedNodeId, verifiedNonce, now))) {
+        return json({ ok: false, error: "replayed_nonce" }, 409);
       }
       const event: WakeEventRecord = {
         id: crypto.randomUUID(),
-        fromNodeId: body.fromNodeId.trim(),
-        targetNodeId: body.targetNodeId.trim(),
+        fromNodeId,
+        targetNodeId,
         kind: body.kind as WakeEventKind,
         createdAt: now,
       };
@@ -541,13 +652,15 @@ export class PairingHub {
     }
 
     if (request.method === "GET" && url.pathname === "/push/inbox") {
-      const verifiedNodeId = request.headers.get("X-PHI-Verified-Node-Id")?.trim() ?? "";
-      const nodeId = (url.searchParams.get("nodeId") ?? "").trim();
-      if (!isValidNodeId(nodeId)) {
+      const nodeId = normalizePushNodeId(url.searchParams.get("nodeId"));
+      if (!nodeId) {
         return json({ ok: false, error: "invalid_node_id" }, 400);
       }
-      if (verifiedNodeId && nodeId.toLowerCase() !== verifiedNodeId) {
+      if (verifiedNodeId && nodeId !== verifiedNodeId) {
         return json({ ok: false, error: "node_id_mismatch" }, 403);
+      }
+      if (verifiedNodeId && verifiedNonce && !(await this.consumeNonce(verifiedNodeId, verifiedNonce, now))) {
+        return json({ ok: false, error: "replayed_nonce" }, 409);
       }
       if (!verifiedNodeId && (await this.state.storage.get<PushTokenRecord>(`push:token:${nodeId}`))?.allowedSenders)
         return json({ok:false,error:"signature_required"},401);
@@ -593,14 +706,11 @@ export default {
       }
       let rawBody = new Uint8Array(0);
       if (request.method !== "GET" && request.method !== "DELETE") {
-        const lenHeader = Number(request.headers.get("Content-Length") ?? "0");
-        if (Number.isFinite(lenHeader) && lenHeader > MAX_PUSH_BODY_BYTES) {
+        const limited = await readBodyLimited(request, MAX_PUSH_BODY_BYTES);
+        if (!limited) {
           return json({ ok: false, error: "payload_too_large" }, 413, origin);
         }
-        rawBody = new Uint8Array(await request.arrayBuffer());
-        if (rawBody.byteLength > MAX_PUSH_BODY_BYTES) {
-          return json({ ok: false, error: "payload_too_large" }, 413, origin);
-        }
+        rawBody = limited;
       }
       const sigResult = await verifyPushSignature(request, rawBody, env);
       if (!sigResult.ok) {

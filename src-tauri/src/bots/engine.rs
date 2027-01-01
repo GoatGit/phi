@@ -776,6 +776,12 @@ pub fn compose_bot_system_prompt(
         }
     }
 
+    if bot.direct_reply_only {
+        sys.push_str(
+            "\n\n[直答模式已启用]\n当前 Bot 配置为轻量直答模式：请直接在当前对话中给出简洁、完整、可执行的回复，不要派发子任务、不要输出任务卡协议标记（如 `[[PHI_TASK_CARD:...]]`），也不要将普通问答升级为任务追踪流程。",
+        );
+    }
+
     if let Some((grp, members)) = group {
         let roster = members
             .iter()
@@ -868,9 +874,16 @@ fn is_model_routable_in_gateway(db: &Database, model: &str) -> bool {
             .any(|g| g.enabled && g.members.iter().any(|m| m.enabled && m.model == model))
 }
 
+fn routed_models_for_app(db: &Database, app_id: &str) -> Option<Vec<String>> {
+    let catalog = db.gateway_catalog().ok()?;
+    crate::gateway::routing::app_routed_group(&catalog, app_id)?;
+    let models = crate::gateway::routing::app_routed_models(&catalog, app_id);
+    (!models.is_empty()).then_some(models)
+}
+
 /// 严格按 Bot 所选底层引擎（`app_id`）解析当前生效模型（SSOT）：
 /// 忽略历史陈旧的 `bot.model` 字段，避免界面展示模型与实际执行模型分裂。
-/// 若引擎配置的是原生账号模型且未接入本地 `/pi/v1` 网关目录，则在存在全局路由默认模型时安全回退，避免网关 404。
+/// 若该引擎已在「路由」里配置了启用的路由组/订阅，则统一使用路由模型，绝不回落到本机直连模型。
 pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<String, String> {
     let episode_fallback = db
         .router_settings()
@@ -879,6 +892,24 @@ pub fn resolve_bot_model_for_db(db: &Database, bot: &RouterAgent) -> Result<Stri
         .filter(|m| !m.is_empty());
 
     if let Ok(engine_app) = bot.app_id.trim().parse::<crate::app_config::AppType>() {
+        if let Some(routed_models) = routed_models_for_app(db, engine_app.as_str()) {
+            if let Some(chat_model) = bot
+                .chat_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+            {
+                if routed_models
+                    .iter()
+                    .any(|m| m.eq_ignore_ascii_case(chat_model))
+                    || chat_model.starts_with("group/")
+                        && is_model_routable_in_gateway(db, chat_model)
+                {
+                    return Ok(chat_model.to_string());
+                }
+            }
+            return Ok(routed_models[0].clone());
+        }
         let models = crate::bots::domain::engine_models_in_db(db, &engine_app);
         if let Some(chat_model) = bot
             .chat_model
@@ -970,14 +1001,20 @@ fn resolve_bot_model(app: &tauri::AppHandle, bot: &RouterAgent) -> Result<String
     })
 }
 
-fn resolve_authorized_mcp_servers(
-    app: &tauri::AppHandle,
+pub(crate) fn enforce_remote_connector_policy(bot: &mut RouterAgent, allow_connectors: bool) {
+    if !allow_connectors {
+        bot.allowed_connector_ids = Some(Vec::new());
+    }
+}
+
+pub(crate) fn resolve_authorized_mcp_servers_from_db(
+    db: &Database,
     bot: &RouterAgent,
 ) -> Vec<serde_json::Value> {
-    let Some(state) = app.try_state::<crate::store::AppState>() else {
+    if matches!(bot.allowed_connector_ids.as_deref(), Some([])) {
         return Vec::new();
-    };
-    let Ok(all_servers) = state.db.get_all_mcp_servers() else {
+    }
+    let Ok(all_servers) = db.get_all_mcp_servers() else {
         return Vec::new();
     };
     let allow_filter: Option<std::collections::HashSet<String>> =
@@ -1051,6 +1088,16 @@ fn resolve_authorized_mcp_servers(
         out.push(entry);
     }
     out
+}
+
+fn resolve_authorized_mcp_servers(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+) -> Vec<serde_json::Value> {
+    let Some(state) = app.try_state::<crate::store::AppState>() else {
+        return Vec::new();
+    };
+    resolve_authorized_mcp_servers_from_db(&state.db, bot)
 }
 
 fn normalize_agy_model_name(raw: &str) -> String {
@@ -1796,11 +1843,14 @@ pub(crate) async fn invoke_bot_chat_inner(
 ) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
     let is_antigravity = bot.app_id.trim().eq_ignore_ascii_case("antigravity");
-    let routable_in_gateway = app
+    let (app_routed, routable_in_gateway) = app
         .try_state::<crate::store::AppState>()
-        .map(|s| is_model_routable_in_gateway(&s.db, &model))
-        .unwrap_or(false);
-    if is_antigravity && !routable_in_gateway {
+        .map(|s| {
+            let routed = routed_models_for_app(&s.db, bot.app_id.trim()).is_some();
+            (routed, is_model_routable_in_gateway(&s.db, &model))
+        })
+        .unwrap_or((false, false));
+    if is_antigravity && !app_routed && !routable_in_gateway {
         let ctx = thread_id.map(|tid| (app, tid, bot));
         return invoke_antigravity_cli(
             &model,
@@ -1819,6 +1869,7 @@ pub(crate) async fn invoke_bot_chat_inner(
             "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string()
         })?
         .with_model(model.clone())
+        .with_bot(&bot.id)
         .with_reasoning_effort(bot.reasoning_effort.clone())
         .with_mcp_servers(mcp_servers)
         .with_deadline(std::time::Duration::from_secs(600));
@@ -1867,7 +1918,7 @@ pub async fn send_message(
     max_hops_override: Option<u32>,
     contender_bot_ids: Option<&[String]>,
 ) -> Result<SendMessageResult, AppError> {
-    send_message_with_attachments(
+    send_message_with_attachments_impl(
         app,
         db,
         thread_id,
@@ -1877,6 +1928,34 @@ pub async fn send_message(
         max_hops_override,
         contender_bot_ids,
         &[],
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_message_for_remote(
+    app: &tauri::AppHandle,
+    db: &Database,
+    thread_id: &str,
+    content: Option<String>,
+    continue_relay: bool,
+    mode_override: Option<GroupMode>,
+    max_hops_override: Option<u32>,
+    contender_bot_ids: Option<&[String]>,
+    allow_connectors: bool,
+) -> Result<SendMessageResult, AppError> {
+    send_message_with_attachments_impl(
+        app,
+        db,
+        thread_id,
+        content,
+        continue_relay,
+        mode_override,
+        max_hops_override,
+        contender_bot_ids,
+        &[],
+        allow_connectors,
     )
     .await
 }
@@ -1892,6 +1971,34 @@ pub async fn send_message_with_attachments(
     max_hops_override: Option<u32>,
     contender_bot_ids: Option<&[String]>,
     attached_paths: &[String],
+) -> Result<SendMessageResult, AppError> {
+    send_message_with_attachments_impl(
+        app,
+        db,
+        thread_id,
+        content,
+        continue_relay,
+        mode_override,
+        max_hops_override,
+        contender_bot_ids,
+        attached_paths,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_message_with_attachments_impl(
+    app: &tauri::AppHandle,
+    db: &Database,
+    thread_id: &str,
+    content: Option<String>,
+    continue_relay: bool,
+    mode_override: Option<GroupMode>,
+    max_hops_override: Option<u32>,
+    contender_bot_ids: Option<&[String]>,
+    attached_paths: &[String],
+    allow_connectors: bool,
 ) -> Result<SendMessageResult, AppError> {
     let thread = db
         .get_bot_thread(thread_id)?
@@ -1926,7 +2033,13 @@ pub async fn send_message_with_attachments(
     .await
     .unwrap_or((None, None, None));
 
-    let settings = ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
+    let mut settings =
+        ensure_lead_bot(db).unwrap_or_else(|_| db.router_settings().unwrap_or_default());
+    if !allow_connectors {
+        for agent in &mut settings.agents {
+            enforce_remote_connector_policy(agent, false);
+        }
+    }
     // 落库用户消息与改写标题前先校验目标存在性与 Arena 人数，避免失败后留下孤儿消息。
     if thread.target_kind == ThreadTargetKind::Group {
         let pre_group = db
@@ -2037,13 +2150,20 @@ pub async fn send_message_with_attachments(
                     mem.as_deref(),
                     None,
                 );
-                if bot.id == crate::bots::model::LEAD_BOT_ID {
+                if bot.id == crate::bots::model::LEAD_BOT_ID && !bot.direct_reply_only {
                     let config_dir = crate::config::get_app_config_dir();
                     sys.push_str(&crate::super_agent::autogov::compose_autogov_lead_prompt(
                         db,
                         &config_dir,
                         workspace_root,
                     ));
+                    sys.push_str(
+                        &crate::super_agent::task_plan::compose_task_plan_lead_prompt(
+                            db,
+                            workspace_root,
+                            Some(thread_id),
+                        ),
+                    );
                 }
                 let prompt = compose_user_prompt(&history_before, &user_text);
 
@@ -2163,6 +2283,27 @@ pub async fn send_message_with_attachments(
                             .filter_map(|id| members.iter().find(|m| &m.id == id).cloned())
                             .collect();
                         let allow_stream = targets.len() == 1;
+                        let lead_protocol_prompt = if targets.iter().any(|b| {
+                            b.id == crate::bots::model::LEAD_BOT_ID && !b.direct_reply_only
+                        }) {
+                            let config_dir = crate::config::get_app_config_dir();
+                            let mut extra =
+                                crate::super_agent::autogov::compose_autogov_lead_prompt(
+                                    db,
+                                    &config_dir,
+                                    workspace_root,
+                                );
+                            extra.push_str(
+                                &crate::super_agent::task_plan::compose_task_plan_lead_prompt(
+                                    db,
+                                    workspace_root,
+                                    Some(&thread.id),
+                                ),
+                            );
+                            Some(extra)
+                        } else {
+                            None
+                        };
 
                         let mut set = JoinSet::new();
                         for (idx, bot) in targets.into_iter().enumerate() {
@@ -2174,15 +2315,25 @@ pub async fn send_message_with_attachments(
                             let members_clone = members.clone();
                             let prompt_clone = prompt.clone();
                             let attached_owned = attached_paths.to_vec();
+                            let lead_extra = if bot.id == crate::bots::model::LEAD_BOT_ID
+                                && !bot.direct_reply_only
+                            {
+                                lead_protocol_prompt.clone()
+                            } else {
+                                None
+                            };
                             set.spawn(async move {
                                 let mem = compose_dual_memory_prompt(&bot.id, ws_owned.as_deref());
-                                let sys = compose_bot_system_prompt(
+                                let mut sys = compose_bot_system_prompt(
                                     &bot,
                                     ws_owned.as_deref(),
                                     snap_owned.as_deref(),
                                     mem.as_deref(),
                                     Some((&group_clone, &members_clone)),
                                 );
+                                if let Some(extra) = lead_extra {
+                                    sys.push_str(&extra);
+                                }
                                 // 多 Bot 并发扇出时不传 thread_id，避免共用单槽 streamingReply/streamSteps 互相覆盖；仍透传 workspace_root 与 attached_paths。
                                 let res = invoke_bot_chat_inner(
                                     &app_clone,
@@ -2433,6 +2584,27 @@ pub async fn send_message_with_attachments(
                         let members_ref = &members;
                         let mut saved_replies: Vec<BotMessage> = Vec::new();
                         let mut cleared_awaiting = false;
+                        let relay_lead_protocol_prompt = if members_ref.iter().any(|b| {
+                            b.id == crate::bots::model::LEAD_BOT_ID && !b.direct_reply_only
+                        }) {
+                            let config_dir = crate::config::get_app_config_dir();
+                            let mut extra =
+                                crate::super_agent::autogov::compose_autogov_lead_prompt(
+                                    db,
+                                    &config_dir,
+                                    workspace_root,
+                                );
+                            extra.push_str(
+                                &crate::super_agent::task_plan::compose_task_plan_lead_prompt(
+                                    db,
+                                    workspace_root,
+                                    Some(&thread.id),
+                                ),
+                            );
+                            Some(extra)
+                        } else {
+                            None
+                        };
                         let (_outcomes, awaiting) = run_relay_loop_with_lead_and_hook(
                             members_ref,
                             &start_bot_id,
@@ -2449,18 +2621,28 @@ pub async fn send_message_with_attachments(
                                 let app_clone = app_ref.clone();
                                 let thread_id_owned = thread.id.clone();
                                 let attached_owned = attached_paths.to_vec();
+                                let lead_extra = if bot_clone.id == crate::bots::model::LEAD_BOT_ID
+                                    && !bot_clone.direct_reply_only
+                                {
+                                    relay_lead_protocol_prompt.clone()
+                                } else {
+                                    None
+                                };
                                 async move {
                                     let mem = compose_dual_memory_prompt(
                                         &bot_clone.id,
                                         ws_owned.as_deref(),
                                     );
-                                    let sys = compose_bot_system_prompt(
+                                    let mut sys = compose_bot_system_prompt(
                                         &bot_clone,
                                         ws_owned.as_deref(),
                                         snap_owned.as_deref(),
                                         mem.as_deref(),
                                         Some((&group_clone, &members_owned)),
                                     );
+                                    if let Some(extra) = lead_extra {
+                                        sys.push_str(&extra);
+                                    }
                                     invoke_bot_chat_inner(
                                         &app_clone,
                                         &bot_clone,
@@ -2814,6 +2996,17 @@ mod tests {
     }
 
     #[test]
+    fn direct_reply_only_injects_lightweight_guidance_into_system_prompt() {
+        let mut bot = sample_bot("qa", "快问快答");
+        let off = compose_bot_system_prompt(&bot, None, None, None, None);
+        assert!(!off.contains("[直答模式已启用]"));
+        bot.direct_reply_only = true;
+        let on = compose_bot_system_prompt(&bot, None, None, None, None);
+        assert!(on.contains("[直答模式已启用]"));
+        assert!(on.contains("不要派发子任务"));
+    }
+
+    #[test]
     fn mention_all_ignores_email_addresses() {
         let members = vec![sample_bot("pm", "产品经理"), sample_bot("eng", "工程师")];
         let email = parse_mentions("发邮件给 team@all.com 确认一下", &members, Some("pm"));
@@ -3011,6 +3204,96 @@ mod tests {
         let db = Database::memory().expect("memory db");
         assert!(!is_model_routable_in_gateway(&db, "Gemini 4 Neon (High)"));
         assert!(!is_model_routable_in_gateway(&db, "group/default"));
+    }
+
+    #[test]
+    fn routed_antigravity_bot_prefers_route_group_over_native_agy_model() {
+        let db = Database::memory().expect("memory db");
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        // Create a subscription supplier (stored as openai_chat) and bind antigravity to it.
+        let catalog = db
+            .create_gateway_supplier(crate::gateway::SupplierUpsert {
+                name: Some("Antigravity Sub".into()),
+                endpoint: Some(crate::gateway::Endpoint {
+                    protocol: "openai_chat".into(),
+                    base_url: format!("{}antigravity", crate::gateway::subscriptions::BASE),
+                }),
+                models: Some(vec!["gemini-2.5-pro".into()]),
+                revision: Some(0),
+                api_key: Some("managed-subscription".into()),
+                auth_field: Some("OPENAI_API_KEY".into()),
+            })
+            .expect("create sub supplier");
+        let sup_id = catalog.suppliers[0].id.clone();
+        let group_id = format!("phi-subdirect.antigravity.{sup_id}");
+        let mut next = catalog;
+        next.groups.push(crate::gateway::routing::RouteGroup {
+            id: group_id.clone(),
+            name: "Antigravity Sub".into(),
+            enabled: true,
+            app_ids: vec!["antigravity".into()],
+            strategy: crate::gateway::routing::Strategy::Ordered,
+            members: vec![crate::gateway::routing::GroupMember {
+                id: format!("{group_id}.m1"),
+                supplier_id: Some(sup_id),
+                group_id: None,
+                model: "gemini-2.5-pro".into(),
+                enabled: true,
+                weight: 100,
+            }],
+            manual_member_id: None,
+            session_affinity: false,
+            affinity_ttl_seconds: 600,
+            failover: false,
+            max_attempts: 1,
+            streaming_first_byte_timeout: 60,
+            streaming_idle_timeout: 120,
+            non_streaming_timeout: 120,
+            classifier: None,
+            rules: vec![],
+        });
+        next.policies.push(crate::gateway::RoutePolicy {
+            id: crate::gateway::routing::connection_id("antigravity"),
+            name: "Antigravity".into(),
+            app_id: "antigravity".into(),
+            match_model: String::new(),
+            priority: 0,
+            enabled: true,
+            failover: true,
+            group_id: Some(group_id),
+            candidates: vec![],
+            request_model: String::new(),
+        });
+        db.save_gateway_catalog(next).expect("save routed catalog");
+
+        let bot = RouterAgent {
+            id: "lead".into(),
+            app_id: "antigravity".into(),
+            chat_model: Some("Gemini Neon (High)".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_bot_model_for_db(&db, &bot).expect("resolve routed model"),
+            "gemini-2.5-pro"
+        );
+        assert_eq!(
+            routed_models_for_app(&db, "antigravity"),
+            Some(vec!["gemini-2.5-pro".to_string()])
+        );
+
+        let entries =
+            crate::bots::domain::list_engine_catalog_in(tmp.path(), &db).expect("catalog");
+        let agy = entries
+            .into_iter()
+            .find(|e| e.id == "antigravity")
+            .expect("antigravity entry");
+        assert!(agy.configured);
+        assert!(agy.is_routed);
+        assert_eq!(agy.label, "Antigravity CLI");
+        assert_eq!(agy.route_label.as_deref(), Some("Antigravity Sub"));
+        assert_eq!(agy.active_model.as_deref(), Some("gemini-2.5-pro"));
+        assert_eq!(agy.available_models, vec!["gemini-2.5-pro".to_string()]);
     }
 
     #[test]

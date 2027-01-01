@@ -110,6 +110,7 @@ export function RemoteWorkspaceView({
   const [cwdRel, setCwdRel] = useState("");
   const [entries, setEntries] = useState<RemoteFsEntry[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<{
     path: string;
     content: string;
@@ -119,6 +120,7 @@ export function RemoteWorkspaceView({
 
   // Diff state
   const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
   const [gitDiff, setGitDiff] = useState<{
     status: string;
     diff: string;
@@ -259,6 +261,11 @@ export function RemoteWorkspaceView({
     diffLoadedKeyRef.current = null;
     activeStreamRef.current = null;
     setTasks(null);
+    setLoading(false);
+    setFilesLoading(false);
+    setFilesError(null);
+    setDiffLoading(false);
+    setDiffError(null);
     setLoadError(null);
     setExpandedTaskId(null);
     setExpandedBody("");
@@ -315,6 +322,7 @@ export function RemoteWorkspaceView({
     async (rel: string) => {
       const seq = ++fsReqRef.current;
       setFilesLoading(true);
+      setFilesError(null);
       try {
         const list = await netApi.remoteFsList(
           workspace.nodeId,
@@ -326,7 +334,9 @@ export function RemoteWorkspaceView({
         setEntries(Array.isArray(list) ? list : []);
       } catch (e) {
         if (seq !== fsReqRef.current) return;
-        toast.error(humanizeError(e));
+        const msg = humanizeError(e);
+        setFilesError(msg);
+        toast.error(msg);
       } finally {
         if (seq === fsReqRef.current) setFilesLoading(false);
       }
@@ -405,13 +415,16 @@ export function RemoteWorkspaceView({
   const loadDiff = useCallback(async () => {
     const seq = ++diffReqRef.current;
     setDiffLoading(true);
+    setDiffError(null);
     try {
       const res = await netApi.remoteGitDiff(workspace.nodeId, workspace.root);
       if (seq !== diffReqRef.current) return;
       setGitDiff(res);
     } catch (e) {
       if (seq !== diffReqRef.current) return;
-      toast.error(humanizeError(e));
+      const msg = humanizeError(e);
+      setDiffError(msg);
+      toast.error(msg);
     } finally {
       if (seq === diffReqRef.current) setDiffLoading(false);
     }
@@ -1060,6 +1073,10 @@ export function RemoteWorkspaceView({
                           </button>
                         ))
                       )
+                    ) : filesError ? (
+                      <div className="py-6 text-center text-[12px] text-danger-text">
+                        {filesError}
+                      </div>
                     ) : entries.length === 0 ? (
                       <div className="py-6 text-center text-[12px] text-fg-3">
                         空目录
@@ -1313,7 +1330,11 @@ export function RemoteWorkspaceView({
                         )}
                       </div>
                     </div>
-                    {gitDiff?.isRepo === false ? (
+                    {diffError ? (
+                      <div className="py-10 text-center text-[12.5px] text-danger-text">
+                        {diffError}
+                      </div>
+                    ) : gitDiff?.isRepo === false ? (
                       <div className="py-10 text-center text-[12.5px] text-fg-3">
                         当前目录不是 Git 仓库
                       </div>

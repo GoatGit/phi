@@ -1,4 +1,20 @@
 import {
+  consumePendingBotDraft,
+  PREFILL_BOT_DRAFT_EVENT,
+} from "@/lib/sendToBot";
+import {
+  LocalCmdConfirmBar,
+  LocalCmdResultCard,
+  parseExplicitLocalCommand,
+} from "./LocalCmdPanel";
+import {
+  ThreadAttentionActions,
+  ThreadAttentionTabs,
+  classifyThreadAttention,
+  type ThreadAttentionFilter,
+} from "./ThreadAttentionControls";
+import { AttachmentSnapshotBadge } from "./AttachmentSnapshotBadge";
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -80,6 +96,9 @@ import { useAllMcpServers } from "@/hooks/useMcp";
 import { SlashCommandMenu } from "./SlashCommandMenu";
 import { TaskConfirmCard, type TaskConfirmResult } from "./TaskConfirmCard";
 import { TeamBlueprintCard } from "./TeamBlueprintCard";
+import { TaskPlanCard } from "./TaskPlanCard";
+import { PlanGateCard } from "./PlanGateCard";
+import { TaskPlansDrawer } from "./TaskPlansDrawer";
 import { TaskRunCard, TaskResultCard } from "./TaskRunCard";
 import {
   formatTaskCardMessage,
@@ -93,6 +112,14 @@ import {
   stripStreamingBlueprintTail,
   type TeamBlueprint,
 } from "@/lib/api/autogov";
+import {
+  parseInlinePlanGate,
+  parseTaskPlanFromText,
+  stripIncompleteTaskPlanTail,
+  stripTaskPlanBlock,
+  taskPlanApi,
+  type TaskPlanDraft,
+} from "@/lib/api/taskPlan";
 import {
   DistillTaskCard,
   type DistillTaskConfirmPayload,
@@ -201,6 +228,23 @@ const saveBlueprintStates = (m: Record<string, BlueprintCardStatus>) => {
   try {
     localStorage.setItem(
       BLUEPRINT_STATE_KEY,
+      JSON.stringify(Object.fromEntries(Object.entries(m).slice(-200))),
+    );
+  } catch {}
+};
+const TASK_PLAN_STATE_KEY = "phi:task-plan-state:v1";
+const loadTaskPlanStates = (): Record<string, BlueprintCardStatus> => {
+  try {
+    const raw = localStorage.getItem(TASK_PLAN_STATE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, BlueprintCardStatus>) : {};
+  } catch {
+    return {};
+  }
+};
+const saveTaskPlanStates = (m: Record<string, BlueprintCardStatus>) => {
+  try {
+    localStorage.setItem(
+      TASK_PLAN_STATE_KEY,
       JSON.stringify(Object.fromEntries(Object.entries(m).slice(-200))),
     );
   } catch {}
@@ -573,6 +617,23 @@ export function BotChatPage({
   }, []);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [plansDrawerOpen, setPlansDrawerOpen] = useState(false);
+  const [planSubmitting, setPlanSubmitting] = useState(false);
+  const planSubmittingRef = useRef(false);
+  const [taskPlanStates, setTaskPlanStates] =
+    useState<Record<string, BlueprintCardStatus>>(loadTaskPlanStates);
+  const updateTaskPlanState = useCallback(
+    (id: string, status: BlueprintCardStatus | null) => {
+      setTaskPlanStates((prev) => {
+        const next = { ...prev };
+        if (status) next[id] = status;
+        else delete next[id];
+        saveTaskPlanStates(next);
+        return next;
+      });
+    },
+    [],
+  );
   const [memoryBotId, setMemoryBotId] = useState<string>("");
   const [memoryBotName, setMemoryBotName] = useState<string>("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -597,6 +658,10 @@ export function BotChatPage({
     [],
   );
   const [taskSubmitting, setTaskSubmitting] = useState(false);
+  const [threadFilter, setThreadFilter] =
+    useState<ThreadAttentionFilter>("active");
+  const [pendingLocalCmd, setPendingLocalCmd] = useState<string | null>(null);
+  const [runningLocalCmd, setRunningLocalCmd] = useState(false);
   const [distillState, setDistillState] = useState<{
     sourceText: string;
     draft: TaskDistillDraft;
@@ -742,14 +807,42 @@ export function BotChatPage({
     blueprintSeqRef.current += 1;
     setPendingBlueprint(null);
     setPendingTaskDraft(null);
-    const restored = activeThreadId
+    const baseDraft = activeThreadId
       ? (draftsByThread.get(activeThreadId) ?? "")
       : "";
+    // 仅在 activeThreadId 就绪后才消费 pending 草稿，避免挂载/切 Bot 期间
+    // activeThreadId === null 提前消费并在 listThreads 返回后被 "" 覆盖丢失。
+    const stashed =
+      targetKind === "bot" && activeThreadId
+        ? consumePendingBotDraft(targetId)
+        : null;
+    const restored = stashed
+      ? baseDraft.trim()
+        ? `${baseDraft.trimEnd()}\n\n${stashed}`
+        : stashed
+      : baseDraft;
     setDraft(restored);
     setAttachments(
       activeThreadId ? (attachmentsByThread.get(activeThreadId) ?? []) : [],
     );
-  }, [activeThreadId]);
+  }, [activeThreadId, targetId, targetKind]);
+
+  useEffect(() => {
+    if (targetKind !== "bot") return;
+    const onPrefill = (event: Event) => {
+      const detail = (event as CustomEvent<{ botId: string; text: string }>)
+        .detail;
+      if (!detail || detail.botId !== targetId || !detail.text) return;
+      if (!activeThreadId) return;
+      const consumed = consumePendingBotDraft(targetId) ?? detail.text;
+      setDraft((prev) =>
+        prev.trim() ? `${prev.trimEnd()}\n\n${consumed}` : consumed,
+      );
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    };
+    window.addEventListener(PREFILL_BOT_DRAFT_EVENT, onPrefill);
+    return () => window.removeEventListener(PREFILL_BOT_DRAFT_EVENT, onPrefill);
+  }, [activeThreadId, targetId, targetKind]);
   const appliedPreferredRef = useRef<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<WorkspaceLiveStatus | null>(
     null,
@@ -822,15 +915,18 @@ export function BotChatPage({
   }, [targetKind, bot, group, groupMembers, allBots]);
 
   const [engineOverrides, setEngineOverrides] = useState<
-    Record<string, { appId: string; chatModel: string | null }>
+    Record<
+      string,
+      {
+        appId: string;
+        chatModel: string | null;
+        reasoningEffort: RouterAgent["reasoningEffort"];
+      }
+    >
   >({});
   const [engineCatalog, setEngineCatalog] = useState<EngineCatalogEntry[]>([]);
-  const [resolvedEngineModel, setResolvedEngineModel] = useState<string | null>(
-    null,
-  );
   const [savingEngine, setSavingEngine] = useState(false);
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
-  const engineSeqRef = useRef(0);
 
   const activeEngineOverride = activeEngineBot
     ? engineOverrides[activeEngineBot.id]
@@ -865,60 +961,133 @@ export function BotChatPage({
       ? activeEngineOverride.chatModel
       : activeEngineBot.chatModel?.trim() || null
     : null;
+  const activeCatalogModel = useMemo(
+    () =>
+      engineCatalog.find((e) => e.id === activeEngineId)?.activeModel ?? null,
+    [engineCatalog, activeEngineId],
+  );
+  const resolvedEngineModel = activeCatalogModel;
   const displayEngineModel = activeChatModel ?? resolvedEngineModel;
-  const activeReasoningEffort = activeEngineBot?.reasoningEffort ?? null;
+  const activeReasoningEffort = activeEngineBot
+    ? activeEngineOverride !== undefined
+      ? activeEngineOverride.reasoningEffort
+      : (activeEngineBot.reasoningEffort ?? null)
+    : null;
+  const modelHasFixedEffort =
+    activeEngineId === "antigravity" &&
+    Boolean(
+      displayEngineModel &&
+        /\((none|low|medium|high|xhigh|max)\)\s*$/i.test(displayEngineModel),
+    );
 
   const handleSelectReasoningEffort = useCallback(
     async (next: "low" | "medium" | "high" | "xhigh" | null) => {
-      if (!activeEngineBot || savingEngine) return;
-      if ((activeEngineBot.reasoningEffort ?? null) === next) return;
+      if (!activeEngineBot || savingEngine || modelHasFixedEffort) return;
+      const targetBot = activeEngineBot;
+      const prevOverride = engineOverrides[targetBot.id];
+      const latestAppId = prevOverride?.appId ?? targetBot.appId ?? "claude";
+      const latestChatModel =
+        prevOverride !== undefined
+          ? prevOverride.chatModel
+          : targetBot.chatModel?.trim() || null;
+      const prevEffort =
+        prevOverride !== undefined
+          ? prevOverride.reasoningEffort
+          : (targetBot.reasoningEffort ?? null);
+      if (prevEffort === next) return;
+
+      setEngineOverrides((prev) => ({
+        ...prev,
+        [targetBot.id]: {
+          appId: latestAppId,
+          chatModel: latestChatModel,
+          reasoningEffort: next,
+        },
+      }));
       setSavingEngine(true);
       try {
         await botsApi.saveBot({
-          ...activeEngineBot,
+          ...targetBot,
+          appId: latestAppId,
+          chatModel: latestChatModel,
           reasoningEffort: next,
         });
         toast.success(
           next
-            ? `已将推理级别设为 ${next.toUpperCase()}`
-            : "已恢复默认推理级别",
+            ? t("bots.reasoningUpdated", { level: next.toUpperCase() })
+            : t("bots.reasoningReset"),
         );
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "设置推理级别失败");
+        console.warn("[BotChatPage] update reasoningEffort failed", err);
+        setEngineOverrides((prev) => ({
+          ...prev,
+          [targetBot.id]: {
+            appId: latestAppId,
+            chatModel: latestChatModel,
+            reasoningEffort: prevEffort,
+          },
+        }));
+        toast.error(
+          err instanceof Error ? err.message : t("bots.reasoningUpdateFailed"),
+        );
       } finally {
         setSavingEngine(false);
       }
     },
-    [activeEngineBot, savingEngine],
+    [activeEngineBot, savingEngine, modelHasFixedEffort, engineOverrides, t],
   );
 
-  useEffect(() => {
-    let active = true;
-    void botsApi
-      .engineCatalog()
-      .then((list) => {
-        if (active && Array.isArray(list) && list.length > 0) {
-          setEngineCatalog(list);
-        }
-      })
-      .catch(() => {
-        // 瞬态 IPC 失败时保留上一次成功快照，避免误标为全部未配置
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeEngineBot?.id, engineMenuOpen]);
+  const refreshEngineCatalog = useCallback(async () => {
+    try {
+      const list = await botsApi.engineCatalog();
+      if (Array.isArray(list) && list.length > 0) {
+        setEngineCatalog(list);
+      }
+    } catch (err) {
+      // 瞬态 IPC 失败时保留上一次成功快照，避免误标为全部未配置
+      console.warn("[BotChatPage] refresh engine catalog failed", err);
+    }
+  }, []);
 
-  // 外部（如 BotEditorDialog）同步更新该 Bot 引擎或模型后清理旧的乐观覆盖
+  useEffect(() => {
+    void refreshEngineCatalog();
+  }, [activeEngineBot?.id, engineMenuOpen, refreshEngineCatalog]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      void refreshEngineCatalog();
+    };
+    window.addEventListener("focus", onFocus);
+    let unlisten: (() => void) | undefined;
+    if (isTauri()) {
+      void listen("router:updated", () => {
+        void refreshEngineCatalog();
+      })
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch((err) => {
+          console.warn("[BotChatPage] listen router:updated failed", err);
+        });
+    }
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      unlisten?.();
+    };
+  }, [refreshEngineCatalog]);
+
+  // 外部（如 BotEditorDialog）同步更新该 Bot 引擎、模型或推理等级后清理旧的乐观覆盖
   useEffect(() => {
     if (!activeEngineBot) return;
     const override = engineOverrides[activeEngineBot.id];
     const syncedAppId = (activeEngineBot.appId ?? "").trim();
     const syncedModel = activeEngineBot.chatModel?.trim() || null;
+    const syncedEffort = activeEngineBot.reasoningEffort ?? null;
     if (
       override &&
       override.appId === syncedAppId &&
-      override.chatModel === syncedModel
+      override.chatModel === syncedModel &&
+      override.reasoningEffort === syncedEffort
     ) {
       setEngineOverrides((prev) => {
         const next = { ...prev };
@@ -930,37 +1099,9 @@ export function BotChatPage({
     activeEngineBot?.id,
     activeEngineBot?.appId,
     activeEngineBot?.chatModel,
+    activeEngineBot?.reasoningEffort,
     engineOverrides,
   ]);
-
-  const activeCatalogModel = useMemo(
-    () =>
-      engineCatalog.find((e) => e.id === activeEngineId)?.activeModel ?? null,
-    [engineCatalog, activeEngineId],
-  );
-
-  useEffect(() => {
-    const seq = ++engineSeqRef.current;
-    if (!activeEngineBot) {
-      setResolvedEngineModel(null);
-      return;
-    }
-    setResolvedEngineModel(activeCatalogModel);
-    void superAgentApi
-      .agentModels(activeEngineId)
-      .then((res) => {
-        if (engineSeqRef.current === seq) {
-          const first = res.models.find((m) => m.trim().length > 0) ?? null;
-          if (first) setResolvedEngineModel(first);
-        }
-      })
-      .catch(() => {
-        // 保留 catalog 中的结果，避免闪退
-      });
-    return () => {
-      engineSeqRef.current += 1;
-    };
-  }, [activeEngineBot?.id, activeEngineId, activeCatalogModel]);
 
   const handleSelectComposerEngine = useCallback(
     async (nextAppId: string, nextChatModel?: string | null) => {
@@ -972,24 +1113,37 @@ export function BotChatPage({
         prevOverride !== undefined
           ? prevOverride.chatModel
           : targetBot.chatModel?.trim() || null;
+      const prevEffort =
+        prevOverride !== undefined
+          ? prevOverride.reasoningEffort
+          : (targetBot.reasoningEffort ?? null);
       const normalizedModel = nextChatModel?.trim() || null;
       if (nextAppId === prevAppId && normalizedModel === prevChatModel) return;
 
       setEngineOverrides((prev) => ({
         ...prev,
-        [targetBot.id]: { appId: nextAppId, chatModel: normalizedModel },
+        [targetBot.id]: {
+          appId: nextAppId,
+          chatModel: normalizedModel,
+          reasoningEffort: prevEffort,
+        },
       }));
       setEngineMenuOpen(false);
       setSavingEngine(true);
       try {
         if (onUpdateBotEngine) {
-          await onUpdateBotEngine(targetBot, nextAppId, normalizedModel);
+          await onUpdateBotEngine(
+            { ...targetBot, reasoningEffort: prevEffort },
+            nextAppId,
+            normalizedModel,
+          );
         } else {
           await botsApi.saveBot({
             ...targetBot,
             appId: nextAppId,
             model: "",
             chatModel: normalizedModel,
+            reasoningEffort: prevEffort,
           });
         }
         toast.success(
@@ -1007,7 +1161,11 @@ export function BotChatPage({
       } catch (err) {
         setEngineOverrides((prev) => ({
           ...prev,
-          [targetBot.id]: { appId: prevAppId, chatModel: prevChatModel },
+          [targetBot.id]: {
+            appId: prevAppId,
+            chatModel: prevChatModel,
+            reasoningEffort: prevEffort,
+          },
         }));
         toast.error(String(err));
       } finally {
@@ -1033,6 +1191,9 @@ export function BotChatPage({
     [threads, activeThreadId],
   );
   activeThreadIdRef.current = activeThread?.id ?? null;
+  useEffect(() => {
+    setPendingLocalCmd(null);
+  }, [activeThread?.id]);
   const activeInFlight = activeThread
     ? inFlightThreads.get(activeThread.id)
     : undefined;
@@ -1176,7 +1337,9 @@ export function BotChatPage({
         .then((rows) => {
           if (disposed) return;
           const visible = lockedWorkspaceRoot
-            ? rows.filter((r) => r.workspaceRoot === lockedWorkspaceRoot)
+            ? rows.filter((r) =>
+                sameWorkspaceRoot(r.workspaceRoot, lockedWorkspaceRoot),
+              )
             : rows;
           setThreads(visible);
           if (!activeThreadIdRef.current && visible[0]?.id) {
@@ -1204,7 +1367,7 @@ export function BotChatPage({
       disposed = true;
       unlisten?.();
     };
-  }, [targetKind, targetId]);
+  }, [targetKind, targetId, lockedWorkspaceRoot]);
 
   // 加载当前线程的消息
   useEffect(() => {
@@ -1405,6 +1568,11 @@ export function BotChatPage({
 
       // 显式 /team <场景> 进入自动治理系统「建队蓝图」确认卡（L1 草案 -> L2 用户确认落库）
       if (!overrideText && !continueRelay) {
+        const localCmd = parseExplicitLocalCommand(rawInput);
+        if (localCmd) {
+          setPendingLocalCmd(localCmd);
+          return;
+        }
         const teamMatch = rawInput.match(/^\/team(?:\s+([\s\S]+))?$/i);
         if (teamMatch) {
           const scenario = (teamMatch[1] ?? "").trim();
@@ -1893,6 +2061,7 @@ export function BotChatPage({
 
   const handleDraftChange = (value: string) => {
     setDraft(value);
+    setSlashIndex(0);
     if (modePickerOpen) {
       setModePickerOpen(null);
     }
@@ -2103,6 +2272,43 @@ export function BotChatPage({
           return;
         }
       }
+    }
+    if (
+      e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      draft.length === 0 &&
+      activeEngineBot &&
+      !modelHasFixedEffort &&
+      (e.key === "ArrowUp" || e.key === "ArrowDown")
+    ) {
+      e.preventDefault();
+      const levels: Array<"low" | "medium" | "high" | "xhigh" | null> = [
+        null,
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+      ];
+      if (activeReasoningEffort === "max") {
+        if (e.key === "ArrowDown") {
+          void handleSelectReasoningEffort("xhigh");
+        }
+        return;
+      }
+      const curIdx = levels.indexOf(
+        activeReasoningEffort as (typeof levels)[number],
+      );
+      const baseIdx = curIdx >= 0 ? curIdx : 0;
+      const nextIdx =
+        e.key === "ArrowUp"
+          ? Math.min(levels.length - 1, baseIdx + 1)
+          : Math.max(0, baseIdx - 1);
+      if (nextIdx !== baseIdx) {
+        void handleSelectReasoningEffort(levels[nextIdx]);
+      }
+      return;
     }
     if (mentionQuery !== null && mentionCandidates.length > 0) {
       if (e.key === "ArrowDown") {
@@ -2360,7 +2566,43 @@ export function BotChatPage({
             <MessageSquarePlus className="h-3.5 w-3.5" />
             <span>{t("bots.newThread")}</span>
           </DropdownMenuItem>
+          {!lockedWorkspaceRoot && (
+            <DropdownMenuItem
+              onSelect={() => {
+                void botsApi
+                  .createThread(targetKind, targetId, "", null)
+                  .then((created) => {
+                    setThreadFilter("active");
+                    setThreads((prev) => [created, ...prev]);
+                    setActiveThreadId(created.id);
+                    setMessages([]);
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  })
+                  .catch((err) => toast.error(String(err)));
+              }}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>{t("bots.quickChat")}</span>
+            </DropdownMenuItem>
+          )}
           {threads.length > 0 && <DropdownMenuSeparator />}
+          {threads.length > 0 && (
+            <ThreadAttentionTabs
+              value={threadFilter}
+              counts={{
+                active: threads.filter(
+                  (th) => classifyThreadAttention(th) === "active",
+                ).length,
+                snoozed: threads.filter(
+                  (th) => classifyThreadAttention(th) === "snoozed",
+                ).length,
+                done: threads.filter(
+                  (th) => classifyThreadAttention(th) === "done",
+                ).length,
+              }}
+              onChange={setThreadFilter}
+            />
+          )}
           {threads.length > 2 && activeThread && (
             <div
               className="flex items-center justify-end px-1.5 pb-1"
@@ -2411,11 +2653,12 @@ export function BotChatPage({
           )}
           {(() => {
             const q = threadQuery.trim().toLowerCase();
-            const filtered = q
-              ? threads.filter((th) =>
-                  (th.title || "").toLowerCase().includes(q),
-                )
-              : threads;
+            const filtered = threads.filter((th) => {
+              if (!q && classifyThreadAttention(th) !== threadFilter) {
+                return false;
+              }
+              return q ? (th.title || "").toLowerCase().includes(q) : true;
+            });
             const visible =
               q || showAllThreads || filtered.length <= 10
                 ? filtered
@@ -2505,6 +2748,33 @@ export function BotChatPage({
                         </span>
                       </div>
                     </DropdownMenuItem>
+                    <ThreadAttentionActions
+                      thread={th}
+                      onSnooze={(tid, until) => {
+                        void botsApi
+                          .setThreadSnooze(tid, until)
+                          .then((updated) => {
+                            setThreads((prev) =>
+                              prev.map((item) =>
+                                item.id === tid ? updated : item,
+                              ),
+                            );
+                          })
+                          .catch((err) => toast.error(String(err)));
+                      }}
+                      onToggleDone={(tid, done) => {
+                        void botsApi
+                          .setThreadDone(tid, done)
+                          .then((updated) => {
+                            setThreads((prev) =>
+                              prev.map((item) =>
+                                item.id === tid ? updated : item,
+                              ),
+                            );
+                          })
+                          .catch((err) => toast.error(String(err)));
+                      }}
+                    />
                     <button
                       type="button"
                       aria-label={t("bots.renameThread")}
@@ -2577,6 +2847,18 @@ export function BotChatPage({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 w-7 p-0"
+        aria-label="编排计划"
+        title="编排计划（查看/暂停/再跑一轮）"
+        onClick={() => setPlansDrawerOpen((v) => !v)}
+      >
+        <Workflow className="h-3.5 w-3.5" />
+      </Button>
 
       <Button
         type="button"
@@ -2839,7 +3121,11 @@ export function BotChatPage({
                 const savedSteps = persistedStepsMap[msg.id];
                 const savedOpen = expandedMsgStepsId === msg.id;
                 return (
-                  <div key={msg.id} className="space-y-1.5">
+                  <div
+                    key={msg.id}
+                    data-message-id={msg.id}
+                    className="space-y-1.5"
+                  >
                     {savedSteps && savedSteps.length > 0 && (
                       <div className="ps-9">
                         <button
@@ -2972,6 +3258,33 @@ export function BotChatPage({
                           .finally(() => {
                             blueprintSubmittingRef.current = false;
                             setBlueprintSubmitting(false);
+                          });
+                      }}
+                      taskPlanStatus={taskPlanStates[msg.id] ?? null}
+                      taskPlanSubmitting={planSubmitting}
+                      onSetTaskPlanStatus={(s) =>
+                        updateTaskPlanState(msg.id, s)
+                      }
+                      onApplyTaskPlan={(finalPlan) => {
+                        if (planSubmittingRef.current) return;
+                        planSubmittingRef.current = true;
+                        setPlanSubmitting(true);
+                        void taskPlanApi
+                          .apply(finalPlan, msg.id)
+                          .then((res) => {
+                            updateTaskPlanState(msg.id, "applied");
+                            if (res.alreadyApplied) {
+                              toast.info("该计划已启动，未重复建卡");
+                            } else {
+                              toast.success(
+                                `已启动计划「${res.plan.title}」（新建 ${res.createdTaskIds.length} 张任务卡）`,
+                              );
+                            }
+                          })
+                          .catch((err) => toast.error(humanizeError(err)))
+                          .finally(() => {
+                            planSubmittingRef.current = false;
+                            setPlanSubmitting(false);
                           });
                       }}
                       onOpenWorkspaceBoard={onOpenWorkspaceBoard}
@@ -3150,8 +3463,8 @@ export function BotChatPage({
                       {hasStreamText && (
                         <div className="rounded-card border border-border bg-surface px-3.5 py-2.5 text-body text-fg-1">
                           <BotMarkdown
-                            content={stripStreamingBlueprintTail(
-                              streamingReply!.text,
+                            content={stripIncompleteTaskPlanTail(
+                              stripStreamingBlueprintTail(streamingReply!.text),
                             )}
                           />
                         </div>
@@ -3163,17 +3476,63 @@ export function BotChatPage({
             <div ref={streamEndRef} />
           </div>
         </div>
-        {showJumpToBottom && (
-          <button
-            type="button"
-            onClick={jumpToBottom}
-            aria-label={t("bots.actions.jumpToBottom")}
-            title={t("bots.actions.jumpToBottom")}
-            className="phi-glass-popover absolute bottom-3 end-6 z-10 flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
-          >
-            <ArrowDown className="h-4 w-4" />
-          </button>
-        )}
+        {(() => {
+          const pendingAwaitMsg = showJumpToBottom
+            ? [...messages]
+                .reverse()
+                .find(
+                  (m) =>
+                    m.status === "awaiting-user" ||
+                    m.attachments?.some(
+                      (att) =>
+                        att.kind === "relay-handoff" &&
+                        Boolean(att.awaitingUser),
+                    ),
+                )
+            : undefined;
+          if (!showJumpToBottom && !pendingAwaitMsg) return null;
+          return (
+            <div className="absolute bottom-3 end-6 z-10 flex items-center gap-2">
+              {pendingAwaitMsg && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const safeId =
+                      typeof CSS !== "undefined" &&
+                      typeof CSS.escape === "function"
+                        ? CSS.escape(pendingAwaitMsg.id)
+                        : pendingAwaitMsg.id.replace(/["\\]/g, "\\$&");
+                    const el = messageListRef.current?.querySelector(
+                      `[data-message-id="${safeId}"]`,
+                    );
+                    if (el && typeof el.scrollIntoView === "function") {
+                      el.scrollIntoView({
+                        behavior: "smooth",
+                        block: "center",
+                      });
+                    }
+                  }}
+                  aria-label="跳转到待确认问题"
+                  title="跳转到待确认问题"
+                  className="phi-glass-popover inline-flex h-8 items-center gap-1 rounded-full border border-warning bg-warning-soft px-3 text-caption font-medium text-warning-text transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warning"
+                >
+                  待确认
+                </button>
+              )}
+              {showJumpToBottom && (
+                <button
+                  type="button"
+                  onClick={jumpToBottom}
+                  aria-label={t("bots.actions.jumpToBottom")}
+                  title={t("bots.actions.jumpToBottom")}
+                  className="phi-glass-popover flex h-8 w-8 items-center justify-center rounded-full text-fg-2 transition-colors hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* 底部悬浮液态玻璃输入坞（支持 @点名直选、同题竞跑选人与按次切换协作模式） */}
@@ -3475,6 +3834,46 @@ export function BotChatPage({
             )}
 
           <div className="phi-composer flex flex-col rounded-[20px]">
+            {pendingLocalCmd && activeThread && (
+              <LocalCmdConfirmBar
+                command={pendingLocalCmd}
+                host="local"
+                workspaceRoot={
+                  lockedWorkspaceRoot ?? activeThread.workspaceRoot ?? null
+                }
+                isRemote={false}
+                running={runningLocalCmd}
+                onCancel={() => setPendingLocalCmd(null)}
+                onConfirm={() => {
+                  const cmd = pendingLocalCmd;
+                  const targetTid = activeThread.id;
+                  const ws =
+                    lockedWorkspaceRoot ?? activeThread.workspaceRoot ?? null;
+                  setRunningLocalCmd(true);
+                  void botsApi
+                    .runLocalCommand({
+                      threadId: targetTid,
+                      command: cmd,
+                      workspaceRoot: ws,
+                      isRemote: false,
+                    })
+                    .then(() => {
+                      if (activeThreadIdRef.current === targetTid) {
+                        setPendingLocalCmd(null);
+                        if (draftRef.current.trim() === `!${cmd}`) setDraft("");
+                      }
+                      return botsApi.listMessages(targetTid);
+                    })
+                    .then((fresh) => {
+                      if (fresh && activeThreadIdRef.current === targetTid) {
+                        setMessages(fresh);
+                      }
+                    })
+                    .catch((err) => toast.error(String(err)))
+                    .finally(() => setRunningLocalCmd(false));
+                }}
+              />
+            )}
             {slashMenuQuery !== null && (
               <div className="px-3 pt-2.5">
                 <SlashCommandMenu
@@ -3952,12 +4351,15 @@ export function BotChatPage({
                       <DropdownMenuSeparator />
                       <div className="px-2 py-1.5">
                         <div className="mb-1 text-[10.5px] font-medium text-fg-3">
-                          推理级别
+                          {t("bots.reasoningLabel")}
                         </div>
                         <div className="grid grid-cols-5 gap-1">
                           {(
                             [
-                              { value: null, label: "默认" },
+                              {
+                                value: null,
+                                label: t("bots.reasoningDefault"),
+                              },
                               { value: "low", label: "Low" },
                               { value: "medium", label: "Med" },
                               { value: "high", label: "High" },
@@ -3965,19 +4367,21 @@ export function BotChatPage({
                             ] as const
                           ).map((opt) => {
                             const isActive =
-                              activeReasoningEffort === opt.value;
+                              activeReasoningEffort === opt.value ||
+                              (opt.value === "xhigh" &&
+                                activeReasoningEffort === "max");
                             return (
                               <button
-                                key={opt.label}
+                                key={opt.value ?? "default"}
                                 type="button"
-                                disabled={savingEngine}
+                                disabled={savingEngine || modelHasFixedEffort}
                                 onClick={(e) => {
                                   e.preventDefault();
                                   e.stopPropagation();
                                   void handleSelectReasoningEffort(opt.value);
                                 }}
                                 className={cn(
-                                  "rounded-control px-1.5 py-1 text-[10.5px] font-medium transition-colors",
+                                  "rounded-control px-1.5 py-1 text-[10.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
                                   isActive
                                     ? "bg-action text-white"
                                     : "bg-subtle text-fg-2 hover:text-fg-1",
@@ -3989,153 +4393,216 @@ export function BotChatPage({
                           })}
                         </div>
                         <div className="mt-1.5 text-[10px] leading-snug text-fg-3">
-                          未看到 CLI 新模型？升级本机 CLI 后重启 PHI 可刷新目录
+                          {modelHasFixedEffort
+                            ? t("bots.reasoningModelFixed")
+                            : t("bots.engineRefreshHint")}
                         </div>
                       </div>
                       <DropdownMenuSeparator />
-                      {BOT_ENGINE_OPTIONS.map((opt) => {
-                        const selected = activeEngineId === opt.id;
-                        const entry = engineCatalog.find(
-                          (item) => item.id === opt.id,
-                        );
-                        const models = Array.from(
-                          new Set(
-                            (entry?.availableModels ?? [])
-                              .map((m) => m.trim())
-                              .filter(Boolean),
+                      {(() => {
+                        const mapped = BOT_ENGINE_OPTIONS.map((opt) => ({
+                          opt,
+                          entry: engineCatalog.find(
+                            (item) => item.id === opt.id,
                           ),
+                        }));
+                        const configuredList = mapped.filter(
+                          (x) =>
+                            Boolean(x.entry?.configured) ||
+                            (x.entry && x.entry.availableModels.length > 0),
                         );
-                        const rowModelLabel =
-                          selected && activeChatModel
-                            ? activeChatModel
-                            : (entry?.activeModel ??
-                              t("bots.engineUnconfigured"));
-                        if (models.length > 0) {
-                          return (
-                            <DropdownMenuSub key={opt.id}>
-                              <DropdownMenuSubTrigger
-                                aria-label={opt.label}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  void handleSelectComposerEngine(opt.id, null);
-                                }}
-                                className="flex items-center justify-between gap-3 text-caption"
-                              >
-                                <span className="flex items-center gap-1.5">
-                                  <span
-                                    aria-hidden
-                                    className={cn(
-                                      "h-1.5 w-1.5 rounded-full",
-                                      entry?.configured
-                                        ? "bg-success-text"
-                                        : "bg-control-off",
-                                    )}
-                                  />
-                                  <span>{opt.label}</span>
-                                </span>
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <span className="max-w-[140px] truncate font-mono text-[10.5px] text-fg-3">
-                                    {rowModelLabel}
-                                  </span>
-                                  {selected && (
-                                    <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                                  )}
-                                  <ChevronRight
-                                    aria-hidden
-                                    className="h-3.5 w-3.5 shrink-0 text-fg-3"
-                                  />
-                                </span>
-                              </DropdownMenuSubTrigger>
-                              <DropdownMenuSubContent
-                                sideOffset={6}
-                                className="phi-glass-popover min-w-[220px] max-h-[320px] overflow-y-auto"
-                              >
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    void handleSelectComposerEngine(
-                                      opt.id,
-                                      null,
-                                    )
-                                  }
+                        const unconfiguredList = mapped.filter(
+                          (x) =>
+                            !(
+                              Boolean(x.entry?.configured) ||
+                              (x.entry && x.entry.availableModels.length > 0)
+                            ),
+                        );
+                        const renderRow = (
+                          opt: (typeof BOT_ENGINE_OPTIONS)[number],
+                          entry: EngineCatalogEntry | undefined,
+                          allowSelect: boolean,
+                        ) => {
+                          const selected = activeEngineId === opt.id;
+                          const models = Array.from(
+                            new Set(
+                              (entry?.availableModels ?? [])
+                                .map((m) => m.trim())
+                                .filter(Boolean),
+                            ),
+                          );
+                          const rowModelLabel =
+                            selected && activeChatModel
+                              ? activeChatModel
+                              : (entry?.activeModel ??
+                                t("bots.engineUnconfigured"));
+                          if (models.length > 0 && allowSelect) {
+                            return (
+                              <DropdownMenuSub key={opt.id}>
+                                <DropdownMenuSubTrigger
+                                  aria-label={opt.label}
                                   className="flex items-center justify-between gap-3 text-caption"
                                 >
-                                  <span className="flex min-w-0 flex-col">
-                                    <span>
-                                      {t("bots.composerEngineFollowDefault")}
-                                    </span>
-                                    {entry?.activeModel && (
-                                      <span className="max-w-[170px] truncate font-mono text-[10px] text-fg-3">
-                                        {entry.activeModel}
-                                      </span>
-                                    )}
-                                  </span>
-                                  {selected && !activeChatModel && (
-                                    <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                                  )}
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                {models.map((modelName) => {
-                                  const modelSelected =
-                                    selected && activeChatModel === modelName;
-                                  return (
-                                    <DropdownMenuItem
-                                      key={modelName}
-                                      aria-label={modelName}
-                                      onSelect={() =>
-                                        void handleSelectComposerEngine(
-                                          opt.id,
-                                          modelName,
-                                        )
-                                      }
-                                      className="flex items-center justify-between gap-3 font-mono text-[11px]"
-                                    >
-                                      <span className="max-w-[180px] truncate">
-                                        {modelName}
-                                      </span>
-                                      {modelSelected && (
-                                        <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <span
+                                      aria-hidden
+                                      className={cn(
+                                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                                        entry?.configured
+                                          ? "bg-success-text"
+                                          : "bg-control-off",
                                       )}
-                                    </DropdownMenuItem>
-                                  );
-                                })}
-                              </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                          );
-                        }
-                        return (
-                          <DropdownMenuItem
-                            key={opt.id}
-                            aria-label={opt.label}
-                            onSelect={() =>
-                              void handleSelectComposerEngine(opt.id, null)
-                            }
-                            className="flex items-center justify-between gap-3 text-caption"
-                          >
-                            <span className="flex items-center gap-1.5">
-                              <span
-                                aria-hidden
-                                className={cn(
-                                  "h-1.5 w-1.5 rounded-full",
-                                  entry?.configured
-                                    ? "bg-success-text"
-                                    : "bg-control-off",
-                                )}
-                              />
-                              <span>{opt.label}</span>
-                            </span>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              {entry && (
+                                    />
+                                    <span className="flex min-w-0 flex-col">
+                                      <span className="truncate">
+                                        {opt.label}
+                                      </span>
+                                      {entry?.configured && (
+                                        <span className="max-w-[160px] truncate text-[9.5px] leading-tight text-fg-3">
+                                          {entry.isRouted && entry.routeLabel
+                                            ? t("bots.engineRouted", {
+                                                route: entry.routeLabel,
+                                              })
+                                            : t("bots.engineDirectLocal")}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </span>
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <span className="max-w-[140px] truncate font-mono text-[10.5px] text-fg-3">
+                                      {rowModelLabel}
+                                    </span>
+                                    {selected && (
+                                      <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                    )}
+                                    <ChevronRight
+                                      aria-hidden
+                                      className="h-3.5 w-3.5 shrink-0 text-fg-3"
+                                    />
+                                  </span>
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent
+                                  sideOffset={6}
+                                  className="phi-glass-popover min-w-[220px] max-h-[320px] overflow-y-auto"
+                                >
+                                  <DropdownMenuItem
+                                    onSelect={() =>
+                                      void handleSelectComposerEngine(
+                                        opt.id,
+                                        null,
+                                      )
+                                    }
+                                    className="flex items-center justify-between gap-3 text-caption"
+                                  >
+                                    <span className="flex min-w-0 flex-col">
+                                      <span>
+                                        {t("bots.composerEngineFollowDefault")}
+                                      </span>
+                                      {entry?.activeModel && (
+                                        <span className="max-w-[170px] truncate font-mono text-[10px] text-fg-3">
+                                          {entry.activeModel}
+                                        </span>
+                                      )}
+                                    </span>
+                                    {selected && !activeChatModel && (
+                                      <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                    )}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  {models.map((modelName) => {
+                                    const modelSelected =
+                                      selected && activeChatModel === modelName;
+                                    return (
+                                      <DropdownMenuItem
+                                        key={modelName}
+                                        aria-label={modelName}
+                                        onSelect={() =>
+                                          void handleSelectComposerEngine(
+                                            opt.id,
+                                            modelName,
+                                          )
+                                        }
+                                        className="flex items-center justify-between gap-3 font-mono text-[11px]"
+                                      >
+                                        <span className="max-w-[180px] truncate">
+                                          {modelName}
+                                        </span>
+                                        {modelSelected && (
+                                          <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                        )}
+                                      </DropdownMenuItem>
+                                    );
+                                  })}
+                                </DropdownMenuSubContent>
+                              </DropdownMenuSub>
+                            );
+                          }
+                          return (
+                            <DropdownMenuItem
+                              key={opt.id}
+                              aria-label={opt.label}
+                              disabled={!allowSelect}
+                              onSelect={() => {
+                                if (!allowSelect) return;
+                                void handleSelectComposerEngine(opt.id, null);
+                              }}
+                              className="flex items-center justify-between gap-3 text-caption"
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  aria-hidden
+                                  className={cn(
+                                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                                    entry?.configured
+                                      ? "bg-success-text"
+                                      : "bg-control-off",
+                                  )}
+                                />
+                                <span className="flex min-w-0 flex-col">
+                                  <span className="truncate">{opt.label}</span>
+                                  {entry?.configured && (
+                                    <span className="max-w-[160px] truncate text-[9.5px] leading-tight text-fg-3">
+                                      {entry.isRouted && entry.routeLabel
+                                        ? t("bots.engineRouted", {
+                                            route: entry.routeLabel,
+                                          })
+                                        : t("bots.engineDirectLocal")}
+                                    </span>
+                                  )}
+                                </span>
+                              </span>
+                              <span className="flex min-w-0 items-center gap-1.5">
                                 <span className="max-w-[165px] truncate font-mono text-[10.5px] text-fg-3">
                                   {rowModelLabel}
                                 </span>
-                              )}
-                              {selected && (
-                                <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                              )}
-                            </span>
-                          </DropdownMenuItem>
+                                {selected && (
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                )}
+                              </span>
+                            </DropdownMenuItem>
+                          );
+                        };
+                        return (
+                          <>
+                            {configuredList.map(({ opt, entry }) =>
+                              renderRow(opt, entry, true),
+                            )}
+                            {unconfiguredList.length > 0 && (
+                              <>
+                                {configuredList.length > 0 && (
+                                  <DropdownMenuSeparator />
+                                )}
+                                <div className="px-2 py-1 text-[10px] font-medium text-fg-3">
+                                  {t("bots.unconfiguredEnginesHeading")}
+                                </div>
+                                {unconfiguredList.map(({ opt, entry }) =>
+                                  renderRow(opt, entry, false),
+                                )}
+                              </>
+                            )}
+                          </>
                         );
-                      })}
+                      })()}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -4264,6 +4731,15 @@ export function BotChatPage({
             : (group?.name ?? targetId)
         }
       />
+
+      {plansDrawerOpen && (
+        <div className="fixed inset-y-0 right-0 z-40 shadow-lg">
+          <TaskPlansDrawer
+            threadId={activeThreadId}
+            onClose={() => setPlansDrawerOpen(false)}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -4286,6 +4762,10 @@ function MessageBubble({
   blueprintSubmitting,
   onSetBlueprintStatus,
   onApplyBlueprint,
+  taskPlanStatus,
+  taskPlanSubmitting,
+  onSetTaskPlanStatus,
+  onApplyTaskPlan,
   onOpenWorkspaceBoard,
   onOpenWorkspaceTerminal,
   onOpenWorker,
@@ -4305,6 +4785,10 @@ function MessageBubble({
   blueprintSubmitting?: boolean;
   onSetBlueprintStatus?: (status: BlueprintCardStatus | null) => void;
   onApplyBlueprint?: (bp: TeamBlueprint) => void;
+  taskPlanStatus?: BlueprintCardStatus | null;
+  taskPlanSubmitting?: boolean;
+  onSetTaskPlanStatus?: (status: BlueprintCardStatus | null) => void;
+  onApplyTaskPlan?: (plan: TaskPlanDraft) => void;
   onOpenWorkspaceBoard?: (workspaceRoot: string) => void;
   onOpenWorkspaceTerminal?: (workspaceRoot: string, appId?: string) => void;
   onOpenWorker?: (root: string, taskId: string) => void | Promise<unknown>;
@@ -4321,6 +4805,7 @@ function MessageBubble({
   );
   const inlineTaskCard = parseTaskCardMessage(message.content);
   const inlineTaskResult = parseTaskResultMessage(message.content);
+  const inlinePlanGate = parseInlinePlanGate(message.content);
   const rawContentForBp = arenaAtt?.winnerBotId
     ? (arenaAtt.candidates.find((c) => c.botId === arenaAtt.winnerBotId)
         ?.content ?? message.content)
@@ -4329,6 +4814,13 @@ function MessageBubble({
     () =>
       message.senderKind !== "user" && message.status !== "error"
         ? parseBlueprintFromText(rawContentForBp)
+        : null,
+    [message.senderKind, message.status, rawContentForBp],
+  );
+  const inlineTaskPlan = useMemo(
+    () =>
+      message.senderKind !== "user" && message.status !== "error"
+        ? parseTaskPlanFromText(rawContentForBp)
         : null,
     [message.senderKind, message.status, rawContentForBp],
   );
@@ -4343,14 +4835,56 @@ function MessageBubble({
   }, []);
 
   if (message.senderKind === "user") {
+    const localCmdAtt = message.attachments.find(
+      (a): a is Extract<BotAttachment, { kind: "local-command" }> =>
+        a.kind === "local-command",
+    );
+    const snapshotRefs = message.attachments.filter(
+      (a): a is Extract<BotAttachment, { kind: "snapshot-ref" }> =>
+        a.kind === "snapshot-ref",
+    );
+    if (localCmdAtt) {
+      return (
+        <div data-tui-user-row className="flex justify-end">
+          <LocalCmdResultCard
+            initial={{
+              handleId: localCmdAtt.handleId,
+              command: localCmdAtt.command,
+              cwd: localCmdAtt.cwd,
+              host: localCmdAtt.host,
+              status: localCmdAtt.status,
+              pid: localCmdAtt.pid ?? null,
+              exitCode: localCmdAtt.exitCode ?? null,
+              durationMs: localCmdAtt.durationMs,
+              stdout: localCmdAtt.stdout,
+              stderr: localCmdAtt.stderr,
+              truncated: localCmdAtt.truncated,
+              logPath: localCmdAtt.logPath,
+            }}
+          />
+        </div>
+      );
+    }
     return (
       <div data-tui-user-row className="flex justify-end">
         <div
           data-message-body
           data-tui-user-msg
-          className="max-w-[82%] whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
+          className="max-w-[82%] space-y-1.5 whitespace-pre-wrap rounded-card bg-action px-3.5 py-2.5 text-body text-action-fg shadow-v7-xs"
         >
-          {message.content}
+          <div>{message.content}</div>
+          {snapshotRefs.length > 0 && (
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {snapshotRefs.map((ref) => (
+                <AttachmentSnapshotBadge
+                  key={ref.attachmentId}
+                  attachmentId={ref.attachmentId}
+                  origName={ref.origName}
+                  sha256={ref.sha256}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -4377,12 +4911,14 @@ function MessageBubble({
       a.kind === "execution-meta",
   );
 
-  const actionableContent = stripBlueprintBlock(
-    arenaAttachment && arenaAttachment.winnerBotId
-      ? (arenaAttachment.candidates.find(
-          (c) => c.botId === arenaAttachment.winnerBotId,
-        )?.content ?? message.content)
-      : message.content,
+  const actionableContent = stripTaskPlanBlock(
+    stripBlueprintBlock(
+      arenaAttachment && arenaAttachment.winnerBotId
+        ? (arenaAttachment.candidates.find(
+            (c) => c.botId === arenaAttachment.winnerBotId,
+          )?.content ?? message.content)
+        : message.content,
+    ),
   );
   const actionableBotId =
     arenaAttachment?.winnerBotId ?? message.senderBotId ?? null;
@@ -4390,6 +4926,7 @@ function MessageBubble({
     message.status !== "error" &&
     !inlineTaskCard &&
     !inlineTaskResult &&
+    !inlinePlanGate &&
     actionableContent.trim().length > 0 &&
     (!arenaAttachment || Boolean(arenaAttachment.winnerBotId));
 
@@ -4523,6 +5060,8 @@ function MessageBubble({
             onOpenWorkspaceBoard={onOpenWorkspaceBoard}
             onQuoteReply={onQuoteReply}
           />
+        ) : inlinePlanGate ? (
+          <PlanGateCard gate={inlinePlanGate} />
         ) : message.status === "error" ? (
           <div className="flex items-start justify-between gap-3 rounded-card border border-danger bg-danger-soft p-3 text-caption text-danger-text">
             <div className="flex items-start gap-2">
@@ -4547,9 +5086,41 @@ function MessageBubble({
             data-tui-bot-body
             className="phi-glass-card rounded-card px-3.5 py-2.5"
           >
-            <BotMarkdown content={stripBlueprintBlock(message.content)} />
+            <BotMarkdown
+              content={stripTaskPlanBlock(stripBlueprintBlock(message.content))}
+            />
           </div>
         )}
+
+        {inlineTaskPlan &&
+          onApplyTaskPlan &&
+          (taskPlanStatus ? (
+            <div className="flex items-center justify-between gap-2 rounded-control border border-border bg-subtle px-3 py-1.5 text-[11.5px] text-fg-2">
+              <span className="truncate">
+                {taskPlanStatus === "applied"
+                  ? `已启动任务计划：${inlineTaskPlan.title}`
+                  : `已收起任务计划：${inlineTaskPlan.title}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSetTaskPlanStatus?.(null)}
+                className="shrink-0 font-medium text-action hover:underline"
+              >
+                {taskPlanStatus === "applied" ? "展开计划" : "重新展开"}
+              </button>
+            </div>
+          ) : (
+            <TaskPlanCard
+              key={inlineTaskPlan.id}
+              plan={inlineTaskPlan}
+              bots={allBots.map((b) => ({ id: b.id, name: b.name }))}
+              defaultWorkspaceRoot={mountedWorkspaceRoot}
+              defaultThreadId={message.threadId}
+              submitting={Boolean(taskPlanSubmitting)}
+              onCancel={() => onSetTaskPlanStatus?.("dismissed")}
+              onConfirm={onApplyTaskPlan}
+            />
+          ))}
 
         {inlineBlueprint &&
           onApplyBlueprint &&

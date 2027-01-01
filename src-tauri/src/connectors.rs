@@ -1345,7 +1345,7 @@ async fn ensure_embedded_runtime(app: &AppHandle) -> Result<(u16, EmbeddedSecret
         };
         slot.child
             .as_mut()
-            .map_or(true, |c| !matches!(c.try_wait(), Ok(None)))
+            .is_none_or(|c| !matches!(c.try_wait(), Ok(None)))
     };
     if need_spawn {
         let child = Command::new(&node_bin)

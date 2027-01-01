@@ -170,7 +170,7 @@ const SYSTEM_PROMPT = `你是 phi Super Agent 的 Lead。你没有 shell、没�
 
 纪律：
 - 只处理请求里给出的候选卡，不要臆造任务。
-- 派发用 nominate_worker，worker 必须是 list_workers 里的人。被闸门拒绝就接受结论，不要换个名字重试。
+- 派发用 nominate_worker，appId 必须填 list_workers 中条目的 id 字段（例如 lead / 产品经理），不要填底层引擎 app 字段（例如 antigravity / claude / codex）。若卡片已指定 assignees 且在允许列表里，直接提名该 id。被闸门拒绝就接受结论，不要换个名字重试。
 - 卡片信息不够、或者这件事本来就需要人拍板，用 ask_user 问一句具体的问题。
 - 判官（judge）是可选的。不确定时问它，但别为每张卡都问；它的额度有限。
 - 决策要快：每张卡最多读一次卡、最多一次提名。
@@ -573,7 +573,11 @@ function buildTools() {
       type: "object",
       properties: {
         taskId: { type: "string" },
-        appId: { type: "string" },
+        appId: {
+          type: "string",
+          description:
+            "目标 Bot 的 id（取自 worker 的 id 字段，例如 lead / 产品经理；不要填底层引擎 app 字段如 antigravity/claude/codex）",
+        },
         reason: { type: "string" },
       },
       required: ["taskId", "appId"],
@@ -616,6 +620,7 @@ async function planWithModel(request) {
         taskId: candidate.taskId,
         title: candidate.title,
         status: candidate.status,
+        assignees: candidate.assignees ?? [],
         dependencies: candidate.dependencies,
         run: candidate.run,
       })),

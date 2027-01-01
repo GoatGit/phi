@@ -35,6 +35,8 @@ pub struct DaemonRecord {
     pub pid: u32,
     pub port: u16,
     pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_start_time: Option<u64>,
     pub version: String,
     pub headless: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,7 +126,7 @@ fn is_lock_live(lock_path: &Path) -> bool {
     }
     if let Some((pid, expected_start)) = parse_lock_meta(lock_path) {
         return process_start_time(pid)
-            .is_some_and(|actual| expected_start.is_some_and(|exp| exp == actual));
+            .is_some_and(|actual| expected_start.is_none_or(|exp| exp == actual));
     }
     fs::metadata(lock_path)
         .and_then(|m| m.modified())
@@ -133,12 +135,16 @@ fn is_lock_live(lock_path: &Path) -> bool {
         .is_some_and(|age| age < Duration::from_secs(LOCK_INIT_GRACE_SECS))
 }
 
-fn matches_live_daemon(state_dir: &Path, pid: u32) -> bool {
+fn matches_live_daemon(state_dir: &Path, pid: u32, record_start: Option<u64>) -> bool {
     let Some(actual) = process_start_time(pid) else {
         return false;
     };
-    if let Some((lp, Some(exp))) = parse_lock_meta(&state_dir.join(DAEMON_LOCK_FILENAME)) {
-        if lp == pid && exp != actual {
+    let expected = record_start.or_else(|| {
+        parse_lock_meta(&state_dir.join(DAEMON_LOCK_FILENAME))
+            .and_then(|(lp, exp)| (lp == pid).then_some(exp).flatten())
+    });
+    if let Some(exp) = expected {
+        if exp != actual {
             log::warn!("daemon pid={pid} start_time mismatch ({exp} != {actual}), reused pid");
             return false;
         }
@@ -227,7 +233,7 @@ pub fn acquire_lock_with_gateway(
 
     match read_record(&state_path) {
         Ok(Some(existing)) => {
-            if matches_live_daemon(state_dir, existing.pid) {
+            if matches_live_daemon(state_dir, existing.pid, existing.os_start_time) {
                 return Err(format!(
                     "daemon-already-running:pid={}:port={}",
                     existing.pid, existing.port
@@ -257,9 +263,10 @@ pub fn acquire_lock_with_gateway(
     }
 
     let pid = std::process::id();
+    let os_start_time = process_start_time(pid);
     let mut lock_file =
         open_private_new(&lock_path).map_err(|e| format!("daemon-lock-busy:{e}"))?;
-    let lock_line = match process_start_time(pid) {
+    let lock_line = match os_start_time {
         Some(start) => format!("{pid}:{start}\n"),
         None => format!("{pid}\n"),
     };
@@ -275,6 +282,7 @@ pub fn acquire_lock_with_gateway(
         pid,
         port,
         started_at: crate::super_agent::store::now_ms(),
+        os_start_time,
         version: env!("CARGO_PKG_VERSION").to_string(),
         headless: true,
         gateway_port,
@@ -319,7 +327,7 @@ pub fn inspect_status(state_dir: &Path) -> Result<DaemonStatus, String> {
             return Ok(stopped_status(true));
         }
     };
-    if !matches_live_daemon(state_dir, record.pid) {
+    if !matches_live_daemon(state_dir, record.pid, record.os_start_time) {
         log::warn!("daemon status detected stale pid={}, cleaning", record.pid);
         clean_files(state_dir);
         return Ok(stopped_status(true));
@@ -344,7 +352,13 @@ pub fn stop_daemon(state_dir: &Path) -> Result<DaemonStatus, String> {
     let Some(pid) = status.pid else {
         return Ok(status);
     };
-    let expected_start = lock_meta.and_then(|(lp, start)| (lp == pid).then_some(start).flatten());
+    let record_start = read_record(&state_dir.join(DAEMON_STATE_FILENAME))
+        .ok()
+        .flatten()
+        .filter(|rec| rec.pid == pid)
+        .and_then(|rec| rec.os_start_time);
+    let expected_start = record_start
+        .or_else(|| lock_meta.and_then(|(lp, start)| (lp == pid).then_some(start).flatten()));
     if pid == std::process::id() {
         return Err("daemon-refuse-self-kill".into());
     }
@@ -370,6 +384,8 @@ pub fn stop_daemon(state_dir: &Path) -> Result<DaemonStatus, String> {
             if is_pid_alive(pid) {
                 return Err(format!("daemon-stop-timeout:pid={pid}"));
             }
+        } else {
+            return Err(format!("daemon-stop-unverified:pid={pid}"));
         }
     }
     clean_files(state_dir);

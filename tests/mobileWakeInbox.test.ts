@@ -1,5 +1,6 @@
 import { it, expect } from "vitest";
 import {
+  wakeTargetRoot,
   mergeWakeInbox,
   wakeRoutes,
   permittedWakeEvents,
@@ -53,4 +54,16 @@ it("任务权限已撤销时只显示仍获授权的聊天提醒", () => {
   ];
   expect(permittedWakeEvents([event, chat], devices)).toEqual([chat]);
   expect(permittedWakeEvents([chat], [])).toEqual([]);
+});
+
+it("通知失效或越权时不回退到其他项目", () => {
+  const roots = ["personal", "work"];
+  expect(wakeTargetRoot("notice", null, roots, "personal")).toBe("");
+  expect(
+    wakeTargetRoot("notice", { root: "other", taskId: "T" }, roots, "personal"),
+  ).toBe("");
+  expect(
+    wakeTargetRoot("notice", { root: "work", taskId: "T" }, roots, "personal"),
+  ).toBe("work");
+  expect(wakeTargetRoot(undefined, null, roots, "personal")).toBe("personal");
 });

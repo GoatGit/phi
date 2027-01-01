@@ -396,6 +396,13 @@ function ProjectJobs({ root }: { root: string }) {
               ? t("jobs.connecting")
               : ""}
       </p>
+      {result?.branch && result.base && (
+        <div className="space-y-1 break-all rounded-control bg-subtle p-2 text-xs">
+          <strong>{result.branch}</strong>
+          <div>{result.base}</div>
+          <code>~/.local/share/phi/jobs/{result.id}/checkout</code>
+        </div>
+      )}
       {jobName.test(target.alias) && (
         <RemoteFlow
           key={target.alias}

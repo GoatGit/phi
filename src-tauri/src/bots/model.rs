@@ -204,6 +204,15 @@ pub struct BotThread {
     pub target_id: String,
     pub title: String,
     pub workspace_root: Option<String>,
+    /// 稍后提醒截止时间戳（毫秒）。仅管理用户注意力，不影响后台 Bot 执行。
+    #[serde(default)]
+    pub snoozed_until: Option<i64>,
+    /// 标记完成时间戳（毫秒）。仅归档出待办视图，不影响后台 Bot 执行。
+    #[serde(default)]
+    pub done_at: Option<i64>,
+    /// 最近一次已触发的「延后到期恢复提醒」对应的 `snoozed_until` 值（用于跨重启去重）。
+    #[serde(default)]
+    pub snooze_notified_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -268,6 +277,41 @@ pub enum BotAttachment {
         model: String,
         #[serde(rename = "workspaceKey")]
         workspace_key: Option<String>,
+    },
+    /// 聊天附件不可变原件快照引用（Discussion #130）。
+    SnapshotRef {
+        #[serde(rename = "attachmentId")]
+        attachment_id: String,
+        #[serde(rename = "origName")]
+        orig_name: String,
+        mime: String,
+        sha256: String,
+        #[serde(rename = "sizeBytes")]
+        size_bytes: u64,
+        #[serde(rename = "snapshotPath")]
+        snapshot_path: String,
+        #[serde(rename = "derivedFromId", default)]
+        derived_from_id: Option<String>,
+    },
+    /// 用户显式 `!命令` 本地直跑证据卡（Discussion #127）。
+    LocalCommand {
+        #[serde(rename = "handleId")]
+        handle_id: String,
+        command: String,
+        cwd: String,
+        host: String,
+        status: String,
+        #[serde(default)]
+        pid: Option<u32>,
+        #[serde(rename = "exitCode", default)]
+        exit_code: Option<i32>,
+        #[serde(rename = "durationMs")]
+        duration_ms: u64,
+        stdout: String,
+        stderr: String,
+        truncated: bool,
+        #[serde(rename = "logPath")]
+        log_path: String,
     },
 }
 

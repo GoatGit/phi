@@ -442,7 +442,6 @@ function MainDirectory({
     {},
   );
   const [showAllBots, setShowAllBots] = useState(false);
-  const [botQuery, setBotQuery] = useState("");
   const toggleWorkspaceExpand = (root: string) =>
     setExpandedRoots((prev) => ({ ...prev, [root]: !prev[root] }));
   const toolboxTab = toolboxTabFromView(view);
@@ -472,29 +471,13 @@ function MainDirectory({
     return items;
   }, [botGroups, bots]);
 
-  const normalizedBotQuery = botQuery.trim().toLowerCase();
-  const filteredEntities = useMemo(() => {
-    if (!normalizedBotQuery) return orderedEntities;
-    return orderedEntities.filter((item) => {
-      const name = item.kind === "bot" ? item.bot.name : item.group.name;
-      const desc =
-        item.kind === "bot" ? item.bot.description : item.group.description;
-      return (
-        name.toLowerCase().includes(normalizedBotQuery) ||
-        desc.toLowerCase().includes(normalizedBotQuery)
-      );
-    });
-  }, [orderedEntities, normalizedBotQuery]);
-
   const visibleEntities =
-    normalizedBotQuery ||
-    showAllBots ||
-    filteredEntities.length <= BOTS_VISIBLE_CAP
-      ? filteredEntities
-      : filteredEntities.slice(0, BOTS_VISIBLE_CAP);
+    showAllBots || orderedEntities.length <= BOTS_VISIBLE_CAP
+      ? orderedEntities
+      : orderedEntities.slice(0, BOTS_VISIBLE_CAP);
   const hiddenBotCount = Math.max(
     0,
-    filteredEntities.length - visibleEntities.length,
+    orderedEntities.length - visibleEntities.length,
   );
 
   return (
@@ -694,25 +677,6 @@ function MainDirectory({
               {t("nav.botsEmptyHint")}
             </p>
           )}
-          {!collapsed && orderedEntities.length > BOTS_VISIBLE_CAP && (
-            <div className="px-2.5 pb-1">
-              <input
-                type="search"
-                value={botQuery}
-                onChange={(e) => setBotQuery(e.target.value)}
-                placeholder="筛选 Bot / 群组…"
-                aria-label="筛选 Bot 或群组"
-                className="h-7 w-full rounded-control border border-border bg-surface px-2 text-caption text-fg-1 placeholder:text-fg-3 focus:border-border-strong focus:outline-none"
-              />
-            </div>
-          )}
-          {!collapsed &&
-            normalizedBotQuery &&
-            filteredEntities.length === 0 && (
-              <p className="mx-3 py-1 text-[11px] text-fg-3">
-                无匹配 Bot / 群组
-              </p>
-            )}
           {visibleEntities.map((item) =>
             item.kind === "group" ? (
               <BotGroupNavItem
@@ -745,28 +709,26 @@ function MainDirectory({
               />
             ),
           )}
-          {!collapsed &&
-            filteredEntities.length > BOTS_VISIBLE_CAP &&
-            !normalizedBotQuery && (
-              <button
-                type="button"
-                onClick={() => setShowAllBots((v) => !v)}
-                className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-              >
-                <ChevronDown
-                  aria-hidden
-                  className={cn(
-                    "h-3 w-3 transition-transform",
-                    showAllBots && "rotate-180",
-                  )}
-                />
-                <span className="truncate">
-                  {showAllBots
-                    ? t("bots.showLess")
-                    : t("bots.showMore", { count: hiddenBotCount })}
-                </span>
-              </button>
-            )}
+          {!collapsed && orderedEntities.length > BOTS_VISIBLE_CAP && (
+            <button
+              type="button"
+              onClick={() => setShowAllBots((v) => !v)}
+              className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn(
+                  "h-3 w-3 transition-transform",
+                  showAllBots && "rotate-180",
+                )}
+              />
+              <span className="truncate">
+                {showAllBots
+                  ? t("bots.showLess")
+                  : t("bots.showMore", { count: hiddenBotCount })}
+              </span>
+            </button>
+          )}
           {remoteBots.map((rb) => {
             const key = `bot:${rb.nodeId}:${rb.id}`;
             const machine = shortMachineName(rb.nodeName);

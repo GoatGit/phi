@@ -32,6 +32,10 @@ pub struct JobReply {
     next_cursor: u64,
     more: bool,
     output_base64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
     exit_code: Option<i32>,
 }
 
@@ -58,6 +62,15 @@ fn decode(data: &[u8], req: &JobRequest) -> Result<JobReply, String> {
             reply.status.as_str(),
             "starting" | "running" | "cancelled" | "failed" | "interrupted" | "limit" | "succeeded"
         )
+        || match (&reply.base, &reply.branch) {
+            (None, None) => false,
+            (Some(oid), Some(branch)) => {
+                !matches!(oid.len(), 40 | 64)
+                    || !oid.bytes().all(|c| c.is_ascii_hexdigit())
+                    || *branch != format!("phi/job-{}", req.id)
+            }
+            _ => true,
+        }
         || bytes.len() > 32768
         || req.cursor.checked_add(bytes.len() as u64) != Some(reply.next_cursor)
         || (reply.more && bytes.is_empty())
@@ -223,6 +236,18 @@ pub async fn remote_flow(
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum CloudRequest {
+    Project {
+        id: String,
+        model: String,
+        turn: u8,
+        prompt: String,
+        target: String,
+        repair: bool,
+    },
+    Deliver {
+        id: String,
+        digest: String,
+    },
     Propose {
         id: String,
         model: String,
@@ -266,6 +291,12 @@ pub struct CodeReview {
     passed: bool,
     applied: bool,
     reverted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attempts: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -287,6 +318,8 @@ pub enum CloudReply {
         models: Vec<String>,
         #[serde(default)]
         targets: Vec<String>,
+        #[serde(default)]
+        projects: Vec<String>,
     },
     Result(CloudResult),
 }
@@ -308,8 +341,16 @@ fn valid_digest(value: &str) -> bool {
 fn decode_cloud(data: &[u8], request: &CloudRequest) -> Result<CloudReply, String> {
     let reply: CloudReply = serde_json::from_slice(data).map_err(|_| "invalid-model-reply")?;
     let correct = match (&reply, request) {
-        (CloudReply::Models { models, targets }, CloudRequest::Catalog) => {
-            targets.len() <= 64
+        (
+            CloudReply::Models {
+                models,
+                targets,
+                projects,
+            },
+            CloudRequest::Catalog,
+        ) => {
+            targets.len() + projects.len() <= 64
+                && projects.iter().all(|s| valid(s) && !targets.contains(s))
                 && targets.iter().all(|s| valid(s))
                 && models.len() <= 256
                 && models.iter().all(|s| valid(s))
@@ -319,20 +360,34 @@ fn decode_cloud(data: &[u8], request: &CloudRequest) -> Result<CloudReply, Strin
                 CloudRequest::Status { id } => r.id == *id,
                 CloudRequest::Propose {
                     id, model, target, ..
+                }
+                | CloudRequest::Project {
+                    id, model, target, ..
                 } => {
                     r.id == *id
                         && r.model == *model
                         && r.turn == 1
                         && (if r.status == "succeeded" {
-                            r.review.as_ref().is_some_and(|v| v.target == *target)
+                            r.review.as_ref().is_some_and(|v| {
+                                v.target == *target
+                                    && v.base.is_some()
+                                        == matches!(req, CloudRequest::Project { .. })
+                            })
                         } else {
                             r.review.is_none()
                         })
+                }
+                CloudRequest::Deliver { id, digest } => {
+                    r.id == *id
+                        && r.review
+                            .as_ref()
+                            .is_some_and(|v| v.applied && v.branch.is_some() && v.digest == *digest)
                 }
                 CloudRequest::Apply { id, digest } | CloudRequest::Undo { id, digest } => {
                     r.id == *id
                         && r.review.as_ref().is_some_and(|v| {
                             v.passed
+                                && v.base.is_none()
                                 && v.digest == *digest
                                 && v.applied == matches!(req, CloudRequest::Apply { .. })
                                 && v.reverted == matches!(req, CloudRequest::Undo { .. })
@@ -349,6 +404,21 @@ fn decode_cloud(data: &[u8], request: &CloudRequest) -> Result<CloudReply, Strin
                         && r.turn == 1
                         && valid(&v.target)
                         && valid_digest(&v.digest)
+                        && match &v.base {
+                            None => v.branch.is_none() && v.attempts.is_none(),
+                            Some(base) => {
+                                matches!(base.len(), 40 | 64)
+                                    && base.bytes().all(|c| c.is_ascii_hexdigit())
+                                    && matches!(v.attempts, Some(1 | 2))
+                                    && !v.reverted
+                                    && if v.applied {
+                                        v.branch.as_deref()
+                                            == Some(format!("phi/review-{}", r.id).as_str())
+                                    } else {
+                                        v.branch.is_none()
+                                    }
+                            }
+                        }
                         && !(v.applied && v.reverted)
                         && (!(v.applied || v.reverted) || v.passed)
                 })
@@ -381,10 +451,18 @@ fn decode_cloud(data: &[u8], request: &CloudRequest) -> Result<CloudReply, Strin
 pub async fn remote_model(alias: String, request: CloudRequest) -> Result<CloudReply, String> {
     let allowed = match &request {
         CloudRequest::Catalog => true,
-        CloudRequest::Apply { id, digest } | CloudRequest::Undo { id, digest } => {
-            cloud_id(id) && valid_digest(digest)
+        CloudRequest::Deliver { id, digest }
+        | CloudRequest::Apply { id, digest }
+        | CloudRequest::Undo { id, digest } => cloud_id(id) && valid_digest(digest),
+        CloudRequest::Project {
+            id,
+            model,
+            target,
+            turn,
+            prompt,
+            ..
         }
-        CloudRequest::Propose {
+        | CloudRequest::Propose {
             id,
             model,
             target,
@@ -451,18 +529,23 @@ async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Resul
     timeout(Duration::from_secs(15), async {
         let mut child = cmd.spawn().map_err(|_| "ssh-unavailable")?;
         let mut input = child.stdin.take().ok_or("ssh-unavailable")?;
-        input.write_all(&payload).await.map_err(|_| "ssh-write")?;
-        drop(input);
+        let output = child.stdout.take().ok_or("ssh-unavailable")?;
         let mut data = Vec::new();
-        child
-            .stdout
-            .take()
-            .ok_or("ssh-unavailable")?
-            .take(65536)
-            .read_to_end(&mut data)
-            .await
-            .map_err(|_| "ssh-read")?;
-        if data.len() >= 65536 || !child.wait().await.map_err(|_| "ssh-failed")?.success() {
+        let write_fut = async {
+            input.write_all(&payload).await.map_err(|_| "ssh-write")?;
+            drop(input);
+            Ok::<(), String>(())
+        };
+        let read_fut = async {
+            output
+                .take(131_072)
+                .read_to_end(&mut data)
+                .await
+                .map_err(|_| "ssh-read")?;
+            Ok::<(), String>(())
+        };
+        tokio::try_join!(write_fut, read_fut)?;
+        if data.len() >= 131_072 || !child.wait().await.map_err(|_| "ssh-failed")?.success() {
             return Err("ssh-failed".into());
         }
         Ok(data)
@@ -474,6 +557,20 @@ async fn exchange(alias: &str, command: &'static str, payload: Vec<u8>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_delivery_binds_the_branch_and_approval() {
+        let digest = "b".repeat(64);
+        let request = CloudRequest::Deliver {
+            id: "demo".into(),
+            digest: digest.clone(),
+        };
+        let mut data = serde_json::json!({"id":"demo","model":"example","status":"succeeded","turn":1,"answer":"diff",
+            "review":{"target":"name","passed":true,"applied":true,"reverted":false,"digest":digest,"attempts":2,"base":"a".repeat(40),"branch":"phi/review-demo"}});
+        assert!(decode_cloud(&serde_json::to_vec(&data).unwrap(), &request).is_ok());
+        data["review"]["branch"] = serde_json::json!("main");
+        assert!(decode_cloud(&serde_json::to_vec(&data).unwrap(), &request).is_err());
+    }
+
     #[test]
     fn review_checks_digest_and_applied_state() {
         let digest = "a".repeat(64);

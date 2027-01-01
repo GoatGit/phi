@@ -783,20 +783,38 @@ fn cline_plan(
     let secrets_path = dir.join("secrets.json");
     LocalPlan {
         settings: settings_summary(base_url, api_key, models),
-        provider: vec![
+        provider: vec![FilePlan {
+            path: state_path.clone(),
+            format: Format::Json,
+            ops: vec![Op::Set {
+                path: vec!["phiProviders".into(), provider.into()],
+                value: json!({
+                    "baseUrl": base_url,
+                    "models": models,
+                }),
+            }],
+        }],
+        activate: vec![
             FilePlan {
                 path: state_path.clone(),
                 format: Format::Json,
-                ops: vec![Op::Set {
-                    path: vec!["phiProviders".into(), provider.into()],
-                    value: json!({
-                        "baseUrl": base_url,
-                        "models": models,
-                    }),
-                }],
+                ops: vec![
+                    Op::Set {
+                        path: vec!["apiProvider".into()],
+                        value: json!("openai"),
+                    },
+                    Op::Set {
+                        path: vec!["openAiBaseUrl".into()],
+                        value: json!(base_url),
+                    },
+                    Op::Set {
+                        path: vec!["openAiModelId".into()],
+                        value: json!(first_model(models)),
+                    },
+                ],
             },
             FilePlan {
-                path: secrets_path.clone(),
+                path: secrets_path,
                 format: Format::Json,
                 ops: vec![Op::Set {
                     path: vec!["openAiApiKey".into()],
@@ -804,40 +822,13 @@ fn cline_plan(
                 }],
             },
         ],
-        activate: vec![FilePlan {
-            path: state_path.clone(),
+        remove: vec![FilePlan {
+            path: state_path,
             format: Format::Json,
-            ops: vec![
-                Op::Set {
-                    path: vec!["apiProvider".into()],
-                    value: json!("openai"),
-                },
-                Op::Set {
-                    path: vec!["openAiBaseUrl".into()],
-                    value: json!(base_url),
-                },
-                Op::Set {
-                    path: vec!["openAiModelId".into()],
-                    value: json!(first_model(models)),
-                },
-            ],
+            ops: vec![Op::Delete {
+                path: vec!["phiProviders".into(), provider.into()],
+            }],
         }],
-        remove: vec![
-            FilePlan {
-                path: state_path,
-                format: Format::Json,
-                ops: vec![Op::Delete {
-                    path: vec!["phiProviders".into(), provider.into()],
-                }],
-            },
-            FilePlan {
-                path: secrets_path,
-                format: Format::Json,
-                ops: vec![Op::Delete {
-                    path: vec!["openAiApiKey".into()],
-                }],
-            },
-        ],
     }
 }
 
@@ -1440,5 +1431,58 @@ mod tests {
             json5::from_str(&read(&home.path().join(".commandcode/settings.json"))).unwrap();
         assert!(settings.get("model").is_none());
         assert!(settings.get("modelProvider").is_none());
+    }
+
+    #[test]
+    fn cline_disconnect_preserves_existing_openai_api_key_and_removes_absent_one() {
+        // Case 1: user already had an API key before attaching.
+        let home = Home::new();
+        let secrets_path = home.path().join(".cline/data/secrets.json");
+        std::fs::create_dir_all(secrets_path.parent().unwrap()).unwrap();
+        std::fs::write(&secrets_path, r#"{"openAiApiKey":"user-real-key"}"#).unwrap();
+
+        let plan = plan_in(
+            home.path(),
+            "cline",
+            "http://127.0.0.1:15721/cline/v1",
+            "phi-proxy-key",
+            &models(),
+        )
+        .unwrap();
+        let saved = stash(&plan).unwrap();
+        apply(&plan).unwrap();
+        let during: Value = json5::from_str(&read(&secrets_path)).unwrap();
+        assert_eq!(during["openAiApiKey"], "phi-proxy-key");
+
+        let rm_plan = plan_in(home.path(), "cline", "", "", &[]).unwrap();
+        remove(&rm_plan).unwrap();
+        restore(&saved).unwrap();
+        let after: Value = json5::from_str(&read(&secrets_path)).unwrap();
+        assert_eq!(
+            after["openAiApiKey"], "user-real-key",
+            "existing user openAiApiKey must be restored on disconnect"
+        );
+
+        // Case 2: user had no key before attaching -> disconnect removes proxy key.
+        let empty_home = Home::new();
+        let empty_secrets = empty_home.path().join(".cline/data/secrets.json");
+        let plan2 = plan_in(
+            empty_home.path(),
+            "cline",
+            "http://127.0.0.1:15721/cline/v1",
+            "phi-proxy-key",
+            &models(),
+        )
+        .unwrap();
+        let saved2 = stash(&plan2).unwrap();
+        apply(&plan2).unwrap();
+        let rm_plan2 = plan_in(empty_home.path(), "cline", "", "", &[]).unwrap();
+        remove(&rm_plan2).unwrap();
+        restore(&saved2).unwrap();
+        let after2: Value = json5::from_str(&read(&empty_secrets)).unwrap();
+        assert!(
+            after2.get("openAiApiKey").is_none(),
+            "absent openAiApiKey must be removed on disconnect"
+        );
     }
 }

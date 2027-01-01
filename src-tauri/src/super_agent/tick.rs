@@ -127,6 +127,13 @@ pub(crate) async fn run(ctx: TickContext<'_>, trigger: &str) -> Result<TickOutco
     // 排期先走：到点的持续 / 定时任务要先把卡片送回执行列，否则后面的巡检和
     // 预过滤都看不到它（它可能还挂在 Done 里）。
     advance_schedules(ctx.db, &settings, &mut candidates, ctx.now, &mut report);
+    if crate::super_agent::task_plan::advance_task_plans(ctx.db, ctx.now, &mut report.degraded) {
+        if let Ok(rescanned) = snapshot::collect(ctx.db) {
+            let mut fresh = rescanned.candidates;
+            fresh.retain(|task| !task.discussion_hold);
+            candidates = fresh;
+        }
+    }
     supervise(ctx.db, &settings, &mut candidates, ctx.now, &mut report);
     let statuses: HashMap<(String, String), String> = candidates
         .iter()

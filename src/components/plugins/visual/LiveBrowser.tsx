@@ -74,12 +74,14 @@ export default function LiveBrowser({
   }
   async function send(request: BrowserAction) {
     if (busy) return;
-    clear();
+    if (request.op === "start" || request.op === "close") clear();
+    else setError("");
     setLoading(true);
     try {
       const data = await browserAction(session, request);
       if (!alive.current) return;
       if (!data) {
+        clear();
         setFrame(undefined);
         setInteractive(false);
       } else if ("image" in data) {
@@ -96,17 +98,26 @@ export default function LiveBrowser({
             setChanges(compareSamples(sample, updated));
             setSample(updated);
             onChange?.(describeSample(updated, data.width));
-          } else setError(t("live.reselect"));
+          } else {
+            clear();
+            setError(t("live.reselect"));
+          }
         }
       } else if ("sample" in data) {
+        setChanges(undefined);
         setSample(data.sample);
         onChange?.(describeSample(data.sample, width));
       } else setError(t("live.pickAgain"));
     } catch {
       if (alive.current) {
         setError(t("live.failed"));
-        setFrame(undefined);
-        setInteractive(false);
+        if (request.op === "start" || request.op === "close") {
+          setFrame(undefined);
+          setInteractive(false);
+          if (request.op === "start") {
+            void browserAction(session, { op: "close" }).catch(() => {});
+          }
+        }
       }
     } finally {
       if (alive.current) setLoading(false);

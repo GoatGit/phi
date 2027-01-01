@@ -104,7 +104,8 @@ pub fn permission_tier(tool: &str) -> &'static str {
         | "engine.list_configured"
         | "bot.list"
         | "workspace.list"
-        | "governance.snapshot" => "L0",
+        | "governance.snapshot"
+        | "plan.list" => "L0",
         "task.create"
         | "task.set_status"
         | "task.comment"
@@ -117,7 +118,9 @@ pub fn permission_tier(tool: &str) -> &'static str {
         "org.apply_blueprint"
         | "governance.promote_proposal"
         | "governance.update_policy"
-        | "task_spec.create" => "L2",
+        | "task_spec.create"
+        | "plan.apply"
+        | "plan.resolve_gate" => "L2",
         "task.delete"
         | "task.archive"
         | "task.set_acceptance"
@@ -582,6 +585,7 @@ pub fn apply_team_blueprint(
             reasoning_effort: None,
             // L2 安全硬约束：建队蓝图创建的非 Lead Bot 默认禁止直接打断用户
             can_escalate_to_user: false,
+            direct_reply_only: false,
             allowed_skill_ids: None,
         };
         normalize_bot_for_save(&mut agent);

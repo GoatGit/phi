@@ -77,13 +77,17 @@ pub async fn handle(
     drop(body);
 
     let identity = parts.extensions.get::<super::ingress::Identity>().cloned();
+    let binding_verifier = parts
+        .extensions
+        .get::<super::ingress::BindingVerifier>()
+        .cloned();
     let app_type = app_type_from_query(&params);
     if let Some(ref id) = identity {
         let query_app = match app_type {
             AppType::GrokBuild => "grokbuild",
             _ => "codex",
         };
-        if id.app != query_app && !(id.app == "codex" && !params.contains_key("app")) {
+        if (params.contains_key("app") || id.app != "codex") && id.app != query_app {
             return (
                 StatusCode::FORBIDDEN,
                 axum::Json(json!({
@@ -98,7 +102,17 @@ pub async fn handle(
         }
     }
     ws.on_upgrade(move |socket| async move {
-        if let Err(err) = serve(socket, state, app_type, connection_headers, uri, identity).await {
+        if let Err(err) = serve(
+            socket,
+            state,
+            app_type,
+            connection_headers,
+            uri,
+            identity,
+            binding_verifier,
+        )
+        .await
+        {
             log::debug!("[WebSocket] Responses 连接结束: {err}");
         }
     })
@@ -152,12 +166,13 @@ async fn serve(
     connection_headers: HeaderMap,
     uri: Uri,
     identity: Option<super::ingress::Identity>,
+    binding_verifier: Option<super::ingress::BindingVerifier>,
 ) -> Result<(), String> {
     let (tag, app_type_str) = match app_type {
         AppType::GrokBuild => ("Grok Build", "grokbuild"),
         _ => ("Codex", "codex"),
     };
-    let mut session = WsSession::new(socket, connection_headers, uri, identity);
+    let mut session = WsSession::new(socket, connection_headers, uri, identity, binding_verifier);
 
     while let Some(message) = session.next_message().await? {
         let Message::Text(text) = message else {
@@ -262,17 +277,28 @@ fn protocol_error(message: &str, error_type: &str) -> Value {
     })
 }
 
-async fn send_proxy_error(session: &mut WsSession, err: &super::ProxyError) -> Result<(), String> {
-    session
-        .send_json(&json!({
-            "type": "error",
-            "error": {
-                "type": "api_error",
-                "code": "proxy_error",
-                "message": err.to_string(),
-            }
-        }))
-        .await
+fn refresh_ws_identity(
+    db: &crate::Database,
+    identity: Option<&super::ingress::Identity>,
+    binding_verifier: Option<&super::ingress::BindingVerifier>,
+) -> Result<Option<super::ingress::Identity>, String> {
+    let Some(id) = identity else {
+        return Ok(None);
+    };
+    let Some(ref binding) = id.binding else {
+        return Ok(Some(id.clone()));
+    };
+    let Some(verifier) = binding_verifier else {
+        return Err("Access binding could not be verified".into());
+    };
+    match db.revalidate_binding(&binding.id, &verifier.0) {
+        Ok(Some(fresh)) => Ok(Some(super::ingress::Identity {
+            app: id.app,
+            binding: Some(fresh),
+        })),
+        Ok(None) => Err("Access binding is disabled, deleted, or rotated".into()),
+        Err(err) => Err(format!("Failed to revalidate access binding: {err}")),
+    }
 }
 
 struct WsSession {
@@ -280,6 +306,7 @@ struct WsSession {
     headers: HeaderMap,
     uri: Uri,
     identity: Option<super::ingress::Identity>,
+    binding_verifier: Option<super::ingress::BindingVerifier>,
     sequence: usize,
 }
 
@@ -289,22 +316,25 @@ impl WsSession {
         headers: HeaderMap,
         uri: Uri,
         identity: Option<super::ingress::Identity>,
+        binding_verifier: Option<super::ingress::BindingVerifier>,
     ) -> Self {
         Self {
             socket,
             headers,
             uri,
             identity,
+            binding_verifier,
             sequence: 0,
         }
     }
 
     async fn next_message(&mut self) -> Result<Option<Message>, String> {
-        self.socket
-            .next()
-            .await
-            .transpose()
-            .map_err(|err| format!("读取 WebSocket 帧失败: {err}"))
+        match tokio::time::timeout(WS_IDLE_TIMEOUT, self.socket.next()).await {
+            Ok(item) => item
+                .transpose()
+                .map_err(|err| format!("读取 WebSocket 帧失败: {err}")),
+            Err(_) => Err("WebSocket 空闲超时".into()),
+        }
     }
 
     async fn send_json(&mut self, value: &Value) -> Result<(), String> {
@@ -354,26 +384,52 @@ impl WsSession {
             "application/json".parse().expect("static header"),
         );
 
+        let fresh_identity = match refresh_ws_identity(
+            &state.db,
+            self.identity.as_ref(),
+            self.binding_verifier.as_ref(),
+        ) {
+            Ok(id) => id,
+            Err(msg) => {
+                let _ = self
+                    .send_json(&protocol_error(&msg, "authentication_error"))
+                    .await;
+                return Err(msg);
+            }
+        };
+        self.identity = fresh_identity.clone();
         let mut extensions = axum::http::Extensions::new();
-        if let Some(identity) = self.identity.clone() {
+        if let Some(identity) = fresh_identity.clone() {
             extensions.insert(identity);
         }
-        let result = responses_http_response(
-            state.clone(),
-            Method::POST,
-            self.uri.clone(),
-            headers,
-            extensions,
-            axum::body::Bytes::from(body),
-            app_type,
-            tag,
-            app_type_str,
-        )
-        .await;
-
-        let http_response = match result {
-            Ok(response) => response,
-            Err(err) => return send_proxy_error(self, &err).await,
+        let uri = self.uri.clone();
+        let identity_opt = fresh_identity;
+        let state_inner = state.clone();
+        let call_inner = move || {
+            let state_gw = state_inner.clone();
+            super::gateway_observer::observe_turn(state_gw, move || async move {
+                match responses_http_response(
+                    state_inner,
+                    Method::POST,
+                    uri,
+                    headers,
+                    extensions,
+                    axum::body::Bytes::from(body),
+                    app_type,
+                    tag,
+                    app_type_str,
+                )
+                .await
+                {
+                    Ok(response) => response,
+                    Err(err) => err.into_response(),
+                }
+            })
+        };
+        let http_response = if let Some(identity) = identity_opt {
+            super::ledger_observer::observe_turn(state.clone(), identity, call_inner).await
+        } else {
+            call_inner().await
         };
         self.relay_http_response(http_response).await
     }
@@ -428,7 +484,12 @@ impl WsSession {
         let mut utf8_remainder: Vec<u8> = Vec::new();
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|err| format!("读取上游 SSE 失败: {err}"))?;
-            super::sse::append_utf8_safe(&mut buffer, &mut utf8_remainder, &chunk);
+            append_sse_chunk_bounded(
+                &mut buffer,
+                &mut utf8_remainder,
+                &chunk,
+                super::hyper_client::MAX_RESPONSE_BODY_BYTES,
+            )?;
             while let Some(block) = super::sse::take_sse_block(&mut buffer) {
                 if let Some(event) = sse_block_event(&block) {
                     self.relay_event(event).await?;
@@ -442,6 +503,21 @@ impl WsSession {
         }
         Ok(())
     }
+}
+
+const WS_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn append_sse_chunk_bounded(
+    buffer: &mut String,
+    remainder: &mut Vec<u8>,
+    chunk: &[u8],
+    max_bytes: usize,
+) -> Result<(), String> {
+    if buffer.len().saturating_add(chunk.len()) > max_bytes {
+        return Err("上游 SSE 缓冲区超过大小上限".into());
+    }
+    super::sse::append_utf8_safe(buffer, remainder, chunk);
+    Ok(())
 }
 
 async fn read_body_bytes(body: Body) -> Result<Vec<u8>, String> {
@@ -545,5 +621,108 @@ mod tests {
             app_type_from_query(&HashMap::new()),
             AppType::Codex
         ));
+    }
+
+    #[test]
+    fn sse_buffer_rejects_unbounded_chunks_without_delimiter() {
+        let mut buf = String::new();
+        let mut rem = Vec::new();
+        append_sse_chunk_bounded(&mut buf, &mut rem, b"data: hello", 32).expect("within cap");
+        let err = append_sse_chunk_bounded(&mut buf, &mut rem, &[b'a'; 30], 32)
+            .expect_err("must reject overflow");
+        assert!(err.contains("上限"));
+    }
+
+    #[tokio::test]
+    async fn ws_turn_observer_enforces_group_acl_and_records_gateway_trace() {
+        use axum::response::IntoResponse;
+        let db = std::sync::Arc::new(crate::Database::memory().expect("mem db"));
+        let state = ProxyState::for_test(db.clone());
+        let identity = super::super::ingress::Identity {
+            app: "codex",
+            binding: Some(crate::access::Binding {
+                id: "b1".into(),
+                name: "Restricted".into(),
+                agent: "codex".into(),
+                tool: "external".into(),
+                project_id: None,
+                allowed_groups: vec!["allowed".into()],
+                enabled: true,
+            }),
+        };
+        let state_inner = state.clone();
+        let resp =
+            super::super::ledger_observer::observe_turn(state.clone(), identity, move || {
+                super::super::gateway_observer::observe_turn(state_inner, || async {
+                    assert!(super::super::ledger_observer::has_access_binding());
+                    assert!(
+                        super::super::ledger_observer::authorize_group(Some("private")).is_err()
+                    );
+                    assert!(
+                        super::super::ledger_observer::authorize_group(Some("allowed")).is_ok()
+                    );
+                    (StatusCode::OK, "ok").into_response()
+                })
+            })
+            .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn ws_identity_revalidates_disable_rotate_and_scope_changes() {
+        let db = crate::Database::memory().expect("db");
+        let issued = db
+            .issue_access_binding(crate::access::Binding {
+                id: "".into(),
+                name: "WS Client".into(),
+                agent: "codex".into(),
+                tool: "external".into(),
+                project_id: None,
+                allowed_groups: vec![],
+                enabled: true,
+            })
+            .expect("issue");
+        let verifier =
+            super::super::ingress::BindingVerifier(crate::access::binding_verifier(&issued.token));
+        let initial = super::super::ingress::Identity {
+            app: "codex",
+            binding: Some(issued.binding.clone()),
+        };
+
+        // 1. Tighten allowed_groups -> refreshed identity picks up the new restriction.
+        let mut tightened = issued.binding.clone();
+        tightened.allowed_groups = vec!["g1".into()];
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE ingress_bindings SET payload=?2 WHERE id=?1",
+                rusqlite::params![tightened.id, serde_json::to_string(&tightened).unwrap()],
+            )
+            .expect("tighten");
+        let refreshed =
+            super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).expect("still valid");
+        assert_eq!(
+            refreshed.unwrap().binding.unwrap().allowed_groups,
+            vec!["g1".to_string()]
+        );
+
+        // 2. Disable binding -> rejected.
+        db.set_access_binding_enabled(&issued.binding.id, false)
+            .expect("disable");
+        assert!(super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).is_err());
+
+        // 3. Re-enable & rotate token -> old verifier rejected.
+        db.issue_access_binding(issued.binding.clone())
+            .expect("rotate");
+        assert!(super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).is_err());
+
+        // 4. Delete binding -> rejected.
+        db.delete_access_binding(&issued.binding.id)
+            .expect("delete");
+        assert!(super::refresh_ws_identity(&db, Some(&initial), Some(&verifier)).is_err());
+
+        // 5. Missing verifier for a binding -> fail closed.
+        assert!(super::refresh_ws_identity(&db, Some(&initial), None).is_err());
     }
 }

@@ -80,3 +80,32 @@ class RuntimeJobsTest(unittest.TestCase):
         self.assertEqual(self.wait("fail", "failed")["exitCode"], 4)
         self.cfg.chmod(0o644)
         self.call("start", "demo", "case2", ok=False)
+
+    def test_rejects_ambiguous_execution_directory(self):
+        command = [sys.executable, "-c", "pass"]
+        for extra in (dict(worktreeArgv=command), dict(isolate=True)):
+            spec = dict(cwd=str(self.root), argv=command, **extra)
+            self.cfg.write_text(json.dumps({"agent": spec}))
+            self.call("start", "agent", "case", ok=False)
+
+    def test_isolated_agent_keeps_original_and_replays_same_checkout(self):
+        repo = self.root / "project"
+        repo.mkdir()
+        def git(*args):
+            return subprocess.check_output(["git","-c","user.name=Test","-c","user.email=test@localhost",*args],cwd=repo,text=True).strip()
+        git("init","-q")
+        (repo/"code.py").write_text("original")
+        git("add",".")
+        git("commit","-qm","initial")
+        base=git("rev-parse","HEAD")
+        (repo/"code.py").write_text("unsaved")
+        self.cfg.write_text(json.dumps({"agent":dict(cwd=str(repo),worktreeArgv=[sys.executable,"-I","-c","open('code.py','a').write('!')"])}))
+        self.call("start","agent","case")
+        reply=self.wait("agent","succeeded")
+        self.assertEqual(reply["base"],base)
+        self.assertEqual(reply["branch"],"phi/job-case")
+        self.assertEqual((repo/"code.py").read_text(),"unsaved")
+        self.assertEqual(self.call("start","agent","case")["branch"],reply["branch"])
+        tree=self.root/".local/share/phi/jobs/case/checkout"
+        self.assertEqual((tree/"code.py").read_text(),"original!")
+        self.assertEqual(git("rev-parse","HEAD"),base)

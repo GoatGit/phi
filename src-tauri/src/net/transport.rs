@@ -133,6 +133,120 @@ fn active_pty_sessions() -> &'static ActivePtySessions {
     PTYS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+type PeerWatchMap = Mutex<HashMap<String, tokio::sync::watch::Sender<u64>>>;
+
+type InboundConnMap = Mutex<HashMap<String, Vec<(u64, Connection)>>>;
+
+fn inbound_connections() -> &'static InboundConnMap {
+    static INBOUND: OnceLock<InboundConnMap> = OnceLock::new();
+    INBOUND.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn peer_revoke_watches() -> &'static PeerWatchMap {
+    static WATCHES: OnceLock<PeerWatchMap> = OnceLock::new();
+    WATCHES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn peer_terminal_watches() -> &'static PeerWatchMap {
+    static WATCHES: OnceLock<PeerWatchMap> = OnceLock::new();
+    WATCHES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+async fn subscribe_peer_watch(
+    map: &PeerWatchMap,
+    peer_id: &str,
+) -> tokio::sync::watch::Receiver<u64> {
+    let mut m = map.lock().await;
+    m.entry(peer_id.to_string())
+        .or_insert_with(|| tokio::sync::watch::channel(0u64).0)
+        .subscribe()
+}
+
+async fn bump_peer_watch(map: &PeerWatchMap, peer_id: &str) {
+    let m = map.lock().await;
+    if let Some(tx) = m.get(peer_id) {
+        let next = tx.borrow().wrapping_add(1);
+        let _ = tx.send(next);
+    }
+}
+
+pub async fn revoke_peer_terminal_sessions(target_clean: &str) {
+    bump_peer_watch(peer_terminal_watches(), target_clean).await;
+}
+
+async fn register_inbound_conn(peer_id: &str, conn: &Connection) -> u64 {
+    let id = next_pty_conn_id();
+    let mut map = inbound_connections().lock().await;
+    map.entry(peer_id.to_string())
+        .or_default()
+        .push((id, conn.clone()));
+    id
+}
+
+async fn unregister_inbound_conn(peer_id: &str, id: u64) {
+    let mut map = inbound_connections().lock().await;
+    if let Some(list) = map.get_mut(peer_id) {
+        list.retain(|(entry_id, _)| *entry_id != id);
+        if list.is_empty() {
+            map.remove(peer_id);
+        }
+    }
+}
+
+async fn run_git_stdout_bounded(
+    ws_root: &std::path::Path,
+    args: &[&str],
+    cap: usize,
+    timeout: Duration,
+) -> Option<(Vec<u8>, bool)> {
+    use tokio::io::AsyncReadExt;
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.args(args)
+        .current_dir(ws_root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let read_fut = async move {
+        let mut buf = Vec::with_capacity(cap.min(64 * 1024));
+        let mut limited = stdout.take((cap as u64).saturating_add(1));
+        limited.read_to_end(&mut buf).await.ok()?;
+        let truncated = buf.len() > cap;
+        if truncated {
+            buf.truncate(cap);
+        }
+        Some((buf, truncated))
+    };
+    let result = tokio::time::timeout(timeout, read_fut).await;
+    match result {
+        Ok(Some((buf, true))) => {
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            Some((buf, true))
+        }
+        Ok(Some((buf, false))) => {
+            let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            match status {
+                Ok(Ok(s)) if s.success() => Some((buf, false)),
+                _ => {
+                    kill_child_group(&mut child).await;
+                    let _ = child.wait().await;
+                    None
+                }
+            }
+        }
+        _ => {
+            kill_child_group(&mut child).await;
+            let _ = child.wait().await;
+            None
+        }
+    }
+}
+
 fn active_runs() -> &'static Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>> {
     static RUNS: OnceLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> =
         OnceLock::new();
@@ -194,15 +308,24 @@ async fn trigger_run_cancel(key: &str) -> bool {
 
 /// 杀掉子进程及其进程组（Unix 上通过 `kill -9 -<pid>` 清理孙进程）。
 async fn kill_child_group(child: &mut tokio::process::Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
     #[cfg(unix)]
     if let Some(pid) = child.id() {
-        let _ = tokio::process::Command::new("kill")
-            .args(["-KILL", &format!("-{pid}")])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .await;
+        if let Ok(pid_i32) = i32::try_from(pid) {
+            if pid_i32 > 1 {
+                // SAFETY: 仅在目标确实是独立进程组首进程且不同于当前进程组时发送 SIGKILL，
+                // 避免进程退出/PID 复用或外部 `kill` 参数差异误杀调用方进程组。
+                unsafe {
+                    let self_pgid = libc::getpgrp();
+                    let target_pgid = libc::getpgid(pid_i32);
+                    if target_pgid == pid_i32 && target_pgid != self_pgid {
+                        let _ = libc::kill(-target_pgid, libc::SIGKILL);
+                    }
+                }
+            }
+        }
     }
     let _ = child.kill().await;
 }
@@ -678,6 +801,43 @@ fn peer_can_terminal(db: &Database, remote_id: &str) -> bool {
         .is_some_and(|n| n.permissions.terminal)
 }
 
+fn build_remote_invoke_bot(
+    real_bot: Option<crate::super_agent::model::RouterAgent>,
+    requested_app_id: Option<String>,
+    requested_model: Option<String>,
+    system: &str,
+    allow_connectors: bool,
+) -> (crate::super_agent::model::RouterAgent, String, String) {
+    if let Some(mut b) = real_bot {
+        crate::bots::engine::enforce_remote_connector_policy(&mut b, allow_connectors);
+        let sys = if system.trim().is_empty() {
+            b.prompt.clone()
+        } else {
+            system.to_string()
+        };
+        if let Some(aid) = requested_app_id {
+            b.app_id = aid;
+        }
+        if let Some(m) = requested_model {
+            b.chat_model = Some(m);
+        }
+        let aid = b.app_id.clone();
+        (b, sys, aid)
+    } else {
+        let fallback_app_id = requested_app_id.unwrap_or_else(|| "antigravity".into());
+        let fallback = crate::super_agent::model::RouterAgent {
+            id: "remote-invoke".into(),
+            name: "Remote Bot".into(),
+            app_id: fallback_app_id.clone(),
+            chat_model: requested_model,
+            allowed_connector_ids: Some(Vec::new()),
+            allowed_skill_ids: Some(Vec::new()),
+            ..Default::default()
+        };
+        (fallback, system.to_string(), fallback_app_id)
+    }
+}
+
 fn peer_can_connectors(db: &Database, remote_id: &str) -> bool {
     list_trusted_nodes(db)
         .into_iter()
@@ -690,12 +850,25 @@ async fn handle_connection(
     remote_id: String,
     db: Arc<Database>,
 ) -> Result<(), String> {
+    let conn_id = register_inbound_conn(&remote_id, &conn).await;
+    let mut revoke_rx = subscribe_peer_watch(peer_revoke_watches(), &remote_id).await;
     let stream_limit = Arc::new(tokio::sync::Semaphore::new(16));
-    loop {
-        let (mut send, mut recv) = conn
-            .accept_bi()
-            .await
-            .map_err(|e| format!("accept_bi 结束：{e}"))?;
+    let result = loop {
+        if !is_trusted(db.as_ref(), &remote_id) {
+            conn.close(403u32.into(), b"untrusted-node");
+            break Err("peer revoked".to_string());
+        }
+        let accepted = tokio::select! {
+            res = conn.accept_bi() => res,
+            _ = revoke_rx.changed() => {
+                conn.close(403u32.into(), b"peer-revoked");
+                break Err("peer revoked".to_string());
+            }
+        };
+        let (mut send, mut recv) = match accepted {
+            Ok(s) => s,
+            Err(e) => break Err(format!("accept_bi 结束：{e}")),
+        };
         let Ok(permit) = stream_limit.clone().try_acquire_owned() else {
             let _ = send.finish();
             continue;
@@ -730,7 +903,9 @@ async fn handle_connection(
             let _ = send.finish();
             drain_recv_eof(&mut recv).await;
         });
-    }
+    };
+    unregister_inbound_conn(&remote_id, conn_id).await;
+    result
 }
 
 /// 流式执行远端命令，逐行推送 `stdout`/`stderr`/`exit` 帧并支持 `run.cancel` 实时中止。
@@ -740,6 +915,7 @@ async fn handle_terminal_stream(
     db: &Database,
     send: &mut iroh::endpoint::SendStream,
 ) {
+    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     if !peer_can_terminal(db, remote_id) {
         let _ = write_frame(
             send,
@@ -927,6 +1103,7 @@ async fn handle_terminal_stream(
     let mut output_truncated = false;
     const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
     let mut cancelled = false;
+    let mut revoked = false;
     let mut timed_out = false;
     let deadline = tokio::time::sleep(Duration::from_secs(120));
     tokio::pin!(deadline);
@@ -992,6 +1169,11 @@ async fn handle_terminal_stream(
                 kill_child_group(&mut child).await;
                 break;
             }
+            _ = term_revoke_rx.changed() => {
+                revoked = true;
+                kill_child_group(&mut child).await;
+                break;
+            }
             _ = &mut deadline => {
                 timed_out = true;
                 kill_child_group(&mut child).await;
@@ -1005,7 +1187,9 @@ async fn handle_terminal_stream(
     }
     let exit_code = child.wait().await.ok().and_then(|s| s.code());
     let elapsed_ms = started.elapsed().as_millis() as i64;
-    let err_msg = if output_truncated {
+    let err_msg = if revoked {
+        Some("permission-revoked".into())
+    } else if output_truncated {
         Some("stream-output-truncated".into())
     } else if cancelled {
         Some("cancelled".to_string())
@@ -1040,6 +1224,7 @@ async fn handle_terminal_pty(
     send: &mut iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
 ) {
+    let mut term_revoke_rx = subscribe_peer_watch(peer_terminal_watches(), remote_id).await;
     if !peer_can_terminal(db, remote_id) {
         let _ = write_frame(
             send,
@@ -1178,6 +1363,7 @@ async fn handle_terminal_pty(
     });
 
     let mut seq = 0u64;
+    let mut revoked = false;
     let deadline = tokio::time::sleep(Duration::from_secs(1800));
     tokio::pin!(deadline);
 
@@ -1227,6 +1413,11 @@ async fn handle_terminal_pty(
                     }
                 }
             }
+            _ = term_revoke_rx.changed() => {
+                revoked = true;
+                kill_child_group(&mut child).await;
+                break;
+            }
             _ = &mut deadline => {
                 kill_child_group(&mut child).await;
                 break;
@@ -1240,14 +1431,18 @@ async fn handle_terminal_pty(
         send,
         &MeshResponse {
             id: req.id,
-            ok: true,
+            ok: !revoked,
             payload: json!({
                 "seq": seq + 1,
                 "stream": "exit",
                 "exitCode": exit_code,
                 "elapsedMs": started.elapsed().as_millis() as i64,
             }),
-            error: None,
+            error: if revoked {
+                Some("permission-revoked".into())
+            } else {
+                None
+            },
         },
     )
     .await;
@@ -2033,7 +2228,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let outcome = if early_cancelled {
                 None
             } else {
-                let send_fut = crate::bots::engine::send_message(
+                let send_fut = crate::bots::engine::send_message_for_remote(
                     &app_handle,
                     db,
                     &thread_id,
@@ -2042,6 +2237,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     mode_override,
                     max_hops_override,
                     None,
+                    peer_can_connectors(db, remote_id),
                 );
                 if let Some(rx) = cancel_rx {
                     tokio::select! {
@@ -2192,31 +2388,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     .and_then(|s| s.agents.into_iter().find(|a| a.id == bid))
             });
             let is_real_bot = real_bot.is_some();
-            let (probe_bot, effective_system, effective_app_id) = if let Some(mut b) = real_bot {
-                let sys = if system.trim().is_empty() {
-                    b.prompt.clone()
-                } else {
-                    system.to_string()
-                };
-                if let Some(aid) = requested_app_id {
-                    b.app_id = aid;
-                }
-                if let Some(m) = requested_model {
-                    b.chat_model = Some(m);
-                }
-                let aid = b.app_id.clone();
-                (b, sys, aid)
-            } else {
-                let fallback_app_id = requested_app_id.unwrap_or_else(|| "antigravity".into());
-                let fallback = crate::super_agent::model::RouterAgent {
-                    id: "remote-invoke".into(),
-                    name: "Remote Bot".into(),
-                    app_id: fallback_app_id.clone(),
-                    chat_model: requested_model,
-                    ..Default::default()
-                };
-                (fallback, system.to_string(), fallback_app_id)
-            };
+            let allow_connectors = peer_can_connectors(db, remote_id);
+            let (probe_bot, effective_system, effective_app_id) = build_remote_invoke_bot(
+                real_bot,
+                requested_app_id,
+                requested_model,
+                system,
+                allow_connectors,
+            );
 
             // 在幂等占位前校验 workspaceRoot，避免未授权探测或残留 inflight 占位
             let requested_bot_ws = if is_real_bot {
@@ -3011,29 +3190,22 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     };
                 }
             };
-            let run_git = |args: &[&str]| {
-                let mut cmd = tokio::process::Command::new("git");
-                cmd.args(args)
-                    .current_dir(&ws_root)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .kill_on_drop(true);
-                async move { tokio::time::timeout(Duration::from_secs(15), cmd.output()).await }
-            };
-            let status_out = run_git(&[
-                "-c",
-                "core.quotePath=false",
-                "status",
-                "--short",
-                "--branch",
-            ])
+            let status_out = run_git_stdout_bounded(
+                &ws_root,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "status",
+                    "--short",
+                    "--branch",
+                ],
+                64 * 1024,
+                Duration::from_secs(15),
+            )
             .await;
             let (is_repo, status_text) = match status_out {
-                Ok(Ok(o)) if o.status.success() => {
-                    (true, String::from_utf8_lossy(&o.stdout).to_string())
-                }
-                _ => (false, String::new()),
+                Some((buf, _)) => (true, String::from_utf8_lossy(&buf).to_string()),
+                None => (false, String::new()),
             };
             if !is_repo {
                 return MeshResponse {
@@ -3048,10 +3220,19 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     error: None,
                 };
             }
-            let diff_out = run_git(&["diff", "--no-color"]).await;
+            let diff_out = run_git_stdout_bounded(
+                &ws_root,
+                &["diff", "--no-color"],
+                256 * 1024,
+                Duration::from_secs(15),
+            )
+            .await;
             let (diff_text, truncated) = match diff_out {
-                Ok(Ok(o)) if o.status.success() => truncate_utf8_bytes(&o.stdout, 256 * 1024),
-                _ => (String::new(), false),
+                Some((buf, trunc)) => {
+                    let (text, t2) = truncate_utf8_bytes(&buf, 256 * 1024);
+                    (text, trunc || t2)
+                }
+                None => (String::new(), false),
             };
             MeshResponse {
                 id: req.id,
@@ -3550,12 +3731,13 @@ async fn handle_extended_op(
                 .and_then(|bid| settings.agent(bid))
                 .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
                 .or_else(|| settings.agents.first().cloned());
-            let Some(bot) = bot else {
+            let Some(mut bot) = bot else {
                 return Some(mesh_ok(
                     id,
                     json!({ "draft": crate::bots::bridge::fallback_distill_draft(content) }),
                 ));
             };
+            crate::bots::engine::enforce_remote_connector_policy(&mut bot, false);
             let clipped: String = content.chars().take(12_000).collect();
             let prompt =
                 format!("请从以下内容提炼一张可执行任务卡（严格返回 JSON）：\n\n{clipped}");
@@ -3650,12 +3832,13 @@ async fn handle_extended_op(
                 .and_then(|bid| settings.agent(bid))
                 .or_else(|| settings.agent(crate::bots::model::LEAD_BOT_ID))
                 .or_else(|| settings.agents.first().cloned());
-            let Some(bot) = bot else {
+            let Some(mut bot) = bot else {
                 return Some(mesh_ok(
                     id,
                     json!({ "draft": crate::bots::bridge::fallback_distill_batch(content) }),
                 ));
             };
+            crate::bots::engine::enforce_remote_connector_policy(&mut bot, false);
             let clipped: String = content.chars().take(12_000).collect();
             let prompt = format!(
                 "请将以下方案拆解为 2～6 张带依赖关系的子任务卡（严格返回 JSON）：\n\n{clipped}"
@@ -4138,8 +4321,12 @@ async fn handle_extended_op(
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
             let root = s("root");
-            let rel = s("path");
-            let content = p.get("content").and_then(Value::as_str).unwrap_or("");
+            let rel = s("path").to_string();
+            let content = p
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if content.len() > 1024 * 1024 {
                 return Some(mesh_err(id, "file-too-large"));
             }
@@ -4147,29 +4334,13 @@ async fn handle_extended_op(
                 Ok(ws) => ws.root,
                 Err(e) => return Some(mesh_err(id, e)),
             };
-            let target = match resolve_workspace_subpath(&ws_root, rel) {
-                Ok(t) => t,
-                Err(e) => return Some(mesh_err(id, e)),
-            };
-            let canon_ws_root = ws_root.canonicalize().unwrap_or_else(|_| ws_root.clone());
-            if is_sensitive_write_target(&canon_ws_root, &target) {
-                return Some(mesh_err(id, "permission-denied:sensitive-path"));
-            }
-            let write_res = (|| -> Result<(), String> {
-                let parent = target.parent().ok_or_else(|| "invalid-path".to_string())?;
-                let tmp = parent.join(format!(".phi-write-{}.tmp", uuid::Uuid::new_v4()));
-                std::fs::write(&tmp, content).map_err(|e| {
-                    let _ = std::fs::remove_file(&tmp);
-                    format!("写入失败：{e}")
-                })?;
-                if let Err(e) = std::fs::rename(&tmp, &target) {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(format!("写入失败：{e}"));
-                }
-                Ok(())
-            })();
+            let write_res =
+                tokio::task::spawn_blocking(move || remote_fs_write(&ws_root, &rel, &content))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
             Some(match write_res {
-                Ok(()) => mesh_ok(id, json!({ "saved": true, "path": rel })),
+                Ok(()) => mesh_ok(id, json!({ "saved": true, "path": s("path") })),
                 Err(e) => mesh_err(id, e),
             })
         }
@@ -4244,6 +4415,78 @@ async fn handle_extended_op(
 }
 
 /// 阻止远端 `fs.write` 覆写 git 元数据、任务账本、环境密钥与编辑器执行配置。
+fn remote_fs_write(ws_root: &std::path::Path, rel: &str, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    let canon_ws_root = ws_root
+        .canonicalize()
+        .map_err(|e| format!("无法访问工作区目录：{e}"))?;
+    let clean = rel.trim().trim_start_matches(['/', '\\']);
+    if clean.is_empty() || clean == "." {
+        return Err("invalid-path".into());
+    }
+    let rel_path = std::path::Path::new(clean);
+    let mut cur = canon_ws_root.clone();
+    let mut components = Vec::new();
+    for comp in rel_path.components() {
+        match comp {
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::ParentDir => return Err("path-outside-workspace".into()),
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(seg) => components.push(seg),
+        }
+    }
+    if components.is_empty() {
+        return Err("invalid-path".into());
+    }
+    for (idx, seg) in components.iter().enumerate() {
+        cur.push(seg);
+        let is_leaf = idx + 1 == components.len();
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("permission-denied:symlink-target".into());
+                }
+                if is_leaf && !meta.is_file() {
+                    return Err("target-is-not-file".into());
+                }
+                if !is_leaf && !meta.is_dir() {
+                    return Err("invalid-path".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(format!("读取文件信息失败：{e}")),
+        }
+    }
+    let raw_joined = canon_ws_root.join(rel_path);
+    if is_sensitive_write_target(&canon_ws_root, &raw_joined) {
+        return Err("permission-denied:sensitive-path".into());
+    }
+    let target = resolve_workspace_subpath(ws_root, rel)?;
+    if is_sensitive_write_target(&canon_ws_root, &target) {
+        return Err("permission-denied:sensitive-path".into());
+    }
+    let parent = target.parent().ok_or_else(|| "invalid-path".to_string())?;
+    let tmp = parent.join(format!(".phi-write-{}.tmp", uuid::Uuid::new_v4()));
+    let write_res = (|| -> Result<(), String> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| format!("写入失败：{e}"))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("写入失败：{e}"))?;
+        file.sync_all().map_err(|e| format!("写入失败：{e}"))?;
+        drop(file);
+        std::fs::rename(&tmp, &target).map_err(|e| format!("写入失败：{e}"))?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_res
+}
+
 fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path::Path) -> bool {
     let Ok(rel) = canon_target.strip_prefix(ws_root) else {
         return true;
@@ -4259,15 +4502,29 @@ fn is_sensitive_write_target(ws_root: &std::path::Path, canon_target: &std::path
                 | ".cargo"
                 | ".worktrees"
                 | ".vscode"
+                | ".phi"
+                | ".claude"
+                | ".cursor"
+                | ".codex"
+                | ".mcp.json"
+                | "agents.md"
+                | "gemini.md"
                 | "backlog"
                 | ".backlog"
                 | "backlog.config.yml"
                 | "backlog.config.yaml"
                 | ".env"
+                | ".envrc"
+                | ".gitmodules"
+                | ".gitattributes"
+                | ".pre-commit-config.yaml"
                 | ".npmrc"
                 | "build.rs"
                 | "cargo.toml"
+                | "cargo.lock"
                 | "package.json"
+                | "pnpm-lock.yaml"
+                | "pyproject.toml"
                 | "makefile"
         ) || lower.starts_with(".env.")
     })
@@ -4360,6 +4617,16 @@ async fn evict_peer_if_same(target_clean: &str, expected: &Connection) {
 }
 
 pub async fn evict_peer_connection(target_clean: &str) {
+    bump_peer_watch(peer_terminal_watches(), target_clean).await;
+    bump_peer_watch(peer_revoke_watches(), target_clean).await;
+    {
+        let mut inbound = inbound_connections().lock().await;
+        if let Some(conns) = inbound.remove(target_clean) {
+            for (_, conn) in conns {
+                conn.close(403u32.into(), b"peer-revoked");
+            }
+        }
+    }
     let mut pool = connection_pool().lock().await;
     if let Some(conn) = pool.remove(target_clean) {
         conn.close(0u32.into(), b"evicted");
@@ -4614,7 +4881,7 @@ where
         op: "terminal.pty".into(),
         payload: json!({ "cwd": cwd }),
     };
-    let (mut send, mut recv) = {
+    let (conn, (mut send, mut recv)) = {
         let mut last_err = String::new();
         let mut opened = None;
         for attempt in 0..2 {
@@ -4626,14 +4893,21 @@ where
                         break;
                     }
                 };
-            match conn.open_bi().await {
-                Ok(streams) => {
-                    opened = Some(streams);
+            match tokio::time::timeout(Duration::from_secs(8), conn.open_bi()).await {
+                Ok(Ok(streams)) => {
+                    opened = Some((conn, streams));
                     break;
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     last_err = format!("打开 PTY 流失败：{e}");
-                    evict_peer_connection(target_clean).await;
+                    evict_peer_if_same(target_clean, &conn).await;
+                    if attempt == 1 {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    last_err = "打开 PTY 流超时".to_string();
+                    evict_peer_if_same(target_clean, &conn).await;
                     if attempt == 1 {
                         break;
                     }
@@ -4645,9 +4919,16 @@ where
             None => return Err(last_err),
         }
     };
-    if let Err(e) = write_frame(&mut send, &init_req).await {
-        evict_peer_connection(target_clean).await;
-        return Err(e);
+    match tokio::time::timeout(Duration::from_secs(8), write_frame(&mut send, &init_req)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            evict_peer_if_same(target_clean, &conn).await;
+            return Err(e);
+        }
+        Err(_) => {
+            evict_peer_if_same(target_clean, &conn).await;
+            return Err("发送 PTY 初始化请求超时".to_string());
+        }
     }
 
     let my_conn_id = next_pty_conn_id();
@@ -5006,6 +5287,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn inbound_revoke_and_terminal_watch_are_scoped_per_peer() {
+        let a_conn = subscribe_peer_watch(peer_revoke_watches(), "peer-a").await;
+        let mut a_term = subscribe_peer_watch(peer_terminal_watches(), "peer-a").await;
+        let b_conn = subscribe_peer_watch(peer_revoke_watches(), "peer-b").await;
+        let b_term = subscribe_peer_watch(peer_terminal_watches(), "peer-b").await;
+
+        revoke_peer_terminal_sessions("peer-a").await;
+        assert!(a_term.has_changed().unwrap());
+        assert!(!a_conn.has_changed().unwrap());
+        assert!(!b_term.has_changed().unwrap());
+        a_term.borrow_and_update();
+
+        evict_peer_connection("peer-a").await;
+        assert!(a_conn.has_changed().unwrap());
+        assert!(a_term.has_changed().unwrap());
+        assert!(!b_conn.has_changed().unwrap());
+        assert!(!b_term.has_changed().unwrap());
+    }
+
+    #[tokio::test]
+    async fn run_git_stdout_bounded_truncates_large_output() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .status()
+                .expect("git cmd")
+        };
+        assert!(run(&["init"]).success());
+        assert!(run(&["config", "user.email", "t@example.com"]).success());
+        assert!(run(&["config", "user.name", "t"]).success());
+        std::fs::write(dir.path().join("big.txt"), "a\n").expect("write");
+        assert!(run(&["add", "big.txt"]).success());
+        assert!(run(&["commit", "-m", "init"]).success());
+        std::fs::write(dir.path().join("big.txt"), "x".repeat(400 * 1024)).expect("write big");
+        let (buf, truncated) = run_git_stdout_bounded(
+            dir.path(),
+            &["diff", "--no-color"],
+            64 * 1024,
+            Duration::from_secs(10),
+        )
+        .await
+        .expect("diff output");
+        assert!(truncated);
+        assert_eq!(buf.len(), 64 * 1024);
+    }
+
+    #[tokio::test]
     async fn new_task_thread_fs_and_diff_rpcs_enforce_permissions() {
         let db = Database::memory().expect("mem db");
         for op in ["task.read", "task.delete", "fs.list", "fs.read", "git.diff"] {
@@ -5285,5 +5615,120 @@ mod tests {
             resolve_relay_url(&db).as_deref(),
             Some("https://relay.example.com")
         );
+    }
+
+    #[test]
+    fn remote_connector_policy_blocks_fallback_and_unpermitted_peers() {
+        let db = crate::Database::memory().expect("db");
+        db.save_mcp_server(&crate::app_config::McpServer {
+            id: "connector-github".into(),
+            name: "GitHub".into(),
+            server: json!({ "url": "https://mcp.example.com/github" }),
+            apps: crate::app_config::McpApps::default(),
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec!["connector".into()],
+        })
+        .expect("save mcp connector");
+
+        // 1. Fallback RouterAgent must NEVER expose connectors (even if allow_connectors=true)
+        let (fallback_bot, _, _) =
+            build_remote_invoke_bot(None, Some("claude".into()), None, "sys", true);
+        assert_eq!(fallback_bot.allowed_connector_ids, Some(Vec::new()));
+        assert_eq!(fallback_bot.allowed_skill_ids, Some(Vec::new()));
+        assert!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &fallback_bot)
+                .is_empty()
+        );
+
+        // 2. Real bot with allowed_connector_ids: None must be stripped when connectors=false
+        let real = crate::super_agent::model::RouterAgent {
+            id: "bot-real".into(),
+            name: "Real".into(),
+            app_id: "claude".into(),
+            allowed_connector_ids: None,
+            ..Default::default()
+        };
+        let (denied_bot, _, _) = build_remote_invoke_bot(Some(real.clone()), None, None, "", false);
+        assert_eq!(denied_bot.allowed_connector_ids, Some(Vec::new()));
+        assert!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &denied_bot)
+                .is_empty()
+        );
+
+        // 3. Real bot keeps configured connectors when connectors=true
+        let (allowed_bot, _, _) = build_remote_invoke_bot(Some(real), None, None, "", true);
+        assert_eq!(
+            crate::bots::engine::resolve_authorized_mcp_servers_from_db(&db, &allowed_bot).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn fs_write_blocks_phi_agent_configs_and_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canon");
+        for blocked in [
+            ".phi/agents/lead/persona.md",
+            ".phi/agents/lead/memory.md",
+            ".mcp.json",
+            ".claude/settings.json",
+            ".cursor/rules.mdc",
+            ".codex/config.toml",
+            "AGENTS.md",
+            "GEMINI.md",
+            ".envrc",
+            ".gitmodules",
+            ".gitattributes",
+            ".pre-commit-config.yaml",
+            "pyproject.toml",
+            "Cargo.lock",
+            "pnpm-lock.yaml",
+        ] {
+            assert!(
+                is_sensitive_write_target(&root, &root.join(blocked)),
+                "expected blocked: {blocked}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let real_target = root.join("target.txt");
+            std::fs::write(&real_target, "ORIGINAL").expect("write target");
+            symlink(&real_target, root.join("link.txt")).expect("symlink leaf");
+            assert!(
+                remote_fs_write(&root, "link.txt", "OVERWRITE").is_err(),
+                "remote fs.write must refuse overwriting a symlink"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&real_target).expect("read target"),
+                "ORIGINAL"
+            );
+
+            // 软链父目录
+            let real_dir = root.join("real_dir");
+            std::fs::create_dir_all(&real_dir).expect("mkdir");
+            std::fs::write(real_dir.join("inside.txt"), "SAFE").expect("write inside");
+            symlink(&real_dir, root.join("sym_dir")).expect("symlink dir");
+            assert!(
+                remote_fs_write(&root, "sym_dir/inside.txt", "EVIL").is_err(),
+                "remote fs.write must refuse writing through symlinked parent dir"
+            );
+            assert_eq!(
+                std::fs::read_to_string(real_dir.join("inside.txt")).expect("read inside"),
+                "SAFE"
+            );
+
+            // 正常文件写入仍可用
+            let normal = root.join("notes.txt");
+            std::fs::write(&normal, "before").expect("write normal");
+            remote_fs_write(&root, "notes.txt", "after").expect("write normal ok");
+            assert_eq!(
+                std::fs::read_to_string(&normal).expect("read normal"),
+                "after"
+            );
+        }
     }
 }

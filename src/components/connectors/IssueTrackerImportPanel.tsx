@@ -21,6 +21,7 @@ import {
   type IssueProviderStatus,
 } from "@/lib/api/issueConnectors";
 import { dispatchGoldenFinger } from "@/lib/goldenFinger";
+import { dispatchSendToBot } from "@/lib/sendToBot";
 import { reportFrontendError } from "@/lib/frontendLogger";
 import { cn } from "@/lib/utils";
 
@@ -571,6 +572,21 @@ export function IssueTrackerImportPanel() {
                         <ExternalLink className="h-3.5 w-3.5" />
                       </Button>
                     )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        dispatchSendToBot({
+                          title: `${item.key} · ${item.title}`,
+                          context: item.distillSource,
+                          sourceUrl: item.url || null,
+                        })
+                      }
+                      className="h-7 px-2.5 text-[11.5px]"
+                    >
+                      派给 Bot
+                    </Button>
                     <Button
                       type="button"
                       size="sm"

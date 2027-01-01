@@ -20,6 +20,7 @@ import {
   navigatePane,
   paneIds,
   pickSmartSplitDirection,
+  rebalanceSplitTree,
   removePane,
   setRatioAtPath,
   splitAt,
@@ -289,7 +290,9 @@ export function useTerminalWorkspace(
           const tree = previous[key] ?? { kind: "pane", id: rootId };
           return {
             ...previous,
-            [key]: splitAt(tree, sessionId, direction, session.id),
+            [key]: rebalanceSplitTree(
+              splitAt(tree, sessionId, direction, session.id),
+            ),
           };
         });
         setActivePanes((previous) => ({
@@ -392,7 +395,7 @@ export function useTerminalWorkspace(
           }
           const appId = key.split(":")[0] as AppId;
           rerootTo = paneIds(updated)[0];
-          nextTrees[treeKey(appId, rerootTo)] = updated;
+          nextTrees[treeKey(appId, rerootTo)] = rebalanceSplitTree(updated);
         }
         setTrees(nextTrees);
         const group = sessions.filter((item) => item.appId === session.appId);

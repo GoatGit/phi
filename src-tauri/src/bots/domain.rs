@@ -32,7 +32,7 @@ pub const CANONICAL_ENGINES: &[(&str, &str)] = &[
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("gemini", "Gemini CLI"),
-    ("antigravity", "Antigravity"),
+    ("antigravity", "Antigravity CLI"),
     ("opencode", "OpenCode"),
 ];
 
@@ -67,6 +67,10 @@ pub struct EngineCatalogEntry {
     pub available_models: Vec<String>,
     pub configured: bool,
     pub node_id: String,
+    #[serde(default)]
+    pub is_routed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_label: Option<String>,
 }
 
 fn default_host_display_name() -> String {
@@ -562,30 +566,48 @@ pub fn list_engine_catalog_in(
     let node = load_or_create_node_identity_in(config_root)?;
 
     let mut entries = Vec::with_capacity(CANONICAL_ENGINES.len());
+    let gateway_catalog = db.gateway_catalog().ok();
     for (id, label) in CANONICAL_ENGINES {
-        let mut models = id
-            .parse::<AppType>()
-            .ok()
-            .map(|app| engine_models_in_db(db, &app))
-            .unwrap_or_default();
+        let routed_group = gateway_catalog
+            .as_ref()
+            .and_then(|cat| crate::gateway::routing::app_routed_group(cat, id));
+        let is_routed = routed_group.is_some();
+        let route_label = routed_group.map(|g| g.name.clone());
+        let routed_models = gateway_catalog
+            .as_ref()
+            .filter(|_| is_routed)
+            .map(|cat| crate::gateway::routing::app_routed_models(cat, id))
+            .filter(|list| !list.is_empty());
 
-        if *id == "antigravity" {
-            let live = discover_agy_models();
-            if !live.is_empty() {
-                // `agy models` 是官方实时清单；去重合并（兼容 `Gemini 4 Neon` 与 `Gemini Neon`）
-                let mut merged = live;
-                for m in models {
-                    let norm = m
-                        .strip_prefix("Gemini 4 ")
-                        .map(|r| format!("Gemini {r}"))
-                        .unwrap_or_else(|| m.clone());
-                    if !merged.iter().any(|e| e == &m || e == &norm) {
-                        merged.push(m);
+        let models = if let Some(routed) = routed_models {
+            // 已在「路由」里接入启用组/订阅的引擎，统一以路由组模型为准，
+            // 不再把本机 CLI 原生模型（如 agy models）混到前面冒充已路由模型。
+            routed
+        } else {
+            let mut db_models = id
+                .parse::<AppType>()
+                .ok()
+                .map(|app| engine_models_in_db(db, &app))
+                .unwrap_or_default();
+            if *id == "antigravity" {
+                let live = discover_agy_models();
+                if !live.is_empty() {
+                    // `agy models` 是官方实时清单；去重合并（兼容 `Gemini 4 Neon` 与 `Gemini Neon`）
+                    let mut merged = live;
+                    for m in db_models {
+                        let norm = m
+                            .strip_prefix("Gemini 4 ")
+                            .map(|r| format!("Gemini {r}"))
+                            .unwrap_or_else(|| m.clone());
+                        if !merged.iter().any(|e| e == &m || e == &norm) {
+                            merged.push(m);
+                        }
                     }
+                    db_models = merged;
                 }
-                models = merged;
             }
-        }
+            db_models
+        };
 
         // 与执行链路 resolve_bot_model_for_db 保持单一来源（SSOT），但绝不拿全局 episode_model
         // 把未配置任何模型的引擎伪造成「已配置」。
@@ -609,6 +631,8 @@ pub fn list_engine_catalog_in(
             available_models: models,
             configured,
             node_id: node.node_id.clone(),
+            is_routed,
+            route_label,
         });
     }
     Ok(entries)

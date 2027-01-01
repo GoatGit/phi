@@ -33,7 +33,7 @@ python3 scripts/test_website.py
 
 ## 更新日志
 
-应用内更新弹窗的「详情」链接到 `https://usephi.dev/<zh|en|ja>/changelog/<version>`，因此**每个已发布版本都必须有对应页面**，否则用户会看到 404。
+应用内更新弹窗的「详情」链接到 `https://usephi.dev/changelog/<version>`（英文 `/en/changelog/<version>`、日文 `/ja/changelog/<version>`），因此**每个已发布版本都必须有对应页面**，否则用户会看到 404。
 
 条目集中在 `scripts/changelog.json`（版本、日期、三语文案），由生成器产出九个页面：三语言的列表页和版本详情页。
 

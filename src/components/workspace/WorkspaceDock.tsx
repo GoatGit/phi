@@ -40,13 +40,16 @@ export function useWorkspaceDock(root: string) {
   const [saved, set] = useState(() => ({ root, settings: readDock(root) }));
   const settings = saved.root === root ? saved.settings : readDock(root);
   function change(values: Partial<Dock>) {
-    const next = { ...settings, ...values };
-    set({ root, settings: next });
-    try {
-      localStorage.setItem("phi.dock.v1:" + root, JSON.stringify(next));
-    } catch {
-      /* session only */
-    }
+    set((prev) => {
+      const current = prev.root === root ? prev.settings : readDock(root);
+      const next = { ...current, ...values };
+      try {
+        localStorage.setItem("phi.dock.v1:" + root, JSON.stringify(next));
+      } catch {
+        /* session only */
+      }
+      return { root, settings: next };
+    });
   }
   return { settings, change };
 }
@@ -129,10 +132,13 @@ export function WorkspaceDock({
             onPointerMove={(e) => {
               if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
               const rect =
-                e.currentTarget.parentElement!.getBoundingClientRect();
+                e.currentTarget.parentElement?.getBoundingClientRect();
+              if (!rect) return;
+              const span = vertical ? rect.height : rect.width;
+              if (span <= 0) return;
               const fraction = vertical
-                ? (rect.bottom - e.clientY) / rect.height
-                : (rect.right - e.clientX) / rect.width;
+                ? (rect.bottom - e.clientY) / span
+                : (rect.right - e.clientX) / span;
               layout.change({ size: limit(Math.round(fraction * 100)) });
             }}
             onKeyDown={(e) => {

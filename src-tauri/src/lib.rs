@@ -1,4 +1,4 @@
-mod access;
+pub mod access;
 mod antigravity_acp;
 mod antigravity_config;
 mod app_config;
@@ -31,7 +31,7 @@ pub mod hermes_config;
 mod init_status;
 pub mod issue_connectors;
 mod jsonc_document;
-mod ledger;
+pub mod ledger;
 mod lessons;
 mod lightweight;
 #[cfg(target_os = "linux")]
@@ -52,7 +52,7 @@ pub mod privacy;
 mod process_output;
 mod prompt;
 mod prompt_files;
-mod provider;
+pub mod provider;
 pub mod proxy;
 mod report_card;
 mod services;
@@ -1675,6 +1675,13 @@ pub fn run() {
             super_agent::commands::autogov_draft_blueprint,
             super_agent::commands::autogov_apply_blueprint,
             super_agent::commands::autogov_control_audit,
+            super_agent::commands::task_plan_preflight,
+            super_agent::commands::task_plan_apply,
+            super_agent::commands::task_plan_resolve_gate,
+            super_agent::commands::task_plan_list,
+            super_agent::commands::task_plan_set_status,
+            super_agent::commands::task_plan_update_schedule,
+            super_agent::commands::task_plan_trigger_cycle,
             super_agent::commands::router_start_task,
             super_agent::commands::router_assign_task,
             super_agent::commands::router_agent_draft,
@@ -1687,6 +1694,9 @@ pub fn run() {
             super_agent::commands::router_review_note_add,
             super_agent::commands::router_review_note_delete,
             super_agent::commands::router_review_send,
+            super_agent::commands::router_repair_check,
+            super_agent::commands::router_pr_findings,
+            super_agent::commands::router_repair_pr,
             super_agent::commands::router_review_resolve,
             super_agent::commands::router_review_deliver,
             super_agent::commands::router_review_draft_delivery,
@@ -1702,6 +1712,7 @@ pub fn run() {
             super_agent::control::control_task_audit,
             super_agent::commands::router_worker_state,
             super_agent::commands::router_worktree_usage,
+            super_agent::commands::router_worktree_archive,
             super_agent::commands::router_worktree_cleanup,
             super_agent::commands::router_worktree_overlaps,
             super_agent::commands::router_worktree_behind,
@@ -1710,6 +1721,9 @@ pub fn run() {
             super_agent::commands::router_worktree_checkpoint_create,
             super_agent::commands::router_worktree_checkpoints,
             super_agent::commands::router_worktree_checkpoint_restore,
+            super_agent::commands::router_question_reminders_list,
+            super_agent::commands::router_question_reminder_mark_read,
+            super_agent::commands::router_question_reminder_retract,
             bots::commands::bots_list,
             bots::commands::bots_save,
             bots::commands::bots_delete,
@@ -1741,6 +1755,19 @@ pub fn run() {
             bots::commands::bot_node_identity,
             bots::commands::bot_engine_catalog,
             bots::commands::bot_save_temp_attachment,
+            bots::commands::bot_thread_set_snooze,
+            bots::commands::bot_thread_set_done,
+            bots::commands::bot_threads_claim_due_snoozed,
+            bots::commands::bot_threads_delete_quick_chats,
+            bots::commands::bot_attachment_snapshot_save,
+            bots::commands::bot_attachment_snapshot_verify,
+            bots::commands::bot_attachment_snapshot_list,
+            bots::commands::bot_attachment_working_copy,
+            bots::commands::bot_attachment_snapshot_delete,
+            bots::commands::bot_attachment_storage_usage,
+            bots::commands::bot_run_local_command,
+            bots::commands::bot_poll_local_command,
+            bots::commands::bot_cancel_local_command,
             bots::commands::task_spec_list,
             bots::commands::task_spec_create,
             bots::commands::task_spec_toggle,
@@ -1846,6 +1873,7 @@ pub fn run() {
             commands::get_access_projects,
             commands::create_access_project,
             commands::get_ledger_attempts,
+            commands::dispatch_pool,
             commands::get_ledger_request,
             commands::set_reporting_project,
             commands::get_billing_comparisons,
@@ -2174,6 +2202,7 @@ pub fn run() {
             commands::delete_sessions,
             commands::launch_session_terminal,
             commands::get_tool_versions,
+            commands::cli_login::get_cli_login_state,
             commands::run_tool_lifecycle_action,
             commands::probe_tool_installations,
             commands::list_tool_installations,

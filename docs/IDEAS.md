@@ -209,14 +209,30 @@
 | `I-073` | `planned` | 视觉工作台 | 文字难描述具体界面位置 | [设计与验收](design/visual-studio.md)，先实现截图框选、并排比较与 Bot 草稿，再引入隔离网页预览和元素选取 |
 | `I-074` | `planned` | 专业能力插件化 | 专业工具挤占通用界面 | 核心管理权限与生命周期，按需加载官方面板，后续扩展布局和版本化接口 |
 | `I-075` | `backlog` | 独立桌面操作插件 | 原生界面需要自动交互验收 | 单独授权、可中止、操作留痕，与截图反馈分离 |
-| `I-076` | `planned` | 可靠性验收 | 多端改动易回归 | 统一检查和故障恢复演练，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-076` | `planned` | 可靠性验收 | 多端改动易回归 | 逐版本核验 Windows、Linux 安装包、首次请求、升级、卸载及 WSL2 切换，公布验证范围和校验值，推进 Windows 发布者签名，见[路线图](design/workbench-competition-roadmap.md) |
 | `I-077` | `planned` | 浏览器与视觉插件 | 静态预览不能验证运行页 | 在 I-073 上增加隔离实时预览，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-078` | `planned` | SSH 运行服务 | 离开桌面后任务中断 | 能力探测、远端执行与恢复，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-079` | `planned` | 首页与统一布局 | 工具难找，项目切换费时 | 命令直达、待处理首页与布局恢复，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-080` | `planned` | 审阅与交付 | 检查失败后重复或漏派 | 事件重投、提交绑定和审批门禁，见[路线图](design/workbench-competition-roadmap.md) |
-| `I-081` | `planned` | 移动提醒 | 跨设备等待时易错过回复 | 前台提醒、系统推送与原任务定位，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-078` | `planned` | SSH 运行服务 | 离开桌面后任务中断 | 先接一种 POSIX 主机的编码 CLI，主机授权、独立工作树、断线续读、重启中断提示、审阅与费用归集，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-079` | `planned` | 首页与统一布局 | 工具难找，项目切换费时 | 首次使用检测 CLI 安装与登录，提供示例项目，跟踪首次建卡到看见差异的耗时，统一上手文档，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-080` | `planned` | 审阅与交付 | 检查失败后重复或漏派 | 选取当前提交的失败检查和未解决意见，交回原会话修复复验，自动重试默认关闭并受预算和审批限制，见[路线图](design/workbench-competition-roadmap.md) |
+| `I-081` | `planned` | 移动提醒 | 跨设备等待时易错过回复 | 签名真机验证锁屏直达、测试通知、事件静音和跨端已处理状态，取消配对即停止投递，见[路线图](design/workbench-competition-roadmap.md) |
 | `I-082` | `planned` | 智能成本控制 | 未知费用易误判 | 显示单位成本并验证路由策略，见[路线图](design/workbench-competition-roadmap.md) |
 | `I-083` | `planned` | 社区试用 | 难以复现用户卡点 | 体验指南、反馈表与公开演示，见[路线图](design/workbench-competition-roadmap.md) |
+
+---
+
+### 批次 2026-12-29 · 轻量直答、任务直派与运行时可靠性加固
+
+> 来源：外部同类多 Agent 工作台公开社区动态与本机长跑故障复盘（已去标识化）
+
+| ID | 状态 | 想法 | 痛点摘要 | 对 PHI 的落地方向 |
+| --- | --- | --- | --- | --- |
+| `I-084` | `shipped` | Bot「直答模式」开关 | 轻量日常问答也被派发子任务或生成任务卡，响应慢且污染看板。 | 已在 `RouterAgent.direct_reply_only`、`compose_bot_system_prompt` 与 `BotEditorDialog` 落地默认关闭的直答开关，开启后直接回复、跳过委派与建卡。 |
+| `I-085` | `shipped` | 外部工单/PR 一键「派给 Bot」 | 从 Linear / Jira / Sentry / GitHub 浏览问题后想先和 Bot 讨论而非立刻建卡，跨页复制上下文繁琐。 | 已落地 `src/lib/sendToBot.ts`、`App.tsx`/`BotChatPage.tsx` 预填队列，并在 `IssueTrackerImportPanel` 与 `WorkspaceGithubPanel` 增设「派给 Bot」入口。 |
+| `I-086` | `shipped` | 对话离屏待确认锚点与推理快捷键 | 长对话回看历史时容易错过底部待确认问题；切换推理档位需点开菜单。 | 已在 `BotChatPage.tsx` 增加「待确认 ↑」跳转锚点，并支持空输入框 `Shift+↑/↓` 步进切换推理档位。 |
+| `I-087` | `shipped` | 终端分屏自动等比均衡 | 连续同向分屏会造成 `1/2 + 1/4 + 1/4` 不均等布局。 | 已在 `splitTree.ts` 新增 `rebalanceSplitTree()` 并接入 `useTerminalWorkspace.ts`，分屏与关闭窗格后自动按同轴叶数等比均衡。 |
+| `I-088` | `shipped` | 网关 HalfOpen 熔断许可 RAII 守卫 | 客户端断连取消上游请求时，HalfOpen 探测名额可能泄漏导致熔断器卡死。 | 已在 `proxy/forwarder.rs` 引入 `HalfOpenPermitGuard`，覆盖 21 处退出点，未显式归还时 `Drop` 异步释放探测名额。 |
+| `I-089` | `shipped` | 无头子进程进程组回收与守护进程停机诚实报错 | 取消进程型 worker 后子孙进程可能残留；守护进程无法验证 PID 身份时静默清锁误报已停止。 | 已在 `worker/process.rs` 启用 Unix `process_group(0)` 与进程组信号回收并校验 `start_time`，在 `daemon.rs` 遇未验证 PID 返回 `daemon-stop-unverified`。 |
+| `I-090` | `backlog` | 动态读取 CLI 模型目录与 IM 双向答复 | 静态模型清单滞后于 CLI 发布；IM 频道暂缺直接回复待答问题与外发附件回显。 | 后续结合现有连接器与引擎目录按需演进，保持零云端中转与本地凭据隔离。 |
 
 ## 三、追加模板
 
@@ -232,10 +248,10 @@
 
 ---
 
-## 四、当前进度快照（2026-12-28）
+## 四、当前进度快照（2026-12-29）
 
-共 81 项，编号无重复。已交付 65 项，计划中 14 项，待评估 1 项，明确不做 1 项。
+共 88 项，编号无重复。已交付 71 项，计划中 14 项，待评估 2 项，明确不做 1 项。
 
 - `planned` 包括依赖外部环境的 I-011、I-026、I-060、I-061，视觉与扩展能力 I-073、I-074，以及[八个建设方向](design/workbench-competition-roadmap.md) I-076 至 I-083。首批实现完成后仍按整体验收标准跟踪。
-- `backlog` 为 I-075，独立桌面操作涉及额外授权。
+- `backlog` 为 I-075、I-090。
 - `wontfix` 为 I-050。
