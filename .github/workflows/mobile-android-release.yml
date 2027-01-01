@@ -33,7 +33,7 @@ jobs:
       CARGO_TERM_COLOR: always
       NDK_VERSION: "28.2.13676358"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: pnpm/action-setup@v6
         with:
