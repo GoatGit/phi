@@ -1908,7 +1908,6 @@ pub(crate) async fn invoke_bot_chat_inner(
 /// 同一个群组可在同一对话流中随时切换 `@点名`、同题竞跑或自动接力；
 /// `continue_relay == true` 时固定按 `GroupMode::Relay` 续跑。
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub async fn send_message(
     app: &tauri::AppHandle,
     db: &Database,
