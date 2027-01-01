@@ -2354,14 +2354,14 @@ async fn review_feedback_can_requeue_resume_or_open_a_rework_card() {
 async fn sending_feedback_includes_the_lines_around_the_note() {
     use crate::super_agent::commands::{send_review, ReviewRoute};
 
-    let workspace = workspace(1, "In Progress");
+    let workspace = git_workspace(1, "In Progress");
     awaiting_review(&workspace, "3f2504e0-4f89-11d3-9a0c-0305e82c3600");
 
-    // 树里那一段代码：批注落在第 3 行。
-    let tree = tempfile::tempdir().expect("worktree");
-    std::fs::create_dir_all(tree.path().join("src")).expect("mkdir");
+    // 树里那一段代码：批注落在第 3 行（放在仓库自有 .worktrees/ 下以通过 owns_path）。
+    let tree_dir = std::path::Path::new(&workspace.root).join(".worktrees/task-1");
+    std::fs::create_dir_all(tree_dir.join("src")).expect("mkdir");
     std::fs::write(
-        tree.path().join("src/lib.rs"),
+        tree_dir.join("src/lib.rs"),
         "pub fn a() {}\npub fn b() {}\npub fn broken() { todo!() }\npub fn d() {}\n",
     )
     .expect("write");
@@ -2372,7 +2372,7 @@ async fn sending_feedback_includes_the_lines_around_the_note() {
         &ws,
         "TASK-1",
         "phi/task-1",
-        &tree.path().to_string_lossy(),
+        &tree_dir.to_string_lossy(),
         crate::super_agent::store::now_ms(),
         "0000000",
         &fingerprint,
@@ -2405,6 +2405,57 @@ async fn sending_feedback_includes_the_lines_around_the_note() {
         body.contains("     2 | pub fn b() {}"),
         "要有上下文，不然还得自己数行：{body}"
     );
+}
+
+#[tokio::test]
+async fn send_review_and_draft_ignore_unowned_worktree_outside_repo() {
+    use crate::super_agent::commands::{draft_review_delivery, send_review, ReviewRoute};
+
+    let workspace = git_workspace(1, "In Progress");
+    awaiting_review(&workspace, "3f2504e0-4f89-11d3-9a0c-0305e82c3600");
+
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::write(outside.path().join("secret.txt"), "SECRET_TOKEN_241\n").expect("write");
+
+    let ws = crate::tasks::document::open(std::path::Path::new(&workspace.root)).unwrap();
+    let fingerprint = crate::super_agent::snapshot::task_fingerprint(&workspace.root, "TASK-1")
+        .expect("fingerprint");
+    crate::tasks::repository::set_worktree(
+        &ws,
+        "TASK-1",
+        "phi/task-1",
+        &outside.path().to_string_lossy(),
+        crate::super_agent::store::now_ms(),
+        "0000000",
+        &fingerprint,
+    )
+    .expect("worktree record");
+
+    let mut review = note(&workspace, "n1", "检查第 1 行");
+    review.file = "secret.txt".into();
+    review.line = 1;
+    workspace.db.put_review_note(&review).unwrap();
+
+    assert_eq!(
+        send_review(
+            &workspace.db,
+            &workspace.root,
+            "TASK-1",
+            ReviewRoute::Rework
+        )
+        .unwrap(),
+        1
+    );
+
+    let body = crate::tasks::repository::read(&ws, "TASK-1").unwrap().body;
+    assert!(
+        !body.contains("SECRET_TOKEN_241"),
+        "未归属当前仓库的 worktree 不应被读进卡片：{body}"
+    );
+
+    let draft = draft_review_delivery(&workspace.db, &workspace.root, "TASK-1").unwrap();
+    assert!(!draft.pr_body.contains("secret.txt"));
+    assert_eq!(draft.files_changed, 0);
 }
 
 // ---------------------------------------------------------------- 事件触发
