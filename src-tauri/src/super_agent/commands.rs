@@ -2935,11 +2935,8 @@ mod tests {
 
             // 正常路径往返（含中文 archive 字符计数与清空）
             save_agent_memory_in(&db, &ws_root, "normal", "风格", "经验").expect("save normal");
-            std::fs::write(
-                agents_dir.join("normal/memory.archive.md"),
-                "旧记录ABC",
-            )
-            .expect("write archive");
+            std::fs::write(agents_dir.join("normal/memory.archive.md"), "旧记录ABC")
+                .expect("write archive");
             let loaded = read_agent_memory_in(&db, &ws_root, "normal").expect("read normal");
             assert_eq!(loaded.persona, "风格");
             assert_eq!(loaded.memory, "经验");
