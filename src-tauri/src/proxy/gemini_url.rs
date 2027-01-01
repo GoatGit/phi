@@ -19,6 +19,56 @@ pub fn normalize_gemini_model_id(model: &str) -> &str {
     trimmed.strip_prefix("models/").unwrap_or(trimmed)
 }
 
+fn percent_decode_once(input: &str) -> Result<String, String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("Invalid percent-encoding in Gemini endpoint path".to_string());
+            }
+            let hi = (bytes[i + 1] as char)
+                .to_digit(16)
+                .ok_or_else(|| "Invalid percent-encoding in Gemini endpoint path".to_string())?;
+            let lo = (bytes[i + 2] as char)
+                .to_digit(16)
+                .ok_or_else(|| "Invalid percent-encoding in Gemini endpoint path".to_string())?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "Invalid UTF-8 in Gemini endpoint path".to_string())
+}
+
+/// 校验 Gemini/Antigravity 通配路由路径，拒绝 `.` / `..` / `%2e%2e` / `%2f` / `\` / `//` / 控制字符，
+/// 防止请求逃逸上游前缀或造成模型级策略与计费归因错位。
+pub(super) fn validate_gemini_endpoint_path(endpoint: &str) -> Result<(), String> {
+    let path = endpoint.split_once('?').map_or(endpoint, |(p, _)| p);
+    let path = path.split_once('#').map_or(path, |(p, _)| p);
+    if path.bytes().any(|b| b < 0x20 || b == 0x7f) || path.contains('\\') || path.contains("//") {
+        return Err("Invalid characters in Gemini endpoint path".to_string());
+    }
+    for raw_seg in path.split('/') {
+        if raw_seg == "." || raw_seg == ".." {
+            return Err("Path traversal is not allowed in Gemini endpoint".to_string());
+        }
+        let decoded = percent_decode_once(raw_seg)?;
+        if decoded.bytes().any(|b| b < 0x20 || b == 0x7f)
+            || decoded.contains('/')
+            || decoded.contains('\\')
+            || decoded == "."
+            || decoded == ".."
+        {
+            return Err("Path traversal is not allowed in Gemini endpoint".to_string());
+        }
+    }
+    Ok(())
+}
+
 pub fn resolve_gemini_native_url(base_url: &str, endpoint: &str, is_full_url: bool) -> String {
     if !is_full_url || should_normalize_gemini_full_url(base_url) {
         return build_gemini_native_url(base_url, endpoint);
@@ -700,5 +750,40 @@ mod tests {
         // surfaces at the request layer rather than producing a misleading
         // empty segment here.
         assert_eq!(normalize_gemini_model_id(""), "");
+    }
+
+    #[test]
+    fn validate_gemini_endpoint_path_rejects_traversal_and_allows_valid_paths() {
+        use super::validate_gemini_endpoint_path;
+        for ok in [
+            "/v1beta/models",
+            "/v1beta/models/gemini-2.5-pro",
+            "/v1beta/models/gemini-2.5-pro:generateContent",
+            "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+            "/v1/models/gemini-2.0-flash:countTokens",
+        ] {
+            assert!(
+                validate_gemini_endpoint_path(ok).is_ok(),
+                "expected valid path to pass: {ok}"
+            );
+        }
+
+        for bad in [
+            "/v1beta/../../tenant-b/secret",
+            "/v1beta/models/allowed:generateContent/../../tenant-b/secret",
+            "/v1beta/models/allowed%2F..%2F..%2Fsecret:generateContent",
+            "/v1beta/%2e%2e/tenant-b/secret",
+            "/v1beta/%2E%2E/tenant-b/secret",
+            "/v1beta/./models",
+            "/v1beta/models\\..\\secret",
+            "/v1beta//models/gemini-2.5-pro:generateContent",
+            "/v1beta/models/gemini\r\n:generateContent",
+            "/v1beta/models/%ZZ:generateContent",
+        ] {
+            assert!(
+                validate_gemini_endpoint_path(bad).is_err(),
+                "expected traversal/invalid path to be rejected: {bad}"
+            );
+        }
     }
 }
