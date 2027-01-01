@@ -685,12 +685,14 @@ fn ensure_named(
 /// `backlog/` 通常不在版本里（Backlog.md 的布局本就是这样），所以新检出的一棵树
 /// 里没有这张卡。不带进去，worker 会读不到卡、也写不出结论。
 pub(crate) fn materialize(workspace: &Workspace, worktree: &str, file: &str) -> Result<(), String> {
-    let source = workspace.root.join(file);
+    let rel_file = Path::new(file);
+    validate_rel_worktree_path(rel_file)?;
+    let source = workspace.root.join(rel_file);
     if !source.is_file() {
         return Err("card-missing".into());
     }
     let tree = Path::new(worktree);
-    copy_file(&source, &tree.join(file))?;
+    copy_file_in_worktree(&source, tree, rel_file)?;
 
     let relative = workspace
         .dir
@@ -698,13 +700,13 @@ pub(crate) fn materialize(workspace: &Workspace, worktree: &str, file: &str) -> 
         .map_err(|_| "no-backlog".to_string())?;
     let config = workspace.dir.join("config.yml");
     if config.is_file() {
-        copy_file(&config, &tree.join(relative).join("config.yml"))?;
+        copy_file_in_worktree(&config, tree, &relative.join("config.yml"))?;
     }
     // 自定义目录时仓库根还有一份 `backlog.config.yml` 指向真实目录。
     for name in ["backlog.config.yml", "backlog.config.yaml"] {
-        let file = workspace.root.join(name);
-        if file.is_file() {
-            copy_file(&file, &tree.join(name))?;
+        let src = workspace.root.join(name);
+        if src.is_file() {
+            copy_file_in_worktree(&src, tree, Path::new(name))?;
         }
     }
     Ok(())
@@ -1358,12 +1360,101 @@ mod base_behind_remote_tests {
 }
 
 fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
+    if let Ok(meta) = std::fs::symlink_metadata(target) {
+        if meta.file_type().is_symlink() {
+            return Err("worktree-symlink-escape".into());
+        }
+    }
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     std::fs::copy(source, target)
         .map(|_| ())
         .map_err(|error| format!("worktree-copy-failed:{error}"))
+}
+
+fn validate_rel_worktree_path(rel: &Path) -> Result<(), String> {
+    if rel.as_os_str().is_empty()
+        || rel.is_absolute()
+        || rel.components().any(|part| {
+            matches!(
+                part,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err("invalid-card-path".into());
+    }
+    Ok(())
+}
+
+fn copy_file_in_worktree(source: &Path, worktree: &Path, rel: &Path) -> Result<(), String> {
+    validate_rel_worktree_path(rel)?;
+    let wt_canon =
+        std::fs::canonicalize(worktree).map_err(|error| format!("worktree-copy-failed:{error}"))?;
+
+    // Reject any symlink component along the relative path inside the worktree.
+    let mut cur = wt_canon.clone();
+    let components: Vec<_> = rel.components().collect();
+    if components.is_empty() {
+        return Err("invalid-card-path".into());
+    }
+    for (idx, comp) in components.iter().enumerate() {
+        cur.push(comp.as_os_str());
+        let is_last = idx + 1 == components.len();
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err("worktree-symlink-escape".into());
+            }
+            Ok(meta) if !is_last && !meta.is_dir() => {
+                return Err("worktree-copy-failed:parent-not-dir".into());
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if !is_last {
+                    std::fs::create_dir(&cur)
+                        .map_err(|error| format!("worktree-copy-failed:{error}"))?;
+                }
+            }
+            Err(err) => return Err(format!("worktree-copy-failed:{err}")),
+        }
+    }
+
+    let parent = cur
+        .parent()
+        .ok_or_else(|| "invalid-card-path".to_string())?;
+    let parent_canon =
+        std::fs::canonicalize(parent).map_err(|error| format!("worktree-copy-failed:{error}"))?;
+    if !parent_canon.starts_with(&wt_canon) {
+        return Err("worktree-symlink-escape".into());
+    }
+    let file_name = cur
+        .file_name()
+        .ok_or_else(|| "invalid-card-path".to_string())?;
+    let target = parent_canon.join(file_name);
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err("worktree-symlink-escape".into());
+        }
+    }
+
+    let tmp_name = format!(
+        ".{}.tmp-{}",
+        file_name.to_string_lossy(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let tmp_path = parent_canon.join(tmp_name);
+    if let Err(error) = std::fs::copy(source, &tmp_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("worktree-copy-failed:{error}"));
+    }
+    if let Err(error) = std::fs::rename(&tmp_path, &target) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("worktree-copy-failed:{error}"));
+    }
+    Ok(())
 }
 
 /// 读取仓库根的 `.phi/worktree.yml` / `.yaml`。文件不存在返回 `Ok(None)`，
@@ -1634,7 +1725,7 @@ fn setup_env(repo: &Path, tree: &Path, branch: &str, task_id: &str) -> Result<()
         if real_source.is_dir() {
             copy_dir_recursive(&repo_real, &real_source, &target)?;
         } else {
-            copy_file(&real_source, &target)?;
+            copy_file_in_worktree(&real_source, tree, &rel)?;
         }
     }
 
@@ -2145,5 +2236,50 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "worktree-symlink-escape");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn materialize_refuses_symlink_file_and_symlink_parent_outside_worktree() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(repo.join("backlog/tasks")).expect("mkdir");
+        let card_rel = "backlog/tasks/task-1.md";
+        std::fs::write(repo.join(card_rel), "NEW_CARD_CONTENT\n").expect("write card");
+
+        let external = temp.path().join("external.txt");
+        std::fs::write(&external, "KEEP_ME\n").expect("write external");
+
+        let ws = Workspace {
+            root: repo.clone(),
+            dir: repo.join("backlog"),
+            config: crate::tasks::document::parse_config("", "repo"),
+        };
+
+        // Case 1: target card file itself is a symlink pointing outside the worktree.
+        let wt1 = repo.join(".worktrees/task-1");
+        std::fs::create_dir_all(wt1.join("backlog/tasks")).expect("mkdir wt1");
+        std::os::unix::fs::symlink(&external, wt1.join(card_rel)).expect("symlink file");
+        assert!(materialize(&ws, &wt1.to_string_lossy(), card_rel).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&external).unwrap(),
+            "KEEP_ME\n",
+            "symlinked card file must not overwrite external target"
+        );
+
+        // Case 2: parent directory inside worktree is a symlink pointing outside.
+        let external_dir = temp.path().join("ext-dir");
+        std::fs::create_dir_all(&external_dir).expect("mkdir ext-dir");
+        std::fs::write(external_dir.join("task-1.md"), "KEEP_DIR\n").expect("write ext");
+        let wt2 = repo.join(".worktrees/task-2");
+        std::fs::create_dir_all(wt2.join("backlog")).expect("mkdir wt2");
+        std::os::unix::fs::symlink(&external_dir, wt2.join("backlog/tasks"))
+            .expect("symlink parent dir");
+        assert!(materialize(&ws, &wt2.to_string_lossy(), card_rel).is_err());
+        assert_eq!(
+            std::fs::read_to_string(external_dir.join("task-1.md")).unwrap(),
+            "KEEP_DIR\n",
+            "symlinked parent dir must not overwrite external target"
+        );
     }
 }

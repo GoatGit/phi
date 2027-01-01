@@ -1179,7 +1179,9 @@ pub fn remove(plan: &LocalPlan) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn restore(saved: &[SavedValue]) -> Result<(), AppError> {
+pub fn restore_best_effort(saved: &[SavedValue]) -> (Vec<SavedValue>, Vec<String>) {
+    let mut failed = Vec::new();
+    let mut errors = Vec::new();
     for value in saved {
         let path = PathBuf::from(&value.file);
         let format = if path.extension().is_some_and(|ext| ext == "toml") {
@@ -1196,9 +1198,21 @@ pub fn restore(saved: &[SavedValue]) -> Result<(), AppError> {
                 path: value.path.clone(),
             },
         };
-        files::apply(&path, format, &[op])?;
+        if let Err(err) = files::apply(&path, format, &[op]) {
+            errors.push(format!("{}: {err}", value.file));
+            failed.push(value.clone());
+        }
     }
-    Ok(())
+    (failed, errors)
+}
+
+pub fn restore(saved: &[SavedValue]) -> Result<(), AppError> {
+    let (_failed, errors) = restore_best_effort(saved);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::Message(errors.join("; ")))
+    }
 }
 
 #[cfg(test)]
@@ -1484,5 +1498,55 @@ mod tests {
             after2.get("openAiApiKey").is_none(),
             "absent openAiApiKey must be removed on disconnect"
         );
+    }
+
+    #[test]
+    fn restore_continues_past_failed_file_and_reports_errors() {
+        let home = Home::new();
+        let data = home.path().join(".cline/data");
+        std::fs::create_dir_all(&data).unwrap();
+        let state_path = data.join("globalState.json");
+        let secrets_path = data.join("secrets.json");
+        std::fs::write(&state_path, r#"{"apiProvider":"openai"}"#).unwrap();
+        std::fs::write(&secrets_path, r#"{"openAiApiKey":"user-real-key"}"#).unwrap();
+
+        let plan = plan_in(
+            home.path(),
+            "cline",
+            "http://127.0.0.1:15721/cline/v1",
+            "phi-proxy-key",
+            &models(),
+        )
+        .unwrap();
+        let saved = stash(&plan).unwrap();
+        apply(&plan).unwrap();
+        let rm_plan = plan_in(home.path(), "cline", "", "", &[]).unwrap();
+        remove(&rm_plan).unwrap();
+
+        // Corrupt globalState.json so the first file fails to restore.
+        std::fs::write(&state_path, "{not valid json").unwrap();
+        let err = restore(&saved).expect_err("corrupt file must return error");
+        assert!(!err.to_string().is_empty());
+
+        // secrets.json must STILL have been restored despite globalState.json failing!
+        let after_secrets: Value = json5::from_str(&read(&secrets_path)).unwrap();
+        assert_eq!(
+            after_secrets["openAiApiKey"], "user-real-key",
+            "restore must continue restoring later files even when an earlier file fails"
+        );
+
+        // Verify restore_best_effort preserves failed entries for retry once file is repaired.
+        let (remaining, errs) = restore_best_effort(&saved);
+        assert!(!errs.is_empty());
+        assert!(remaining
+            .iter()
+            .any(|v| v.file.ends_with("globalState.json")));
+        assert!(!remaining.iter().any(|v| v.file.ends_with("secrets.json")));
+        std::fs::write(&state_path, r#"{"apiProvider":"other"}"#).unwrap();
+        let (remaining2, errs2) = restore_best_effort(&remaining);
+        assert!(errs2.is_empty());
+        assert!(remaining2.is_empty());
+        let after_state: Value = json5::from_str(&read(&state_path)).unwrap();
+        assert_eq!(after_state["apiProvider"], "openai");
     }
 }

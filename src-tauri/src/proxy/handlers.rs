@@ -426,6 +426,8 @@ async fn handle_messages_for_app(
     let endpoint = strip_prefix
         .and_then(|prefix| raw_endpoint.strip_prefix(prefix))
         .unwrap_or(raw_endpoint);
+    super::gemini_url::validate_gemini_endpoint_path(endpoint)
+        .map_err(ProxyError::InvalidRequest)?;
 
     let is_stream = body
         .get("stream")
@@ -3019,6 +3021,8 @@ async fn handle_gemini_for_app(
     let endpoint = strip_prefix
         .and_then(|prefix| raw_endpoint.strip_prefix(prefix))
         .unwrap_or(raw_endpoint);
+    super::gemini_url::validate_gemini_endpoint_path(endpoint)
+        .map_err(ProxyError::InvalidRequest)?;
 
     let is_stream = body
         .get("stream")
