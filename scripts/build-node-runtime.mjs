@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, createReadStream } from "node:fs";
+import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, createReadStream } from "node:fs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
@@ -49,8 +49,9 @@ mkdirSync(output, { recursive: true });
 
 const archive = `node-${NODE_VERSION}-${platform.dist}.${platform.archive}`;
 const url = `https://nodejs.org/dist/${NODE_VERSION}/${archive}`;
-const tmp = path.join(os.tmpdir(), `phi-${archive}`);
-const staging = path.join(os.tmpdir(), `phi-node-${NODE_VERSION}-${platform.dist}-${process.pid}`);
+const workDir = mkdtempSync(path.join(os.tmpdir(), "phi-node-"));
+const tmp = path.join(workDir, archive);
+const staging = path.join(workDir, "staging");
 const tmpBinary = `${binaryPath}.${process.pid}.tmp`;
 
 try {
@@ -80,7 +81,6 @@ if (actualHash !== expectedHash) {
 }
 console.log(`SHA256 校验通过：${archive}`);
 
-rmSync(staging, { recursive: true, force: true });
 mkdirSync(staging, { recursive: true });
 
 if (platform.archive === "tar.gz") {
@@ -107,8 +107,7 @@ await pipeline(createReadStream(source), createWriteStream(tmpBinary));
 chmodSync(tmpBinary, 0o755);
 renameSync(tmpBinary, binaryPath);
 } finally {
-  rmSync(tmp, { force: true });
-  rmSync(staging, { recursive: true, force: true });
+  rmSync(workDir, { recursive: true, force: true });
   rmSync(tmpBinary, { force: true });
 }
 

@@ -1215,6 +1215,81 @@ fn local_cmd_to_attachment(
     }
 }
 
+enum LocalCmdMsgSlot {
+    Pending(Option<crate::bots::local_cmd::LocalCmdResult>),
+    Inserted(String),
+}
+
+fn slot_record_completion(
+    slot: &std::sync::Mutex<LocalCmdMsgSlot>,
+    final_res: crate::bots::local_cmd::LocalCmdResult,
+) -> Option<(String, crate::bots::local_cmd::LocalCmdResult)> {
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    match &mut *guard {
+        LocalCmdMsgSlot::Pending(stashed) => {
+            *stashed = Some(final_res);
+            None
+        }
+        LocalCmdMsgSlot::Inserted(id) => Some((id.clone(), final_res)),
+    }
+}
+
+fn persist_local_cmd_message(
+    db: &crate::database::Database,
+    thread_id: &str,
+    slot: &std::sync::Mutex<LocalCmdMsgSlot>,
+    initial_res: &crate::bots::local_cmd::LocalCmdResult,
+) -> Result<(String, crate::bots::local_cmd::LocalCmdResult), String> {
+    let pre_final = {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut *guard {
+            LocalCmdMsgSlot::Pending(stashed) => stashed.take(),
+            LocalCmdMsgSlot::Inserted(_) => None,
+        }
+    };
+    let effective = pre_final.unwrap_or_else(|| initial_res.clone());
+    let evidence = crate::bots::local_cmd::format_command_evidence_text(&effective);
+    let inserted = db
+        .insert_bot_message(BotMessage {
+            id: String::new(),
+            thread_id: thread_id.to_string(),
+            sender_kind: crate::bots::model::MessageSenderKind::User,
+            sender_bot_id: None,
+            sender_name: "local-cmd".to_string(),
+            content: evidence,
+            attachments: vec![local_cmd_to_attachment(&effective)],
+            status: crate::bots::model::MessageStatus::Done,
+            hop_index: 0,
+            duration_ms: Some(effective.duration_ms as i64),
+            created_at: 0,
+        })
+        .map_err(|e| format!("local-cmd-persist-failed: {e}"))?;
+
+    let late_final = {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let stashed = match &mut *guard {
+            LocalCmdMsgSlot::Pending(s) => s.take(),
+            LocalCmdMsgSlot::Inserted(_) => None,
+        };
+        *guard = LocalCmdMsgSlot::Inserted(inserted.id.clone());
+        stashed
+    };
+
+    if let Some(late) = late_final {
+        let late_evidence = crate::bots::local_cmd::format_command_evidence_text(&late);
+        if let Err(err) = db.update_local_cmd_message(
+            &inserted.id,
+            &late_evidence,
+            local_cmd_to_attachment(&late),
+            late.duration_ms as i64,
+        ) {
+            log::warn!("failed to persist late local command completion: {err}");
+        }
+        return Ok((inserted.id, late));
+    }
+    Ok((inserted.id, effective))
+}
+
 #[tauri::command]
 pub async fn bot_run_local_command(
     app: AppHandle,
@@ -1235,7 +1310,7 @@ pub async fn bot_run_local_command(
             .map_err(|e| e.to_string())?
     };
 
-    let msg_id_slot = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let msg_id_slot = std::sync::Arc::new(std::sync::Mutex::new(LocalCmdMsgSlot::Pending(None)));
     let hook_slot = msg_id_slot.clone();
     let hook_db = state.db.clone();
     let hook_app = app.clone();
@@ -1243,14 +1318,15 @@ pub async fn bot_run_local_command(
 
     let on_complete: Box<dyn FnOnce(crate::bots::local_cmd::LocalCmdResult) + Send> =
         Box::new(move |final_res| {
-            let maybe_msg_id = hook_slot.lock().ok().and_then(|g| g.clone());
-            if let (Some(mid), Some(thr)) = (maybe_msg_id, hook_thread) {
-                let evidence = crate::bots::local_cmd::format_command_evidence_text(&final_res);
+            if let (Some((mid, done_res)), Some(thr)) =
+                (slot_record_completion(&hook_slot, final_res), hook_thread)
+            {
+                let evidence = crate::bots::local_cmd::format_command_evidence_text(&done_res);
                 if let Err(err) = hook_db.update_local_cmd_message(
                     &mid,
                     &evidence,
-                    local_cmd_to_attachment(&final_res),
-                    final_res.duration_ms as i64,
+                    local_cmd_to_attachment(&done_res),
+                    done_res.duration_ms as i64,
                 ) {
                     log::warn!("failed to persist local command completion: {err}");
                 }
@@ -1265,7 +1341,7 @@ pub async fn bot_run_local_command(
             }
         });
 
-    let res = crate::bots::local_cmd::run_local_command_with_hook(
+    let mut res = crate::bots::local_cmd::run_local_command_with_hook(
         &command,
         workspace_root.as_deref(),
         is_remote.unwrap_or(false),
@@ -1276,26 +1352,9 @@ pub async fn bot_run_local_command(
     .await?;
 
     if let Some(thr) = thread {
-        let evidence = crate::bots::local_cmd::format_command_evidence_text(&res);
-        let inserted = state
-            .db
-            .insert_bot_message(BotMessage {
-                id: String::new(),
-                thread_id: thr.id.clone(),
-                sender_kind: crate::bots::model::MessageSenderKind::User,
-                sender_bot_id: None,
-                sender_name: "local-cmd".to_string(),
-                content: evidence,
-                attachments: vec![local_cmd_to_attachment(&res)],
-                status: crate::bots::model::MessageStatus::Done,
-                hop_index: 0,
-                duration_ms: Some(res.duration_ms as i64),
-                created_at: 0,
-            })
-            .map_err(|e| format!("local-cmd-persist-failed: {e}"))?;
-        if let Ok(mut slot) = msg_id_slot.lock() {
-            *slot = Some(inserted.id);
-        }
+        let (_mid, persisted_res) =
+            persist_local_cmd_message(&state.db, &thr.id, &msg_id_slot, &res)?;
+        res = persisted_res;
         let _ = app.emit(
             "bot:thread-updated",
             serde_json::json!({
@@ -1393,5 +1452,67 @@ mod tests {
         assert!(sanitize_temp_attachment_name("a/b.png").is_err());
         assert!(sanitize_temp_attachment_name(".hidden").is_err());
         assert!(sanitize_temp_attachment_name("").is_err());
+    }
+
+    #[test]
+    fn local_cmd_completion_before_insert_is_not_lost() {
+        let db = Database::memory().expect("memory db");
+        let thr = db
+            .create_bot_thread(ThreadTargetKind::Bot, "lead", Some("cmd".into()), None)
+            .expect("thread");
+        let slot = std::sync::Mutex::new(LocalCmdMsgSlot::Pending(None));
+
+        let running_snap = crate::bots::local_cmd::LocalCmdResult {
+            handle_id: "h-1".into(),
+            command: "echo ok".into(),
+            cwd: "/tmp".into(),
+            host: "local".into(),
+            status: crate::bots::local_cmd::LocalCmdStatus::Running,
+            pid: Some(123),
+            exit_code: None,
+            duration_ms: 100,
+            stdout: String::new(),
+            stderr: String::new(),
+            truncated: false,
+            log_path: "/tmp/h-1.log".into(),
+        };
+        let done_snap = crate::bots::local_cmd::LocalCmdResult {
+            status: crate::bots::local_cmd::LocalCmdStatus::Done,
+            exit_code: Some(0),
+            duration_ms: 150,
+            stdout: "hello\n".into(),
+            ..running_snap.clone()
+        };
+
+        // 模拟 on_complete 在 insert_bot_message 之前到达
+        assert!(slot_record_completion(&slot, done_snap.clone()).is_none());
+
+        let (mid, persisted) =
+            persist_local_cmd_message(&db, &thr.id, &slot, &running_snap).expect("persist");
+        assert_eq!(
+            persisted.status,
+            crate::bots::local_cmd::LocalCmdStatus::Done,
+            "persisted snapshot must carry terminal status"
+        );
+        let msgs = db.list_bot_messages(&thr.id).expect("list");
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].id, mid);
+        match &msgs[0].attachments[0] {
+            crate::bots::model::BotAttachment::LocalCommand {
+                status,
+                exit_code,
+                stdout,
+                ..
+            } => {
+                assert_eq!(status, "done");
+                assert_eq!(*exit_code, Some(0));
+                assert_eq!(stdout, "hello\n");
+            }
+            other => panic!("unexpected attachment: {other:?}"),
+        }
+
+        // 已落库后再到达的回调应直接返回消息 ID 以触发补写
+        let post = slot_record_completion(&slot, done_snap).expect("post-insert callback");
+        assert_eq!(post.0, mid);
     }
 }
