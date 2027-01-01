@@ -45,21 +45,23 @@ fn unsupported(app: &AppType) -> String {
     format!("{} 不支持供应商行接入", app.as_str())
 }
 
-fn record_of(app: &AppType) -> AttachmentRecord {
+fn record_of(app: &AppType) -> Result<Option<AttachmentRecord>, String> {
     record_of_id(app.as_str())
 }
 
-fn record_of_id(app_id: &str) -> AttachmentRecord {
-    state::load(&DeviceStore::for_device())
-        .ok()
-        .and_then(|live| {
-            live.apps
-                .get(app_id)
-                .and_then(|entry| entry.extra.get(ATTACHMENT_KEY))
-                .cloned()
-        })
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
+fn record_of_id(app_id: &str) -> Result<Option<AttachmentRecord>, String> {
+    let live = state::load(&DeviceStore::for_device())
+        .map_err(|error| format!("读取 {app_id} 接入状态失败: {error}"))?;
+    let Some(value) = live
+        .apps
+        .get(app_id)
+        .and_then(|entry| entry.extra.get(ATTACHMENT_KEY))
+    else {
+        return Ok(None);
+    };
+    serde_json::from_value(value.clone())
+        .map(Some)
+        .map_err(|error| format!("解析 {app_id} 接入状态失败: {error}"))
 }
 
 fn remember(app: &AppType, record: Option<AttachmentRecord>) -> Result<(), String> {
@@ -207,7 +209,7 @@ async fn connect_selected(state: &AppState, app: &AppType, group_id: &str) -> Re
     let (proxy_url, _) = state.proxy_service.build_proxy_urls().await?;
     let provider = build_provider(app, &proxy_url, &models)?;
     // 已经接入时直连指针可能已被上一次切换改成 PHI 行；保留最初记录的上一家。
-    let previous = match record_of(app).previous_provider_id {
+    let previous = match record_of(app)?.and_then(|record| record.previous_provider_id) {
         Some(previous) => Some(previous),
         None => {
             let pointer = crate::mode::current::provider_for(
@@ -299,7 +301,7 @@ pub async fn disconnect(state: &AppState, app: &AppType) -> Result<(), String> {
         return Err(unsupported(app));
     }
     let provider_id = apps::provider_id(app);
-    let record = record_of(app);
+    let record = record_of(app)?.unwrap_or_default();
     let mut restored = record.previous_provider_id.clone();
     if restored.as_ref().is_some_and(|id| {
         state
@@ -435,7 +437,7 @@ async fn connect_local_selected(
     // 两次快照用途不同：current_values 用于本次失败回滚（恢复到尝试前的原生配置），
     // saved 是退出路由时要放回的用户原值，重连时不能被 PHI 自己写的值覆盖。
     let current_values = local_apps::stash(&plan).map_err(|error| error.to_string())?;
-    let record = record_of_id(spec.id);
+    let record = record_of_id(spec.id)?.unwrap_or_default();
     let saved = if record.previous_values.is_empty() {
         current_values.clone()
     } else {
@@ -512,7 +514,7 @@ async fn connect_local_selected(
 pub async fn disconnect_local(state: &AppState, app_id: &str) -> Result<(), String> {
     let spec = local_apps::spec(app_id).ok_or_else(|| format!("{app_id} 不是路由专用应用"))?;
     let provider_id = local_apps::provider_id(spec.id);
-    let record = record_of_id(spec.id);
+    let record = record_of_id(spec.id)?.unwrap_or_default();
     let removal = local_apps::plan(spec.id, "", "", &[]).map_err(|error| error.to_string())?;
     let remove_error = local_apps::remove(&removal)
         .err()
@@ -583,7 +585,9 @@ pub fn status_local(state: &AppState, app_id: &str) -> Result<Option<AttachmentS
 
 /// 启动时刷新一个路由专用应用的写入（令牌随进程变化）。
 async fn refresh_local(state: &AppState, spec: &local_apps::LocalApp) -> Result<(), String> {
-    let record = record_of_id(spec.id);
+    let Some(record) = record_of_id(spec.id)? else {
+        return Ok(());
+    };
     if record.previous_values.is_empty() {
         return Ok(());
     }
@@ -646,7 +650,7 @@ pub fn status(state: &AppState, app: &AppType) -> Result<Option<AttachmentStatus
         attached,
         provider_id,
         group_id,
-        previous_provider_id: record_of(app).previous_provider_id,
+        previous_provider_id: record_of(app)?.and_then(|record| record.previous_provider_id),
         ingress: ingress_base("", app).unwrap_or_default(),
     }))
 }
@@ -684,7 +688,9 @@ async fn refresh(state: &AppState, app: &AppType) -> Result<(), String> {
     else {
         return Ok(());
     };
-    if record_of(app).previous_provider_id.is_none()
+    if record_of(app)?
+        .and_then(|record| record.previous_provider_id)
+        .is_none()
         && existing.category.as_deref() != Some("gateway")
     {
         return Ok(());
@@ -827,5 +833,42 @@ mod tests {
             .expect("fetch")
             .expect("row survives a failed reconnect");
         assert_eq!(after.settings_config, before.settings_config);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial]
+    async fn disconnect_fails_closed_when_attachment_record_is_corrupt() {
+        use crate::mode::controller::mode_tests::{
+            seed_gateway_group, state_without_providers, Home,
+        };
+        let _home = Home::new();
+        let state = state_without_providers().await;
+        seed_gateway_group(&state, "openclaw", "m").await;
+        connect(&state, &AppType::OpenClaw, "root", None)
+            .await
+            .expect("first connect");
+
+        state::update(&DeviceStore::for_device(), |live| {
+            live.apps
+                .entry("openclaw".into())
+                .or_default()
+                .extra
+                .insert(ATTACHMENT_KEY.into(), serde_json::json!("corrupt"));
+        })
+        .expect("corrupt attachment record");
+
+        let error = disconnect(&state, &AppType::OpenClaw)
+            .await
+            .expect_err("disconnect must fail closed on corrupt record");
+        assert!(error.contains("接入状态"), "unexpected error: {error}");
+        let live = state::load(&DeviceStore::for_device()).expect("load live state");
+        assert_eq!(
+            live.apps
+                .get("openclaw")
+                .and_then(|entry| entry.extra.get(ATTACHMENT_KEY)),
+            Some(&serde_json::json!("corrupt")),
+            "corrupt record must not be cleared on failed disconnect"
+        );
     }
 }
