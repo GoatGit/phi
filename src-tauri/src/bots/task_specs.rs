@@ -513,8 +513,9 @@ impl Database {
             Some(raw) => Some(crate::bots::bridge::validate_registered_workspace(
                 self, raw,
             )?),
-            None => crate::tasks::commands::default_workspace_root_if_exists()
-                .and_then(|def| crate::bots::bridge::validate_registered_workspace(self, &def).ok()),
+            None => crate::tasks::commands::default_workspace_root_if_exists().and_then(|def| {
+                crate::bots::bridge::validate_registered_workspace(self, &def).ok()
+            }),
         };
         let thread_policy = match input.thread_policy.as_deref() {
             Some("new") => "new",
@@ -729,7 +730,13 @@ impl Database {
         idempotency_key: Option<&str>,
         attempt: i64,
     ) -> Result<TaskSpecRun, AppError> {
-        match self.begin_task_spec_run_checked(spec, thread_id, trigger_reason, idempotency_key, attempt)? {
+        match self.begin_task_spec_run_checked(
+            spec,
+            thread_id,
+            trigger_reason,
+            idempotency_key,
+            attempt,
+        )? {
             BeginTaskSpecRunOutcome::Started(run) | BeginTaskSpecRunOutcome::Existing(run) => {
                 Ok(run)
             }
