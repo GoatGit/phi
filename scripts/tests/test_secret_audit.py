@@ -60,6 +60,46 @@ class SecretAuditTests(unittest.TestCase):
         report=json.dumps(scanner.findings)
         self.assertNotIn("private-name",report);self.assertNotIn("private-value",report)
 
+    def test_audits_mcp_servers_provider_endpoints_url_case_schemes_and_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.db"
+            conn = sqlite3.connect(path)
+            conn.executescript(
+                "CREATE TABLE providers(settings_config TEXT, meta TEXT);"
+                "CREATE TABLE settings(key TEXT, value TEXT);"
+                "CREATE TABLE mcp_servers(id TEXT, server_config TEXT);"
+                "CREATE TABLE provider_endpoints(id INTEGER, url TEXT);"
+            )
+            secret = "synthetic-regression-token-158"
+            conn.execute(
+                "INSERT INTO mcp_servers VALUES(?,?)",
+                ("m1", json.dumps({"headers": {"Authorization": f"Bearer {secret}"}})),
+            )
+            conn.execute(
+                "INSERT INTO provider_endpoints VALUES(?,?)",
+                (1, f"wss://example.invalid/socket?token={secret}"),
+            )
+            conn.execute(
+                "INSERT INTO settings VALUES(?,?)",
+                ("proxy_upper", f"HTTPS://user:{secret}@example.invalid"),
+            )
+            conn.execute(
+                "INSERT INTO settings VALUES(?,?)",
+                ("proxy_socks5h", f"socks5h://user:{secret}@example.invalid"),
+            )
+            conn.execute(
+                "INSERT INTO settings VALUES(?,?)",
+                ("proxy_fragment", f"https://example.invalid/#access_token={secret}"),
+            )
+            conn.commit()
+            conn.close()
+            scanner = audit.Auditor()
+            scanner.database(path)
+            codes = [f["code"] for f in scanner.findings]
+            self.assertEqual(codes.count("plaintext_credential"), 1, scanner.findings)
+            self.assertEqual(codes.count("credential_in_url"), 4, scanner.findings)
+            self.assertNotIn(secret, json.dumps(scanner.findings))
+
 
 if __name__ == "__main__":
     unittest.main()

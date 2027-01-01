@@ -393,3 +393,23 @@ class CloudTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cloud.serve(action)
         self.assertEqual(self.git("branch","--list","phi/*"),"")
+
+    def test_project_rejects_worktree_config_filter_driver(self):
+        import subprocess
+        self.project()
+        (self.repo / ".gitattributes").write_text("*.py filter=evil\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "attributes")
+        self.git("config", "extensions.worktreeConfig", "true")
+        linked = Path.home() / "linked-repo"
+        marker = Path.home() / "worktree-filter-ran"
+        self.git("worktree", "add", "--detach", "-q", str(linked), "HEAD")
+        subprocess.check_call(
+            ["git", "config", "--worktree", "filter.evil.clean", f"touch '{marker}'; cat"],
+            cwd=linked,
+        )
+        self.spec["repo"] = str(linked)
+        self.cfg.write_text(json.dumps(dict(pair=self.spec)))
+        with self.assertRaises(ValueError):
+            cloud.approved_project("pair")
+        self.assertFalse(marker.exists(), "worktree filter executed during approved_project")

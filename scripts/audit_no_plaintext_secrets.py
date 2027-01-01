@@ -40,6 +40,7 @@ JSON_COLUMNS = {
     "profiles": {"payload"},
     "settings": {"value"},
     "gateway_catalog": {"payload"},
+    "mcp_servers": {"server_config"},
 }
 
 
@@ -90,12 +91,12 @@ class Auditor:
             for index, child in enumerate(value):
                 self.walk(child, f"{location}[{index}]")
         elif isinstance(value, str):
-            if value.startswith(("http://", "https://", "socks5://")):
+            if value.lower().startswith(("http://", "https://", "socks5://", "socks5h://", "ws://", "wss://")):
                 try:
                     parsed = urlsplit(value)
                     if parsed.username or parsed.password or any(
                         sensitive(k) or k.lower() in {"key", "token", "secret"}
-                        for k, _ in parse_qsl(parsed.query)
+                        for k, _ in (*parse_qsl(parsed.query), *parse_qsl(parsed.fragment))
                     ):
                         self.flag(location, "credential_in_url")
                 except ValueError:
@@ -121,7 +122,7 @@ class Auditor:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if not {"providers", "settings"}.issubset(tables):
                 self.flag("database", "incomplete_phi_schema")
-            for table in sorted(tables & (set(JSON_COLUMNS) | set(SNAPSHOT_COLUMNS) | {"gateway_supplier_secrets"})):
+            for table in sorted(tables & (set(JSON_COLUMNS) | set(SNAPSHOT_COLUMNS) | {"gateway_supplier_secrets", "provider_endpoints"})):
                 # Table identifiers are selected only from the fixed lists above.
                 cursor = conn.execute(f'SELECT * FROM "{table}"')
                 names = [c[0] for c in cursor.description]
@@ -134,6 +135,8 @@ class Auditor:
                             continue
                         if table == "gateway_supplier_secrets" and column == "api_key":
                             self.credential(value, location)
+                        elif table == "provider_endpoints" and column == "url":
+                            self.walk(value, location)
                         elif column in SNAPSHOT_COLUMNS.get(table, set()):
                             # Encryption must be verified by the eventual vault implementation.
                             # An opaque blob or compressed JSON alone is not evidence of encryption.

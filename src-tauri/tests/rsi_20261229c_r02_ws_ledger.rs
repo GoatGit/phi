@@ -144,7 +144,10 @@ async fn responses_websocket_turn_records_ledger_and_trace_for_bound_token() {
         "GET /v1/responses HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer {}\r\n\r\n",
         issued.token
     );
-    stream.write_all(upgrade.as_bytes()).await.expect("send upgrade");
+    stream
+        .write_all(upgrade.as_bytes())
+        .await
+        .expect("send upgrade");
     assert_eq!(read_http_head(&mut stream).await, 101);
 
     let frame = json!({
