@@ -56,8 +56,13 @@ export interface ParsedTaskDraft {
   signalFilter: string;
 }
 
+/** 将开头的中文全角斜杠 `／`（U+FF0F）归一化为半角 `/`，不触碰正文参数。 */
+export function normalizeLeadingSlash(input: string): string {
+  return input.replace(/^(\s*)／/, "$1/");
+}
+
 export function parseSlashTaskInput(raw: string): ParsedTaskDraft | null {
-  const trimmed = raw.trim();
+  const trimmed = normalizeLeadingSlash(raw).trim();
   if (!trimmed.startsWith("/")) return null;
   const firstSpace = trimmed.search(/\s/);
   const cmdToken = (
@@ -190,7 +195,9 @@ export type SyncedGroupMode = "mention" | "arena" | "relay";
 export function groupModeForSlashCommand(
   input: string,
 ): SyncedGroupMode | null {
-  const token = input.trimStart().split(/\s+/)[0]?.toLowerCase() ?? "";
+  const token =
+    normalizeLeadingSlash(input).trimStart().split(/\s+/)[0]?.toLowerCase() ??
+    "";
   if (token === "/arena") return "arena";
   if (token === "/relay") return "relay";
   if (token === "/task") return "mention";
@@ -202,7 +209,7 @@ export function syncDraftPrefixForGroupMode(
   draft: string,
   nextMode: SyncedGroupMode,
 ): string {
-  const match = draft.match(/^(\s*)\/(arena|relay|task)(\s|$)/i);
+  const match = draft.match(/^(\s*)[/／](arena|relay|task)(\s|$)/i);
   if (!match) return draft;
   const nextCmd =
     nextMode === "arena" ? "/arena" : nextMode === "relay" ? "/relay" : "/task";

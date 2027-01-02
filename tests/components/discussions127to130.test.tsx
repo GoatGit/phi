@@ -7,6 +7,12 @@ import {
   parseExplicitLocalCommand,
 } from "@/components/bots/LocalCmdPanel";
 import {
+  groupModeForSlashCommand,
+  normalizeLeadingSlash,
+  parseSlashTaskInput,
+  syncDraftPrefixForGroupMode,
+} from "@/components/bots/taskCommands";
+import {
   classifyThreadAttention,
   buildSnoozePresets,
 } from "@/components/bots/ThreadAttentionControls";
@@ -33,11 +39,29 @@ describe("Discussion #127: explicit !command parsing & guards", () => {
   it("accepts single-line explicit !command and rejects pasted multi-line/empty input", () => {
     expect(parseExplicitLocalCommand("!git status")).toBe("git status");
     expect(parseExplicitLocalCommand("  !ls -la  ")).toBe("ls -la");
+    expect(parseExplicitLocalCommand("！git pull")).toBe("git pull");
+    expect(parseExplicitLocalCommand("  ！ git pull  ")).toBe("git pull");
+    expect(parseExplicitLocalCommand("！")).toBeNull();
+    expect(parseExplicitLocalCommand("！   ")).toBeNull();
     expect(parseExplicitLocalCommand("!")).toBeNull();
     expect(parseExplicitLocalCommand("!   ")).toBeNull();
     expect(parseExplicitLocalCommand("git status")).toBeNull();
     expect(parseExplicitLocalCommand("!echo hi\n!rm -rf /")).toBeNull();
+    expect(parseExplicitLocalCommand("！echo hi\n！rm -rf /")).toBeNull();
     expect(parseExplicitLocalCommand("line1\r\n!cmd")).toBeNull();
+  });
+
+  it("normalizes full-width slash command prefix without mutating arguments", () => {
+    expect(normalizeLeadingSlash("／task 清理缓存")).toBe("/task 清理缓存");
+    expect(normalizeLeadingSlash("  ／arena 对比方案／细节")).toBe(
+      "  /arena 对比方案／细节",
+    );
+    expect(parseSlashTaskInput("／task 写文档")?.pattern).toBe("solo");
+    expect(parseSlashTaskInput("／arena 对比 A／B")?.prompt).toBe("对比 A／B");
+    expect(groupModeForSlashCommand("／relay 接力排查")).toBe("relay");
+    expect(syncDraftPrefixForGroupMode("／arena 写测试", "relay")).toBe(
+      "/relay 写测试",
+    );
   });
 
   it("blocks remote sessions and missing workspace in confirm bar", () => {

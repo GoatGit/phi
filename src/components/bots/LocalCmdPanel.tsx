@@ -14,13 +14,13 @@ import { botsApi, type LocalCmdResult } from "@/lib/api/bots";
 import { cn } from "@/lib/utils";
 
 /**
- * 解析用户在输入框中显式提交的单行 `!命令`。
+ * 解析用户在输入框中显式提交的单行 `!命令`（兼容中文输入法全角 `！`）。
  * 严格拒绝多行文本（防止粘贴含 `!` 的日志或 Markdown 被误执行）与空命令。
  */
 export function parseExplicitLocalCommand(raw: string): string | null {
   if (!raw || raw.includes("\n") || raw.includes("\r")) return null;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("!")) return null;
+  if (!trimmed.startsWith("!") && !trimmed.startsWith("！")) return null;
   const cmd = trimmed.slice(1).trim();
   return cmd.length > 0 ? cmd : null;
 }
