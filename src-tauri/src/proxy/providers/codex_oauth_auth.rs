@@ -56,6 +56,37 @@ const TOKEN_REFRESH_BUFFER_MS: i64 = 60_000;
 /// OAuth token/device 端点的单请求超时。共享 HTTP client 默认 600s 超时是给
 /// 大模型流式响应用的，对认证请求过长；网络卡住时应尽快失败而非长时间阻塞。
 const OAUTH_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_OAUTH_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_OAUTH_ERROR_CHARS: usize = 512;
+
+fn format_oauth_error_body(raw: &str) -> String {
+    let redacted = crate::privacy::redact_error_message(raw);
+    let mut out = String::new();
+    for ch in redacted.chars().take(MAX_OAUTH_ERROR_CHARS) {
+        out.push(ch);
+    }
+    out
+}
+
+async fn read_oauth_bounded_bytes(response: reqwest::Response) -> Result<Vec<u8>, CodexOAuthError> {
+    crate::proxy::hyper_client::ProxyResponse::Reqwest(response)
+        .bytes_with_limit(MAX_OAUTH_RESPONSE_BYTES)
+        .await
+        .map(|b| b.to_vec())
+        .map_err(|err| match err {
+            crate::proxy::error::ProxyError::ResponseBodyTooLarge(_) => {
+                CodexOAuthError::ParseError("OAuth 响应超过大小限制".to_string())
+            }
+            other => CodexOAuthError::NetworkError(other.to_string()),
+        })
+}
+
+async fn read_oauth_error_text(response: reqwest::Response) -> String {
+    match read_oauth_bounded_bytes(response).await {
+        Ok(bytes) => format_oauth_error_body(&String::from_utf8_lossy(&bytes)),
+        Err(err) => err.to_string(),
+    }
+}
 
 /// Device Code 默认有效时长（秒），OpenAI 文档约定 15 分钟
 const DEVICE_CODE_DEFAULT_EXPIRES_IN: u64 = 900;
@@ -468,15 +499,14 @@ impl CodexOAuthManager {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            let text = read_oauth_error_text(response).await;
             return Err(CodexOAuthError::NetworkError(format!(
                 "Device Code 请求失败: {status} - {text}"
             )));
         }
 
-        let device: DeviceCodeResponse = response
-            .json()
-            .await
+        let bytes = read_oauth_bounded_bytes(response).await?;
+        let device: DeviceCodeResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CodexOAuthError::ParseError(e.to_string()))?;
 
         let interval = parse_interval(device.interval.as_ref());
@@ -600,15 +630,14 @@ impl CodexOAuthManager {
         }
 
         if !status.is_success() {
-            let text = poll_response.text().await.unwrap_or_default();
+            let text = read_oauth_error_text(poll_response).await;
             return Err(CodexOAuthError::TokenFetchFailed(format!(
                 "{status} - {text}"
             )));
         }
 
-        let success: DevicePollSuccess = poll_response
-            .json()
-            .await
+        let bytes = read_oauth_bounded_bytes(poll_response).await?;
+        let success: DevicePollSuccess = serde_json::from_slice(&bytes)
             .map_err(|e| CodexOAuthError::ParseError(e.to_string()))?;
 
         log::info!("[CodexOAuth] 用户已授权，正在换取 OAuth Token");
@@ -694,16 +723,14 @@ impl CodexOAuthManager {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            let text = read_oauth_error_text(response).await;
             return Err(CodexOAuthError::TokenFetchFailed(format!(
                 "Token 交换失败: {status} - {text}"
             )));
         }
 
-        response
-            .json()
-            .await
-            .map_err(|e| CodexOAuthError::ParseError(e.to_string()))
+        let bytes = read_oauth_bounded_bytes(response).await?;
+        serde_json::from_slice(&bytes).map_err(|e| CodexOAuthError::ParseError(e.to_string()))
     }
 
     /// 用 refresh_token 刷新 access_token
@@ -727,8 +754,12 @@ impl CodexOAuthManager {
 
         let status = response.status();
         if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            let refresh_error_code = extract_refresh_error_code(&text);
+            let raw = match read_oauth_bounded_bytes(response).await {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(err) => err.to_string(),
+            };
+            let refresh_error_code = extract_refresh_error_code(&raw);
+            let text = format_oauth_error_body(&raw);
             if status == reqwest::StatusCode::UNAUTHORIZED
                 || status == reqwest::StatusCode::FORBIDDEN
                 || matches!(

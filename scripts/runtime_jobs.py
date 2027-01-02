@@ -109,7 +109,8 @@ def checkout(root, folder, job_id):
            "GIT_NO_LAZY_FETCH": "1"}
     def git(*args):
         return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
-                               "-c", "core.fsmonitor=false", *args],
+                               "-c", "core.fsmonitor=false",
+                               "-c", "submodule.recurse=false", *args],
                               cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, check=True, timeout=60,
                               env=env).stdout.decode().strip()
@@ -125,6 +126,7 @@ def checkout(root, folder, job_id):
         check_cfg = subprocess.run(
             ["git", "-c", "core.hooksPath=" + os.devnull,
              "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false",
              "config", "--includes", "--get-regexp", driver_re],
             cwd=cwd_dir, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdout=subprocess.PIPE, timeout=10, env=env,
@@ -145,20 +147,24 @@ def checkout(root, folder, job_id):
         assert_no_drivers(target)
         subprocess.run(
             ["git", "-c", "core.hooksPath=" + os.devnull,
-             "-c", "core.fsmonitor=false", "checkout", "--quiet", "--force", "HEAD"],
+             "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false",
+             "checkout", "--quiet", "--force", "--no-recurse-submodules", "HEAD"],
             cwd=target, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdout=subprocess.PIPE, check=True, timeout=60, env=env,
         )
     except Exception:
         subprocess.run(
             ["git", "-c", "core.hooksPath=" + os.devnull,
-             "-c", "core.fsmonitor=false", "worktree", "remove", "--force", str(target)],
+             "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false", "worktree", "remove", "--force", str(target)],
             cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdout=subprocess.PIPE, timeout=15, env=env,
         )
         subprocess.run(
             ["git", "-c", "core.hooksPath=" + os.devnull,
-             "-c", "core.fsmonitor=false", "branch", "-D", branch],
+             "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false", "branch", "-D", branch],
             cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdout=subprocess.PIPE, timeout=15, env=env,
         )

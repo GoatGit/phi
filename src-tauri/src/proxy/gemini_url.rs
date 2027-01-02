@@ -19,7 +19,7 @@ pub fn normalize_gemini_model_id(model: &str) -> &str {
     trimmed.strip_prefix("models/").unwrap_or(trimmed)
 }
 
-fn percent_decode_once(input: &str) -> Result<String, String> {
+pub(super) fn percent_decode_once(input: &str) -> Result<String, String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
