@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
@@ -972,6 +972,23 @@ function InboundRoutingSection({
   const [saving, setSaving] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
+  const configRef = useRef<InboundRouteConfig>(config);
+  const saveSeqRef = useRef(0);
+  const inflightSavesRef = useRef(0);
+  const hasLocalWriteRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const applyConfig = (next: InboundRouteConfig) => {
+    configRef.current = next;
+    setConfig(next);
+  };
 
   const loadAll = async () => {
     try {
@@ -980,10 +997,13 @@ function InboundRoutingSection({
         botsApi.listBots().catch(() => []),
         botsApi.listGroups().catch(() => []),
       ]);
-      setStatus(st);
-      setConfig(st.config);
+      if (!mountedRef.current) return;
       setBots(bList);
       setGroups(gList);
+      if (!hasLocalWriteRef.current) {
+        setStatus(st);
+        applyConfig(st.config);
+      }
     } catch {
       // 忽略单测/无后端环境
     }
@@ -997,9 +1017,12 @@ function InboundRoutingSection({
     nextConfig: InboundRouteConfig,
     silent = false,
   ) => {
+    const reqSeq = ++saveSeqRef.current;
+    hasLocalWriteRef.current = true;
+    inflightSavesRef.current += 1;
     setSaving(true);
     try {
-      const prevConfig = config;
+      const prevConfig = configRef.current;
       const normalized: InboundRouteConfig = {
         ...nextConfig,
         secretToken:
@@ -1007,11 +1030,12 @@ function InboundRoutingSection({
             ? randomSecretToken()
             : nextConfig.secretToken,
       };
-      setConfig(normalized);
+      applyConfig(normalized);
       try {
         const next = await connectorsApi.inboundSave(normalized);
+        if (!mountedRef.current || saveSeqRef.current !== reqSeq) return;
         setStatus(next);
-        setConfig(next.config);
+        applyConfig(next.config);
         if (!silent) {
           toast.success(
             next.running
@@ -1024,21 +1048,30 @@ function InboundRoutingSection({
           );
         }
       } catch (innerError) {
-        setConfig(prevConfig);
+        if (mountedRef.current && saveSeqRef.current === reqSeq) {
+          applyConfig(prevConfig);
+        }
         throw innerError;
       }
     } catch (error) {
-      toast.error(extractErrorMessage(error));
+      if (mountedRef.current && saveSeqRef.current === reqSeq) {
+        toast.error(extractErrorMessage(error));
+      }
     } finally {
-      setSaving(false);
+      inflightSavesRef.current = Math.max(0, inflightSavesRef.current - 1);
+      if (mountedRef.current) {
+        setSaving(inflightSavesRef.current > 0);
+      }
     }
   };
 
   const toggleEnabled = () => {
-    void persistConfig({ ...config, enabled: !config.enabled }, false);
+    const current = configRef.current;
+    void persistConfig({ ...current, enabled: !current.enabled }, false);
   };
 
   const addQuickRule = (channel: InboundChannel) => {
+    const current = configRef.current;
     const defaultBotId = bots[0]?.id ?? "lead";
     const rule: InboundRouteRule = {
       id: `rule-${Date.now()}-${channel}`,
@@ -1048,19 +1081,21 @@ function InboundRoutingSection({
       workspaceRoot: null,
       enabled: true,
     };
-    void persistConfig({ ...config, routes: [...config.routes, rule] }, true);
+    void persistConfig({ ...current, routes: [...current.routes, rule] }, true);
   };
 
   const updateRule = (id: string, patch: Partial<InboundRouteRule>) => {
-    const routes = config.routes.map((r) =>
+    const current = configRef.current;
+    const routes = current.routes.map((r) =>
       r.id === id ? { ...r, ...patch } : r,
     );
-    void persistConfig({ ...config, routes }, true);
+    void persistConfig({ ...current, routes }, true);
   };
 
   const removeRule = (id: string) => {
-    const routes = config.routes.filter((r) => r.id !== id);
-    void persistConfig({ ...config, routes }, true);
+    const current = configRef.current;
+    const routes = current.routes.filter((r) => r.id !== id);
+    void persistConfig({ ...current, routes }, true);
   };
 
   return (
@@ -1321,9 +1356,9 @@ function InboundRoutingSection({
                     onChange={(e) => {
                       const nextPort =
                         Number(e.target.value.replace(/\D/g, "")) || 18765;
-                      setConfig((prev) => ({ ...prev, port: nextPort }));
+                      applyConfig({ ...configRef.current, port: nextPort });
                     }}
-                    onBlur={() => void persistConfig(config, true)}
+                    onBlur={() => void persistConfig(configRef.current, true)}
                     className="h-8 font-mono text-[12px]"
                   />
                 </div>
@@ -1336,7 +1371,10 @@ function InboundRoutingSection({
                       type="button"
                       onClick={() =>
                         void persistConfig(
-                          { ...config, secretToken: randomSecretToken() },
+                          {
+                            ...configRef.current,
+                            secretToken: randomSecretToken(),
+                          },
                           false,
                         )
                       }
@@ -1353,12 +1391,12 @@ function InboundRoutingSection({
                         zh ? "用于校验请求签名" : "Used to verify signatures"
                       }
                       onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
+                        applyConfig({
+                          ...configRef.current,
                           secretToken: e.target.value,
-                        }))
+                        })
                       }
-                      onBlur={() => void persistConfig(config, true)}
+                      onBlur={() => void persistConfig(configRef.current, true)}
                       className="h-8 pe-16 font-mono text-[12px]"
                     />
                     <span className="absolute end-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
