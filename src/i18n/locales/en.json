@@ -2421,6 +2421,8 @@
     "customUserAgentPresets": "Presets",
     "localProxyRequestOverrides": "Local proxy request overrides",
     "localProxyRequestOverridesInvalid": "Local proxy request overrides format error: {{error}}",
+    "authJsonInvalid": "Codex auth.json cannot be empty or invalid JSON",
+    "configJsonInvalid": "Gemini config JSON format is invalid",
     "localProxyHeaderOverrides": "Header overrides",
     "localProxyHeaderOverridesInvalidDetail": "Header overrides format error: {{error}}",
     "localProxyBodyOverrides": "Body overrides",

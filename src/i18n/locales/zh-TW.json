@@ -2421,6 +2421,8 @@
     "customUserAgentPresets": "預設",
     "localProxyRequestOverrides": "本地代理請求覆蓋",
     "localProxyRequestOverridesInvalid": "本地代理請求覆蓋格式錯誤：{{error}}",
+    "authJsonInvalid": "Codex auth.json 不能為空或格式無效",
+    "configJsonInvalid": "Gemini 設定 JSON 格式無效",
     "localProxyHeaderOverrides": "Header 覆蓋",
     "localProxyHeaderOverridesInvalidDetail": "Header 覆蓋格式錯誤：{{error}}",
     "localProxyBodyOverrides": "Body 覆蓋",
