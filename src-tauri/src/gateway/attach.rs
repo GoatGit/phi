@@ -236,7 +236,18 @@ async fn connect_selected(state: &AppState, app: &AppType, group_id: &str) -> Re
         .map_err(|error| error.to_string())?;
     // 切换失败时连原生配置和当前指针一起退回：优先用恢复后的旧 PHI 行重写，
     // 首连接则用尝试前的当前供应商；两者都没有时清除指针。
-    let rollback = |state: &AppState| {
+    let rollback = |state: &AppState, previous_pi_native: Option<&serde_json::Value>| {
+        if let Some(prev_native) = previous_pi_native {
+            if let Err(error) =
+                crate::pi_config::replace_pi_provider_if_present(&provider_id, prev_native)
+            {
+                log::warn!(
+                    "[GATEWAY] {} 接入失败后恢复 models.json 条目 {} 失败: {error}",
+                    app.as_str(),
+                    provider_id
+                );
+            }
+        }
         match &previous_provider {
             Some(previous) => {
                 let _ = state.db.save_provider(app.as_str(), previous);
@@ -271,8 +282,24 @@ async fn connect_selected(state: &AppState, app: &AppType, group_id: &str) -> Re
             let _ = state.db.clear_current_provider(app.as_str());
         }
     };
+    // Pi 的 switch 只合并原生配置、不重写 models.json；先把新令牌与模型写回文件，
+    // 并在后续 switch/remember 失败时用旧原生条目回滚。
+    let previous_pi_native = if *app == AppType::Pi {
+        match crate::pi_config::replace_pi_provider_if_present(
+            &provider.id,
+            &provider.settings_config,
+        ) {
+            Ok(prev) => prev,
+            Err(error) => {
+                rollback(state, None);
+                return Err(format!("写入 {} 路由配置失败: {error}", group_id));
+            }
+        }
+    } else {
+        None
+    };
     if let Err(error) = ProviderService::switch(state, app.clone(), &provider.id) {
-        rollback(state);
+        rollback(state, previous_pi_native.as_ref());
         return Err(format!("写入 {} 路由配置失败: {error}", group_id));
     }
     if let Err(error) = remember(
@@ -282,7 +309,7 @@ async fn connect_selected(state: &AppState, app: &AppType, group_id: &str) -> Re
             previous_values: Vec::new(),
         }),
     ) {
-        rollback(state);
+        rollback(state, previous_pi_native.as_ref());
         return Err(format!("保存 {} 接入状态失败: {error}", app.as_str()));
     }
     log::info!(
@@ -888,6 +915,67 @@ mod tests {
                 .and_then(|entry| entry.extra.get(ATTACHMENT_KEY)),
             Some(&serde_json::json!("corrupt")),
             "corrupt record must not be cleared on failed disconnect"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial]
+    async fn pi_reconnect_updates_models_json_and_db_provider() {
+        use crate::mode::controller::mode_tests::{
+            seed_gateway_group, state_without_providers, Home,
+        };
+        use std::fs;
+        let _home = Home::new();
+        let state = state_without_providers().await;
+        seed_gateway_group(&state, "pi", "m").await;
+        connect(&state, &AppType::Pi, "root", None)
+            .await
+            .expect("first pi connect");
+
+        let models_path = crate::pi_config::get_pi_models_path().expect("pi models path");
+        let id = apps::provider_id(&AppType::Pi);
+        let first_doc: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&models_path).expect("read models.json"))
+                .expect("parse models.json");
+        assert!(
+            first_doc["providers"][&id].to_string().contains("\"m\""),
+            "first connect should write m: {first_doc}"
+        );
+
+        // Update group to expose n instead of m, then reconnect.
+        let mut catalog = state.db.gateway_catalog().expect("catalog");
+        let group = catalog
+            .groups
+            .iter_mut()
+            .find(|g| g.id == "root")
+            .expect("root group");
+        group.members[0].model = "n".into();
+        state
+            .db
+            .save_gateway_catalog(catalog)
+            .expect("save updated catalog");
+
+        connect(&state, &AppType::Pi, "root", None)
+            .await
+            .expect("second pi connect");
+        let second_doc: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&models_path).expect("read models.json"))
+                .expect("parse models.json");
+        let entry_str = second_doc["providers"][&id].to_string();
+        assert!(
+            entry_str.contains("\"n\"") && !entry_str.contains("\"m\""),
+            "reconnect must update models.json to n, got: {entry_str}"
+        );
+        let db_row = state
+            .db
+            .get_provider_by_id(&id, "pi")
+            .expect("fetch pi row")
+            .expect("pi row exists");
+        let db_str = db_row.settings_config.to_string();
+        assert!(
+            db_str.contains("\"n\"") && !db_str.contains("\"m\""),
+            "DB row must retain n after switch, got: {db_str}"
         );
     }
 }
