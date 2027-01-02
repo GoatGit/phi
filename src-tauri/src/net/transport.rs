@@ -792,6 +792,45 @@ fn resolve_requested_workspace(
     Ok(Some(validated))
 }
 
+fn preflight_bot_invoke_workspace(
+    db: &Database,
+    remote_id: &str,
+    bot_id: &str,
+    is_real_bot: bool,
+    incoming_thread_id: Option<&str>,
+    explicit_bot_ws: bool,
+    requested_bot_ws: Option<&str>,
+) -> Result<(Option<String>, Option<String>), String> {
+    if is_real_bot {
+        if let Some(tid) = incoming_thread_id {
+            if let Ok(Some(t)) = db.get_bot_thread(tid) {
+                if t.target_kind == crate::bots::model::ThreadTargetKind::Bot
+                    && t.target_id == bot_id
+                {
+                    if t.workspace_root.is_some() {
+                        enforce_remote_workspace_permission(
+                            db,
+                            remote_id,
+                            t.workspace_root.as_deref(),
+                        )?;
+                    }
+                    let effective_ws = if explicit_bot_ws {
+                        requested_bot_ws.map(str::to_string)
+                    } else {
+                        t.workspace_root
+                            .or_else(|| requested_bot_ws.map(str::to_string))
+                    };
+                    enforce_remote_workspace_permission(db, remote_id, effective_ws.as_deref())?;
+                    return Ok((Some(tid.to_string()), effective_ws));
+                }
+            }
+        }
+    }
+    let effective_ws = requested_bot_ws.map(str::to_string);
+    enforce_remote_workspace_permission(db, remote_id, effective_ws.as_deref())?;
+    Ok((None, effective_ws))
+}
+
 fn peer_can_chat(db: &Database, remote_id: &str) -> bool {
     list_trusted_nodes(db)
         .into_iter()
@@ -2481,14 +2520,6 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 probe_bot.default_workspace.clone()
             };
 
-            if let Some(ref key) = request_id {
-                match check_or_reserve_idempotency(key, &req.id).await {
-                    Ok(Some(cached)) => return cached,
-                    Ok(None) => {}
-                    Err(in_flight) => return in_flight,
-                }
-            }
-
             let explicit_bot_ws_raw = req
                 .payload
                 .get("workspaceRoot")
@@ -2501,27 +2532,48 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let persisted_thread_id = if is_real_bot {
-                if let Some(tid) = incoming_thread_id {
-                    match db.get_bot_thread(tid) {
-                        Ok(Some(t))
-                            if t.target_kind == crate::bots::model::ThreadTargetKind::Bot
-                                && t.target_id == probe_bot.id =>
-                        {
-                            if explicit_bot_ws_raw.is_some()
-                                && t.workspace_root.as_deref() != requested_bot_ws.as_deref()
-                            {
-                                let _ =
-                                    db.mount_bot_thread_workspace(tid, requested_bot_ws.clone());
-                            }
-                            Some(tid.to_string())
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
+            let (matched_thread_id, effective_ws) = match preflight_bot_invoke_workspace(
+                db,
+                remote_id,
+                &probe_bot.id,
+                is_real_bot,
+                incoming_thread_id,
+                explicit_bot_ws_raw.is_some(),
+                requested_bot_ws.as_deref(),
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    return MeshResponse {
+                        id: req.id,
+                        ok: false,
+                        payload: json!({}),
+                        error: Some(e),
+                    };
                 }
-                .or_else(|| {
+            };
+
+            if let Some(ref key) = request_id {
+                match check_or_reserve_idempotency(key, &req.id).await {
+                    Ok(Some(cached)) => return cached,
+                    Ok(None) => {}
+                    Err(in_flight) => return in_flight,
+                }
+            }
+
+            let persisted_thread_id = if is_real_bot {
+                if let Some(tid) = matched_thread_id {
+                    if explicit_bot_ws_raw.is_some() {
+                        let current_ws = db
+                            .get_bot_thread(&tid)
+                            .ok()
+                            .flatten()
+                            .and_then(|t| t.workspace_root);
+                        if current_ws.as_deref() != requested_bot_ws.as_deref() {
+                            let _ = db.mount_bot_thread_workspace(&tid, requested_bot_ws.clone());
+                        }
+                    }
+                    Some(tid)
+                } else {
                     let title: String = prompt.trim().chars().take(28).collect();
                     db.create_bot_thread(
                         crate::bots::model::ThreadTargetKind::Bot,
@@ -2531,7 +2583,7 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     )
                     .ok()
                     .map(|t| t.id)
-                })
+                }
             } else {
                 None
             };
@@ -2581,34 +2633,23 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
             let outcome = if early_cancelled {
                 None
             } else {
-                let effective_ws = persisted_thread_id
-                    .as_deref()
-                    .and_then(|tid| db.get_bot_thread(tid).ok().flatten())
-                    .and_then(|t| t.workspace_root)
-                    .or_else(|| requested_bot_ws.clone());
-                if let Err(e) =
-                    enforce_remote_workspace_permission(db, remote_id, effective_ws.as_deref())
-                {
-                    Some(Err(e))
-                } else {
-                    let allow_writes = peer_can_tasks(db, remote_id);
-                    let invoke_fut = crate::bots::engine::invoke_bot_chat_for_remote(
-                        &app_handle,
-                        &probe_bot,
-                        &effective_system,
-                        prompt,
-                        persisted_thread_id.as_deref(),
-                        effective_ws.as_deref(),
-                        allow_writes,
-                    );
-                    if let Some(rx) = cancel_rx {
-                        tokio::select! {
-                            res = invoke_fut => Some(res),
-                            Ok(()) = rx => None,
-                        }
-                    } else {
-                        Some(invoke_fut.await)
+                let allow_writes = peer_can_tasks(db, remote_id);
+                let invoke_fut = crate::bots::engine::invoke_bot_chat_for_remote(
+                    &app_handle,
+                    &probe_bot,
+                    &effective_system,
+                    prompt,
+                    persisted_thread_id.as_deref(),
+                    effective_ws.as_deref(),
+                    allow_writes,
+                );
+                if let Some(rx) = cancel_rx {
+                    tokio::select! {
+                        res = invoke_fut => Some(res),
+                        Ok(()) = rx => None,
                     }
+                } else {
+                    Some(invoke_fut.await)
                 }
             };
             if let Some(ref k) = run_key {
@@ -6051,6 +6092,126 @@ mod tests {
             resolve_requested_workspace(&db, peer_id, None, None).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn bot_invoke_preflight_blocks_chat_only_peer_on_workspace_thread() {
+        let db = Database::memory().expect("mem db");
+        let peer_id = "chat-only-peer";
+        crate::net::trust::upsert_trusted_node(
+            &db,
+            crate::net::protocol::TrustedNode {
+                node_id: peer_id.into(),
+                display_name: "phone".into(),
+                platform: "ios".into(),
+                paired_at_ms: 0,
+                permissions: crate::net::protocol::NodePermissions {
+                    chat: true,
+                    tasks: false,
+                    connectors: false,
+                    terminal: false,
+                },
+                last_seen_ms: None,
+                last_rtt_ms: None,
+                last_path: None,
+            },
+        )
+        .expect("upsert");
+
+        let thread = db
+            .create_bot_thread(
+                crate::bots::model::ThreadTargetKind::Bot,
+                "bot-1",
+                Some("ws thread".into()),
+                Some("/tmp/secret-ws".into()),
+            )
+            .expect("create thread");
+
+        let err = preflight_bot_invoke_workspace(
+            &db,
+            peer_id,
+            "bot-1",
+            true,
+            Some(&thread.id),
+            false,
+            None,
+        )
+        .expect_err("chat-only peer must be rejected before mutating thread or inserting message");
+        assert_eq!(err, "permission-denied:tasks");
+        assert!(
+            db.list_bot_messages(&thread.id)
+                .expect("list messages")
+                .is_empty(),
+            "no message may be persisted when permission check fails"
+        );
+        assert_eq!(
+            db.get_bot_thread(&thread.id)
+                .expect("get thread")
+                .expect("thread exists")
+                .workspace_root
+                .as_deref(),
+            Some("/tmp/secret-ws")
+        );
+
+        // Chat-only peer attempting to unmount an existing workspace-bound thread must also fail.
+        let err_unmount = preflight_bot_invoke_workspace(
+            &db,
+            peer_id,
+            "bot-1",
+            true,
+            Some(&thread.id),
+            true,
+            None,
+        )
+        .expect_err("chat-only peer must not unmount workspace-bound thread");
+        assert_eq!(err_unmount, "permission-denied:tasks");
+
+        // Tasks-enabled peer is allowed and resolves the existing workspace.
+        let task_peer = "task-peer";
+        crate::net::trust::upsert_trusted_node(
+            &db,
+            crate::net::protocol::TrustedNode {
+                node_id: task_peer.into(),
+                display_name: "laptop".into(),
+                platform: "macos".into(),
+                paired_at_ms: 0,
+                permissions: crate::net::protocol::NodePermissions {
+                    chat: true,
+                    tasks: true,
+                    connectors: false,
+                    terminal: false,
+                },
+                last_seen_ms: None,
+                last_rtt_ms: None,
+                last_path: None,
+            },
+        )
+        .expect("upsert task peer");
+        let (matched_tid, eff_ws) = preflight_bot_invoke_workspace(
+            &db,
+            task_peer,
+            "bot-1",
+            true,
+            Some(&thread.id),
+            false,
+            None,
+        )
+        .expect("task peer allowed");
+        assert_eq!(matched_tid.as_deref(), Some(thread.id.as_str()));
+        assert_eq!(eff_ws.as_deref(), Some("/tmp/secret-ws"));
+
+        // Non-real bot fallback workspace must also be rejected for chat-only peer.
+        let err_probe = preflight_bot_invoke_workspace(
+            &db,
+            peer_id,
+            "probe",
+            false,
+            None,
+            false,
+            Some("/tmp/secret-ws"),
+        )
+        .expect_err("chat-only peer must not invoke non-real bot with default workspace");
+        assert_eq!(err_probe, "permission-denied:tasks");
     }
 
     #[test]
