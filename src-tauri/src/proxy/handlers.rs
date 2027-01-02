@@ -2984,6 +2984,16 @@ async fn handle_gemini_for_app(
 ) -> Result<axum::response::Response, ProxyError> {
     let (parts, req_body) = request.into_parts();
     let method = parts.method.clone();
+    if !matches!(
+        method,
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::POST
+    ) {
+        return Ok(axum::response::Response::builder()
+            .status(axum::http::StatusCode::METHOD_NOT_ALLOWED)
+            .header(axum::http::header::ALLOW, "GET, HEAD, POST")
+            .body(axum::body::Body::empty())
+            .expect("static 405 response"));
+    }
     let headers = parts.headers;
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
