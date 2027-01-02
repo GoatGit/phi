@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.10/">2.0.10</a><time datetime="2027-01-02">2027-01-02</time></h2>
+          <ul>
+            <li>优化侧栏信息层级：群组（本地与远端）置顶并默认展开，Lead（群主）紧贴群组下方常驻，其余单聊与远端 Bots 默认折叠（状态持久化到 localStorage，无群组时自动展开，且折叠态保留当前选中或运行/待确认/错误状态的 Bot 可见），四语种标题同步更新为「群组与 Bots」。</li>
+            <li>统一输入框选择器体验：将「底层引擎 → 模型 → 推理等级」整合为单个连续面板，配置期间保持不自动关闭；新增 Antigravity 模型变体聚合（`Low/Medium/High/XHigh/Max`），自动将档位按钮映射到对应原生变体模型名并消除过期角标冲突。</li>
+            <li>兼容中文输入法全角触发前缀：输入框识别开头全角 `！`（本地 `!命令`）、`／`（斜杠命令与斜杠菜单）和 `＠`（点名选择器，选中后写回半角 `@&lt;id&gt; `），且不改写命令或正文参数内容。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.10/">查看完整条目 →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.9/">2.0.9</a><time datetime="2027-01-02">2027-01-02</time></h2>
           <ul>
             <li>新增对话与协作能力（Discussions #127-#130）：输入框支持 !命令 本地直跑并回传输出，多 Bot 协同新增 Worker 提问未回复去重提醒，支持无项目一键速聊与稍后提醒/标记完成，强化附件原件快照保护；统一 Bot 对话与路由组配置并支持 Antigravity/Gemini 订阅路由。</li>

@@ -1,5 +1,29 @@
 [
   {
+    "version": "2.0.10",
+    "date": "2027-01-02",
+    "items": {
+      "zh": [
+        "优化侧栏信息层级：群组（本地与远端）置顶并默认展开，Lead（群主）紧贴群组下方常驻，其余单聊与远端 Bots 默认折叠（状态持久化到 localStorage，无群组时自动展开，且折叠态保留当前选中或运行/待确认/错误状态的 Bot 可见），四语种标题同步更新为「群组与 Bots」。",
+        "统一输入框选择器体验：将「底层引擎 → 模型 → 推理等级」整合为单个连续面板，配置期间保持不自动关闭；新增 Antigravity 模型变体聚合（`Low/Medium/High/XHigh/Max`），自动将档位按钮映射到对应原生变体模型名并消除过期角标冲突。",
+        "兼容中文输入法全角触发前缀：输入框识别开头全角 `！`（本地 `!命令`）、`／`（斜杠命令与斜杠菜单）和 `＠`（点名选择器，选中后写回半角 `@<id> `），且不改写命令或正文参数内容。",
+        "加固只读对话与记忆写入安全：`invoke_bot_chat_readonly` 禁用 MCP 连接器暴露；修复 `append_dual_memory_in`，避免误创建/改写 `persona.md` 或在 `memory.md` 不可读时将其覆盖。"
+      ],
+      "en": [
+        "Reordered sidebar to prioritize groups: local and remote groups appear first and expanded, Lead stays pinned directly below groups, and remaining single/remote bots collapse by default (persisted in localStorage, auto-expanded when there are no groups, while keeping selected, running, awaiting_user, or error bots visible); updated the heading to 'Groups & Bots' across all 4 locales.",
+        "Unified the composer engine, model, and reasoning effort selector into a single continuous panel that stays open while configuring; added Antigravity effort-variant grouping (Low/Medium/High/XHigh/Max) that maps effort buttons to native variant model names and eliminates stale effort badges.",
+        "Supported full-width Chinese IME prefixes for composer triggers: leading full-width `！` (local `!command`), `／` (slash commands and menu), and `＠` (mention picker, written back as ASCII `@<id> `), without mutating command or prompt argument bodies.",
+        "Hardened read-only chat and dual-memory writes: disabled MCP connector exposure in `invoke_bot_chat_readonly`, and prevented `append_dual_memory_in` from touching `persona.md` or overwriting unreadable `memory.md`."
+      ],
+      "ja": [
+        "サイドバーの表示順を改善：ローカル/遠隔グループを先頭に展開表示し、Lead をグループ直下に常駐させ、その他の単体/遠隔 Bot を既定で折りたたみ表示に変更（localStorage 保存、グループ 0 件時は自動展開、選択中や実行中・確認待ち・エラー状態の Bot は常時表示）。4 言語の見出しを「グループと Bots」に更新。",
+        "入力欄の「エンジン → モデル → 推論レベル」選択を単一パネルに統合し、操作中も閉じないよう改善。Antigravity の推論レベル付きバリアントモデル（Low/Medium/High/XHigh/Max）を集約し、ボタン選択をネイティブ名へ自動マッピング。",
+        "入力欄のトリガーで全角接頭辞に対応：先頭の全角 `！`（ローカル `!コマンド`）、`／`（スラッシュコマンド・メニュー）、`＠`（メンション選択、確定後は半角 `@<id> `）を認識し、引数や本文は変更しません。",
+        "読取専用チャットと二重メモリ書込を強化：`invoke_bot_chat_readonly` で MCP コネクタ公開を無効化し、`append_dual_memory_in` が `persona.md` に触れたり読取不能な `memory.md` を上書きしたりしないよう修正。"
+      ]
+    }
+  },
+  {
     "version": "2.0.9",
     "date": "2027-01-02",
     "items": {

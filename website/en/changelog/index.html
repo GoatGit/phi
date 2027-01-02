@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.10/">2.0.10</a><time datetime="2027-01-02">2027-01-02</time></h2>
+          <ul>
+            <li>Reordered sidebar to prioritize groups: local and remote groups appear first and expanded, Lead stays pinned directly below groups, and remaining single/remote bots collapse by default (persisted in localStorage, auto-expanded when there are no groups, while keeping selected, running, awaiting_user, or error bots visible); updated the heading to &#x27;Groups &amp; Bots&#x27; across all 4 locales.</li>
+            <li>Unified the composer engine, model, and reasoning effort selector into a single continuous panel that stays open while configuring; added Antigravity effort-variant grouping (Low/Medium/High/XHigh/Max) that maps effort buttons to native variant model names and eliminates stale effort badges.</li>
+            <li>Supported full-width Chinese IME prefixes for composer triggers: leading full-width `！` (local `!command`), `／` (slash commands and menu), and `＠` (mention picker, written back as ASCII `@&lt;id&gt; `), without mutating command or prompt argument bodies.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.10/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.9/">2.0.9</a><time datetime="2027-01-02">2027-01-02</time></h2>
           <ul>
             <li>Added chat and collaboration features (Discussions #127-#130): !command local execution in composer, deduplicated worker-waiting reminders, projectless quick chat with snooze/done states, and attachment original snapshot protection; unified bot routing with app route groups and enabled subscription suppliers for Antigravity/Gemini.</li>

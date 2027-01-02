@@ -1,0 +1,33 @@
+{
+  "version": "2.0.10",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "侧栏改为群组优先并默认折叠其余 Bots，保留 Lead 常驻",
+      "zh-TW": "側欄改為群組優先並預設摺疊其餘 Bots，保留 Lead 常駐",
+      "en": "Reordered sidebar to show groups first and collapse other bots by default",
+      "ja": "サイドバーをグループ優先にし、他 Bot を既定で折りたたみ表示に"
+    },
+    {
+      "type": "improve",
+      "zh": "输入框引擎·模型·推理等级合一面板，支持变体模型聚合映射",
+      "zh-TW": "輸入框引擎·模型·推理等級合一面板，支援變體模型聚合映射",
+      "en": "Unified engine, model, and effort picker with variant model grouping",
+      "ja": "入力欄のエンジン・モデル・推論選択を統合し、バリアント集約に対応"
+    },
+    {
+      "type": "fix",
+      "zh": "输入法全角 ！、／、＠ 前缀自动兼容触发对应命令与点名",
+      "zh-TW": "輸入法全形 ！、／、＠ 前綴自動相容觸發對應指令與點名",
+      "en": "Supported full-width IME prefixes for !, /, and @ composer triggers",
+      "ja": "全角の ！・／・＠ 接頭辞でのコマンド・メンション起動に対応"
+    },
+    {
+      "type": "fix",
+      "zh": "加固只读对话 MCP 隔离，避免双记忆误写 persona 或覆盖异常文件",
+      "zh-TW": "加固唯讀對話 MCP 隔離，避免雙記憶誤寫 persona 或覆蓋異常檔案",
+      "en": "Isolated MCP connectors in read-only chat and guarded dual-memory writes",
+      "ja": "読取専用チャットの MCP 分離と二重メモリ書込の保護を強化"
+    }
+  ]
+}
