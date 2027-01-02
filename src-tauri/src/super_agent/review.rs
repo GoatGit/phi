@@ -1484,23 +1484,53 @@ fn context_snippet(
     if around == 0 || note.line <= 0 {
         return None;
     }
-    let rel = Path::new(&note.file);
+    let rel_str = note.file.trim().replace('\\', "/");
+    if rel_str.is_empty() {
+        return None;
+    }
+    let rel = Path::new(&rel_str);
     if rel.is_absolute()
-        || rel.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir | std::path::Component::RootDir
-            )
+        || rel.components().any(|c| match c {
+            Component::Normal(part) => part.to_string_lossy().eq_ignore_ascii_case(".git"),
+            Component::CurDir => false,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => true,
         })
     {
         return None;
     }
+    let joined = tree.join(rel);
+    if !std::fs::symlink_metadata(&joined)
+        .ok()?
+        .file_type()
+        .is_file()
+    {
+        return None;
+    }
     let real_tree = std::fs::canonicalize(tree).ok()?;
-    let real_path = std::fs::canonicalize(tree.join(rel)).ok()?;
+    let real_path = std::fs::canonicalize(&joined).ok()?;
     if !real_path.starts_with(&real_tree) {
         return None;
     }
-    let content = std::fs::read_to_string(real_path).ok()?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts.open(&real_path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_VIEW_BYTES as u64 {
+        return None;
+    }
+    let mut raw = Vec::new();
+    file.take((MAX_FILE_VIEW_BYTES + 1) as u64)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if raw.len() > MAX_FILE_VIEW_BYTES {
+        return None;
+    }
+    let content = String::from_utf8(raw).ok()?;
     let lines: Vec<&str> = content.lines().collect();
     let target = usize::try_from(note.line).ok()?;
     if target == 0 || target > lines.len() {
@@ -2217,6 +2247,55 @@ mod tests {
             assert!(
                 validate_safe_branch_name(bad).is_err(),
                 "expected branch name {bad:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn context_snippet_blocks_git_symlink_and_oversized_file() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(temp.path().join(".git")).expect("mkdir .git");
+        std::fs::write(temp.path().join(".git/config"), "[core]\n\tbare = false\n")
+            .expect("write .git/config");
+        std::fs::write(
+            temp.path().join("huge.rs"),
+            "fn line() {}\n".repeat((MAX_FILE_VIEW_BYTES / 10) + 100),
+        )
+        .expect("write huge");
+
+        let make_note = |file: &str| crate::super_agent::model::ReviewNote {
+            id: "n1".into(),
+            root: "/repo".into(),
+            task_id: "TASK-1".into(),
+            file: file.into(),
+            line: 1,
+            side: "new".into(),
+            text: "check".into(),
+            created_at: 1,
+            updated_at: 1,
+            sent: false,
+        };
+
+        assert_eq!(
+            context_snippet(Some(temp.path()), &make_note(".git/config"), 1),
+            None
+        );
+        assert_eq!(
+            context_snippet(Some(temp.path()), &make_note(".GIT/config"), 1),
+            None
+        );
+        assert_eq!(
+            context_snippet(Some(temp.path()), &make_note("huge.rs"), 1),
+            None
+        );
+        #[cfg(unix)]
+        {
+            std::fs::write(temp.path().join("real.rs"), "pub fn secret() {}\n").expect("real");
+            std::os::unix::fs::symlink(temp.path().join("real.rs"), temp.path().join("link.rs"))
+                .expect("symlink");
+            assert_eq!(
+                context_snippet(Some(temp.path()), &make_note("link.rs"), 1),
+                None
             );
         }
     }

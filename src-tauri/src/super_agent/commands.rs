@@ -730,8 +730,13 @@ pub(crate) fn draft_review_delivery(
 ) -> Result<crate::super_agent::review::DeliveryDraft, String> {
     let workspace = crate::tasks::commands::open_in(db, root)?;
     let detail = crate::tasks::repository::read(&workspace, task_id).map_err(|e| e.to_string())?;
+    let owned_wt = detail
+        .task
+        .worktree
+        .as_deref()
+        .filter(|wt| crate::super_agent::worktree::owns_path(root, wt));
     let diff = crate::super_agent::review::run_diff(
-        detail.task.worktree.as_deref(),
+        owned_wt,
         detail.task.base.as_deref(),
         &detail.task.file,
     );
@@ -984,7 +989,12 @@ pub(crate) fn send_review(
         notes.len()
     )];
     // 带上该行附近三行：智能体看见的是自己写的那段代码，而不是一个行号。
-    let tree = detail.task.worktree.as_deref().map(std::path::Path::new);
+    let tree = detail
+        .task
+        .worktree
+        .as_deref()
+        .filter(|wt| crate::super_agent::worktree::owns_path(root, wt))
+        .map(std::path::Path::new);
     lines.extend(crate::super_agent::review::feedback_lines_with_context(
         tree, &notes, 3,
     ));
