@@ -1571,6 +1571,7 @@ export function BotChatPage({
   );
 
   const handleClearOtherThreads = useCallback(async () => {
+    const seq = targetSeqRef.current;
     const keepId = activeThreadIdRef.current;
     const otherIds = threadsRef.current
       .filter((th) => th.id !== keepId)
@@ -1583,11 +1584,14 @@ export function BotChatPage({
         attachmentsByThread.delete(id);
       }
       persistDrafts(draftsByThread);
+      if (targetSeqRef.current !== seq) return;
       setThreads((prev) => prev.filter((th) => th.id === keepId));
       setConfirmClearOtherThreads(false);
       toast.success(`已清理 ${deleted} 个历史话题`);
     } catch (err) {
-      toast.error(String(err));
+      if (targetSeqRef.current === seq) {
+        toast.error(String(err));
+      }
     }
   }, []);
 

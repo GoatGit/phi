@@ -186,4 +186,106 @@ describe("BotChatPage cross-target thread race", () => {
     await user.click(screen.getByRole("button", { name: "话题" }));
     expect(screen.queryByText("A 的新话题-串台")).not.toBeInTheDocument();
   });
+
+  it("ignores stale deleteThreads result after switching from Bot A to Bot B", async () => {
+    const user = userEvent.setup();
+    const threadA2: BotThread = {
+      id: "th-a2",
+      targetKind: "bot",
+      targetId: "bot-a",
+      title: "A 的第二话题",
+      workspaceRoot: null,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const threadA3: BotThread = {
+      id: "th-a3",
+      targetKind: "bot",
+      targetId: "bot-a",
+      title: "A 的第三话题",
+      workspaceRoot: null,
+      createdAt: -1,
+      updatedAt: -1,
+    };
+    const threadB2: BotThread = {
+      id: "th-b2",
+      targetKind: "bot",
+      targetId: "bot-b",
+      title: "B 的第二个话题",
+      workspaceRoot: null,
+      createdAt: 2,
+      updatedAt: 2,
+    };
+
+    vi.spyOn(botsApi, "listThreads").mockImplementation(async (_kind, id) => {
+      return id === "bot-a"
+        ? [threadA1, threadA2, threadA3]
+        : [threadB1, threadB2];
+    });
+    vi.spyOn(botsApi, "listMessages").mockImplementation(async (threadId) => {
+      if (threadId === "th-a1") return [msgA];
+      if (threadId === "th-b1") return [msgB];
+      return [];
+    });
+
+    let resolveDelete!: (value: number) => void;
+    vi.spyOn(botsApi, "deleteThreads").mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+
+    const { rerender } = render(
+      wrap(
+        <BotChatPage
+          targetKind="bot"
+          bot={botA}
+          group={null}
+          allBots={[botA, botB]}
+          workspaces={[]}
+          onEditBot={vi.fn()}
+          onEditGroup={vi.fn()}
+        />,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("A 的历史消息")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "话题" }));
+    await user.click(await screen.findByText("清理其余 2 个话题"));
+    await user.click(await screen.findByText("确认清理其余 2 个话题？"));
+    await waitFor(() => {
+      expect(botsApi.deleteThreads).toHaveBeenCalledWith(["th-a2", "th-a3"]);
+    });
+
+    // 在 deleteThreads 返回前切换到 Bot B（拥有 2 个话题）
+    rerender(
+      wrap(
+        <BotChatPage
+          targetKind="bot"
+          bot={botB}
+          group={null}
+          allBots={[botA, botB]}
+          workspaces={[]}
+          onEditBot={vi.fn()}
+          onEditGroup={vi.fn()}
+        />,
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("B 的重要消息")).toBeInTheDocument();
+    });
+
+    // Bot A 的 deleteThreads 迟到返回：不得清空 Bot B 的话题列表
+    await act(async () => {
+      resolveDelete(1);
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText("B 的当前话题")).toBeInTheDocument();
+    expect(screen.getByText("B 的第二个话题")).toBeInTheDocument();
+  });
 });
