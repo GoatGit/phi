@@ -1359,20 +1359,6 @@ mod base_behind_remote_tests {
     }
 }
 
-fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
-    if let Ok(meta) = std::fs::symlink_metadata(target) {
-        if meta.file_type().is_symlink() {
-            return Err("worktree-symlink-escape".into());
-        }
-    }
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    std::fs::copy(source, target)
-        .map(|_| ())
-        .map_err(|error| format!("worktree-copy-failed:{error}"))
-}
-
 fn validate_rel_worktree_path(rel: &Path) -> Result<(), String> {
     if rel.as_os_str().is_empty()
         || rel.is_absolute()
@@ -1390,14 +1376,21 @@ fn validate_rel_worktree_path(rel: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_file_in_worktree(source: &Path, worktree: &Path, rel: &Path) -> Result<(), String> {
+/// 逐段校验工作树内相对路径不包含任何符号链接组件，确保规范化父/目标目录仍位于工作树内。
+fn prepare_worktree_target(
+    worktree: &Path,
+    rel: &Path,
+    create_leaf_dir: bool,
+) -> Result<(PathBuf, PathBuf), String> {
     validate_rel_worktree_path(rel)?;
     let wt_canon =
         std::fs::canonicalize(worktree).map_err(|error| format!("worktree-copy-failed:{error}"))?;
 
-    // Reject any symlink component along the relative path inside the worktree.
     let mut cur = wt_canon.clone();
-    let components: Vec<_> = rel.components().collect();
+    let components: Vec<_> = rel
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .collect();
     if components.is_empty() {
         return Err("invalid-card-path".into());
     }
@@ -1408,12 +1401,12 @@ fn copy_file_in_worktree(source: &Path, worktree: &Path, rel: &Path) -> Result<(
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err("worktree-symlink-escape".into());
             }
-            Ok(meta) if !is_last && !meta.is_dir() => {
+            Ok(meta) if (!is_last || create_leaf_dir) && !meta.is_dir() => {
                 return Err("worktree-copy-failed:parent-not-dir".into());
             }
             Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                if !is_last {
+                if !is_last || create_leaf_dir {
                     std::fs::create_dir(&cur)
                         .map_err(|error| format!("worktree-copy-failed:{error}"))?;
                 }
@@ -1430,15 +1423,34 @@ fn copy_file_in_worktree(source: &Path, worktree: &Path, rel: &Path) -> Result<(
     if !parent_canon.starts_with(&wt_canon) {
         return Err("worktree-symlink-escape".into());
     }
-    let file_name = cur
+    let leaf_name = cur
         .file_name()
         .ok_or_else(|| "invalid-card-path".to_string())?;
-    let target = parent_canon.join(file_name);
+    let target = parent_canon.join(leaf_name);
     if let Ok(meta) = std::fs::symlink_metadata(&target) {
         if meta.file_type().is_symlink() {
             return Err("worktree-symlink-escape".into());
         }
+        if create_leaf_dir && !meta.is_dir() {
+            return Err("worktree-copy-failed:parent-not-dir".into());
+        }
     }
+    if create_leaf_dir {
+        let target_canon = std::fs::canonicalize(&target)
+            .map_err(|error| format!("worktree-copy-failed:{error}"))?;
+        if !target_canon.starts_with(&wt_canon) {
+            return Err("worktree-symlink-escape".into());
+        }
+        return Ok((parent_canon, target_canon));
+    }
+    Ok((parent_canon, target))
+}
+
+fn copy_file_in_worktree(source: &Path, worktree: &Path, rel: &Path) -> Result<(), String> {
+    let (parent_canon, target) = prepare_worktree_target(worktree, rel, false)?;
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| "invalid-card-path".to_string())?;
 
     let tmp_name = format!(
         ".{}.tmp-{}",
@@ -1540,9 +1552,13 @@ fn resolve_inside_repo(repo: &Path, relative: &Path) -> Result<PathBuf, String> 
     Ok(real_source)
 }
 
-fn copy_dir_recursive(repo_real: &Path, source: &Path, target: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(target)
-        .map_err(|error| format!("copy-dir-create:{}:{error}", target.display()))?;
+fn copy_dir_recursive(
+    repo_real: &Path,
+    source: &Path,
+    worktree: &Path,
+    rel: &Path,
+) -> Result<(), String> {
+    let (_, _) = prepare_worktree_target(worktree, rel, true)?;
     for entry in std::fs::read_dir(source)
         .map_err(|error| format!("copy-dir-read:{}:{error}", source.display()))?
     {
@@ -1560,29 +1576,33 @@ fn copy_dir_recursive(repo_real: &Path, source: &Path, target: &Path) -> Result<
         if !real_entry.starts_with(repo_real) {
             return Err(format!("source-outside-repo:{}", entry_path.display()));
         }
-        let dest = target.join(entry.file_name());
+        let dest_rel = rel.join(entry.file_name());
         if real_entry.is_dir() {
-            copy_dir_recursive(repo_real, &real_entry, &dest)?;
+            copy_dir_recursive(repo_real, &real_entry, worktree, &dest_rel)?;
         } else {
-            copy_file(&real_entry, &dest)?;
+            copy_file_in_worktree(&real_entry, worktree, &dest_rel)?;
         }
     }
     Ok(())
 }
 
-fn create_dir_symlink(source: &Path, target: &Path) -> Result<(), String> {
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("symlink-parent:{}:{error}", parent.display()))?;
+fn create_dir_symlink(source: &Path, worktree: &Path, rel: &Path) -> Result<(), String> {
+    let (_, target) = prepare_worktree_target(worktree, rel, false)?;
+    if std::fs::symlink_metadata(&target).is_ok() {
+        log::debug!(
+            "worktree symlink skipped (target exists) path={}",
+            target.display()
+        );
+        return Ok(());
     }
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(source, target)
+        std::os::unix::fs::symlink(source, &target)
             .map_err(|error| format!("symlink-failed:{}:{error}", target.display()))
     }
     #[cfg(windows)]
     {
-        std::os::windows::fs::symlink_dir(source, target)
+        std::os::windows::fs::symlink_dir(source, &target)
             .map_err(|error| format!("symlink-failed:{}:{error}", target.display()))
     }
 }
@@ -1721,9 +1741,8 @@ fn setup_env(repo: &Path, tree: &Path, branch: &str, task_id: &str) -> Result<()
     for raw in &config.copy_files {
         let rel = validate_relative_path(raw)?;
         let real_source = resolve_inside_repo(repo, &rel)?;
-        let target = tree.join(&rel);
         if real_source.is_dir() {
-            copy_dir_recursive(&repo_real, &real_source, &target)?;
+            copy_dir_recursive(&repo_real, &real_source, tree, &rel)?;
         } else {
             copy_file_in_worktree(&real_source, tree, &rel)?;
         }
@@ -1735,15 +1754,7 @@ fn setup_env(repo: &Path, tree: &Path, branch: &str, task_id: &str) -> Result<()
         if !real_source.is_dir() {
             return Err(format!("symlink-source-not-dir:{}", rel.display()));
         }
-        let target = tree.join(&rel);
-        if std::fs::symlink_metadata(&target).is_ok() {
-            log::debug!(
-                "worktree symlink skipped (target exists) path={}",
-                target.display()
-            );
-            continue;
-        }
-        create_dir_symlink(&real_source, &target)?;
+        create_dir_symlink(&real_source, tree, &rel)?;
     }
 
     let envs = hook_environment(repo, tree, branch, task_id);
@@ -2280,6 +2291,75 @@ mod tests {
             std::fs::read_to_string(external_dir.join("task-1.md")).unwrap(),
             "KEEP_DIR\n",
             "symlinked parent dir must not overwrite external target"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn setup_env_blocks_symlink_escape_for_dir_copy_and_nested_symlink_dir() {
+        let temp = repo();
+        let ext_copy_dir = tempfile::tempdir().expect("ext copy");
+        let ext_symlink_dir = tempfile::tempdir().expect("ext symlink");
+
+        // Create a branch where `configs` and `shared` are symlinks pointing outside the worktree.
+        assert!(git(temp.path(), &["checkout", "-b", "untrusted"])
+            .expect("checkout")
+            .status
+            .success());
+        std::os::unix::fs::symlink(ext_copy_dir.path(), temp.path().join("configs"))
+            .expect("symlink configs");
+        std::os::unix::fs::symlink(ext_symlink_dir.path(), temp.path().join("shared"))
+            .expect("symlink shared");
+        assert!(git(temp.path(), &["add", "configs", "shared"])
+            .expect("add")
+            .status
+            .success());
+        assert!(git(temp.path(), &["commit", "-m", "add symlink traps"])
+            .expect("commit")
+            .status
+            .success());
+
+        // Return to main and place real ignored config/cache dirs plus `.phi/worktree.yml`.
+        assert!(git(temp.path(), &["checkout", "main"])
+            .expect("checkout main")
+            .status
+            .success());
+        std::fs::create_dir_all(temp.path().join("configs")).expect("mkdir configs");
+        std::fs::write(temp.path().join("configs/item.txt"), "SECRET_CFG").expect("write item");
+        std::fs::create_dir_all(temp.path().join("shared/cache")).expect("mkdir shared/cache");
+        std::fs::create_dir_all(temp.path().join(".phi")).expect("mkdir .phi");
+        std::fs::write(
+            temp.path().join(".phi/worktree.yml"),
+            "copyFiles:\n  - configs\n",
+        )
+        .expect("write yml");
+
+        let root = temp.path().to_string_lossy().into_owned();
+        let err_copy = ensure_from_source(&root, "TASK-DIR-COPY", Some("untrusted"), None, None)
+            .expect_err("directory copyFiles must reject symlink target");
+        assert!(err_copy.contains("worktree-symlink-escape"), "{err_copy}");
+        assert_eq!(
+            std::fs::read_dir(ext_copy_dir.path())
+                .expect("read ext copy")
+                .count(),
+            0,
+            "external copy target must remain untouched"
+        );
+
+        std::fs::write(
+            temp.path().join(".phi/worktree.yml"),
+            "symlinkDirs:\n  - shared/cache\n",
+        )
+        .expect("write symlink yml");
+        let err_sym = ensure_from_source(&root, "TASK-NESTED-SYM", Some("untrusted"), None, None)
+            .expect_err("nested symlinkDirs must reject symlink parent");
+        assert!(err_sym.contains("worktree-symlink-escape"), "{err_sym}");
+        assert_eq!(
+            std::fs::read_dir(ext_symlink_dir.path())
+                .expect("read ext symlink")
+                .count(),
+            0,
+            "external symlink parent must remain untouched"
         );
     }
 }
