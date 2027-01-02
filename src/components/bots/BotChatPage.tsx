@@ -15,6 +15,13 @@ import {
 } from "./ThreadAttentionControls";
 import { AttachmentSnapshotBadge } from "./AttachmentSnapshotBadge";
 import {
+  findGroupedEntryForModel,
+  groupVariantModels,
+  parseEffortSuffix,
+  pickVariantModel,
+  type VariantEffort,
+} from "./modelVariantGrouping";
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -35,7 +42,6 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  ChevronRight,
   Clock,
   Copy,
   GitBranch,
@@ -71,11 +77,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BotMarkdown } from "./BotMarkdown";
@@ -974,12 +976,45 @@ export function BotChatPage({
       ? activeEngineOverride.reasoningEffort
       : (activeEngineBot.reasoningEffort ?? null)
     : null;
+  const activeEngineEntry = useMemo(
+    () => engineCatalog.find((e) => e.id === activeEngineId),
+    [engineCatalog, activeEngineId],
+  );
+  const groupedActiveModels = useMemo(
+    () =>
+      groupVariantModels(
+        activeEngineEntry?.availableModels ?? [],
+        activeEngineId === "antigravity",
+      ),
+    [activeEngineEntry?.availableModels, activeEngineId],
+  );
+  const activeGroupedModel = useMemo(
+    () => findGroupedEntryForModel(groupedActiveModels, displayEngineModel),
+    [groupedActiveModels, displayEngineModel],
+  );
+  const parsedDisplaySuffix =
+    activeEngineId === "antigravity"
+      ? parseEffortSuffix(displayEngineModel)
+      : null;
+  const fixedEffortMatch =
+    activeEngineId === "antigravity" && displayEngineModel
+      ? displayEngineModel.match(/\((none|low|medium|high|xhigh|max)\)\s*$/i)
+      : null;
+  const hasVariantEffortPicker = Boolean(activeGroupedModel?.isGrouped);
   const modelHasFixedEffort =
-    activeEngineId === "antigravity" &&
-    Boolean(
-      displayEngineModel &&
-        /\((none|low|medium|high|xhigh|max)\)\s*$/i.test(displayEngineModel),
-    );
+    Boolean(fixedEffortMatch) && !hasVariantEffortPicker;
+  const effectiveFixedEffort = fixedEffortMatch
+    ? fixedEffortMatch[1].toLowerCase()
+    : null;
+  const triggerModelLabel =
+    hasVariantEffortPicker && parsedDisplaySuffix
+      ? parsedDisplaySuffix.baseName
+      : displayEngineModel;
+  const triggerEffortBadge = hasVariantEffortPicker
+    ? (parsedDisplaySuffix?.effort ?? null)
+    : modelHasFixedEffort
+      ? null
+      : activeReasoningEffort;
 
   const handleSelectReasoningEffort = useCallback(
     async (next: "low" | "medium" | "high" | "xhigh" | null) => {
@@ -1105,7 +1140,11 @@ export function BotChatPage({
   ]);
 
   const handleSelectComposerEngine = useCallback(
-    async (nextAppId: string, nextChatModel?: string | null) => {
+    async (
+      nextAppId: string,
+      nextChatModel?: string | null,
+      closeMenu = false,
+    ) => {
       if (!activeEngineBot || savingEngine) return;
       const targetBot = activeEngineBot;
       const prevOverride = engineOverrides[targetBot.id];
@@ -1129,7 +1168,9 @@ export function BotChatPage({
           reasoningEffort: prevEffort,
         },
       }));
-      setEngineMenuOpen(false);
+      if (closeMenu) {
+        setEngineMenuOpen(false);
+      }
       setSavingEngine(true);
       try {
         if (onUpdateBotEngine) {
@@ -4330,14 +4371,14 @@ export function BotChatPage({
                         <span className="shrink-0 whitespace-nowrap text-fg-1">
                           {botEngineLabel(activeEngineId)}
                         </span>
-                        {displayEngineModel && (
+                        {triggerModelLabel && (
                           <span className="hidden min-w-0 truncate font-mono text-[10px] text-fg-3 lg:inline">
-                            · {displayEngineModel}
+                            · {triggerModelLabel}
                           </span>
                         )}
-                        {activeReasoningEffort && (
+                        {triggerEffortBadge && (
                           <span className="hidden rounded bg-action-soft px-1 text-[9.5px] font-semibold uppercase text-action sm:inline">
-                            {activeReasoningEffort}
+                            {triggerEffortBadge}
                           </span>
                         )}
                         <ChevronDown className="h-3 w-3 shrink-0 text-fg-3" />
@@ -4346,77 +4387,8 @@ export function BotChatPage({
                     <DropdownMenuContent
                       side="top"
                       align="start"
-                      className="phi-glass-popover min-w-[260px]"
+                      className="phi-glass-popover w-[320px] max-w-[calc(100vw-24px)] p-0"
                     >
-                      <DropdownMenuLabel className="flex flex-col gap-0.5 text-[11px] font-medium text-fg-3">
-                        <span className="truncate text-fg-2">
-                          {targetKind === "group"
-                            ? t("bots.composerLeadEngineTitle", {
-                                name: activeEngineBot.name,
-                              })
-                            : activeEngineBot.name}
-                        </span>
-                        <span className="truncate font-normal text-[10.5px] text-fg-3">
-                          {activeChatModel
-                            ? activeChatModel
-                            : resolvedEngineModel
-                              ? t("bots.editor.modelFollowsEngine", {
-                                  model: resolvedEngineModel,
-                                })
-                              : t("bots.editor.modelFollowsEngineDefault")}
-                        </span>
-                      </DropdownMenuLabel>
-                      <DropdownMenuSeparator />
-                      <div className="px-2 py-1.5">
-                        <div className="mb-1 text-[10.5px] font-medium text-fg-3">
-                          {t("bots.reasoningLabel")}
-                        </div>
-                        <div className="grid grid-cols-5 gap-1">
-                          {(
-                            [
-                              {
-                                value: null,
-                                label: t("bots.reasoningDefault"),
-                              },
-                              { value: "low", label: "Low" },
-                              { value: "medium", label: "Med" },
-                              { value: "high", label: "High" },
-                              { value: "xhigh", label: "XHigh" },
-                            ] as const
-                          ).map((opt) => {
-                            const isActive =
-                              activeReasoningEffort === opt.value ||
-                              (opt.value === "xhigh" &&
-                                activeReasoningEffort === "max");
-                            return (
-                              <button
-                                key={opt.value ?? "default"}
-                                type="button"
-                                disabled={savingEngine || modelHasFixedEffort}
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  void handleSelectReasoningEffort(opt.value);
-                                }}
-                                className={cn(
-                                  "rounded-control px-1.5 py-1 text-[10.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
-                                  isActive
-                                    ? "bg-action text-white"
-                                    : "bg-subtle text-fg-2 hover:text-fg-1",
-                                )}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <div className="mt-1.5 text-[10px] leading-snug text-fg-3">
-                          {modelHasFixedEffort
-                            ? t("bots.reasoningModelFixed")
-                            : t("bots.engineRefreshHint")}
-                        </div>
-                      </div>
-                      <DropdownMenuSeparator />
                       {(() => {
                         const mapped = BOT_ENGINE_OPTIONS.map((opt) => ({
                           opt,
@@ -4436,189 +4408,303 @@ export function BotChatPage({
                               (x.entry && x.entry.availableModels.length > 0)
                             ),
                         );
-                        const renderRow = (
-                          opt: (typeof BOT_ENGINE_OPTIONS)[number],
-                          entry: EngineCatalogEntry | undefined,
-                          allowSelect: boolean,
-                        ) => {
-                          const selected = activeEngineId === opt.id;
-                          const models = Array.from(
-                            new Set(
-                              (entry?.availableModels ?? [])
-                                .map((m) => m.trim())
-                                .filter(Boolean),
-                            ),
-                          );
-                          const rowModelLabel =
-                            selected && activeChatModel
-                              ? activeChatModel
-                              : (entry?.activeModel ??
-                                t("bots.engineUnconfigured"));
-                          if (models.length > 0 && allowSelect) {
-                            return (
-                              <DropdownMenuSub key={opt.id}>
-                                <DropdownMenuSubTrigger
-                                  aria-label={opt.label}
-                                  className="flex items-center justify-between gap-3 text-caption"
-                                >
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <span
-                                      aria-hidden
-                                      className={cn(
-                                        "h-1.5 w-1.5 shrink-0 rounded-full",
-                                        entry?.configured
-                                          ? "bg-success-text"
-                                          : "bg-control-off",
-                                      )}
-                                    />
-                                    <span className="flex min-w-0 flex-col">
-                                      <span className="truncate">
-                                        {opt.label}
-                                      </span>
-                                      {entry?.configured && (
-                                        <span className="max-w-[160px] truncate text-[9.5px] leading-tight text-fg-3">
-                                          {entry.isRouted && entry.routeLabel
-                                            ? t("bots.engineRouted", {
-                                                route: entry.routeLabel,
-                                              })
-                                            : t("bots.engineDirectLocal")}
-                                        </span>
-                                      )}
-                                    </span>
-                                  </span>
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <span className="max-w-[140px] truncate font-mono text-[10.5px] text-fg-3">
-                                      {rowModelLabel}
-                                    </span>
-                                    {selected && (
-                                      <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                                    )}
-                                    <ChevronRight
-                                      aria-hidden
-                                      className="h-3.5 w-3.5 shrink-0 text-fg-3"
-                                    />
-                                  </span>
-                                </DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent
-                                  sideOffset={6}
-                                  className="phi-glass-popover min-w-[220px] max-h-[320px] overflow-y-auto"
-                                >
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      void handleSelectComposerEngine(
-                                        opt.id,
-                                        null,
-                                      )
-                                    }
-                                    className="flex items-center justify-between gap-3 text-caption"
-                                  >
-                                    <span className="flex min-w-0 flex-col">
-                                      <span>
-                                        {t("bots.composerEngineFollowDefault")}
-                                      </span>
-                                      {entry?.activeModel && (
-                                        <span className="max-w-[170px] truncate font-mono text-[10px] text-fg-3">
-                                          {entry.activeModel}
-                                        </span>
-                                      )}
-                                    </span>
-                                    {selected && !activeChatModel && (
-                                      <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                                    )}
-                                  </DropdownMenuItem>
-                                  <DropdownMenuSeparator />
-                                  {models.map((modelName) => {
-                                    const modelSelected =
-                                      selected && activeChatModel === modelName;
-                                    return (
-                                      <DropdownMenuItem
-                                        key={modelName}
-                                        aria-label={modelName}
-                                        onSelect={() =>
-                                          void handleSelectComposerEngine(
-                                            opt.id,
-                                            modelName,
-                                          )
-                                        }
-                                        className="flex items-center justify-between gap-3 font-mono text-[11px]"
-                                      >
-                                        <span className="max-w-[180px] truncate">
-                                          {modelName}
-                                        </span>
-                                        {modelSelected && (
-                                          <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                                        )}
-                                      </DropdownMenuItem>
-                                    );
-                                  })}
-                                </DropdownMenuSubContent>
-                              </DropdownMenuSub>
-                            );
-                          }
-                          return (
-                            <DropdownMenuItem
-                              key={opt.id}
-                              aria-label={opt.label}
-                              disabled={!allowSelect}
-                              onSelect={() => {
-                                if (!allowSelect) return;
-                                void handleSelectComposerEngine(opt.id, null);
-                              }}
-                              className="flex items-center justify-between gap-3 text-caption"
-                            >
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <span
-                                  aria-hidden
-                                  className={cn(
-                                    "h-1.5 w-1.5 shrink-0 rounded-full",
-                                    entry?.configured
-                                      ? "bg-success-text"
-                                      : "bg-control-off",
-                                  )}
-                                />
-                                <span className="flex min-w-0 flex-col">
-                                  <span className="truncate">{opt.label}</span>
-                                  {entry?.configured && (
-                                    <span className="max-w-[160px] truncate text-[9.5px] leading-tight text-fg-3">
-                                      {entry.isRouted && entry.routeLabel
-                                        ? t("bots.engineRouted", {
-                                            route: entry.routeLabel,
-                                          })
-                                        : t("bots.engineDirectLocal")}
-                                    </span>
-                                  )}
-                                </span>
-                              </span>
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <span className="max-w-[165px] truncate font-mono text-[10.5px] text-fg-3">
-                                  {rowModelLabel}
-                                </span>
-                                {selected && (
-                                  <Check className="h-3.5 w-3.5 shrink-0 text-action" />
-                                )}
-                              </span>
-                            </DropdownMenuItem>
-                          );
-                        };
+                        const activeEntry = activeEngineEntry;
+                        const displayedEffort = hasVariantEffortPicker
+                          ? (parsedDisplaySuffix?.effort ?? null)
+                          : modelHasFixedEffort
+                            ? effectiveFixedEffort
+                            : activeReasoningEffort;
+                        const activeGroupForChat = activeChatModel
+                          ? findGroupedEntryForModel(
+                              groupedActiveModels,
+                              activeChatModel,
+                            )
+                          : null;
                         return (
-                          <>
-                            {configuredList.map(({ opt, entry }) =>
-                              renderRow(opt, entry, true),
-                            )}
-                            {unconfiguredList.length > 0 && (
-                              <>
-                                {configuredList.length > 0 && (
-                                  <DropdownMenuSeparator />
-                                )}
-                                <div className="px-2 py-1 text-[10px] font-medium text-fg-3">
-                                  {t("bots.unconfiguredEnginesHeading")}
+                          <div className="flex flex-col">
+                            {/* 第 1 步：底层引擎 */}
+                            <div className="px-2.5 pb-2 pt-2">
+                              <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-medium text-fg-3">
+                                <span>{t("bots.pickerStepEngine")}</span>
+                                <span className="truncate font-normal text-fg-3">
+                                  {targetKind === "group"
+                                    ? t("bots.composerLeadEngineTitle", {
+                                        name: activeEngineBot.name,
+                                      })
+                                    : activeEngineBot.name}
+                                </span>
+                              </div>
+                              <div className="flex flex-col gap-0.5">
+                                {configuredList.map(({ opt, entry }) => {
+                                  const selected = activeEngineId === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={selected}
+                                      aria-label={opt.label}
+                                      disabled={savingEngine}
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        void handleSelectComposerEngine(
+                                          opt.id,
+                                          null,
+                                          false,
+                                        );
+                                      }}
+                                      className={cn(
+                                        "flex w-full items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-caption transition-colors disabled:opacity-60",
+                                        selected
+                                          ? "bg-selected text-fg-1"
+                                          : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                                      )}
+                                    >
+                                      <span className="flex min-w-0 items-center gap-1.5">
+                                        <span
+                                          aria-hidden
+                                          className={cn(
+                                            "h-1.5 w-1.5 shrink-0 rounded-full",
+                                            entry?.configured
+                                              ? "bg-success-text"
+                                              : "bg-control-off",
+                                          )}
+                                        />
+                                        <span className="flex min-w-0 flex-col">
+                                          <span className="truncate font-medium">
+                                            {opt.label}
+                                          </span>
+                                          {entry?.configured && (
+                                            <span className="max-w-[180px] truncate text-[9.5px] leading-tight text-fg-3">
+                                              {entry.isRouted &&
+                                              entry.routeLabel
+                                                ? t("bots.engineRouted", {
+                                                    route: entry.routeLabel,
+                                                  })
+                                                : t("bots.engineDirectLocal")}
+                                            </span>
+                                          )}
+                                        </span>
+                                      </span>
+                                      {selected && (
+                                        <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {unconfiguredList.length > 0 && (
+                                <div className="mt-1.5 border-t border-border/60 pt-1.5">
+                                  <div className="mb-0.5 px-1 text-[10px] font-medium text-fg-3">
+                                    {t("bots.unconfiguredEnginesHeading")}
+                                  </div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {unconfiguredList.map(({ opt }) => (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        role="menuitem"
+                                        disabled
+                                        data-disabled=""
+                                        aria-label={opt.label}
+                                        className="inline-flex cursor-not-allowed items-center gap-1 rounded-control px-1.5 py-0.5 text-[10.5px] text-fg-3 opacity-60"
+                                      >
+                                        <span
+                                          aria-hidden
+                                          className="h-1.5 w-1.5 rounded-full bg-control-off"
+                                        />
+                                        <span>{opt.label}</span>
+                                        <span className="text-[9.5px]">
+                                          · {t("bots.engineUnconfigured")}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
                                 </div>
-                                {unconfiguredList.map(({ opt, entry }) =>
-                                  renderRow(opt, entry, false),
-                                )}
-                              </>
-                            )}
-                          </>
+                              )}
+                            </div>
+
+                            <DropdownMenuSeparator className="my-0" />
+
+                            {/* 第 2 步：模型（随所选引擎原地刷新，不飞出子菜单） */}
+                            <div className="px-2.5 py-2">
+                              <div className="mb-1 text-[10.5px] font-medium text-fg-3">
+                                {t("bots.pickerStepModel")}
+                              </div>
+                              <div className="flex max-h-[168px] flex-col gap-0.5 overflow-y-auto scroll-stable">
+                                <button
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={!activeChatModel}
+                                  disabled={savingEngine}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    void handleSelectComposerEngine(
+                                      activeEngineId,
+                                      null,
+                                      false,
+                                    );
+                                  }}
+                                  className={cn(
+                                    "flex w-full items-center justify-between gap-2 rounded-control px-2 py-1 text-left text-caption transition-colors disabled:opacity-60",
+                                    !activeChatModel
+                                      ? "bg-selected text-fg-1"
+                                      : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                                  )}
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                    <span className="shrink-0">
+                                      {t("bots.composerEngineFollowDefault")}
+                                    </span>
+                                    {activeEntry?.activeModel && (
+                                      <span className="truncate font-mono text-[10px] text-fg-3">
+                                        · {activeEntry.activeModel}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {!activeChatModel && (
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                  )}
+                                </button>
+                                {groupedActiveModels.map((groupEntry) => {
+                                  const modelSelected = groupEntry.isGrouped
+                                    ? activeGroupForChat?.baseName ===
+                                      groupEntry.baseName
+                                    : activeChatModel ===
+                                      (groupEntry.rawModel ??
+                                        groupEntry.baseName);
+                                  const preferredEffort =
+                                    parsedDisplaySuffix?.effort ??
+                                    activeReasoningEffort ??
+                                    "high";
+                                  return (
+                                    <button
+                                      key={groupEntry.baseName}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={modelSelected}
+                                      aria-label={groupEntry.baseName}
+                                      disabled={savingEngine}
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        const targetRaw = pickVariantModel(
+                                          groupEntry,
+                                          preferredEffort,
+                                        );
+                                        void handleSelectComposerEngine(
+                                          activeEngineId,
+                                          targetRaw,
+                                          false,
+                                        );
+                                      }}
+                                      className={cn(
+                                        "flex w-full items-center justify-between gap-2 rounded-control px-2 py-1 text-left font-mono text-[11px] transition-colors disabled:opacity-60",
+                                        modelSelected
+                                          ? "bg-selected text-fg-1"
+                                          : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                                      )}
+                                    >
+                                      <span className="truncate">
+                                        {groupEntry.baseName}
+                                      </span>
+                                      {modelSelected && (
+                                        <Check className="h-3.5 w-3.5 shrink-0 text-action" />
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <DropdownMenuSeparator className="my-0" />
+
+                            {/* 第 3 步：推理级别（与所选模型实时联动） */}
+                            <div className="px-2.5 pb-2.5 pt-2">
+                              <div className="mb-1 text-[10.5px] font-medium text-fg-3">
+                                {t("bots.pickerStepReasoning")}
+                              </div>
+                              <div className="grid grid-cols-5 gap-1">
+                                {(
+                                  [
+                                    {
+                                      value: null,
+                                      label: t("bots.reasoningDefault"),
+                                    },
+                                    { value: "low", label: "Low" },
+                                    { value: "medium", label: "Med" },
+                                    { value: "high", label: "High" },
+                                    { value: "xhigh", label: "XHigh" },
+                                  ] as const
+                                ).map((opt) => {
+                                  const isActive =
+                                    displayedEffort === opt.value ||
+                                    (opt.value === "xhigh" &&
+                                      displayedEffort === "max");
+                                  const variantModel =
+                                    hasVariantEffortPicker &&
+                                    activeGroupedModel &&
+                                    opt.value !== null
+                                      ? (activeGroupedModel.variants[
+                                          opt.value as VariantEffort
+                                        ] ??
+                                        (opt.value === "xhigh"
+                                          ? activeGroupedModel.variants.max
+                                          : undefined))
+                                      : undefined;
+                                  const disabled = hasVariantEffortPicker
+                                    ? savingEngine ||
+                                      (opt.value !== null && !variantModel)
+                                    : savingEngine || modelHasFixedEffort;
+                                  return (
+                                    <button
+                                      key={opt.value ?? "default"}
+                                      type="button"
+                                      disabled={disabled}
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (hasVariantEffortPicker) {
+                                          if (opt.value === null) {
+                                            void handleSelectComposerEngine(
+                                              activeEngineId,
+                                              null,
+                                              false,
+                                            );
+                                          } else if (variantModel) {
+                                            void handleSelectComposerEngine(
+                                              activeEngineId,
+                                              variantModel,
+                                              false,
+                                            );
+                                          }
+                                          return;
+                                        }
+                                        void handleSelectReasoningEffort(
+                                          opt.value,
+                                        );
+                                      }}
+                                      className={cn(
+                                        "rounded-control px-1.5 py-1 text-[10.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45",
+                                        isActive
+                                          ? "bg-action text-white"
+                                          : "bg-subtle text-fg-2 hover:text-fg-1",
+                                      )}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {modelHasFixedEffort && (
+                                <div className="mt-1 text-[10px] leading-snug text-fg-3">
+                                  {t("bots.reasoningModelFixed")}
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         );
                       })()}
                     </DropdownMenuContent>

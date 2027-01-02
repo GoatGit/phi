@@ -4903,7 +4903,7 @@
     "back": "戻る",
     "expandWorkspace": "{{name}} を展開",
     "collapseWorkspace": "{{name}} を折りたたむ",
-    "botsGroup": "Bots & グループ",
+    "botsGroup": "グループ & Bots",
     "addBotOrGroup": "新規 Bot / グループ",
     "botsEmptyHint": "グローバル Bot やグループを作成し、ワークスペースに縛られずいつでも対話・協働できます。",
     "commandPaletteTrigger": "検索・ジャンプ…"
@@ -7304,7 +7304,12 @@
         "expired": "期限切れ削除",
         "error": "検証失敗"
       }
-    }
+    },
+    "showBots": "Bots を表示（{{count}} 件）",
+    "hideBots": "Bots を折りたたむ",
+    "pickerStepEngine": "1. エンジン",
+    "pickerStepModel": "2. モデル",
+    "pickerStepReasoning": "3. 推論レベル"
   },
   "commandPalette": {
     "searching": "メッセージを検索中…",

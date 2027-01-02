@@ -182,7 +182,27 @@ const EMPTY_BOTS: RouterAgent[] = [];
 const EMPTY_GROUPS: BotGroup[] = [];
 const EMPTY_BADGES: Record<string, WorkspaceBadgeCounts> = {};
 const EMPTY_ACTIVITIES: Record<string, WorkspaceActivityItem[]> = {};
-const BOTS_VISIBLE_CAP = 8;
+const BOTS_EXPANDED_STORAGE_KEY = "phi.sidebar.botsExpanded";
+
+function readInitialBotsExpanded(): boolean {
+  try {
+    return window.localStorage.getItem(BOTS_EXPANDED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function isBotAttentionState(
+  state:
+    | "running"
+    | "done"
+    | "awaiting_user"
+    | "error"
+    | "cancelled"
+    | undefined,
+): boolean {
+  return state === "running" || state === "awaiting_user" || state === "error";
+}
 
 /**
  * 主导航（v9）：顶条 44 → 品牌行（PHI + 今日花费）→ 路由/插件中心/工具箱/设置 → 滚动区（工作区目录列表）。
@@ -441,7 +461,23 @@ function MainDirectory({
   const [expandedRoots, setExpandedRoots] = useState<Record<string, boolean>>(
     {},
   );
-  const [showAllBots, setShowAllBots] = useState(false);
+  const [showOtherBots, setShowOtherBots] = useState<boolean>(
+    readInitialBotsExpanded,
+  );
+  const toggleShowOtherBots = () => {
+    setShowOtherBots((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          BOTS_EXPANDED_STORAGE_KEY,
+          next ? "1" : "0",
+        );
+      } catch {
+        // 忽略受限存储环境下的写入失败
+      }
+      return next;
+    });
+  };
   const toggleWorkspaceExpand = (root: string) =>
     setExpandedRoots((prev) => ({ ...prev, [root]: !prev[root] }));
   const toolboxTab = toolboxTabFromView(view);
@@ -451,34 +487,68 @@ function MainDirectory({
   // 单个应用详情页从「路由 → 应用」下钻进入，因此路由项保持高亮。
   const routingSelected = view === "routingOverview" || isAppPage(view);
 
-  const orderedEntities = useMemo(() => {
-    // 群主（Lead Bot）始终置顶，与其余单聊 Bot 归在一起；群组统一排在 Bots 下方，避免单 Bot 与群组交错打断视觉节奏
-    const leadBots = bots.filter((b) => isLeadBot(b));
-    const regularBots = bots.filter((b) => !isLeadBot(b));
-    const pinnedBots = regularBots.filter((b) => b.pinned !== false);
-    const otherBots = regularBots.filter((b) => b.pinned === false);
+  const {
+    orderedGroups,
+    leadBots,
+    regularBots,
+    hasAnyGroups,
+    effectiveShowOtherBots,
+    visibleRegularBots,
+    visibleRemoteBots,
+    hiddenBotsCount,
+  } = useMemo(() => {
+    // 顺序：群组置顶（全部默认展开）→ Lead（群主）紧贴群组下面常驻 → 其余单 Bot 与远端 Bots 默认折叠。
     const pinnedGroups = botGroups.filter((g) => g.pinned !== false);
     const otherGroups = botGroups.filter((g) => g.pinned === false);
-    const items: Array<
-      { kind: "group"; group: BotGroup } | { kind: "bot"; bot: RouterAgent }
-    > = [
-      ...leadBots.map((bot) => ({ kind: "bot" as const, bot })),
-      ...pinnedBots.map((bot) => ({ kind: "bot" as const, bot })),
-      ...otherBots.map((bot) => ({ kind: "bot" as const, bot })),
-      ...pinnedGroups.map((group) => ({ kind: "group" as const, group })),
-      ...otherGroups.map((group) => ({ kind: "group" as const, group })),
-    ];
-    return items;
-  }, [botGroups, bots]);
+    const groupsSorted = [...pinnedGroups, ...otherGroups];
 
-  const visibleEntities =
-    showAllBots || orderedEntities.length <= BOTS_VISIBLE_CAP
-      ? orderedEntities
-      : orderedEntities.slice(0, BOTS_VISIBLE_CAP);
-  const hiddenBotCount = Math.max(
-    0,
-    orderedEntities.length - visibleEntities.length,
-  );
+    const leads = bots.filter((b) => isLeadBot(b));
+    const regulars = bots.filter((b) => !isLeadBot(b));
+    const regularsSorted = [
+      ...regulars.filter((b) => b.pinned !== false),
+      ...regulars.filter((b) => b.pinned === false),
+    ];
+
+    const anyGroups = groupsSorted.length > 0 || remoteGroups.length > 0;
+    const expanded = showOtherBots || !anyGroups;
+
+    const shownRegulars = expanded
+      ? regularsSorted
+      : regularsSorted.filter(
+          (b) =>
+            (!selectedRemoteKey && activeBotId === b.id) ||
+            isBotAttentionState(liveBotStates?.[`bot:${b.id}`]),
+        );
+    const shownRemotes = expanded
+      ? remoteBots
+      : remoteBots.filter(
+          (rb) => selectedRemoteKey === `bot:${rb.nodeId}:${rb.id}`,
+        );
+    const hiddenCount =
+      Math.max(0, regularsSorted.length - shownRegulars.length) +
+      Math.max(0, remoteBots.length - shownRemotes.length);
+
+    return {
+      orderedGroups: groupsSorted,
+      leadBots: leads,
+      regularBots: regularsSorted,
+      hasAnyGroups: anyGroups,
+      effectiveShowOtherBots: expanded,
+      visibleRegularBots: shownRegulars,
+      visibleRemoteBots: shownRemotes,
+      hiddenBotsCount: hiddenCount,
+    };
+  }, [
+    activeBotId,
+    botGroups,
+    bots,
+    liveBotStates,
+    remoteBots,
+    remoteGroups.length,
+    selectedRemoteKey,
+    showOtherBots,
+  ]);
+  const totalCollapsibleBots = regularBots.length + remoteBots.length;
 
   return (
     <>
@@ -672,131 +742,30 @@ function MainDirectory({
           aria-label={t("nav.botsGroup")}
           className="flex shrink-0 flex-col gap-0.5"
         >
-          {orderedEntities.length === 0 && !collapsed && (
-            <p className="mx-3 mb-1.5 mt-0.5 whitespace-normal text-caption leading-relaxed text-fg-3">
-              {t("nav.botsEmptyHint")}
-            </p>
-          )}
-          {visibleEntities.map((item) =>
-            item.kind === "group" ? (
-              <BotGroupNavItem
-                key={`grp:${item.group.id}`}
-                group={item.group}
-                bots={bots}
-                collapsed={collapsed}
-                selected={!selectedRemoteKey && activeGroupId === item.group.id}
-                liveState={liveBotStates?.[`group:${item.group.id}`]}
-                onSelect={() => onSelectGroup?.(item.group.id)}
-                onEdit={onEditGroup ? () => onEditGroup(item.group) : undefined}
-                onDelete={
-                  onDeleteGroup ? () => onDeleteGroup(item.group.id) : undefined
-                }
-              />
-            ) : (
-              <BotNavItem
-                key={`bot:${item.bot.id}`}
-                bot={item.bot}
-                collapsed={collapsed}
-                selected={!selectedRemoteKey && activeBotId === item.bot.id}
-                liveState={liveBotStates?.[`bot:${item.bot.id}`]}
-                onSelect={() => onSelectBot?.(item.bot.id)}
-                onEdit={onEditBot ? () => onEditBot(item.bot) : undefined}
-                onDelete={
-                  onDeleteBot && !isLeadBot(item.bot)
-                    ? () => onDeleteBot(item.bot.id)
-                    : undefined
-                }
-              />
-            ),
-          )}
-          {!collapsed && orderedEntities.length > BOTS_VISIBLE_CAP && (
-            <button
-              type="button"
-              onClick={() => setShowAllBots((v) => !v)}
-              className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
-            >
-              <ChevronDown
-                aria-hidden
-                className={cn(
-                  "h-3 w-3 transition-transform",
-                  showAllBots && "rotate-180",
-                )}
-              />
-              <span className="truncate">
-                {showAllBots
-                  ? t("bots.showLess")
-                  : t("bots.showMore", { count: hiddenBotCount })}
-              </span>
-            </button>
-          )}
-          {remoteBots.map((rb) => {
-            const key = `bot:${rb.nodeId}:${rb.id}`;
-            const machine = shortMachineName(rb.nodeName);
-            const selected = selectedRemoteKey === key;
-            const title = `${rb.name} · ${machine}`;
-            if (collapsed) {
-              return (
-                <HoverTip
-                  key={key}
-                  content={title}
-                  side="right"
-                  disableHoverableContent
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectRemoteBot?.(rb)}
-                    aria-label={title}
-                    aria-current={selected ? "page" : undefined}
-                    className={cn(
-                      "mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
-                      selected ? "phi-glass-pill" : "phi-glass-nav-item",
-                    )}
-                  >
-                    <AgentAvatar
-                      agentId={rb.id}
-                      avatar={rb.avatar}
-                      size={30}
-                      className="rounded-[24%]"
-                    />
-                  </button>
-                </HoverTip>
-              );
-            }
-            return (
-              <div
-                key={key}
-                className={cn(
-                  "mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
-                  selected
-                    ? "phi-glass-pill font-medium"
-                    : "phi-glass-nav-item",
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectRemoteBot?.(rb)}
-                  title={title}
-                  aria-current={selected ? "page" : undefined}
-                  className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
-                >
-                  <span className="flex w-[38px] shrink-0 items-center">
-                    <AgentAvatar
-                      agentId={rb.id}
-                      avatar={rb.avatar}
-                      size={32}
-                      className="shrink-0 rounded-[24%]"
-                    />
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
-                    {rb.name}
-                  </span>
-                  <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-subtle px-1.5 text-[10px] font-normal text-fg-3">
-                    {machine}
-                  </span>
-                </button>
-              </div>
-            );
-          })}
+          {orderedGroups.length === 0 &&
+            leadBots.length === 0 &&
+            regularBots.length === 0 &&
+            !collapsed && (
+              <p className="mx-3 mb-1.5 mt-0.5 whitespace-normal text-caption leading-relaxed text-fg-3">
+                {t("nav.botsEmptyHint")}
+              </p>
+            )}
+          {/* 1. 群组置顶（本地 + 远端，全部默认展开） */}
+          {orderedGroups.map((group) => (
+            <BotGroupNavItem
+              key={`grp:${group.id}`}
+              group={group}
+              bots={bots}
+              collapsed={collapsed}
+              selected={!selectedRemoteKey && activeGroupId === group.id}
+              liveState={liveBotStates?.[`group:${group.id}`]}
+              onSelect={() => onSelectGroup?.(group.id)}
+              onEdit={onEditGroup ? () => onEditGroup(group) : undefined}
+              onDelete={
+                onDeleteGroup ? () => onDeleteGroup(group.id) : undefined
+              }
+            />
+          ))}
           {remoteGroups.map((rg) => {
             const key = `grp:${rg.nodeId}:${rg.id}`;
             const machine = shortMachineName(rg.nodeName);
@@ -882,6 +851,124 @@ function MainDirectory({
               </div>
             );
           })}
+          {/* 2. Lead（群主）紧贴群组下面常驻 */}
+          {leadBots.map((bot) => (
+            <BotNavItem
+              key={`bot:${bot.id}`}
+              bot={bot}
+              collapsed={collapsed}
+              selected={!selectedRemoteKey && activeBotId === bot.id}
+              liveState={liveBotStates?.[`bot:${bot.id}`]}
+              onSelect={() => onSelectBot?.(bot.id)}
+              onEdit={onEditBot ? () => onEditBot(bot) : undefined}
+              onDelete={undefined}
+            />
+          ))}
+          {/* 3. 其余单聊 Bots 与远端 Bots 默认折叠（收起侧栏图标模式保持全量可见） */}
+          {(collapsed ? regularBots : visibleRegularBots).map((bot) => (
+            <BotNavItem
+              key={`bot:${bot.id}`}
+              bot={bot}
+              collapsed={collapsed}
+              selected={!selectedRemoteKey && activeBotId === bot.id}
+              liveState={liveBotStates?.[`bot:${bot.id}`]}
+              onSelect={() => onSelectBot?.(bot.id)}
+              onEdit={onEditBot ? () => onEditBot(bot) : undefined}
+              onDelete={onDeleteBot ? () => onDeleteBot(bot.id) : undefined}
+            />
+          ))}
+          {(collapsed ? remoteBots : visibleRemoteBots).map((rb) => {
+            const key = `bot:${rb.nodeId}:${rb.id}`;
+            const machine = shortMachineName(rb.nodeName);
+            const selected = selectedRemoteKey === key;
+            const title = `${rb.name} · ${machine}`;
+            if (collapsed) {
+              return (
+                <HoverTip
+                  key={key}
+                  content={title}
+                  side="right"
+                  disableHoverableContent
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectRemoteBot?.(rb)}
+                    aria-label={title}
+                    aria-current={selected ? "page" : undefined}
+                    className={cn(
+                      "mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-control transition-[background-color,box-shadow]",
+                      selected ? "phi-glass-pill" : "phi-glass-nav-item",
+                    )}
+                  >
+                    <AgentAvatar
+                      agentId={rb.id}
+                      avatar={rb.avatar}
+                      size={30}
+                      className="rounded-[24%]"
+                    />
+                  </button>
+                </HoverTip>
+              );
+            }
+            return (
+              <div
+                key={key}
+                className={cn(
+                  "mx-1.5 flex h-10 shrink-0 items-center rounded-control transition-[background-color,box-shadow]",
+                  selected
+                    ? "phi-glass-pill font-medium"
+                    : "phi-glass-nav-item",
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectRemoteBot?.(rb)}
+                  title={title}
+                  aria-current={selected ? "page" : undefined}
+                  className="flex h-full min-w-0 flex-1 items-center gap-2 px-1.5 text-start"
+                >
+                  <span className="flex w-[38px] shrink-0 items-center">
+                    <AgentAvatar
+                      agentId={rb.id}
+                      avatar={rb.avatar}
+                      size={32}
+                      className="shrink-0 rounded-[24%]"
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg-1">
+                    {rb.name}
+                  </span>
+                  <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-subtle px-1.5 text-[10px] font-normal text-fg-3">
+                    {machine}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+          {!collapsed &&
+            hasAnyGroups &&
+            totalCollapsibleBots > 0 &&
+            (effectiveShowOtherBots || hiddenBotsCount > 0) && (
+              <button
+                type="button"
+                aria-expanded={effectiveShowOtherBots}
+                onClick={toggleShowOtherBots}
+                className="mx-2.5 mt-0.5 flex h-7 items-center gap-1.5 rounded-control px-2 text-start text-[11px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+              >
+                <ChevronDown
+                  aria-hidden
+                  className={cn(
+                    "h-3 w-3 transition-transform",
+                    effectiveShowOtherBots && "rotate-180",
+                  )}
+                />
+                <span className="truncate">
+                  {effectiveShowOtherBots
+                    ? t("bots.hideBots")
+                    : t("bots.showBots", { count: hiddenBotsCount })}
+                </span>
+              </button>
+            )}
         </div>
 
         {/* ── 中下区：工作区（目录）列表 ────────────────────────────── */}

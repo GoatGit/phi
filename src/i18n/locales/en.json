@@ -4903,7 +4903,7 @@
     "back": "Back",
     "expandWorkspace": "Expand {{name}}",
     "collapseWorkspace": "Collapse {{name}}",
-    "botsGroup": "Bots & Groups",
+    "botsGroup": "Groups & Bots",
     "addBotOrGroup": "New Bot or Group",
     "botsEmptyHint": "Create global Bots or Groups to chat and collaborate with or without a workspace.",
     "commandPaletteTrigger": "Search or jump…"
@@ -7304,7 +7304,12 @@
         "expired": "Expired",
         "error": "Verification failed"
       }
-    }
+    },
+    "showBots": "Show Bots ({{count}})",
+    "hideBots": "Hide Bots",
+    "pickerStepEngine": "1. Engine",
+    "pickerStepModel": "2. Model",
+    "pickerStepReasoning": "3. Reasoning effort"
   },
   "commandPalette": {
     "searching": "Searching messages…",

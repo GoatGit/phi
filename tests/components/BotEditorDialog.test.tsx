@@ -53,7 +53,10 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
         ? { models: ["gpt-5.3-codex"], overridable: true }
         : { models: ["claude-sonnet-4-5"], overridable: true },
     );
-    const onSave = vi.fn(async (bot: RouterAgent) => ({ ...bot, id: "saved-1" }));
+    const onSave = vi.fn(async (bot: RouterAgent) => ({
+      ...bot,
+      id: "saved-1",
+    }));
     const onOpenChange = vi.fn();
 
     const legacyBot: RouterAgent = {
@@ -89,7 +92,9 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     expect(screen.queryByLabelText(/模型覆盖/)).toBeNull();
     expect(screen.queryByLabelText(/能力边界/)).toBeNull();
 
-    const promptBox = screen.getByLabelText("角色提示词") as HTMLTextAreaElement;
+    const promptBox = screen.getByLabelText(
+      "角色提示词",
+    ) as HTMLTextAreaElement;
     expect(promptBox.value).toContain("调研网上信息");
     expect(promptBox.value).toContain("不臆造未核实事实");
 
@@ -186,7 +191,10 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     expect(trigger.textContent).toContain("Codex");
 
     await userEvent.click(trigger);
-    const geminiItem = await screen.findByRole("menuitem", {
+    expect(
+      await screen.findByRole("menuitem", { name: "Claude Code" }),
+    ).toBeDisabled();
+    const geminiItem = await screen.findByRole("menuitemradio", {
       name: "Gemini CLI",
     });
     await userEvent.click(geminiItem);
@@ -273,12 +281,12 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     });
     await userEvent.click(trigger);
 
-    const claudeSubTrigger = await screen.findByRole("menuitem", {
+    const claudeItem = await screen.findByRole("menuitemradio", {
       name: "Claude Code",
     });
-    await userEvent.hover(claudeSubTrigger);
+    await userEvent.click(claudeItem);
 
-    const sonnetItem = await screen.findByRole("menuitem", {
+    const sonnetItem = await screen.findByRole("menuitemradio", {
       name: "claude-sonnet-4-6",
     });
     await userEvent.click(sonnetItem);
@@ -390,7 +398,9 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     });
 
     await userEvent.click(trigger);
-    const codexItem = await screen.findByRole("menuitem", { name: "Codex" });
+    const codexItem = await screen.findByRole("menuitemradio", {
+      name: "Codex",
+    });
     await userEvent.click(codexItem);
 
     await waitFor(() => {
@@ -497,15 +507,18 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
       />,
     );
 
-    // Lead（群主）置顶且与普通 Bot 归在一起，群组统一排在 Bots 下方
-    const botsGroup = screen.getByRole("group", { name: "Bots & 群组" });
+    // 群组排在最前且默认展开，Lead（群主）紧贴群组下面常驻，其余单 Bot 默认折叠
+    const botsGroup = screen.getByRole("group", { name: "群组与 Bots" });
     const rowButtons = Array.from(botsGroup.querySelectorAll("button")).filter(
       (b) => !b.getAttribute("aria-label")?.includes("更多操作"),
     );
-    expect(rowButtons[0]?.textContent).toContain("Lead");
-    expect(rowButtons[0]?.textContent).toContain("群主");
-    expect(rowButtons[1]?.textContent).toContain("文档调研员");
-    expect(rowButtons[2]?.textContent).toContain("方案评审");
+    expect(rowButtons[0]?.textContent).toContain("方案评审");
+    expect(rowButtons[1]?.textContent).toContain("Lead");
+    expect(rowButtons[1]?.textContent).toContain("群主");
+    expect(rowButtons.some((b) => b.textContent?.includes("文档调研员"))).toBe(
+      false,
+    );
+    expect(rowButtons[2]?.textContent).toContain("展开 Bots（1 个）");
     unmount();
 
     // 新建群组时自动固定 Lead 为群主并写入首位成员
@@ -570,7 +583,9 @@ describe("BotEditorDialog 极简四要素编辑与输入框交互式底层引擎
     await userEvent.click(legalBtn);
 
     const nameInput = screen.getByLabelText("名称") as HTMLInputElement;
-    const promptBox = screen.getByLabelText("角色提示词") as HTMLTextAreaElement;
+    const promptBox = screen.getByLabelText(
+      "角色提示词",
+    ) as HTMLTextAreaElement;
     expect(nameInput.value).toBe("法务顾问");
     expect(promptBox.value).toContain("开源软件许可证");
     expect(promptBox.value).not.toContain("【角色定位】");
