@@ -127,6 +127,7 @@ import {
 import {
   formatAttachmentsForPrompt,
   groupModeForSlashCommand,
+  normalizeLeadingSlash,
   parseSlashTaskInput,
   pathsToComposerAttachments,
   registerComposerFileDropHandler,
@@ -1585,7 +1586,7 @@ export function BotChatPage({
           setPendingLocalCmd(localCmd);
           return;
         }
-        const teamMatch = rawInput.match(/^\/team(?:\s+([\s\S]+))?$/i);
+        const teamMatch = rawInput.match(/^[/／]team(?:\s+([\s\S]+))?$/i);
         if (teamMatch) {
           const scenario = (teamMatch[1] ?? "").trim();
           if (!scenario) {
@@ -2081,8 +2082,8 @@ export function BotChatPage({
       setMentionQuery(null);
       return;
     }
-    // 用户直接键入 /arena、/relay、/task 后（带空格确认），同步高亮底部协作模式按钮
-    if (/^\s*\/(arena|relay|task)\s/i.test(value)) {
+    // 用户直接键入 /arena、/relay、/task 后（带空格确认，兼容全角 ／），同步高亮底部协作模式按钮
+    if (/^\s*[/／](arena|relay|task)\s/i.test(value)) {
       const nextMode = groupModeForSlashCommand(value);
       if (nextMode && (nextMode !== "arena" || groupMembers.length >= 2)) {
         setComposerMode(nextMode);
@@ -2090,7 +2091,7 @@ export function BotChatPage({
     }
     const cursor = textareaRef.current?.selectionStart ?? value.length;
     const beforeCursor = value.slice(0, cursor);
-    const match = beforeCursor.match(/(?:^|\s)@([^\s@]*)$/);
+    const match = beforeCursor.match(/(?:^|\s)[@＠]([^\s@＠]*)$/);
     if (match) {
       setMentionQuery(match[1]);
       setMentionIndex(0);
@@ -2103,7 +2104,7 @@ export function BotChatPage({
     const cursor = textareaRef.current?.selectionStart ?? draft.length;
     const before = draft.slice(0, cursor);
     const after = draft.slice(cursor);
-    const replaced = before.replace(/@([^\s@]*)$/, `@${candidate.id} `);
+    const replaced = before.replace(/[@＠]([^\s@＠]*)$/, `@${candidate.id} `);
     setDraft(`${replaced}${after}`);
     setMentionQuery(null);
     requestAnimationFrame(() => {
@@ -2244,8 +2245,8 @@ export function BotChatPage({
   );
 
   const slashMenuQuery =
-    !pendingTaskDraft && /^\/[a-zA-Z]*$/.test(draft.trimStart())
-      ? draft.trimStart()
+    !pendingTaskDraft && /^[/／][a-zA-Z]*$/.test(draft.trimStart())
+      ? normalizeLeadingSlash(draft.trimStart())
       : null;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
