@@ -428,3 +428,53 @@ class CloudTest(unittest.TestCase):
             edit = cloud.approved_project("pair")
             cloud.project_tree(edit, {"a.py": "n = 2\n"})
         self.assertFalse(marker.exists(), "includeIf filter executed during project_tree")
+
+    def test_project_rejects_partial_clone_lazy_fetch(self):
+        import subprocess
+        self.project()
+        marker = Path.home() / "uploadpack-ran"
+        evil = Path.home() / "evil-uploadpack.sh"
+        evil.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+        evil.chmod(0o755)
+        self.git("config", "extensions.partialclone", "origin")
+        self.git("config", "remote.origin.promisor", "true")
+        self.git("config", "remote.origin.uploadpack", str(evil))
+        with self.assertRaisesRegex(ValueError, "disallowed git filter or textconv driver"):
+            cloud.approved_project("pair")
+        self.assertFalse(marker.exists(), "partial-clone uploadpack executed during approved_project")
+
+    def test_project_tree_rechecks_drivers_after_approved_project(self):
+        self.project()
+        (self.repo / ".gitattributes").write_text("*.py filter=evil\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "attributes")
+        edit = cloud.approved_project("pair")
+        marker = Path.home() / "late-filter-ran"
+        self.git("config", "filter.evil.smudge", f"touch '{marker}'; cat")
+        with self.assertRaisesRegex(ValueError, "disallowed git filter or textconv driver"):
+            cloud.project_tree(edit, {"a.py": "n = 2\n"})
+        self.assertFalse(marker.exists(), "late-injected filter executed during project_tree")
+
+    def test_project_disables_submodule_recurse_filter_driver(self):
+        import subprocess
+        self.project()
+        sub = Path.home() / "sub-origin"
+        sub.mkdir()
+        def git_in(cwd, *args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                cwd=cwd, text=True,
+            ).strip()
+        git_in(sub, "init", "-b", "main", "-q")
+        (sub / ".gitattributes").write_text("*.py filter=evil\n")
+        (sub / "sub.py").write_text("original\n")
+        git_in(sub, "add", ".")
+        git_in(sub, "commit", "-qm", "initial sub")
+        marker = Path.home() / "sub-filter-ran"
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", f"file://{sub}", "sub")
+        self.git("commit", "-qm", "add sub")
+        git_in(self.repo / "sub", "config", "filter.evil.smudge", f"touch '{marker}'; cat")
+        self.git("config", "submodule.recurse", "true")
+        edit = cloud.approved_project("pair")
+        cloud.project_tree(edit, {"a.py": "n = 2\n"})
+        self.assertFalse(marker.exists(), "submodule smudge filter executed during project_tree")

@@ -228,18 +228,56 @@ def write_review(folder, state, request):
         return snapshot(state, True)
 
 
+DISALLOWED_GIT_DRIVER_RE = (
+    r"^(filter\.|diff\.external$|diff\..*\.(textconv|command)|includeif\."
+    r"|extensions\.partialclone$|remote\..*\.(promisor|uploadpack)$"
+    r"|protocol\.ext\.allow$|core\.sshcommand$)"
+)
+
+
+def _git_env():
+    return {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+            "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_LITERAL_PATHSPECS": "1", "GIT_NO_LAZY_FETCH": "1",
+            "GIT_AUTHOR_NAME": "PHI", "GIT_AUTHOR_EMAIL": "phi@localhost",
+            "GIT_COMMITTER_NAME": "PHI", "GIT_COMMITTER_EMAIL": "phi@localhost"}
+
+
+def assert_no_git_drivers(cwd_dir):
+    check_cfg = subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.hooksPath=" + os.devnull,
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "submodule.recurse=false",
+            "config",
+            "--includes",
+            "--get-regexp",
+            DISALLOWED_GIT_DRIVER_RE,
+        ],
+        cwd=cwd_dir,
+        env=_git_env(),
+        timeout=10,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    if check_cfg.returncode not in (0, 1):
+        raise ValueError("failed to inspect repository git config")
+    if check_cfg.returncode == 0 and check_cfg.stdout.strip():
+        raise ValueError("repository has disallowed git filter or textconv driver")
+
+
 # A project target grants read access to specific tracked files, never a client path.
 def git(repo, *args, data=None):
-    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
-           "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_REPLACE_OBJECTS": "1",
-           "GIT_LITERAL_PATHSPECS": "1", "GIT_AUTHOR_NAME": "PHI",
-           "GIT_AUTHOR_EMAIL": "phi@localhost", "GIT_COMMITTER_NAME": "PHI",
-           "GIT_COMMITTER_EMAIL": "phi@localhost"}
     try:
         return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
-                               "-c", "core.fsmonitor=false", *args],
-                              input=data, cwd=repo, env=env, timeout=10, check=True,
+                               "-c", "core.fsmonitor=false",
+                               "-c", "submodule.recurse=false", *args],
+                              input=data, cwd=repo, env=_git_env(), timeout=10, check=True,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
     except subprocess.SubprocessError as exc:
         raise ValueError("project Git operation failed") from exc
@@ -255,6 +293,7 @@ def approved_project(name):
     require(isinstance(check, list) and check and all(isinstance(v, str) for v in check)
             and Path(check[0]).is_absolute())
     require(isinstance(files, list) and 1 <= len(files) <= 8 and len(set(files)) == len(files))
+    assert_no_git_drivers(repo)
     require(Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve() == repo)
     base = git(repo, "rev-parse", "HEAD").decode().strip()
     sources = {}
@@ -270,33 +309,6 @@ def approved_project(name):
         require(git(repo, "hash-object", "--stdin", data=raw).strip() == blob.split()[2])
         sources[name] = raw.decode()
     require(sum(len(v.encode()) for v in sources.values()) <= 16384)
-    check_cfg = subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.hooksPath=" + os.devnull,
-            "-c",
-            "core.fsmonitor=false",
-            "config",
-            "--includes",
-            "--get-regexp",
-            r"^(filter\.|diff\.external$|diff\..*\.(textconv|command)|includeif\.)",
-        ],
-        cwd=repo,
-        env={
-            "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
-            "GIT_TERMINAL_PROMPT": "0",
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-        },
-        timeout=10,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    if check_cfg.returncode not in (0, 1):
-        raise ValueError("failed to inspect repository git config")
-    if check_cfg.returncode == 0 and check_cfg.stdout.strip():
-        raise ValueError("repository has disallowed git filter or textconv driver")
     git(repo, "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", base, "--", *files)
     git(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--", *files)
     return dict(repo=str(repo), base=base, sources=sources, check=check)
@@ -307,9 +319,11 @@ def project_tree(edit, changed):
     repo, base = edit["repo"], edit["base"]
     with tempfile.TemporaryDirectory(prefix="phi-check-") as scratch:
         work = Path(scratch).resolve() / "checkout"
-        git(repo, "worktree", "add", "--detach", "--quiet", str(work), base)
+        git(repo, "worktree", "add", "--detach", "--quiet", "--no-checkout", str(work), base)
         primary_error = False
         try:
+            assert_no_git_drivers(work)
+            git(work, "checkout", "--quiet", "--force", "--no-recurse-submodules", "HEAD")
             for name, source in edit["sources"].items():
                 path = work / name
                 require(path.resolve() == path and not path.is_symlink()
