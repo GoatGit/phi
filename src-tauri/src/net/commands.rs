@@ -25,10 +25,7 @@ fn broker_origin(input: Option<String>) -> String {
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|e| format!("创建网络客户端失败：{e}"))
+    phi_mesh_core::broker::build_http_client(Duration::from_secs(12))
 }
 
 #[derive(Deserialize)]
@@ -134,10 +131,7 @@ pub async fn net_pair_create(
         .send()
         .await
         .map_err(|e| format!("连接配对服务失败：{e}"))?;
-    let data: BrokerPairCreateResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析配对响应失败：{e}"))?;
+    let data: BrokerPairCreateResp = phi_mesh_core::broker::read_broker_json(resp, "配对").await?;
     if !data.ok {
         return Err(data.error.unwrap_or_else(|| "生成配对码失败".into()));
     }
@@ -210,10 +204,7 @@ pub async fn net_pair_accept(
         .send()
         .await
         .map_err(|e| format!("连接配对服务失败：{e}"))?;
-    let data: BrokerPairAcceptResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析配对响应失败：{e}"))?;
+    let data: BrokerPairAcceptResp = phi_mesh_core::broker::read_broker_json(resp, "配对").await?;
     if !data.ok {
         let msg = match data.error.as_deref() {
             Some("code_expired_or_not_found") => "配对码不存在或已过期",
@@ -281,10 +272,7 @@ pub async fn net_pair_poll(
         .send()
         .await
         .map_err(|e| format!("轮询配对状态失败：{e}"))?;
-    let data: BrokerPairPollResp = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析轮询响应失败：{e}"))?;
+    let data: BrokerPairPollResp = phi_mesh_core::broker::read_broker_json(resp, "轮询").await?;
     if !data.ok {
         return Err(data.error.unwrap_or_else(|| "轮询失败".into()));
     }
