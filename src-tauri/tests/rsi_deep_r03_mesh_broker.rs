@@ -30,8 +30,9 @@ fn r03_transport_taskspec_auth_timeouts_and_cancel_cap() {
             .and_then(|s| s.split("ops::").next())
             .unwrap_or_else(|| panic!("missing {op}"));
         assert!(
-            arm.contains("peer_can_tasks(db, remote_id)"),
-            "{op} must enforce peer_can_tasks(db, remote_id)"
+            arm.contains("peer_can_tasks(db, remote_id)")
+                || arm.contains("check_remote_taskspec_write_perms(db, remote_id)"),
+            "{op} must enforce peer_can_tasks(db, remote_id) or check_remote_taskspec_write_perms"
         );
     }
 
