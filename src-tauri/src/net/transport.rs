@@ -4110,6 +4110,10 @@ async fn handle_extended_op(
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
+            let root = match crate::bots::bridge::validate_registered_workspace(db, s("root")) {
+                Ok(v) => v,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
             let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
                 return Some(mesh_err(id, "app-not-ready"));
             };
@@ -4118,7 +4122,7 @@ async fn handle_extended_op(
                 match crate::super_agent::commands::pause_task_locked(
                     &app_handle,
                     db,
-                    s("root"),
+                    &root,
                     s("taskId"),
                 )
                 .await
@@ -4132,14 +4136,22 @@ async fn handle_extended_op(
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
+            let root = match crate::bots::bridge::validate_registered_workspace(db, s("root")) {
+                Ok(v) => v,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
             let _guard = crate::super_agent::tick::TICK_LOCK.lock().await;
-            let root = s("root");
             let task_id = s("taskId");
-            let run = match db.router_run(root, task_id) {
+            let run = match db.router_run(&root, task_id) {
                 Ok(Some(r)) => r,
                 Ok(None) => return Some(mesh_err(id, "run-not-found")),
                 Err(e) => return Some(mesh_err(id, e.to_string())),
             };
+            let verified_root =
+                match crate::bots::bridge::validate_registered_workspace(db, &run.root) {
+                    Ok(v) => v,
+                    Err(e) => return Some(mesh_err(id, e)),
+                };
             if !matches!(
                 run.state,
                 crate::super_agent::model::RunState::Paused
@@ -4148,7 +4160,7 @@ async fn handle_extended_op(
                 return Some(mesh_err(id, "run-state-not-resumable"));
             }
             let res = db.put_router_run(
-                &run.root,
+                &verified_root,
                 &run.task_id,
                 crate::super_agent::store::RunWrite {
                     state: crate::super_agent::model::RunState::Queued,
@@ -4173,6 +4185,10 @@ async fn handle_extended_op(
             if !peer_can_tasks(db, remote_id) {
                 return Some(mesh_err(id, "permission-denied:tasks"));
             }
+            let root = match crate::bots::bridge::validate_registered_workspace(db, s("root")) {
+                Ok(v) => v,
+                Err(e) => return Some(mesh_err(id, e)),
+            };
             let Some(app_handle) = runtime_slot().lock().await.app_handle.clone() else {
                 return Some(mesh_err(id, "app-not-ready"));
             };
@@ -4181,7 +4197,7 @@ async fn handle_extended_op(
                 match crate::super_agent::commands::force_end_locked(
                     &app_handle,
                     db,
-                    s("root"),
+                    &root,
                     s("taskId"),
                 )
                 .await
@@ -6212,6 +6228,79 @@ mod tests {
         )
         .expect_err("chat-only peer must not invoke non-real bot with default workspace");
         assert_eq!(err_probe, "permission-denied:tasks");
+    }
+
+    #[tokio::test]
+    async fn router_control_rpcs_reject_unregistered_workspace() {
+        let db = Database::memory().expect("mem db");
+        let task_peer = "router-control-peer";
+        crate::net::trust::upsert_trusted_node(
+            &db,
+            crate::net::protocol::TrustedNode {
+                node_id: task_peer.into(),
+                display_name: "laptop".into(),
+                platform: "macos".into(),
+                paired_at_ms: 0,
+                permissions: crate::net::protocol::NodePermissions {
+                    chat: true,
+                    tasks: true,
+                    connectors: false,
+                    terminal: false,
+                },
+                last_seen_ms: None,
+                last_rtt_ms: None,
+                last_path: None,
+            },
+        )
+        .expect("upsert");
+
+        let unregistered = tempfile::tempdir().expect("tempdir");
+        let root_str = unregistered.path().to_string_lossy().into_owned();
+
+        // Seed a paused run pointing at the unregistered root so router.resume hits the guard too.
+        db.put_router_run(
+            &root_str,
+            "TASK-1",
+            crate::super_agent::store::RunWrite {
+                state: crate::super_agent::model::RunState::Paused,
+                worker_app: None,
+                session_id: None,
+                attempts: 1,
+                detail: None,
+                card_fingerprint: None,
+                shadow: false,
+            },
+            crate::super_agent::store::now_ms(),
+        )
+        .expect("seed run");
+
+        for op in ["router.pause", "router.resume", "router.force_end"] {
+            let resp = dispatch_rpc(
+                task_peer,
+                MeshRequest {
+                    id: format!("r-{op}"),
+                    op: op.into(),
+                    payload: json!({ "root": root_str, "taskId": "TASK-1" }),
+                },
+                &db,
+            )
+            .await;
+            assert!(!resp.ok, "{op} must reject unregistered workspace");
+            assert!(
+                resp.error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("workspace-not-registered")),
+                "{op} returned wrong error: {:?}",
+                resp.error
+            );
+        }
+
+        // Seeded paused run must remain paused (not transitioned to Queued).
+        let run = db
+            .router_run(&root_str, "TASK-1")
+            .expect("get run")
+            .expect("run exists");
+        assert_eq!(run.state, crate::super_agent::model::RunState::Paused);
     }
 
     #[test]
