@@ -225,3 +225,44 @@ class RuntimeJobsTest(unittest.TestCase):
         reply = self.wait("agent", "succeeded")
         self.assertEqual(reply["status"], "succeeded")
         self.assertFalse(marker.exists(), "submodule smudge filter executed during checkout")
+
+    def test_private_file_open_retries_on_atomic_replace_and_rejects_hardlink(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("runtime_jobs_mod", self.script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        target = self.root / "state.json"
+        target.write_text('{"status":"running"}')
+        target.chmod(0o600)
+
+        # Real kernel race: replace target right after os.open returns the old fd,
+        # so os.fstat(fd) genuinely observes st_nlink == 0.
+        real_open = os.open
+        replaced = False
+
+        def racing_open(path, flags, mode=0o777):
+            nonlocal replaced
+            fd = real_open(path, flags, mode)
+            if not replaced and Path(path) == target:
+                replaced = True
+                tmp = self.root / "state.json.new"
+                tmp.write_text('{"status":"succeeded"}')
+                tmp.chmod(0o600)
+                os.replace(tmp, target)
+            return fd
+
+        orig_open = mod.os.open
+        mod.os.open = racing_open
+        try:
+            data = mod.read_private_json(target)
+        finally:
+            mod.os.open = orig_open
+        self.assertEqual(data, {"status": "succeeded"})
+        self.assertTrue(replaced)
+
+        # Hardlinks (st_nlink >= 2) must still be strictly rejected.
+        link_path = self.root / "state.hardlink"
+        os.link(target, link_path)
+        with self.assertRaisesRegex(ValueError, "file must be private and owned by this account"):
+            mod.read_private_json(target)
