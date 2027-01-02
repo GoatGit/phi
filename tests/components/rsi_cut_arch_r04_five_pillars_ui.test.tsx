@@ -156,14 +156,21 @@ describe("RSI Architecture R04: 五位一体工作台（引擎目录状态 + 执
     });
 
     // 2. 点击输入框引擎胶囊，下拉项直接显示每个引擎当前跟随模型或「未配置」
-    const trigger = screen.getByRole("button", { name: "切换当前 Bot 底层引擎" });
+    const trigger = screen.getByRole("button", {
+      name: "切换当前 Bot 底层引擎",
+    });
     await userEvent.click(trigger);
 
-    const claudeItem = await screen.findByRole("menuitem", {
+    const claudeItem = await screen.findByRole("menuitemradio", {
       name: /Claude Code/,
     });
-    expect(claudeItem.textContent).toContain("claude-sonnet-4-5");
+    expect(claudeItem.textContent).toContain("未接路由");
+    const codexModelItem = screen.getByRole("menuitemradio", {
+      name: "GLM-5.3-Flash",
+    });
+    expect(codexModelItem).toBeTruthy();
     const geminiItem = screen.getByRole("menuitem", { name: /Gemini CLI/ });
+    expect(geminiItem).toBeDisabled();
     expect(geminiItem.textContent).toContain("未配置");
   });
 
