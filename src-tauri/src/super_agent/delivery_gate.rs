@@ -9,7 +9,7 @@ use std::sync::{LazyLock, Mutex};
 static ACTIVE: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
 
 /// 同一桌面进程内，同一仓库只允许一次交付，直至写回卡片和清理结束。
-pub(super) struct DeliveryGuard(PathBuf);
+pub(crate) struct DeliveryGuard(PathBuf);
 impl DeliveryGuard {
     pub fn acquire(root: &Path) -> Result<Self, String> {
         let path = root.canonicalize().map_err(|_| "invalid-repo")?;
@@ -32,7 +32,7 @@ impl Drop for DeliveryGuard {
     }
 }
 
-pub(super) fn required(root: &Path) -> Result<bool, String> {
+pub(crate) fn required(root: &Path) -> Result<bool, String> {
     let output = git(
         root,
         &[

@@ -185,6 +185,25 @@ pub async fn handle_models(
     Ok(Json(catalog))
 }
 
+fn route_app_models_for_identity(
+    catalog: &crate::gateway::Catalog,
+    app_id: &str,
+    binding: Option<&crate::access::Binding>,
+) -> Vec<String> {
+    if let Some(binding) = binding {
+        if !binding.allowed_groups.is_empty() {
+            let allowed = crate::gateway::routing::app_connection(catalog, app_id)
+                .filter(|c| c.enabled)
+                .and_then(|c| c.group_id.as_deref())
+                .is_some_and(|gid| binding.allowed_groups.iter().any(|g| g == gid));
+            if !allowed {
+                return Vec::new();
+            }
+        }
+    }
+    crate::gateway::routing::published_models(catalog, app_id)
+}
+
 /// 累加式路由应用（OpenCode / OpenClaw / Hermes / Pi / MCode）的 `/models`：
 /// 只发布当前路由组里可用的模型，凭据不离开本地。这些客户端用模型清单做连通性
 /// 探测和选择器，缺了会回退到上游 `/models`（聚合网关通常不支持）。
@@ -196,7 +215,7 @@ pub async fn handle_route_app_models(
         .db
         .gateway_catalog()
         .map_err(|e| ProxyError::DatabaseError(e.to_string()))?;
-    let models = crate::gateway::routing::published_models(&catalog, identity.app);
+    let models = route_app_models_for_identity(&catalog, identity.app, identity.binding.as_ref());
     let data: Vec<Value> = models
         .iter()
         .map(|model| {
@@ -2984,6 +3003,16 @@ async fn handle_gemini_for_app(
 ) -> Result<axum::response::Response, ProxyError> {
     let (parts, req_body) = request.into_parts();
     let method = parts.method.clone();
+    if !matches!(
+        method,
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::POST
+    ) {
+        return Ok(axum::response::Response::builder()
+            .status(axum::http::StatusCode::METHOD_NOT_ALLOWED)
+            .header(axum::http::header::ALLOW, "GET, HEAD, POST")
+            .body(axum::body::Body::empty())
+            .expect("static 405 response"));
+    }
     let headers = parts.headers;
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
@@ -4957,5 +4986,81 @@ mod typesafe_tests {
         .expect("object body allowed");
         assert_eq!(obj_ok["model"], "gemini-2.5-pro");
         assert!(obj_ok["contents"].is_array());
+    }
+
+    #[test]
+    fn route_app_models_enforces_binding_allowed_groups() {
+        let catalog: crate::gateway::Catalog = serde_json::from_value(json!({
+            "revision": 1,
+            "suppliers": [{
+                "id": "sup-1",
+                "name": "Sup",
+                "endpoint": { "protocol": "openai_chat", "baseUrl": "http://127.0.0.1:9" },
+                "models": ["model-a", "model-b"]
+            }],
+            "groups": [
+                {
+                    "id": "team-a",
+                    "name": "Team A",
+                    "enabled": true,
+                    "appIds": ["opencode"],
+                    "members": [{ "id": "ma", "supplierId": "sup-1", "model": "model-a", "enabled": true }]
+                },
+                {
+                    "id": "team-b",
+                    "name": "Team B",
+                    "enabled": true,
+                    "appIds": ["opencode"],
+                    "members": [{ "id": "mb", "supplierId": "sup-1", "model": "model-b", "enabled": true }]
+                }
+            ],
+            "policies": [{
+                "id": "connection/opencode",
+                "name": "Entry",
+                "appId": "opencode",
+                "matchModel": "",
+                "groupId": "team-b",
+                "priority": 100,
+                "failover": true,
+                "candidates": [],
+                "enabled": true
+            }]
+        }))
+        .expect("catalog");
+
+        let binding_team_a = crate::access::Binding {
+            id: "b1".into(),
+            name: "Team A Key".into(),
+            agent: "opencode".into(),
+            tool: "opencode".into(),
+            project_id: None,
+            allowed_groups: vec!["team-a".into()],
+            enabled: true,
+        };
+        assert!(
+            super::route_app_models_for_identity(&catalog, "opencode", Some(&binding_team_a))
+                .is_empty(),
+            "restricted binding must not enumerate models from unauthorized connected group team-b"
+        );
+
+        let binding_team_b = crate::access::Binding {
+            id: "b2".into(),
+            name: "Team B Key".into(),
+            agent: "opencode".into(),
+            tool: "opencode".into(),
+            project_id: None,
+            allowed_groups: vec!["team-b".into()],
+            enabled: true,
+        };
+        assert_eq!(
+            super::route_app_models_for_identity(&catalog, "opencode", Some(&binding_team_b)),
+            vec!["model-b".to_string()]
+        );
+
+        // No binding or empty allowed_groups retains existing behavior.
+        assert_eq!(
+            super::route_app_models_for_identity(&catalog, "opencode", None),
+            vec!["model-b".to_string()]
+        );
     }
 }

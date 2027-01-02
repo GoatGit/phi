@@ -1163,6 +1163,10 @@ fn strip_windows_verbatim_prefix(path: &std::path::Path) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
+fn has_forbidden_agy_rule_chars(raw: &str) -> bool {
+    raw.contains(')') || raw.chars().any(|c| c.is_control())
+}
+
 fn is_sensitive_attached_path(path: &std::path::Path) -> bool {
     let lower = strip_windows_verbatim_prefix(path)
         .replace('\\', "/")
@@ -1208,7 +1212,7 @@ fn is_sensitive_attached_path(path: &std::path::Path) -> bool {
         return true;
     }
     let raw_str = strip_windows_verbatim_prefix(path);
-    if raw_str.contains(')') || raw_str.chars().any(|c| c.is_control()) {
+    if has_forbidden_agy_rule_chars(&raw_str) {
         return true;
     }
     [
@@ -1256,26 +1260,25 @@ fn build_agy_allow_settings(
     if let Some(raw) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
         if let Ok(canon) = std::fs::canonicalize(raw) {
             if canon.is_dir() {
-                if allow_writes {
-                    let cs = strip_windows_verbatim_prefix(&canon);
-                    for tool in [
-                        "write_file",
-                        "edit_file",
-                        "Write",
-                        "Edit",
-                        "write_to_file",
-                        "replace_file_content",
-                        "multi_replace_file_content",
-                        "sed_file",
-                        "notebook_edit",
-                    ] {
-                        allow.push(format!("{tool}({cs})"));
-                        if raw != cs {
-                            allow.push(format!("{tool}({raw})"));
+                let cs = strip_windows_verbatim_prefix(&canon);
+                if !has_forbidden_agy_rule_chars(&cs) {
+                    if allow_writes {
+                        for tool in [
+                            "write_file",
+                            "edit_file",
+                            "Write",
+                            "Edit",
+                            "write_to_file",
+                            "replace_file_content",
+                            "multi_replace_file_content",
+                            "sed_file",
+                            "notebook_edit",
+                        ] {
+                            allow.push(format!("{tool}({cs})"));
                         }
                     }
+                    canonical_ws = Some(canon);
                 }
-                canonical_ws = Some(canon);
             }
         }
     }
@@ -3442,6 +3445,62 @@ mod tests {
             true
         )
         .is_none());
+    }
+
+    #[test]
+    fn build_agy_allow_settings_rejects_bad_chars_and_raw_alias() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        let bad_dir = tmp.path().join("ws)inject");
+        std::fs::create_dir_all(&bad_dir).expect("mkdir bad");
+        let (ws, json) = build_agy_allow_settings(bad_dir.to_str(), &[], true);
+        assert!(
+            ws.is_none(),
+            "workspace with ')' must not enable accept-edits"
+        );
+        assert!(
+            json.is_none(),
+            "workspace with ')' must not emit allow rules"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let ctrl_dir = tmp.path().join("ws\ninject");
+            std::fs::create_dir_all(&ctrl_dir).expect("mkdir ctrl");
+            let (ws_ctrl, json_ctrl) = build_agy_allow_settings(ctrl_dir.to_str(), &[], true);
+            assert!(
+                ws_ctrl.is_none(),
+                "workspace with control char must not enable accept-edits"
+            );
+            assert!(
+                json_ctrl.is_none(),
+                "workspace with control char must not emit allow rules"
+            );
+
+            let real_dir = tmp.path().join("real_ws");
+            std::fs::create_dir_all(&real_dir).expect("mkdir real");
+            let alias = tmp.path().join("alias_ws");
+            symlink(&real_dir, &alias).expect("symlink alias");
+            let alias_str = alias.to_str().expect("alias str");
+            let (ws_sym, json_sym) = build_agy_allow_settings(Some(alias_str), &[], true);
+            assert!(ws_sym.is_some(), "valid symlinked workspace should resolve");
+            let parsed: serde_json::Value =
+                serde_json::from_str(&json_sym.expect("json")).expect("valid json");
+            let allow = parsed["permissions"]["allow"].as_array().expect("allow");
+            let canon = std::fs::canonicalize(&real_dir).expect("canon");
+            let cs = strip_windows_verbatim_prefix(&canon);
+            assert!(allow
+                .iter()
+                .any(|v| v.as_str() == Some(&format!("write_file({cs})"))));
+            assert!(
+                !allow
+                    .iter()
+                    .any(|v| v.as_str().is_some_and(|s| s.contains(alias_str))),
+                "uncanonicalized raw alias must not be emitted in allow rules"
+            );
+        }
     }
 
     #[test]
