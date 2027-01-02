@@ -491,6 +491,21 @@ impl Drop for Completion {
     }
 }
 
+fn is_local_models_list_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/v1/models"
+            | "/claude-desktop/v1/models"
+            | "/opencode/v1/models"
+            | "/openclaw/v1/models"
+            | "/hermes/v1/models"
+            | "/pi/v1/models"
+            | "/mcode/v1/models"
+    ) || crate::gateway::local_apps::LOCAL_APPS
+        .iter()
+        .any(|app| path.strip_suffix("/v1/models") == Some(app.ingress))
+}
+
 pub async fn observe(State(state): State<ProxyState>, request: Request, next: Next) -> Response {
     let Some(identity) = request.extensions().get::<Identity>().cloned() else {
         return next.run(request).await;
@@ -509,7 +524,7 @@ pub async fn observe(State(state): State<ProxyState>, request: Request, next: Ne
             .into_response();
     }
     let path = request.uri().path();
-    let is_models_list = path == "/v1/models" || path.ends_with("/v1/models");
+    let is_models_list = is_local_models_list_route(path);
     if request.method() != http::Method::POST && (!is_bound || is_models_list) {
         return next.run(request).await;
     }
@@ -1159,6 +1174,37 @@ mod tests {
             .unwrap(),
         );
         db.save_gateway_catalog(catalog).unwrap();
+        let mut catalog = db
+            .create_gateway_supplier(crate::gateway::SupplierUpsert {
+                revision: Some(db.gateway_catalog().unwrap().revision),
+                name: Some("GeminiSup".into()),
+                endpoint: Some(crate::gateway::Endpoint {
+                    protocol: "gemini_native".into(),
+                    base_url: "http://127.0.0.1:9".into(),
+                }),
+                models: Some(vec!["gemini-2.5-pro".into()]),
+                api_key: Some("k2".into()),
+                auth_field: Some("GEMINI_API_KEY".into()),
+            })
+            .unwrap();
+        let gsid = catalog
+            .suppliers
+            .iter()
+            .find(|s| s.name == "GeminiSup")
+            .unwrap()
+            .id
+            .clone();
+        catalog.groups.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "gemini-allowed",
+                "name": "GeminiAllowed",
+                "enabled": true,
+                "appIds": ["gemini", "antigravity"],
+                "members": [{ "id": "gm1", "supplierId": gsid, "model": "gemini-2.5-pro", "enabled": true }]
+            }))
+            .unwrap(),
+        );
+        db.save_gateway_catalog(catalog).unwrap();
         let issued = db
             .issue_access_binding(crate::access::Binding {
                 id: "".into(),
@@ -1173,19 +1219,28 @@ mod tests {
         let state = ProxyState::for_test(db.clone());
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_clone = hits.clone();
+        let make_scoped_handler = || {
+            let hits = hits_clone.clone();
+            any(move || {
+                let hits = hits.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let bound = has_access_binding();
+                    let denied = authorize_group(Some("forbidden-group")).is_err();
+                    (
+                        [
+                            ("x-bound", if bound { "true" } else { "false" }),
+                            ("x-denied", if denied { "true" } else { "false" }),
+                        ],
+                        Json(serde_json::json!({ "bound": bound, "denied": denied })),
+                    )
+                }
+            })
+        };
         let mut router = Router::new()
-            .route(
-                "/v1beta/*path",
-                any(move || {
-                    let hits = hits_clone.clone();
-                    async move {
-                        hits.fetch_add(1, Ordering::SeqCst);
-                        let bound = has_access_binding();
-                        let denied = authorize_group(Some("forbidden-group")).is_err();
-                        Json(serde_json::json!({ "bound": bound, "denied": denied }))
-                    }
-                }),
-            )
+            .route("/v1beta/*path", make_scoped_handler())
+            .route("/gemini/v1/*path", make_scoped_handler())
+            .route("/antigravity/v1/*path", make_scoped_handler())
             .route(
                 "/v1/models",
                 get(|| async { Json(serde_json::json!({"data": []})) }),
@@ -1243,6 +1298,63 @@ mod tests {
         let val: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(val["bound"], true);
         assert_eq!(val["denied"], true);
+
+        let gemini_issued = db
+            .issue_access_binding(crate::access::Binding {
+                id: "".into(),
+                name: "GeminiClient".into(),
+                agent: "gemini".into(),
+                tool: "gemini".into(),
+                project_id: Some(project.id.clone()),
+                allowed_groups: vec!["gemini-allowed".into()],
+                enabled: true,
+            })
+            .unwrap();
+        let agy_issued = db
+            .issue_access_binding(crate::access::Binding {
+                id: "".into(),
+                name: "AgyClient".into(),
+                agent: "antigravity".into(),
+                tool: "antigravity".into(),
+                project_id: Some(project.id.clone()),
+                allowed_groups: vec!["gemini-allowed".into()],
+                enabled: true,
+            })
+            .unwrap();
+        // GET / HEAD wildcard routes ending with `/v1/models` must stay inside ACTIVE binding scope.
+        for (method, uri, token) in [
+            ("GET", "/gemini/v1/models", gemini_issued.token.as_str()),
+            ("HEAD", "/gemini/v1/models", gemini_issued.token.as_str()),
+            ("GET", "/antigravity/v1/models", agy_issued.token.as_str()),
+            (
+                "GET",
+                "/v1beta/models/private/v1/models",
+                issued.token.as_str(),
+            ),
+        ] {
+            let resp = router
+                .call(
+                    HttpRequest::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("authorization", format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{method} {uri}");
+            assert_eq!(
+                resp.headers().get("x-bound").and_then(|v| v.to_str().ok()),
+                Some("true"),
+                "{method} {uri} must preserve ACTIVE binding scope"
+            );
+            assert_eq!(
+                resp.headers().get("x-denied").and_then(|v| v.to_str().ok()),
+                Some("true"),
+                "{method} {uri} must deny forbidden group"
+            );
+        }
 
         // GET /v1/models discovery must not fail and must not add extra ledger entries.
         let records_before = db
