@@ -1664,9 +1664,21 @@ function ProviderFormFull({
     let settingsConfig: string;
 
     if (appId === "codex") {
+      const shouldStripCodexOfficialAuth =
+        isCodexOfficialManagedOauthBound || wasCodexOfficialManagedOauthBound;
+      if (
+        !shouldStripCodexOfficialAuth &&
+        (codexAuthError || !codexAuth.trim())
+      ) {
+        toast.error(
+          codexAuthError ||
+            t("providerForm.authJsonInvalid", {
+              defaultValue: "Codex auth.json 不能为空或格式无效",
+            }),
+        );
+        return;
+      }
       try {
-        const shouldStripCodexOfficialAuth =
-          isCodexOfficialManagedOauthBound || wasCodexOfficialManagedOauthBound;
         const authJson = shouldStripCodexOfficialAuth
           ? {}
           : JSON.parse(codexAuth);
@@ -1708,9 +1720,18 @@ function ProviderFormFull({
         }
         settingsConfig = JSON.stringify(configObj);
       } catch (err) {
-        settingsConfig = values.settingsConfig.trim();
+        toast.error(
+          t("providerForm.authJsonInvalid", {
+            defaultValue: `Codex auth.json 格式无效：${err instanceof Error ? err.message : String(err)}`,
+          }),
+        );
+        return;
       }
     } else if (isGeminiFamily) {
+      if (!isAntigravity && geminiConfigError) {
+        toast.error(geminiConfigError);
+        return;
+      }
       try {
         const envObj = envStringToObj(geminiEnv);
         // agy 没有「扩展配置」这层：只存 env，免得存一份从不写出去的死配置。
@@ -1722,7 +1743,12 @@ function ProviderFormFull({
             };
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
-        settingsConfig = values.settingsConfig.trim();
+        toast.error(
+          t("providerForm.configJsonInvalid", {
+            defaultValue: `Gemini 配置 JSON 格式无效：${err instanceof Error ? err.message : String(err)}`,
+          }),
+        );
+        return;
       }
     } else if (
       appId === "opencode" &&
