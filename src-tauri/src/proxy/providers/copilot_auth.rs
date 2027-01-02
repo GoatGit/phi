@@ -148,6 +148,40 @@ fn validate_copilot_api_endpoint(raw: &str, domain: &str) -> Result<String, Copi
 
 /// Token 刷新提前量（秒）
 const TOKEN_REFRESH_BUFFER_SECONDS: i64 = 60;
+const COPILOT_OAUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const MAX_COPILOT_RESPONSE_BYTES: usize = 64 * 1024;
+const MAX_COPILOT_ERROR_CHARS: usize = 512;
+
+fn format_copilot_error_body(raw: &str) -> String {
+    let redacted = crate::privacy::redact_error_message(raw);
+    let mut out = String::new();
+    for ch in redacted.chars().take(MAX_COPILOT_ERROR_CHARS) {
+        out.push(ch);
+    }
+    out
+}
+
+async fn read_copilot_bounded_bytes(
+    response: reqwest::Response,
+) -> Result<Vec<u8>, CopilotAuthError> {
+    crate::proxy::hyper_client::ProxyResponse::Reqwest(response)
+        .bytes_with_limit(MAX_COPILOT_RESPONSE_BYTES)
+        .await
+        .map(|b| b.to_vec())
+        .map_err(|err| match err {
+            crate::proxy::error::ProxyError::ResponseBodyTooLarge(_) => {
+                CopilotAuthError::ParseError("Copilot 响应超过大小限制".to_string())
+            }
+            other => CopilotAuthError::NetworkError(other.to_string()),
+        })
+}
+
+async fn read_copilot_error_text(response: reqwest::Response) -> String {
+    match read_copilot_bounded_bytes(response).await {
+        Ok(bytes) => format_copilot_error_body(&String::from_utf8_lossy(&bytes)),
+        Err(err) => err.to_string(),
+    }
+}
 
 /// 判断是否为 GitHub Enterprise Server（非 github.com）
 fn is_ghes(domain: &str) -> bool {
@@ -801,6 +835,7 @@ impl CopilotAuthManager {
 
         let response = crate::proxy::http_client::get()
             .post(github_device_code_url(&domain))
+            .timeout(COPILOT_OAUTH_TIMEOUT)
             .header("Accept", "application/json")
             .header("User-Agent", COPILOT_USER_AGENT)
             .form(&[
@@ -812,15 +847,14 @@ impl CopilotAuthManager {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            let text = read_copilot_error_text(response).await;
             return Err(CopilotAuthError::NetworkError(format!(
                 "GitHub 设备码请求失败: {status} - {text}"
             )));
         }
 
-        let device_code: GitHubDeviceCodeResponse = response
-            .json()
-            .await
+        let bytes = read_copilot_bounded_bytes(response).await?;
+        let device_code: GitHubDeviceCodeResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         log::info!(
@@ -1040,6 +1074,7 @@ impl CopilotAuthManager {
 
         let response = crate::proxy::http_client::get()
             .get(&models_url)
+            .timeout(COPILOT_OAUTH_TIMEOUT)
             .header("Authorization", format!("Bearer {copilot_token}"))
             .header("Content-Type", "application/json")
             .header("copilot-integration-id", "vscode-chat")
@@ -1052,15 +1087,14 @@ impl CopilotAuthManager {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            let text = read_copilot_error_text(response).await;
             return Err(CopilotAuthError::CopilotTokenFetchFailed(format!(
                 "获取模型列表失败: {status} - {text}"
             )));
         }
 
-        let models_response: CopilotModelsResponse = response
-            .json()
-            .await
+        let bytes = read_copilot_bounded_bytes(response).await?;
+        let models_response: CopilotModelsResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         let models: Vec<CopilotModel> = models_response
@@ -1170,15 +1204,14 @@ impl CopilotAuthManager {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            let text = read_copilot_error_text(response).await;
             return Err(CopilotAuthError::CopilotTokenFetchFailed(format!(
                 "获取使用量失败: {status} - {text}"
             )));
         }
 
-        let usage: CopilotUsageResponse = response
-            .json()
-            .await
+        let bytes = read_copilot_bounded_bytes(response).await?;
+        let usage: CopilotUsageResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         // 存储动态 API 端点（如果有）
@@ -1278,6 +1311,7 @@ impl CopilotAuthManager {
 
         let response = crate::proxy::http_client::get()
             .get(copilot_usage_url(&domain))
+            .timeout(COPILOT_OAUTH_TIMEOUT)
             .header("Authorization", format!("token {github_token}"))
             .header("Content-Type", "application/json")
             .header("editor-version", COPILOT_EDITOR_VERSION)
@@ -1298,9 +1332,8 @@ impl CopilotAuthManager {
             )));
         }
 
-        let usage: CopilotUsageResponse = response
-            .json()
-            .await
+        let bytes = read_copilot_bounded_bytes(response).await?;
+        let usage: CopilotUsageResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         let endpoint = match usage.endpoints {
@@ -1604,15 +1637,14 @@ impl CopilotAuthManager {
 
         if !response.status().is_success() {
             let status = response.status();
-            let text = response.text().await.unwrap_or_default();
+            let text = read_copilot_error_text(response).await;
             return Err(CopilotAuthError::CopilotTokenFetchFailed(format!(
                 "{status}: {text}"
             )));
         }
 
-        let token_response: CopilotTokenResponse = response
-            .json()
-            .await
+        let bytes = read_copilot_bounded_bytes(response).await?;
+        let token_response: CopilotTokenResponse = serde_json::from_slice(&bytes)
             .map_err(|e| CopilotAuthError::ParseError(e.to_string()))?;
 
         log::info!(
@@ -2608,6 +2640,17 @@ mod tests {
 
         let account = GitHubAccount::from(&data);
         assert_eq!(account.id, "company.ghe.com:99999");
+    }
+
+    #[test]
+    fn test_format_copilot_error_body_truncates_and_redacts_tokens() {
+        let raw = format!(
+            "bad request Authorization: Bearer gho_secret1234567890 {}",
+            "x".repeat(1000)
+        );
+        let formatted = format_copilot_error_body(&raw);
+        assert!(!formatted.contains("gho_secret1234567890"));
+        assert!(formatted.chars().count() <= MAX_COPILOT_ERROR_CHARS);
     }
 
     #[test]

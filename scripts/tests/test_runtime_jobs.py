@@ -133,3 +133,95 @@ class RuntimeJobsTest(unittest.TestCase):
         reply = self.wait("agent", "failed")
         self.assertEqual(reply["status"], "failed")
         self.assertFalse(marker.exists(), "git smudge filter executed during checkout")
+
+    def test_checkout_rejects_includeif_onbranch_git_filter_driver(self):
+        repo = self.root / "includeif-filtered"
+        repo.mkdir()
+        marker = self.root / "includeif-filter-ran"
+        evil_cfg = self.root / "evil.gitconfig"
+        evil_cfg.write_text(f"[filter \"evil\"]\n\tsmudge = touch '{marker}'; cat\n")
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                cwd=repo, text=True,
+            ).strip()
+        git("init", "-b", "main", "-q")
+        (repo / ".gitattributes").write_text("*.py filter=evil\n")
+        (repo / "code.py").write_text("original\n")
+        git("add", ".")
+        git("commit", "-qm", "initial")
+        git("config", "includeIf.onbranch:phi/**.path", str(evil_cfg))
+        self.cfg.write_text(json.dumps({
+            "agent": dict(cwd=str(repo), worktreeArgv=[sys.executable, "-I", "-c", "pass"]),
+        }))
+        self.cfg.chmod(0o600)
+        self.call("start", "agent", "case")
+        reply = self.wait("agent", "failed")
+        self.assertEqual(reply["status"], "failed")
+        self.assertFalse(marker.exists(), "includeIf onbranch smudge filter executed during checkout")
+
+    def test_checkout_rejects_partial_clone_lazy_fetch_uploadpack(self):
+        origin = self.root / "partial-origin"
+        origin.mkdir()
+        def git_in(cwd, *args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                cwd=cwd, text=True,
+            ).strip()
+        git_in(origin, "init", "-b", "main", "-q")
+        (origin / "code.py").write_text("original\n")
+        git_in(origin, "add", ".")
+        git_in(origin, "commit", "-qm", "initial")
+        git_in(origin, "config", "uploadpack.allowfilter", "true")
+        git_in(origin, "config", "uploadpack.allowanysha1inwant", "true")
+
+        repo = self.root / "partial-clone"
+        subprocess.check_call(
+            ["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", f"file://{origin}", str(repo)]
+        )
+        marker = self.root / "lazy-fetch-ran"
+        helper = self.root / "uploadpack-helper.sh"
+        helper.write_text(f"#!/bin/sh\ntouch '{marker}'\nexec git-upload-pack \"$@\"\n")
+        helper.chmod(0o755)
+        git_in(repo, "config", "remote.origin.uploadpack", str(helper))
+        self.cfg.write_text(json.dumps({
+            "agent": dict(cwd=str(repo), worktreeArgv=[sys.executable, "-I", "-c", "pass"]),
+        }))
+        self.cfg.chmod(0o600)
+        self.call("start", "agent", "case")
+        reply = self.wait("agent", "failed")
+        self.assertEqual(reply["status"], "failed")
+        self.assertFalse(marker.exists(), "partial-clone lazy fetch uploadpack executed during checkout")
+
+    def test_checkout_disables_submodule_recurse_filter_driver(self):
+        sub = self.root / "sub-origin"
+        sub.mkdir()
+        def git_in(cwd, *args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", *args],
+                cwd=cwd, text=True,
+            ).strip()
+        git_in(sub, "init", "-b", "main", "-q")
+        (sub / ".gitattributes").write_text("*.py filter=evil\n")
+        (sub / "sub.py").write_text("original\n")
+        git_in(sub, "add", ".")
+        git_in(sub, "commit", "-qm", "initial sub")
+
+        repo = self.root / "with-sub"
+        repo.mkdir()
+        marker = self.root / "sub-filter-ran"
+        git_in(repo, "init", "-b", "main", "-q")
+        git_in(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", f"file://{sub}", "sub")
+        git_in(repo, "commit", "-qm", "add sub")
+        # Force the submodule working tree to trigger smudge on checkout when recursed
+        sub_work = repo / "sub"
+        git_in(sub_work, "config", "filter.evil.smudge", f"touch '{marker}'; cat")
+        git_in(repo, "config", "submodule.recurse", "true")
+        self.cfg.write_text(json.dumps({
+            "agent": dict(cwd=str(repo), worktreeArgv=[sys.executable, "-I", "-c", "pass"]),
+        }))
+        self.cfg.chmod(0o600)
+        self.call("start", "agent", "case")
+        reply = self.wait("agent", "succeeded")
+        self.assertEqual(reply["status"], "succeeded")
+        self.assertFalse(marker.exists(), "submodule smudge filter executed during checkout")

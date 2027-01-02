@@ -241,6 +241,28 @@ pub async fn net_pair_accept(
     upsert_trusted_node(state.db.as_ref(), node)
 }
 
+fn commit_polled_pair_peer(
+    db: &crate::database::Database,
+    local_node_id: &str,
+    peer: BrokerPeer,
+) -> Result<TrustedNode, String> {
+    let validated_node_id = validate_paired_peer_node_id(&peer.node_id, local_node_id, None)?;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    upsert_trusted_node(
+        db,
+        TrustedNode {
+            node_id: validated_node_id,
+            display_name: peer.display_name,
+            platform: peer.platform,
+            paired_at_ms: now_ms,
+            permissions: NodePermissions::default(),
+            last_seen_ms: Some(now_ms),
+            last_rtt_ms: None,
+            last_path: None,
+        },
+    )
+}
+
 #[tauri::command]
 pub async fn net_pair_poll(
     state: State<'_, AppState>,
@@ -269,19 +291,7 @@ pub async fn net_pair_poll(
     let status = data.status.unwrap_or_else(|| "expired".into());
     if status == "paired" {
         if let Some(peer) = data.peer {
-            let saved = upsert_trusted_node(
-                state.db.as_ref(),
-                TrustedNode {
-                    node_id: peer.node_id,
-                    display_name: peer.display_name,
-                    platform: peer.platform,
-                    paired_at_ms: chrono::Utc::now().timestamp_millis(),
-                    permissions: NodePermissions::default(),
-                    last_seen_ms: Some(chrono::Utc::now().timestamp_millis()),
-                    last_rtt_ms: None,
-                    last_path: None,
-                },
-            )?;
+            let saved = commit_polled_pair_peer(state.db.as_ref(), &node_id, peer)?;
             return Ok(PairPollResult {
                 status,
                 peer: Some(saved),
@@ -2073,5 +2083,47 @@ mod peer_call_allowlist_tests {
             super::validate_paired_peer_node_id(&peer_id, &local_id, Some(&peer_id)).unwrap(),
             peer_id
         );
+    }
+
+    #[test]
+    fn pair_poll_rejects_invalid_or_self_peer_node_id_without_persisting() {
+        let db = crate::database::Database::memory().expect("mem db");
+        let local_id = iroh::SecretKey::from_bytes(&[1u8; 32]).public().to_string();
+        let peer_id = iroh::SecretKey::from_bytes(&[2u8; 32]).public().to_string();
+
+        assert!(super::commit_polled_pair_peer(
+            &db,
+            &local_id,
+            super::BrokerPeer {
+                node_id: "not-an-endpoint-id".into(),
+                display_name: "evil".into(),
+                platform: "linux".into(),
+            },
+        )
+        .is_err());
+        assert!(super::commit_polled_pair_peer(
+            &db,
+            &local_id,
+            super::BrokerPeer {
+                node_id: local_id.clone(),
+                display_name: "self".into(),
+                platform: "macos".into(),
+            },
+        )
+        .is_err());
+        assert!(super::list_trusted_nodes(&db).is_empty());
+
+        let saved = super::commit_polled_pair_peer(
+            &db,
+            &local_id,
+            super::BrokerPeer {
+                node_id: peer_id.clone(),
+                display_name: "phone".into(),
+                platform: "ios".into(),
+            },
+        )
+        .expect("valid peer should persist");
+        assert_eq!(saved.node_id, peer_id);
+        assert_eq!(super::list_trusted_nodes(&db).len(), 1);
     }
 }

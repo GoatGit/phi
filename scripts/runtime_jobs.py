@@ -105,30 +105,70 @@ def checkout(root, folder, job_id):
            "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_NO_REPLACE_OBJECTS": "1",
-           "GIT_LITERAL_PATHSPECS": "1"}
+           "GIT_LITERAL_PATHSPECS": "1",
+           "GIT_NO_LAZY_FETCH": "1"}
     def git(*args):
         return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
-                               "-c", "core.fsmonitor=false", *args],
+                               "-c", "core.fsmonitor=false",
+                               "-c", "submodule.recurse=false", *args],
                               cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, check=True, timeout=60,
                               env=env).stdout.decode().strip()
     if Path(git("rev-parse", "--show-toplevel")).resolve() != repo or os.path.lexists(target):
         raise ValueError("expected repository root and unused checkout")
-    check_cfg = subprocess.run(
-        ["git", "-c", "core.hooksPath=" + os.devnull,
-         "-c", "core.fsmonitor=false",
-         "config", "--includes", "--get-regexp",
-         r"^(filter\.|diff\.external$|diff\..*\.(textconv|command))"],
-        cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, timeout=10, env=env,
+    driver_re = (
+        r"^(filter\.|diff\.external$|diff\..*\.(textconv|command)"
+        r"|extensions\.partialclone$|remote\..*\.(promisor|uploadpack)$"
+        r"|protocol\.ext\.allow$|core\.sshcommand$)"
     )
-    if check_cfg.returncode not in (0, 1):
-        raise ValueError("failed to inspect repository git config")
-    if check_cfg.returncode == 0 and check_cfg.stdout.strip():
-        raise ValueError("repository has disallowed git filter or textconv driver")
+
+    def assert_no_drivers(cwd_dir):
+        check_cfg = subprocess.run(
+            ["git", "-c", "core.hooksPath=" + os.devnull,
+             "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false",
+             "config", "--includes", "--get-regexp", driver_re],
+            cwd=cwd_dir, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, timeout=10, env=env,
+        )
+        if check_cfg.returncode not in (0, 1):
+            raise ValueError("failed to inspect repository git config")
+        if check_cfg.returncode == 0 and check_cfg.stdout.strip():
+            raise ValueError("repository has disallowed git filter or textconv driver")
+
+    assert_no_drivers(repo)
     base = git("rev-parse", "--verify", "HEAD^{commit}")
     git("check-ref-format", "--branch", branch)
-    git("worktree", "add", "--quiet", "-b", branch, "--", str(target), base)
+    # Create the linked worktree with --no-checkout first so includeIf rules
+    # matching the new branch (onbranch:phi/**) or worktree gitdir are evaluated
+    # in the real worktree context before checking out any file.
+    git("worktree", "add", "--quiet", "--no-checkout", "-b", branch, "--", str(target), base)
+    try:
+        assert_no_drivers(target)
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=" + os.devnull,
+             "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false",
+             "checkout", "--quiet", "--force", "--no-recurse-submodules", "HEAD"],
+            cwd=target, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, check=True, timeout=60, env=env,
+        )
+    except Exception:
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=" + os.devnull,
+             "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false", "worktree", "remove", "--force", str(target)],
+            cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, timeout=15, env=env,
+        )
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=" + os.devnull,
+             "-c", "core.fsmonitor=false",
+             "-c", "submodule.recurse=false", "branch", "-D", branch],
+            cwd=repo, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, timeout=15, env=env,
+        )
+        raise
     return str(target), branch, base
 
 
