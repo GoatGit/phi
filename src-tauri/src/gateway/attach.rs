@@ -527,9 +527,11 @@ pub async fn disconnect_local(state: &AppState, app_id: &str) -> Result<(), Stri
         .clear_gateway_group_connection(spec.id)
         .map_err(|error| error.to_string())?;
     let (remaining, restore_errors) = local_apps::restore_best_effort(&record.previous_values);
-    let record_error = if remaining.is_empty() {
+    let record_error = if remaining.is_empty() && remove_error.is_none() {
         remember_id(spec.id, None).err()
     } else {
+        // 若激活键未恢复完，保留 remaining；若激活键已恢复但供应商块删除失败，
+        // 仍保留接入记录占位（清空 previous_values 避免后续重复覆盖用户改动）。
         remember_id(
             spec.id,
             Some(AttachmentRecord {
@@ -547,23 +549,24 @@ pub async fn disconnect_local(state: &AppState, app_id: &str) -> Result<(), Stri
         )
     });
     let mut removal_error = None;
-    if state
-        .db
-        .get_provider_by_id(&provider_id, spec.id)
-        .map_err(|error| error.to_string())?
-        .is_some()
+    if remove_error.is_none()
+        && state
+            .db
+            .get_provider_by_id(&provider_id, spec.id)
+            .map_err(|error| error.to_string())?
+            .is_some()
     {
         if let Err(error) = state.db.delete_provider(spec.id, &provider_id) {
             removal_error = Some(format!("已退出路由，但 PHI 供应商行未能删除: {error}"));
         }
     }
     log::info!("[GATEWAY] {} 退出路由", spec.id);
-    if let Some(error) = restore_error
-        .or(record_error)
-        .or(remove_error)
-        .or(removal_error)
-    {
-        return Err(error);
+    let errors: Vec<String> = [restore_error, record_error, remove_error, removal_error]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
     }
     Ok(())
 }
@@ -888,6 +891,71 @@ mod tests {
                 .and_then(|entry| entry.extra.get(ATTACHMENT_KEY)),
             Some(&serde_json::json!("corrupt")),
             "corrupt record must not be cleared on failed disconnect"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial]
+    async fn disconnect_local_retains_tracking_and_combines_errors_when_remove_fails() {
+        use crate::mode::controller::mode_tests::{
+            seed_gateway_group, state_without_providers, Home,
+        };
+        use std::fs;
+        let _home = Home::new();
+        let state = state_without_providers().await;
+        seed_gateway_group(&state, "commandcode", "m").await;
+        connect_local(&state, "commandcode", "root", None)
+            .await
+            .expect("first connect_local");
+
+        let provider_id = local_apps::provider_id("commandcode");
+        let home_dir = crate::config::get_home_dir();
+        let providers_path = home_dir.join(".commandcode/providers.json");
+        let settings_path = home_dir.join(".commandcode/settings.json");
+
+        // Break providers.json only: settings.json restores, remove fails.
+        fs::remove_file(&providers_path).expect("rm providers.json");
+        fs::create_dir(&providers_path).expect("providers.json as dir");
+
+        let err = disconnect_local(&state, "commandcode")
+            .await
+            .expect_err("disconnect_local must fail when remove fails");
+        assert!(
+            record_of_id("commandcode").expect("load record").is_some(),
+            "attachment tracking record must be kept when provider remove fails, got err: {err}"
+        );
+        assert!(
+            state
+                .db
+                .get_provider_by_id(&provider_id, "commandcode")
+                .expect("fetch row")
+                .is_some(),
+            "DB provider row must be kept when provider remove fails"
+        );
+
+        // Now break settings.json too and seed previous_values so both errors occur.
+        remember_id(
+            "commandcode",
+            Some(AttachmentRecord {
+                previous_provider_id: None,
+                previous_values: vec![local_apps::SavedValue {
+                    file: settings_path.to_string_lossy().into_owned(),
+                    path: vec!["model".into()],
+                    value: Some(serde_json::json!("orig-model")),
+                }],
+            }),
+        )
+        .expect("reseed saved value");
+        fs::remove_file(&settings_path).expect("rm settings.json");
+        fs::create_dir(&settings_path).expect("settings.json as dir");
+
+        let combined = disconnect_local(&state, "commandcode")
+            .await
+            .expect_err("disconnect_local must fail with combined errors");
+        assert!(
+            combined.contains("恢复") && combined.contains("providers.json"),
+            "combined error must include both restore_error and remove_error, got: {combined}"
         );
     }
 }
