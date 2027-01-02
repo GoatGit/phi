@@ -1105,14 +1105,15 @@ fn should_inject_embedded_token(url: &str, expected_port: u16) -> bool {
         && parsed.fragment().is_none()
 }
 
-fn resolve_authorized_mcp_servers(
-    app: &tauri::AppHandle,
+fn resolve_mcp_servers_for_invocation_from_db(
+    db: &Database,
     bot: &RouterAgent,
+    allow_connectors: bool,
 ) -> Vec<serde_json::Value> {
-    let Some(state) = app.try_state::<crate::store::AppState>() else {
+    if !allow_connectors {
         return Vec::new();
-    };
-    resolve_authorized_mcp_servers_from_db(&state.db, bot)
+    }
+    resolve_authorized_mcp_servers_from_db(db, bot)
 }
 
 fn normalize_agy_model_name(raw: &str) -> String {
@@ -1824,7 +1825,7 @@ pub(crate) async fn invoke_bot_chat_readonly(
     system: &str,
     prompt: &str,
 ) -> Result<(String, i64, String), String> {
-    invoke_bot_chat_inner(app, bot, system, prompt, None, None, &[], false).await
+    invoke_bot_chat_inner_ext(app, bot, system, prompt, None, None, &[], false, false).await
 }
 
 pub(crate) async fn invoke_bot_chat_with_stream_and_workspace(
@@ -1882,6 +1883,32 @@ pub(crate) async fn invoke_bot_chat_inner(
     attached_paths: &[String],
     allow_writes: bool,
 ) -> Result<(String, i64, String), String> {
+    invoke_bot_chat_inner_ext(
+        app,
+        bot,
+        system,
+        prompt,
+        thread_id,
+        workspace_root,
+        attached_paths,
+        allow_writes,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn invoke_bot_chat_inner_ext(
+    app: &tauri::AppHandle,
+    bot: &RouterAgent,
+    system: &str,
+    prompt: &str,
+    thread_id: Option<&str>,
+    workspace_root: Option<&str>,
+    attached_paths: &[String],
+    allow_writes: bool,
+    allow_connectors: bool,
+) -> Result<(String, i64, String), String> {
     let model = resolve_bot_model(app, bot)?;
     let is_antigravity = bot.app_id.trim().eq_ignore_ascii_case("antigravity");
     let (app_routed, routable_in_gateway) = app
@@ -1904,7 +1931,13 @@ pub(crate) async fn invoke_bot_chat_inner(
         )
         .await;
     }
-    let mcp_servers = resolve_authorized_mcp_servers(app, bot);
+    let mcp_servers = if allow_connectors {
+        app.try_state::<crate::store::AppState>()
+            .map(|s| resolve_mcp_servers_for_invocation_from_db(&s.db, bot, true))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let sidecar = SidecarEpisode::bundled(app)
         .ok_or_else(|| {
             "router-sidecar-missing: 未检测到随包 sidecar，请检查 PHI 路由环境".to_string()
@@ -3538,5 +3571,51 @@ mod tests {
             "http://127.0.0.1:18765/other",
             port
         ));
+    }
+
+    #[test]
+    fn readonly_invocation_suppresses_authorized_mcp_connectors() {
+        let db = Database::memory().expect("mem db");
+        db.save_mcp_server(&crate::app_config::McpServer {
+            id: "connector-test".into(),
+            name: "Test Connector".into(),
+            server: serde_json::json!({
+                "type": "http",
+                "url": "https://connector.example/mcp"
+            }),
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: Vec::new(),
+            apps: crate::app_config::McpApps {
+                claude: true,
+                codex: false,
+                gemini: false,
+                antigravity: false,
+                opencode: false,
+                hermes: false,
+                grokbuild: false,
+                mcode: false,
+                ..Default::default()
+            },
+        })
+        .expect("save mcp server");
+
+        let bot = RouterAgent {
+            id: "lead".into(),
+            name: "Lead".into(),
+            app_id: "claude".into(),
+            model: "test-model".into(),
+            prompt: String::new(),
+            allowed_connector_ids: Some(vec!["connector-test".into()]),
+            default_workspace: None,
+            reasoning_effort: None,
+            ..Default::default()
+        };
+
+        assert!(
+            resolve_mcp_servers_for_invocation_from_db(&db, &bot, false).is_empty(),
+            "readonly invocation (allow_connectors=false) must not expose MCP connectors"
+        );
     }
 }
