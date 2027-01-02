@@ -573,6 +573,90 @@ pub fn remove_candidate(root: &str, path: &str, branch: Option<&str>) -> Result<
     remove(root, path, branch)
 }
 
+fn ensure_not_symlink(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err("worktree-foreign-path".into()),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("worktree-metadata-failed:{err}")),
+    }
+}
+
+fn worktrees_base_checked(repo: &Path) -> Result<PathBuf, String> {
+    let base = repo.join(WORKTREES_DIR);
+    match std::fs::symlink_metadata(&base) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err("worktree-foreign-path".into());
+            }
+            let real_repo = repo
+                .canonicalize()
+                .map_err(|_| "worktree-foreign-path".to_string())?;
+            let real_base = base
+                .canonicalize()
+                .map_err(|_| "worktree-foreign-path".to_string())?;
+            if !real_base.starts_with(&real_repo) || real_base.parent() != Some(real_repo.as_path())
+            {
+                return Err("worktree-foreign-path".into());
+            }
+            Ok(base)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(base),
+        Err(_) => Err("worktree-foreign-path".into()),
+    }
+}
+
+fn read_owner_no_follow(owner: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    ensure_not_symlink(owner)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    match opts.open(owner) {
+        Ok(mut file) => {
+            let meta = file
+                .metadata()
+                .map_err(|_| "worktree-foreign-path".to_string())?;
+            if !meta.is_file() {
+                return Err("worktree-foreign-path".into());
+            }
+            let mut content = String::new();
+            file.read_to_string(&mut content)
+                .map_err(|error| format!("worktree-owner-read-failed:{error}"))?;
+            Ok(Some(content))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        #[cfg(unix)]
+        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => Err("worktree-foreign-path".into()),
+        Err(err) => Err(format!("worktree-owner-read-failed:{err}")),
+    }
+}
+
+fn write_owner_no_follow(owner: &Path, owner_label: &str) -> Result<(), String> {
+    use std::io::Write;
+    ensure_not_symlink(owner)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts.open(owner).map_err(|error| {
+        #[cfg(unix)]
+        if error.raw_os_error() == Some(libc::ELOOP) {
+            return "worktree-foreign-path".to_string();
+        }
+        format!("worktree-owner-write-failed:{error}")
+    })?;
+    file.write_all(owner_label.as_bytes())
+        .map_err(|error| format!("worktree-owner-write-failed:{error}"))
+}
+
 fn ensure_named(
     root: &str,
     tree_name: &str,
@@ -588,10 +672,13 @@ fn ensure_named(
     if archive::pinned(&repo, tree_name)?.is_some() {
         return Err("worktree-archived".into());
     }
+    let base_dir = worktrees_base_checked(&repo)?;
     let default_base = head_commit(&repo);
-    let dir = repo.join(WORKTREES_DIR).join(tree_name);
+    let dir = base_dir.join(tree_name);
     let path = dir.to_string_lossy().into_owned();
-    let owner = repo.join(WORKTREES_DIR).join(format!("{tree_name}.owner"));
+    let owner = base_dir.join(format!("{tree_name}.owner"));
+    ensure_not_symlink(&dir)?;
+    ensure_not_symlink(&owner)?;
     ignore_worktrees_dir(&repo);
 
     if dir.is_dir() {
@@ -599,14 +686,13 @@ fn ensure_named(
             let _ = git(&repo, &["worktree", "prune"]);
         }
         if registered(&repo, &dir) {
-            if let Ok(previous) = std::fs::read_to_string(&owner) {
+            if let Some(previous) = read_owner_no_follow(&owner)? {
                 let previous = previous.trim();
                 if !previous.is_empty() && previous != owner_label {
                     return Err(format!("worktree-owned-by-other-task:{previous}"));
                 }
             }
-            std::fs::write(&owner, owner_label)
-                .map_err(|error| format!("worktree-owner-write-failed:{error}"))?;
+            write_owner_no_follow(&owner, owner_label)?;
             let tree_head = head_commit(&dir);
             let reused_base = if tree_head.is_empty() {
                 default_base
@@ -660,9 +746,9 @@ fn ensure_named(
     if !output.status.success() {
         return Err(format!("worktree-create-failed:{}", stderr(&output)));
     }
-    if let Err(error) = std::fs::write(&owner, owner_label) {
+    if let Err(error) = write_owner_no_follow(&owner, owner_label) {
         rollback_created_worktree(&repo, &dir, branch, !branch_exists);
-        return Err(format!("worktree-owner-write-failed:{error}"));
+        return Err(error);
     }
     if let Err(error) = setup_env(&repo, &dir, branch, owner_label) {
         log::warn!(
@@ -1169,8 +1255,7 @@ pub fn list_local_branches(root: &str) -> Result<Vec<String>, String> {
 /// 从已有本地分支在 `<仓库>/.worktrees/<slug>` 下新建工作树（`I-031`）。
 /// 严格拦截 `--` 开头参数注入、空名与路径穿越。
 pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String, String> {
-    let repo = Path::new(root);
-    if !repo.is_dir() {
+    if !Path::new(root).is_dir() {
         return Err("workspace-not-dir".into());
     }
     let clean_branch =
@@ -1183,23 +1268,29 @@ pub fn create_from_branch(root: &str, branch: &str, name: &str) -> Result<String
     if folder.is_empty() {
         return Err("invalid-worktree-name".into());
     }
-    if archive::pinned(repo, &folder)?.is_some() {
+    let Some(repo) = repository_root(root)? else {
+        return Err("worktree-not-git-repo".into());
+    };
+    if archive::pinned(&repo, &folder)?.is_some() {
         return Err("worktree-archived".into());
     }
     if let Some(name) = clean_branch.strip_prefix(BRANCH_PREFIX) {
-        if archive::pinned(repo, name)?.is_some() {
+        if archive::pinned(&repo, name)?.is_some() {
             return Err("worktree-archived".into());
         }
     }
-    let target_dir = repo.join(WORKTREES_DIR).join(&folder);
-    if target_dir.exists() {
+    let base = worktrees_base_checked(&repo)?;
+    let target_dir = base.join(&folder);
+    ensure_not_symlink(&target_dir)?;
+    if std::fs::symlink_metadata(&target_dir).is_ok() {
         return Err(format!("worktree-already-exists:{folder}"));
     }
-    if let Some(parent) = target_dir.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("worktree-parent-failed:{e}"))?;
-    }
+    std::fs::create_dir_all(&base).map_err(|e| format!("worktree-parent-failed:{e}"))?;
     let target_str = target_dir.to_string_lossy().into_owned();
-    let output = git(repo, &["worktree", "add", "--", &target_str, &clean_branch])?;
+    let output = git(
+        &repo,
+        &["worktree", "add", "--", &target_str, &clean_branch],
+    )?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("worktree-add-failed:{}", stderr.trim()));
@@ -1756,14 +1847,27 @@ fn setup_env(repo: &Path, tree: &Path, branch: &str, task_id: &str) -> Result<()
 
 /// 刚创建的工作树环境初始化失败时回滚，避免留下半初始化脏树占坑。
 fn rollback_created_worktree(repo: &Path, dir: &Path, branch: &str, created_branch: bool) {
+    let Ok(base) = worktrees_base_checked(repo) else {
+        return;
+    };
+    if dir.parent() != Some(base.as_path()) {
+        return;
+    }
     let target = dir.to_string_lossy().into_owned();
     let _ = git(repo, &["worktree", "remove", "--force", &target]);
-    if dir.exists() {
-        let _ = std::fs::remove_dir_all(dir);
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if !meta.file_type().is_symlink() && meta.is_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
     let _ = git(repo, &["worktree", "prune"]);
     if let Some(name) = dir.file_name().and_then(|v| v.to_str()) {
-        let _ = std::fs::remove_file(repo.join(WORKTREES_DIR).join(format!("{name}.owner")));
+        let owner = base.join(format!("{name}.owner"));
+        if let Ok(meta) = std::fs::symlink_metadata(&owner) {
+            if !meta.file_type().is_symlink() && meta.is_file() {
+                let _ = std::fs::remove_file(owner);
+            }
+        }
     }
     if created_branch && branch.starts_with(BRANCH_PREFIX) {
         let _ = git(repo, &["branch", "-D", branch]);
@@ -2280,6 +2384,64 @@ mod tests {
             std::fs::read_to_string(external_dir.join("task-1.md")).unwrap(),
             "KEEP_DIR\n",
             "symlinked parent dir must not overwrite external target"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_and_create_from_branch_reject_symlinked_base_and_owner() {
+        // Case A: `.worktrees` replaced with a symlink to an external directory.
+        let temp = repo();
+        let root = temp.path().to_string_lossy().into_owned();
+        let ext_base = tempfile::tempdir().expect("ext base");
+        std::os::unix::fs::symlink(ext_base.path(), temp.path().join(WORKTREES_DIR))
+            .expect("symlink .worktrees");
+
+        let ensure_err = ensure(&root, "TASK-BASE-SYM").unwrap_err();
+        assert_eq!(ensure_err, "worktree-foreign-path");
+        let create_err = create_from_branch(&root, "main", "from-sym").unwrap_err();
+        assert_eq!(create_err, "worktree-foreign-path");
+        assert_eq!(
+            std::fs::read_dir(ext_base.path())
+                .expect("read ext")
+                .count(),
+            0,
+            "external directory must stay empty"
+        );
+
+        // Case B: symlinked `.owner` on an existing registered worktree.
+        let temp2 = repo();
+        let root2 = temp2.path().to_string_lossy().into_owned();
+        let ext_file_dir = tempfile::tempdir().expect("ext owner dir");
+        let ext_owner = ext_file_dir.path().join("owner.txt");
+        std::fs::write(&ext_owner, "KEEP_OWNER").expect("write ext owner");
+
+        let _tree = ensure(&root2, "TASK-OWN").expect("ensure").expect("tree");
+        let owner_path = temp2.path().join(WORKTREES_DIR).join("task-own.owner");
+        std::fs::remove_file(&owner_path).expect("rm owner");
+        std::os::unix::fs::symlink(&ext_owner, &owner_path).expect("symlink owner");
+
+        let err = ensure(&root2, "TASK-OWN").unwrap_err();
+        assert_eq!(err, "worktree-foreign-path");
+        assert_eq!(
+            std::fs::read_to_string(&ext_owner).expect("read ext owner"),
+            "KEEP_OWNER",
+            "symlinked .owner must not be overwritten"
+        );
+
+        // Case C: pre-existing symlinked `.owner` before creating a new worktree.
+        let new_owner_path = temp2.path().join(WORKTREES_DIR).join("task-new.owner");
+        std::os::unix::fs::symlink(&ext_owner, &new_owner_path).expect("symlink new owner");
+        let err_new = ensure(&root2, "TASK-NEW").unwrap_err();
+        assert_eq!(err_new, "worktree-foreign-path");
+        assert_eq!(
+            std::fs::read_to_string(&ext_owner).expect("read ext owner"),
+            "KEEP_OWNER",
+            "pre-existing symlinked .owner must not be overwritten"
+        );
+        assert!(
+            !temp2.path().join(WORKTREES_DIR).join("task-new").exists(),
+            "failed symlinked owner check must not create worktree"
         );
     }
 }
