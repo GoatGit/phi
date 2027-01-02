@@ -169,6 +169,7 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     await userEvent.click(screen.getByText("架构评审团"));
     expect(onSelectGroup).toHaveBeenCalledWith("grp-review");
 
+    await userEvent.click(screen.getByRole("button", { name: /展开 Bots/ }));
     await userEvent.click(screen.getByText("产品经理"));
     expect(onSelectBot).toHaveBeenCalledWith("pm");
   });
@@ -267,25 +268,25 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     vi.spyOn(botsApi, "listMessages").mockImplementation(async () => [
       ...persistedMessages,
     ]);
-    const winnerSpy = vi
-      .spyOn(botsApi, "selectArenaWinner")
-      .mockResolvedValue({
-        ...initialMessages[0],
-        senderBotId: "eng",
-        senderName: "工程师",
-        content: "方案 B：双轨并行",
-        attachments: [
-          {
-            kind: "arena-compare",
-            winnerBotId: "eng",
-            worktreeArenaTaskId: null,
-            candidates: (initialMessages[0].attachments[0] as Extract<
+    const winnerSpy = vi.spyOn(botsApi, "selectArenaWinner").mockResolvedValue({
+      ...initialMessages[0],
+      senderBotId: "eng",
+      senderName: "工程师",
+      content: "方案 B：双轨并行",
+      attachments: [
+        {
+          kind: "arena-compare",
+          winnerBotId: "eng",
+          worktreeArenaTaskId: null,
+          candidates: (
+            initialMessages[0].attachments[0] as Extract<
               BotMessage["attachments"][number],
               { kind: "arena-compare" }
-            >).candidates,
-          },
-        ],
-      });
+            >
+          ).candidates,
+        },
+      ],
+    });
     const sendSpy = vi
       .spyOn(botsApi, "sendMessage")
       .mockImplementation(async () => {
@@ -408,11 +409,16 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     );
     await userEvent.type(composer, "对比两种缓存策略");
     await userEvent.click(screen.getByRole("button", { name: zh.bots.send }));
-    expect(sendSpy).toHaveBeenCalledWith("thr-dynamic", "对比两种缓存策略", false, {
-      attachedPaths: [],
-      mode: "arena",
-      maxHops: undefined,
-    });
+    expect(sendSpy).toHaveBeenCalledWith(
+      "thr-dynamic",
+      "对比两种缓存策略",
+      false,
+      {
+        attachedPaths: [],
+        mode: "arena",
+        maxHops: undefined,
+      },
+    );
 
     // 再切到自动接力并把跳数调成 3x
     const relayRadio = screen.getByRole("radio", {
@@ -423,11 +429,16 @@ describe("Global Bots & Groups Navigation + 3-Zone Sidebar + Workbench", () => {
     await userEvent.selectOptions(hopSelect, "3");
     await userEvent.type(composer, "按方案落地");
     await userEvent.click(screen.getByRole("button", { name: zh.bots.send }));
-    expect(sendSpy).toHaveBeenLastCalledWith("thr-dynamic", "按方案落地", false, {
-      attachedPaths: [],
-      mode: "relay",
-      maxHops: 3,
-    });
+    expect(sendSpy).toHaveBeenLastCalledWith(
+      "thr-dynamic",
+      "按方案落地",
+      false,
+      {
+        attachedPaths: [],
+        mode: "relay",
+        maxHops: 3,
+      },
+    );
   });
 
   it("点击「@点名」直接弹出成员选择框，点击「同题竞跑」弹出多选 Bot 框并透传 contenderBotIds", async () => {

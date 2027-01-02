@@ -174,8 +174,14 @@ describe("Composer engine, model, and reasoning picker fixes", () => {
     });
   });
 
-  it("does not switch engine or close menu just by clicking a submenu trigger", async () => {
+  it("supports continuous single-panel engine -> model -> reasoning selection without closing", async () => {
     const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const saveSpy = vi.spyOn(botsApi, "saveBot").mockResolvedValue({
+      ...baseBot,
+      appId: "codex",
+      chatModel: "gpt-5.5-mini",
+      reasoningEffort: "high",
+    });
     vi.spyOn(botsApi, "engineCatalog").mockResolvedValue([
       {
         id: "claude",
@@ -199,8 +205,63 @@ describe("Composer engine, model, and reasoning picker fixes", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "切换当前 Bot 底层引擎" }),
     );
-    const codexItem = await screen.findByRole("menuitem", { name: /Codex/ });
-    await userEvent.click(codexItem);
-    expect(onUpdate).not.toHaveBeenCalled();
+    // 第 1 步：点选引擎后弹层不关闭，第 2 步模型列表原地切换为 Codex 模型
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: /Codex/ }),
+    );
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: LEAD_BOT_ID }),
+      "codex",
+      null,
+    );
+    const miniModel = await screen.findByRole("menuitemradio", {
+      name: "gpt-5.5-mini",
+    });
+    // 第 2 步：继续原地选择模型
+    await userEvent.click(miniModel);
+    await waitFor(() => {
+      expect(onUpdate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: LEAD_BOT_ID }),
+        "codex",
+        "gpt-5.5-mini",
+      );
+    });
+    // 第 3 步：紧接着原地选择推理级别，全程无需跨浮层重开
+    await userEvent.click(screen.getByRole("button", { name: "High" }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          appId: "codex",
+          chatModel: "gpt-5.5-mini",
+          reasoningEffort: "high",
+        }),
+      );
+    });
+  });
+
+  it("hides conflicting stale effort badge on trigger when model has fixed effort suffix", async () => {
+    const agyBot: RouterAgent = {
+      ...baseBot,
+      appId: "antigravity",
+      chatModel: "Gemini Neon (High)",
+      reasoningEffort: "medium",
+    };
+    vi.spyOn(botsApi, "engineCatalog").mockResolvedValue([
+      {
+        id: "antigravity",
+        label: "Antigravity CLI",
+        activeModel: "Gemini Neon (High)",
+        availableModels: ["Gemini Neon (High)"],
+        configured: true,
+        nodeId: "n1",
+      },
+    ]);
+
+    renderPage(agyBot);
+    const trigger = screen.getByRole("button", {
+      name: "切换当前 Bot 底层引擎",
+    });
+    expect(trigger.textContent).toContain("Gemini Neon (High)");
+    expect(trigger.textContent?.toUpperCase()).not.toContain("MEDIUM");
   });
 });

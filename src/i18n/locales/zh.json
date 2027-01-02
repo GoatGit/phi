@@ -4903,7 +4903,7 @@
     "back": "返回",
     "expandWorkspace": "展开 {{name}}",
     "collapseWorkspace": "收起 {{name}}",
-    "botsGroup": "Bots & 群组",
+    "botsGroup": "群组与 Bots",
     "addBotOrGroup": "新建 Bot 或群组",
     "botsEmptyHint": "创建全局 Bot 或群组，不绑定工作区也能随时对话协作。",
     "commandPaletteTrigger": "搜索或跳转…"
@@ -7304,7 +7304,12 @@
         "expired": "已到期清理",
         "error": "校验失败"
       }
-    }
+    },
+    "showBots": "展开 Bots（{{count}} 个）",
+    "hideBots": "收起 Bots",
+    "pickerStepEngine": "1. 底层引擎",
+    "pickerStepModel": "2. 模型",
+    "pickerStepReasoning": "3. 推理级别"
   },
   "commandPalette": {
     "searching": "正在搜索消息…",
