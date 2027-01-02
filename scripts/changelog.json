@@ -1,5 +1,29 @@
 [
   {
+    "version": "2.0.9",
+    "date": "2027-01-02",
+    "items": {
+      "zh": [
+        "新增对话与协作能力（Discussions #127-#130）：输入框支持 !命令 本地直跑并回传输出，多 Bot 协同新增 Worker 提问未回复去重提醒，支持无项目一键速聊与稍后提醒/标记完成，强化附件原件快照保护；统一 Bot 对话与路由组配置并支持 Antigravity/Gemini 订阅路由。",
+        "加固网关与代理安全：Gemini/Antigravity 通配路由限制为 GET/HEAD/POST 并保持绑定令牌作用域，Claude 转 Gemini 重写校验模型 ID 与路径遍历，/models 与累加式应用模型清单执行 allowed_groups ACL，禁用 HTTP 自动重定向防跨源密钥泄露，修复订阅供应商意图分类协议归一化、Pi 接入 models.json 更新与本地应用回滚/断开追踪保留。",
+        "加固远端节点、控制面与运行脚本：校验配对 URI 来源与返回的 peer node_id，远端 BOT_INVOKE 与 taskspec RPC 前置校验工作区/chat/connectors 权限，remote fs.write 拦截指令文件与软链接，remote review.deliver 接入 DeliveryGuard 与 Done 检查，control 控制面分离读写令牌，runtime_jobs/runtime_cloud 拦截 git filter/diff/includeIf/lazy fetch/submodule 递归。",
+        "修复计费、流式与并发可靠性：OAuth/Copilot 响应读限制与日志脱敏，中断/失败尝试保留 usage_complete=false 不被外层覆盖，SSE 检查缓冲设上限，修复 parse_duration_secs 溢出/UTF-8 切片 panic、save_temp_attachment_sync 限长与私密目录、local_cmd 管道排空与取消竞态、worktree 所有权与软链接防护，并同步多项依赖与 GitHub Actions 升级。"
+      ],
+      "en": [
+        "Added chat and collaboration features (Discussions #127-#130): !command local execution in composer, deduplicated worker-waiting reminders, projectless quick chat with snooze/done states, and attachment original snapshot protection; unified bot routing with app route groups and enabled subscription suppliers for Antigravity/Gemini.",
+        "Hardened gateway and proxy security: restricted Gemini/Antigravity wildcard routes to GET/HEAD/POST while preserving binding scope, validated model IDs on Claude-to-Gemini rewrites against path traversal, enforced allowed_groups ACLs on route-app model discovery, disabled automatic HTTP redirects to prevent cross-origin key leaks, normalized subscription classifier protocols, fixed Pi attach models.json updates, and retained disconnect/rollback tracking for local apps.",
+        "Hardened mesh, control plane, and runtime scripts: validated pairing origins and peer node IDs, enforced workspace/chat/connectors permissions before side effects in BOT_INVOKE and taskspec RPCs, blocked agent instruction files and symlinks in remote fs.write, guarded remote review.deliver with DeliveryGuard and Done checks, split control plane read/write tokens, and blocked git filter/diff/includeIf/lazy-fetch/submodule recursion in runtime scripts.",
+        "Improved billing, streaming, and concurrency reliability: bounded and redacted OAuth/Copilot response reads, preserved usage_complete=false on interrupted/failed attempts, capped SSE inspection buffers, fixed parse_duration_secs overflow/UTF-8 panics, hardened temp attachments and local_cmd pipe drains, enforced worktree ownership/symlink guards, and updated dependencies and GitHub Actions."
+      ],
+      "ja": [
+        "チャットと協業機能を追加（Discussions #127-#130）：入力欄での !コマンド 実行、Worker 未応答の重複抑止リマインド、プロジェクトなし速チャット・スヌーズ/完了管理、添付原本スナップショット保護を追加。Bot ルーティングをグループ設定に統一し、Antigravity/Gemini のサブスクリプション経路に対応。",
+        "ゲートウェイとプロキシの安全性を強化：Gemini/Antigravity ルートを GET/HEAD/POST に制限しバインディングスコープを保持、Claude→Gemini 変換時のモデル ID 検証でパストラバーサルを防止、モデル一覧に allowed_groups ACL を適用、自動リダイレクト無効化、サブスク分類プロトコル正規化、Pi 接続時の models.json 更新、ローカルアプリの復元・解除追跡保持を修正。",
+        "遠隔メッシュ・制御面・実行スクリプトを強化：ペアリング元 URL とピア node_id を検証、BOT_INVOKE と taskspec RPC の副作用前に権限を検査、remote fs.write で指示ファイルとシンボリックリンクを遮断、remote review.deliver に DeliveryGuard と Done 検査を適用、制御面の読取/書込トークンを分離、runtime スクリプトで git filter/diff/includeIf/lazy fetch/submodule 再帰を遮断。",
+        "課金・ストリーミング・並行安定性を改善：OAuth/Copilot 応答の読取上限とマスク、中断/失敗時の usage_complete=false 保護、SSE 検査バッファの上限設定、parse_duration_secs のオーバーフロー/UTF-8 パニック修正、一時添付と local_cmd パイプ処理の堅牢化、ワークツリー所有権とリンク検証、依存関係および GitHub Actions の更新。"
+      ]
+    }
+  },
+  {
     "version": "2.0.8",
     "date": "2026-12-30",
     "items": {

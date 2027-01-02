@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.9/">2.0.9</a><time datetime="2027-01-02">2027-01-02</time></h2>
+          <ul>
+            <li>Added chat and collaboration features (Discussions #127-#130): !command local execution in composer, deduplicated worker-waiting reminders, projectless quick chat with snooze/done states, and attachment original snapshot protection; unified bot routing with app route groups and enabled subscription suppliers for Antigravity/Gemini.</li>
+            <li>Hardened gateway and proxy security: restricted Gemini/Antigravity wildcard routes to GET/HEAD/POST while preserving binding scope, validated model IDs on Claude-to-Gemini rewrites against path traversal, enforced allowed_groups ACLs on route-app model discovery, disabled automatic HTTP redirects to prevent cross-origin key leaks, normalized subscription classifier protocols, fixed Pi attach models.json updates, and retained disconnect/rollback tracking for local apps.</li>
+            <li>Hardened mesh, control plane, and runtime scripts: validated pairing origins and peer node IDs, enforced workspace/chat/connectors permissions before side effects in BOT_INVOKE and taskspec RPCs, blocked agent instruction files and symlinks in remote fs.write, guarded remote review.deliver with DeliveryGuard and Done checks, split control plane read/write tokens, and blocked git filter/diff/includeIf/lazy-fetch/submodule recursion in runtime scripts.</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.9/">See all items →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.8/">2.0.8</a><time datetime="2026-12-30">2026-12-30</time></h2>
           <ul>
             <li>Added Lead task orchestration plans with preflight checks, group approval gates, and recurring cycles, plus router assignee forwarding and canonical engine naming for assigned bots.</li>

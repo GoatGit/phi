@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.9/">2.0.9</a><time datetime="2027-01-02">2027-01-02</time></h2>
+          <ul>
+            <li>チャットと協業機能を追加（Discussions #127-#130）：入力欄での !コマンド 実行、Worker 未応答の重複抑止リマインド、プロジェクトなし速チャット・スヌーズ/完了管理、添付原本スナップショット保護を追加。Bot ルーティングをグループ設定に統一し、Antigravity/Gemini のサブスクリプション経路に対応。</li>
+            <li>ゲートウェイとプロキシの安全性を強化：Gemini/Antigravity ルートを GET/HEAD/POST に制限しバインディングスコープを保持、Claude→Gemini 変換時のモデル ID 検証でパストラバーサルを防止、モデル一覧に allowed_groups ACL を適用、自動リダイレクト無効化、サブスク分類プロトコル正規化、Pi 接続時の models.json 更新、ローカルアプリの復元・解除追跡保持を修正。</li>
+            <li>遠隔メッシュ・制御面・実行スクリプトを強化：ペアリング元 URL とピア node_id を検証、BOT_INVOKE と taskspec RPC の副作用前に権限を検査、remote fs.write で指示ファイルとシンボリックリンクを遮断、remote review.deliver に DeliveryGuard と Done 検査を適用、制御面の読取/書込トークンを分離、runtime スクリプトで git filter/diff/includeIf/lazy fetch/submodule 再帰を遮断。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.9/">すべての項目を見る →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.8/">2.0.8</a><time datetime="2026-12-30">2026-12-30</time></h2>
           <ul>
             <li>Lead タスク計画機能を追加し、事前点検・グループ承認ゲート・周期実行に対応。ルーターからサイドカーへの assignees 受け渡しと Bot エンジン名正規化も修正しました。</li>

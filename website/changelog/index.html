@@ -51,6 +51,15 @@
       </div>
       <ol class="changelog-list">
         <li class="changelog-entry">
+          <h2><a href="2.0.9/">2.0.9</a><time datetime="2027-01-02">2027-01-02</time></h2>
+          <ul>
+            <li>新增对话与协作能力（Discussions #127-#130）：输入框支持 !命令 本地直跑并回传输出，多 Bot 协同新增 Worker 提问未回复去重提醒，支持无项目一键速聊与稍后提醒/标记完成，强化附件原件快照保护；统一 Bot 对话与路由组配置并支持 Antigravity/Gemini 订阅路由。</li>
+            <li>加固网关与代理安全：Gemini/Antigravity 通配路由限制为 GET/HEAD/POST 并保持绑定令牌作用域，Claude 转 Gemini 重写校验模型 ID 与路径遍历，/models 与累加式应用模型清单执行 allowed_groups ACL，禁用 HTTP 自动重定向防跨源密钥泄露，修复订阅供应商意图分类协议归一化、Pi 接入 models.json 更新与本地应用回滚/断开追踪保留。</li>
+            <li>加固远端节点、控制面与运行脚本：校验配对 URI 来源与返回的 peer node_id，远端 BOT_INVOKE 与 taskspec RPC 前置校验工作区/chat/connectors 权限，remote fs.write 拦截指令文件与软链接，remote review.deliver 接入 DeliveryGuard 与 Done 检查，control 控制面分离读写令牌，runtime_jobs/runtime_cloud 拦截 git filter/diff/includeIf/lazy fetch/submodule 递归。</li>
+          </ul>
+          <p class="changelog-more"><a href="2.0.9/">查看完整条目 →</a></p>
+        </li>
+        <li class="changelog-entry">
           <h2><a href="2.0.8/">2.0.8</a><time datetime="2026-12-30">2026-12-30</time></h2>
           <ul>
             <li>新增 Lead 任务编排计划：支持预检、群聊审批门禁与周期执行，并修复路由器向侧车透传 assignees 及规范化指定 Bot 引擎名。</li>

@@ -1,0 +1,33 @@
+{
+  "version": "2.0.9",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增输入框 !命令、Worker 提醒、无项目速聊与订阅路由统一",
+      "zh-TW": "新增輸入框 !命令、Worker 提醒、無專案速聊與訂閱路由統一",
+      "en": "Added !command execution, worker reminders, quick chat, and unified subscription routing",
+      "ja": "入力欄 !コマンド、Worker 通知、速チャット、サブスク経路統一を追加"
+    },
+    {
+      "type": "fix",
+      "zh": "加固网关安全：限制 Gemini 方法、校验模型 ID 与分组 ACL",
+      "zh-TW": "加固閘道安全：限制 Gemini 方法、校驗模型 ID 與分組 ACL",
+      "en": "Hardened gateway: Gemini method limits, model ID checks, and group ACLs",
+      "ja": "ゲートウェイ強化：Gemini メソッド制限・モデル ID 検証・ACL"
+    },
+    {
+      "type": "improve",
+      "zh": "加固远端配对、BOT_INVOKE/taskspec 权限与脚本 git 隔离",
+      "zh-TW": "加固遠端配對、BOT_INVOKE/taskspec 權限與腳本 git 隔離",
+      "en": "Hardened peer checks, BOT_INVOKE/taskspec permissions, and git isolation",
+      "ja": "遠隔ピア検証・BOT_INVOKE/taskspec 権限・git 分離を強化"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Pi 接入刷新、本地应用回滚、OAuth 限长脱敏与用量保护",
+      "zh-TW": "修復 Pi 接入更新、本機應用回滾、OAuth 限長脫敏與用量保護",
+      "en": "Fixed Pi attach refresh, local-app rollback, OAuth bounds, and usage gaps",
+      "ja": "Pi 接続更新・復元・OAuth 制限とマスク・利用量保護を修正"
+    }
+  ]
+}
