@@ -2044,7 +2044,7 @@ impl RequestForwarder {
                 let api_format = resolved_claude_api_format
                     .as_deref()
                     .unwrap_or_else(|| super::providers::get_claude_api_format(provider));
-                rewrite_claude_transform_endpoint(endpoint, api_format, is_copilot, &mapped_body)
+                rewrite_claude_transform_endpoint(endpoint, api_format, is_copilot, &mapped_body)?
             } else {
                 (
                     endpoint.to_string(),
@@ -4260,12 +4260,39 @@ fn build_copilot_unversioned_url(base_url: &str, endpoint: &str) -> String {
     )
 }
 
+fn validate_gemini_model_segment(model: &str) -> Result<(), String> {
+    if model.is_empty()
+        || model == "."
+        || model == ".."
+        || model.contains('/')
+        || model.contains('\\')
+        || model.contains('?')
+        || model.contains('#')
+        || model.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err("Invalid Gemini model identifier".to_string());
+    }
+    let decoded = super::gemini_url::percent_decode_once(model)?;
+    if decoded.is_empty()
+        || decoded == "."
+        || decoded == ".."
+        || decoded.contains('/')
+        || decoded.contains('\\')
+        || decoded.contains('?')
+        || decoded.contains('#')
+        || decoded.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err("Invalid Gemini model identifier".to_string());
+    }
+    Ok(())
+}
+
 fn rewrite_claude_transform_endpoint(
     endpoint: &str,
     api_format: &str,
     is_copilot: bool,
     body: &Value,
-) -> (String, Option<String>) {
+) -> Result<(String, Option<String>), ProxyError> {
     let (path, query) = split_endpoint_and_query(endpoint);
     let passthrough_query = if is_claude_messages_path(path) {
         strip_beta_query(query)
@@ -4274,7 +4301,7 @@ fn rewrite_claude_transform_endpoint(
     };
 
     if !is_claude_messages_path(path) {
-        return (endpoint.to_string(), passthrough_query);
+        return Ok((endpoint.to_string(), passthrough_query));
     }
 
     if api_format == "gemini_native" {
@@ -4284,6 +4311,7 @@ fn rewrite_claude_transform_endpoint(
         // form (`models/gemini-2.5-pro`) that Gemini SDKs emit. See
         // `normalize_gemini_model_id` for rationale.
         let model = super::gemini_url::normalize_gemini_model_id(model);
+        validate_gemini_model_segment(model).map_err(ProxyError::InvalidRequest)?;
         let is_stream = body
             .get("stream")
             .and_then(|value| value.as_bool())
@@ -4304,7 +4332,7 @@ fn rewrite_claude_transform_endpoint(
             _ => target_path,
         };
 
-        return (rewritten, rewritten_query);
+        return Ok((rewritten, rewritten_query));
     }
 
     let target_path = if is_copilot && api_format == "openai_responses" {
@@ -4322,7 +4350,7 @@ fn rewrite_claude_transform_endpoint(
         _ => target_path.to_string(),
     };
 
-    (rewritten, passthrough_query)
+    Ok((rewritten, passthrough_query))
 }
 
 fn merge_query_params(base_query: Option<&str>, extra_param: Option<&str>) -> Option<String> {
@@ -5607,7 +5635,8 @@ mod tests {
             "openai_chat",
             false,
             &json!({ "model": "gpt-5.4" }),
-        );
+        )
+        .unwrap();
 
         assert_eq!(endpoint, "/v1/chat/completions?foo=bar");
         assert_eq!(passthrough_query.as_deref(), Some("foo=bar"));
@@ -5620,7 +5649,8 @@ mod tests {
             "openai_responses",
             false,
             &json!({ "model": "gpt-5.4" }),
-        );
+        )
+        .unwrap();
 
         assert_eq!(endpoint, "/v1/responses?x-id=1");
         assert_eq!(passthrough_query.as_deref(), Some("x-id=1"));
@@ -6019,7 +6049,8 @@ mod tests {
             "anthropic",
             true,
             &json!({ "model": "claude-sonnet-4-6" }),
-        );
+        )
+        .unwrap();
 
         assert_eq!(endpoint, "/chat/completions?x-id=1");
         assert_eq!(passthrough_query.as_deref(), Some("x-id=1"));
@@ -6032,7 +6063,8 @@ mod tests {
             "openai_responses",
             true,
             &json!({ "model": "gpt-5.4" }),
-        );
+        )
+        .unwrap();
 
         assert_eq!(endpoint, "/v1/responses?x-id=1");
         assert_eq!(passthrough_query.as_deref(), Some("x-id=1"));
@@ -6045,7 +6077,8 @@ mod tests {
             "gemini_native",
             false,
             &json!({ "model": "gemini-2.5-pro" }),
-        );
+        )
+        .unwrap();
 
         assert_eq!(
             endpoint,
@@ -6064,7 +6097,8 @@ mod tests {
             "gemini_native",
             false,
             &json!({ "model": "models/gemini-2.5-pro" }),
-        );
+        )
+        .unwrap();
 
         assert_eq!(endpoint, "/v1beta/models/gemini-2.5-pro:generateContent");
     }
@@ -6076,13 +6110,54 @@ mod tests {
             "gemini_native",
             false,
             &json!({ "model": "gemini-2.5-flash", "stream": true }),
-        );
+        )
+        .unwrap();
 
         assert_eq!(
             endpoint,
             "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
         );
         assert_eq!(passthrough_query.as_deref(), Some("alt=sse"));
+    }
+
+    #[test]
+    fn rewrite_claude_transform_endpoint_rejects_gemini_model_traversal() {
+        for bad in [
+            "../../v1/secret?x=1#",
+            "../../../tenant-b/v1beta/models/secret?alt=json#",
+            "foo/bar",
+            "..%2fsecret",
+            "gemini-2.5-pro?alt=json",
+            "gemini-2.5-pro#frag",
+            "..",
+            ".",
+            "",
+            "bad\\model",
+            "bad\nmodel",
+        ] {
+            let res = rewrite_claude_transform_endpoint(
+                "/v1/messages",
+                "gemini_native",
+                false,
+                &json!({ "model": bad }),
+            );
+            assert!(res.is_err(), "expected rejection for model={bad:?}");
+        }
+        // Valid forms still pass.
+        assert!(rewrite_claude_transform_endpoint(
+            "/v1/messages",
+            "gemini_native",
+            false,
+            &json!({ "model": "gemini-2.5-pro" }),
+        )
+        .is_ok());
+        assert!(rewrite_claude_transform_endpoint(
+            "/v1/messages",
+            "gemini_native",
+            false,
+            &json!({ "model": "models/gemini-2.5-pro" }),
+        )
+        .is_ok());
     }
 
     #[test]
