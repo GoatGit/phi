@@ -97,11 +97,19 @@ fn normalize_origin(origin: Option<&str>) -> String {
         .unwrap_or_else(|| DEFAULT_NET_BROKER_ORIGIN.to_string())
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
+pub const MAX_BROKER_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// 构造禁用自动重定向的 Broker HTTP 客户端，防止绕过源校验与跨源泄露签名请求头。
+pub fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("创建网络客户端失败：{e}"))
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    build_http_client(Duration::from_secs(15))
 }
 
 #[derive(Deserialize)]
@@ -157,18 +165,33 @@ struct BrokerInboxResp {
     error: Option<String>,
 }
 
-/// 统一校验 Broker HTTP 状态并反序列化 JSON，避免 4xx/5xx HTML/文本触发晦涩解析报错。
-async fn read_broker_json<T: serde::de::DeserializeOwned>(
-    resp: reqwest::Response,
+/// 统一校验 Broker HTTP 状态、限制响应体大小并反序列化 JSON，避免 3xx/4xx/5xx 与超大响应引发 SSRF/OOM。
+pub async fn read_broker_json<T: serde::de::DeserializeOwned>(
+    mut resp: reqwest::Response,
     action: &str,
 ) -> Result<T, String> {
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("{action}失败（HTTP {status}）"));
     }
-    resp.json::<T>()
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_BROKER_RESPONSE_BYTES as u64)
+    {
+        return Err(format!("{action}响应过大"));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| format!("解析{action}响应失败：{e}"))
+        .map_err(|e| format!("读取{action}响应失败：{e}"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > MAX_BROKER_RESPONSE_BYTES {
+            return Err(format!("{action}响应过大"));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice::<T>(&buf).map_err(|e| format!("解析{action}响应失败：{e}"))
 }
 
 fn translate_broker_error(code: Option<&str>, fallback: &str) -> String {
@@ -476,5 +499,89 @@ mod tests {
         .unwrap();
         assert_eq!(url.path(), "/push/inbox");
         assert_eq!(path_and_query, "/push/inbox?nodeId=abc+123");
+    }
+
+    #[tokio::test]
+    async fn http_client_rejects_redirect_without_following_second_host() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = target_hits.clone();
+        let target_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = target_listener.accept().await {
+                hits_clone.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
+                    .await;
+            }
+        });
+
+        let redirect_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        let redirect_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = redirect_listener.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{target_addr}/secret\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let resp = http_client()
+            .unwrap()
+            .get(format!("http://{redirect_addr}/pair/poll"))
+            .send()
+            .await
+            .expect("send");
+        let parsed: Result<serde_json::Value, String> = read_broker_json(resp, "配对").await;
+        assert!(parsed.is_err(), "redirect response must be rejected");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "second host must receive zero requests on redirect"
+        );
+        redirect_task.abort();
+        target_task.abort();
+    }
+
+    #[tokio::test]
+    async fn read_broker_json_rejects_oversized_response_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let big_body = format!("{{\"ok\":true,\"pad\":\"{}\"}}", "a".repeat(70 * 1024));
+        let server_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                    big_body.len()
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+                let _ = stream.write_all(big_body.as_bytes()).await;
+            }
+        });
+
+        let resp = http_client()
+            .unwrap()
+            .get(format!("http://{addr}/pair/poll"))
+            .send()
+            .await
+            .expect("send");
+        let parsed: Result<serde_json::Value, String> = read_broker_json(resp, "配对").await;
+        let err = parsed.expect_err("oversized body must be rejected");
+        assert!(err.contains("过大"), "unexpected error: {err}");
+        server_task.abort();
     }
 }
