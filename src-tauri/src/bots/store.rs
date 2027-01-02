@@ -1516,6 +1516,53 @@ fn bot_memory_lock() -> &'static std::sync::Mutex<()> {
     LOCK.get_or_init(|| std::sync::Mutex::new(()))
 }
 
+fn read_existing_memory_strict(path: &Path) -> Result<String, AppError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => {
+            return Err(AppError::IoContext {
+                context: format!("检查记忆文件 {}", path.display()),
+                source: e,
+            });
+        }
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(AppError::InvalidInput(format!(
+            "memory-path-invalid:{}",
+            path.display()
+        )));
+    }
+    if meta.len() > memory::MAX_MEMORY_READ_BYTES {
+        return Err(AppError::InvalidInput(format!(
+            "memory-file-too-large:{}",
+            path.display()
+        )));
+    }
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| AppError::IoContext {
+        context: format!("读取记忆文件 {}", path.display()),
+        source: e,
+    })?;
+    let mut bytes = Vec::new();
+    file.take(memory::MAX_MEMORY_READ_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| AppError::IoContext {
+            context: format!("读取记忆文件 {}", path.display()),
+            source: e,
+        })?;
+    if bytes.len() as u64 > memory::MAX_MEMORY_READ_BYTES {
+        return Err(AppError::InvalidInput(format!(
+            "memory-file-too-large:{}",
+            path.display()
+        )));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        AppError::InvalidInput(format!("memory-file-invalid-utf8:{}", path.display()))
+    })?;
+    Ok(text.trim().to_string())
+}
+
 pub fn append_dual_memory_in(
     config_root: &Path,
     bot_id: &str,
@@ -1532,56 +1579,30 @@ pub fn append_dual_memory_in(
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let block = format!("## {date}\n- {}", clipped.replace('\n', "\n  "));
 
-    let dual = read_dual_memory_in(config_root, bot_id, workspace_root);
-    match scope.trim() {
-        "global" => {
-            let merged = if dual.global_memory.is_empty() {
-                block
-            } else {
-                format!("{}\n\n{block}", dual.global_memory)
-            };
-            save_dual_memory_in(
-                config_root,
-                bot_id,
-                "global",
-                workspace_root,
-                &dual.global_persona,
-                &merged,
-            )
-        }
+    let memory_path = match scope.trim() {
+        "global" => global_bot_memory_dir_in(config_root, bot_id).join(MEMORY_FILE),
         "workspace" => {
             let root = workspace_root
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.contains('\0'))
                 .ok_or_else(|| AppError::InvalidInput("workspace-not-mounted".into()))?;
-            let memory_path =
-                memory::checked_file(root, bot_id, MEMORY_FILE).map_err(AppError::InvalidInput)?;
-            if let Ok(meta) = std::fs::symlink_metadata(&memory_path) {
-                if meta.len() > memory::MAX_MEMORY_READ_BYTES {
-                    return Err(AppError::InvalidInput(format!(
-                        "memory-file-too-large:{}",
-                        memory_path.display()
-                    )));
-                }
-            }
-            let merged = if dual.workspace_memory.is_empty() {
-                block
-            } else {
-                format!("{}\n\n{block}", dual.workspace_memory)
-            };
-            save_dual_memory_in(
-                config_root,
-                bot_id,
-                "workspace",
-                Some(root),
-                &dual.workspace_persona,
-                &merged,
-            )
+            memory::checked_file(root, bot_id, MEMORY_FILE).map_err(AppError::InvalidInput)?
         }
-        other => Err(AppError::InvalidInput(format!(
-            "invalid-memory-scope: {other}"
-        ))),
-    }
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "invalid-memory-scope: {other}"
+            )));
+        }
+    };
+    let existing = read_existing_memory_strict(&memory_path)?;
+    let merged = if existing.is_empty() {
+        block
+    } else {
+        format!("{existing}\n\n{block}")
+    };
+    // 仅原子更新 memory.md，绝不重写或删除 persona.md。
+    crate::bots::domain::write_text_atomic(&memory_path, &format!("{merged}\n"))?;
+    Ok(read_dual_memory_in(config_root, bot_id, workspace_root))
 }
 
 fn clip_tail(text: &str, limit: usize) -> String {
@@ -1821,6 +1842,51 @@ mod tests {
         assert!(
             !outside.path().join(PERSONA_FILE).exists(),
             "outside dir must not be written"
+        );
+    }
+
+    #[test]
+    fn append_dual_memory_preserves_unreadable_persona_and_rejects_invalid_memory() {
+        let config = tempfile::tempdir().expect("config");
+        let ws = tempfile::tempdir().expect("ws");
+        let ws_root = ws.path().to_string_lossy().into_owned();
+        let lead_dir = ws.path().join(".phi/agents/lead");
+        std::fs::create_dir_all(&lead_dir).expect("mkdir lead");
+
+        // 1. Oversized persona.md must NOT be deleted when appending to memory.md.
+        let persona_path = lead_dir.join(PERSONA_FILE);
+        let big_persona = vec![b'A'; (memory::MAX_MEMORY_READ_BYTES as usize) + 64];
+        std::fs::write(&persona_path, &big_persona).expect("write big persona");
+        append_dual_memory_in(
+            config.path(),
+            "lead",
+            "workspace",
+            Some(&ws_root),
+            "lesson 1",
+        )
+        .expect("append must succeed without touching persona.md");
+        assert_eq!(
+            std::fs::read(&persona_path).expect("persona survives"),
+            big_persona
+        );
+        let mem_text = std::fs::read_to_string(lead_dir.join(MEMORY_FILE)).expect("memory written");
+        assert!(mem_text.contains("lesson 1"));
+
+        // 2. Non-UTF-8 memory.md (<= 1 MiB) must fail closed without overwriting existing bytes.
+        let bad_bytes = vec![0xff, 0xfe, 0x80, b'x'];
+        std::fs::write(lead_dir.join(MEMORY_FILE), &bad_bytes).expect("write invalid utf8");
+        let err = append_dual_memory_in(
+            config.path(),
+            "lead",
+            "workspace",
+            Some(&ws_root),
+            "should not overwrite",
+        )
+        .expect_err("invalid UTF-8 memory.md must error");
+        assert!(err.to_string().contains("invalid-utf8"), "got: {err}");
+        assert_eq!(
+            std::fs::read(lead_dir.join(MEMORY_FILE)).expect("read preserved bad bytes"),
+            bad_bytes
         );
     }
 }
