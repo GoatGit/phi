@@ -478,12 +478,27 @@ impl Drop for Completion {
 }
 
 pub async fn observe(State(state): State<ProxyState>, request: Request, next: Next) -> Response {
-    if request.method() != http::Method::POST {
-        return next.run(request).await;
-    }
     let Some(identity) = request.extensions().get::<Identity>().cloned() else {
         return next.run(request).await;
     };
+    let is_bound = identity.binding.is_some();
+    if is_bound
+        && !matches!(
+            *request.method(),
+            http::Method::POST | http::Method::GET | http::Method::HEAD
+        )
+    {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(http::header::ALLOW, "GET, HEAD, POST")],
+        )
+            .into_response();
+    }
+    let path = request.uri().path();
+    let is_models_list = path == "/v1/models" || path.ends_with("/v1/models");
+    if request.method() != http::Method::POST && (!is_bound || is_models_list) {
+        return next.run(request).await;
+    }
     let bot_id = request
         .extensions()
         .get::<crate::proxy::ingress::BotIdentity>()
@@ -1030,5 +1045,148 @@ mod tests {
         assert_eq!(by_state.get("failed"), Some(&false));
         assert_eq!(by_state.get("completed"), Some(&true));
         assert_eq!(page.totals.unknown_usage, 2);
+    }
+
+    #[tokio::test]
+    async fn bound_non_post_methods_are_rejected_or_scoped() {
+        use axum::routing::{any, get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let db = Arc::new(Database::memory().unwrap());
+        let project = db.save_access_project("/work/gemini-acl".into()).unwrap();
+        let mut catalog = db
+            .create_gateway_supplier(crate::gateway::SupplierUpsert {
+                revision: Some(0),
+                name: Some("Sup".into()),
+                endpoint: Some(crate::gateway::Endpoint {
+                    protocol: "openai_chat".into(),
+                    base_url: "http://127.0.0.1:9".into(),
+                }),
+                models: Some(vec!["m".into()]),
+                api_key: Some("k".into()),
+                auth_field: Some("OPENAI_API_KEY".into()),
+            })
+            .unwrap();
+        let sid = catalog.suppliers[0].id.clone();
+        catalog.groups.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "allowed-only",
+                "name": "Allowed",
+                "enabled": true,
+                "appIds": ["codex"],
+                "members": [{ "id": "m1", "supplierId": sid, "model": "m", "enabled": true }]
+            }))
+            .unwrap(),
+        );
+        db.save_gateway_catalog(catalog).unwrap();
+        let issued = db
+            .issue_access_binding(crate::access::Binding {
+                id: "".into(),
+                name: "Client".into(),
+                agent: "gemini".into(),
+                tool: "external".into(),
+                project_id: Some(project.id.clone()),
+                allowed_groups: vec!["allowed-only".into()],
+                enabled: true,
+            })
+            .unwrap();
+        let state = ProxyState::for_test(db.clone());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = hits.clone();
+        let mut router = Router::new()
+            .route(
+                "/v1beta/*path",
+                any(move || {
+                    let hits = hits_clone.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        let bound = has_access_binding();
+                        let denied = authorize_group(Some("forbidden-group")).is_err();
+                        Json(serde_json::json!({ "bound": bound, "denied": denied }))
+                    }
+                }),
+            )
+            .route(
+                "/v1/models",
+                get(|| async { Json(serde_json::json!({"data": []})) }),
+            )
+            .layer(axum::middleware::from_fn_with_state(state.clone(), observe))
+            .layer(axum::middleware::from_fn_with_state(
+                state,
+                super::super::ingress::authenticate_bound,
+            ));
+
+        // PUT / PATCH / DELETE must be rejected with 405 before reaching the handler.
+        for bad_method in ["PUT", "PATCH", "DELETE"] {
+            let response = router
+                .call(
+                    HttpRequest::builder()
+                        .method(bad_method)
+                        .uri("/v1beta/models/private-model:generateContent")
+                        .header("authorization", format!("Bearer {}", issued.token))
+                        .body(Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "method {bad_method} must be rejected"
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get(http::header::ALLOW)
+                    .and_then(|v| v.to_str().ok()),
+                Some("GET, HEAD, POST")
+            );
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        // GET on wildcard Gemini route must remain inside ACTIVE binding scope.
+        let get_resp = router
+            .call(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/v1beta/models/private-model")
+                    .header("authorization", format!("Bearer {}", issued.token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(get_resp.into_body(), 4096)
+            .await
+            .unwrap();
+        let val: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(val["bound"], true);
+        assert_eq!(val["denied"], true);
+
+        // GET /v1/models discovery must not fail and must not add extra ledger entries.
+        let records_before = db
+            .ledger_page(crate::ledger::LedgerQuery::default())
+            .unwrap()
+            .totals
+            .requests;
+        let models_resp = router
+            .call(
+                HttpRequest::builder()
+                    .method("GET")
+                    .uri("/v1/models")
+                    .header("authorization", format!("Bearer {}", issued.token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(models_resp.status(), StatusCode::OK);
+        let records_after = db
+            .ledger_page(crate::ledger::LedgerQuery::default())
+            .unwrap()
+            .totals
+            .requests;
+        assert_eq!(records_after, records_before);
     }
 }

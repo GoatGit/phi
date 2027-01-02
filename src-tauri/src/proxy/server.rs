@@ -21,7 +21,7 @@ use super::{
 use crate::database::Database;
 use axum::{
     extract::DefaultBodyLimit,
-    routing::{any, get, post},
+    routing::{get, on, post, MethodFilter},
     Router,
 };
 use hyper_util::rt::TokioIo;
@@ -545,23 +545,35 @@ impl ProxyServer {
             .route(
                 "/codex/v1/images/edits",
                 post(handlers::handle_images_edits),
-            )
+            );
+        let gemini_methods = MethodFilter::GET
+            .or(MethodFilter::HEAD)
+            .or(MethodFilter::POST);
+        router = router
             // Gemini API (支持带前缀和不带前缀)
             //
-            // 用 `any(..)` 覆盖所有 HTTP 方法：除了 POST `:generateContent` /
-            // `:streamGenerateContent` / `:countTokens` 之外，Gemini SDK / CLI 还会发
-            // GET `/models`、GET `/models/<id>` 等只读端点。如果只挂 POST，这些 GET
-            // 请求会在路由层 404，绕过本地代理的统计、整流和故障转移。
-            .route("/v1beta/*path", any(handlers::handle_gemini))
-            .route("/gemini/v1beta/*path", any(handlers::handle_gemini))
+            // 仅放行 GET / HEAD / POST：覆盖只读模型发现（GET `/models`、`/models/<id>`）
+            // 与生成/计数（POST `:generateContent` / `:streamGenerateContent` / `:countTokens`），
+            // 显式拒绝 PUT / PATCH / DELETE 等非预期方法（405），避免绕过绑定作用域。
+            .route("/v1beta/*path", on(gemini_methods, handlers::handle_gemini))
+            .route(
+                "/gemini/v1beta/*path",
+                on(gemini_methods, handlers::handle_gemini),
+            )
             // Gemini 的 GA 版本也叫 /v1，给原 SDK 留一条出口
-            .route("/gemini/v1/*path", any(handlers::handle_gemini))
+            .route(
+                "/gemini/v1/*path",
+                on(gemini_methods, handlers::handle_gemini),
+            )
             // Antigravity CLI（agy）走 Gemini 原生协议，独立命名空间便于按应用选路与记账
             .route(
                 "/antigravity/v1beta/*path",
-                any(handlers::handle_antigravity),
+                on(gemini_methods, handlers::handle_antigravity),
             )
-            .route("/antigravity/v1/*path", any(handlers::handle_antigravity));
+            .route(
+                "/antigravity/v1/*path",
+                on(gemini_methods, handlers::handle_antigravity),
+            );
         for app in crate::gateway::local_apps::LOCAL_APPS {
             router = router
                 .route(
