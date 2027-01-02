@@ -29,20 +29,26 @@ def private_dir(path: Path):
 
 
 def private_file_open(path: Path, flags=os.O_RDONLY, mode=0o600):
-    fd = os.open(str(path), flags | getattr(os, "O_NOFOLLOW", 0), mode)
-    try:
-        meta = os.fstat(fd)
-        if (
-            not stat.S_ISREG(meta.st_mode)
-            or meta.st_nlink != 1
-            or meta.st_uid != os.getuid()
-            or meta.st_mode & 0o077
-        ):
-            raise ValueError("file must be private and owned by this account")
-        return fd, meta
-    except Exception:
-        os.close(fd)
-        raise
+    allow_replace_retry = not (flags & os.O_CREAT)
+    for attempt in range(5):
+        fd = os.open(str(path), flags | getattr(os, "O_NOFOLLOW", 0), mode)
+        try:
+            meta = os.fstat(fd)
+            if allow_replace_retry and stat.S_ISREG(meta.st_mode) and meta.st_nlink == 0 and attempt < 4:
+                os.close(fd)
+                continue
+            if (
+                not stat.S_ISREG(meta.st_mode)
+                or meta.st_nlink != 1
+                or meta.st_uid != os.getuid()
+                or meta.st_mode & 0o077
+            ):
+                raise ValueError("file must be private and owned by this account")
+            return fd, meta
+        except Exception:
+            os.close(fd)
+            raise
+    raise ValueError("file must be private and owned by this account")
 
 
 def read_private_json(path: Path, max_bytes=1024 * 1024):
