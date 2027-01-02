@@ -831,6 +831,21 @@ fn preflight_bot_invoke_workspace(
     Ok((None, effective_ws))
 }
 
+fn ensure_thread_workspace_access(
+    db: &Database,
+    remote_id: &str,
+    thread_id: &str,
+) -> Result<(), String> {
+    if peer_can_tasks(db, remote_id) {
+        return Ok(());
+    }
+    match db.get_bot_thread(thread_id) {
+        Ok(Some(t)) if t.workspace_root.is_some() => Err("permission-denied:tasks".into()),
+        Ok(_) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn peer_can_chat(db: &Database, remote_id: &str) -> bool {
     list_trusted_nodes(db)
         .into_iter()
@@ -1653,12 +1668,17 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                 };
             }
             match db.list_bot_threads(kind, target_id) {
-                Ok(threads) => MeshResponse {
-                    id: req.id,
-                    ok: true,
-                    payload: json!({ "threads": threads }),
-                    error: None,
-                },
+                Ok(mut threads) => {
+                    if !peer_can_tasks(db, remote_id) {
+                        threads.retain(|t| t.workspace_root.is_none());
+                    }
+                    MeshResponse {
+                        id: req.id,
+                        ok: true,
+                        payload: json!({ "threads": threads }),
+                        error: None,
+                    }
+                }
                 Err(e) => MeshResponse {
                     id: req.id,
                     ok: false,
@@ -1688,6 +1708,14 @@ async fn dispatch_rpc(remote_id: &str, req: MeshRequest, db: &Database) -> MeshR
                     ok: false,
                     payload: json!({}),
                     error: Some("missing-thread-id".into()),
+                };
+            }
+            if let Err(e) = ensure_thread_workspace_access(db, remote_id, thread_id) {
+                return MeshResponse {
+                    id: req.id,
+                    ok: false,
+                    payload: json!({}),
+                    error: Some(e),
                 };
             }
             match db.list_bot_messages(thread_id) {
@@ -3636,6 +3664,9 @@ async fn handle_extended_op(
             if thread_id.is_empty() || title.is_empty() {
                 return Some(mesh_err(id, "invalid-params"));
             }
+            if let Err(e) = ensure_thread_workspace_access(db, remote_id, thread_id) {
+                return Some(mesh_err(id, e));
+            }
             Some(match db.rename_bot_thread(thread_id, title) {
                 Ok(thread) => mesh_ok(id, json!({ "thread": thread })),
                 Err(e) => mesh_err(id, e.to_string()),
@@ -3648,6 +3679,9 @@ async fn handle_extended_op(
             let thread_id = s("threadId");
             if thread_id.is_empty() {
                 return Some(mesh_err(id, "missing-thread-id"));
+            }
+            if let Err(e) = ensure_thread_workspace_access(db, remote_id, thread_id) {
+                return Some(mesh_err(id, e));
             }
             Some(match db.delete_bot_thread(thread_id) {
                 Ok(()) => mesh_ok(id, json!({ "deleted": true })),
@@ -3668,6 +3702,9 @@ async fn handle_extended_op(
             let thread_id = s("threadId");
             if thread_id.is_empty() {
                 return Some(mesh_err(id, "missing-thread-id"));
+            }
+            if let Err(e) = ensure_thread_workspace_access(db, remote_id, thread_id) {
+                return Some(mesh_err(id, e));
             }
             let ws_raw = p
                 .get("workspaceRoot")
@@ -6212,6 +6249,157 @@ mod tests {
         )
         .expect_err("chat-only peer must not invoke non-real bot with default workspace");
         assert_eq!(err_probe, "permission-denied:tasks");
+    }
+
+    #[tokio::test]
+    async fn chat_only_peer_cannot_access_or_mutate_workspace_bound_threads() {
+        let db = Database::memory().expect("mem db");
+        let chat_peer = "chat-only-thread-peer";
+        let task_peer = "task-thread-peer";
+        for (id, tasks) in [(chat_peer, false), (task_peer, true)] {
+            crate::net::trust::upsert_trusted_node(
+                &db,
+                crate::net::protocol::TrustedNode {
+                    node_id: id.into(),
+                    display_name: "peer".into(),
+                    platform: "ios".into(),
+                    paired_at_ms: 0,
+                    permissions: crate::net::protocol::NodePermissions {
+                        chat: true,
+                        tasks,
+                        connectors: false,
+                        terminal: false,
+                    },
+                    last_seen_ms: None,
+                    last_rtt_ms: None,
+                    last_path: None,
+                },
+            )
+            .expect("upsert");
+        }
+
+        let ws_thread = db
+            .create_bot_thread(
+                crate::bots::model::ThreadTargetKind::Bot,
+                "bot-1",
+                Some("ws thread".into()),
+                Some("/tmp/secret-ws".into()),
+            )
+            .expect("create ws thread");
+        let global_thread = db
+            .create_bot_thread(
+                crate::bots::model::ThreadTargetKind::Bot,
+                "bot-1",
+                Some("global thread".into()),
+                None,
+            )
+            .expect("create global thread");
+        db.insert_bot_message(crate::bots::model::BotMessage {
+            id: "msg-ws-1".into(),
+            thread_id: ws_thread.id.clone(),
+            sender_kind: crate::bots::model::MessageSenderKind::User,
+            sender_bot_id: None,
+            sender_name: "User".into(),
+            content: "top-secret workspace message".into(),
+            attachments: vec![],
+            status: crate::bots::model::MessageStatus::Done,
+            hop_index: 0,
+            duration_ms: None,
+            created_at: 1,
+        })
+        .expect("append msg");
+
+        let make_req = |id: &str, op: &str, payload: Value| MeshRequest {
+            id: id.into(),
+            op: op.into(),
+            payload,
+        };
+
+        // thread.list must omit workspace-bound threads for chat-only peers.
+        let list_resp = dispatch_rpc(
+            chat_peer,
+            make_req(
+                "r-list",
+                ops::THREAD_LIST,
+                json!({ "targetKind": "bot", "targetId": "bot-1" }),
+            ),
+            &db,
+        )
+        .await;
+        assert!(list_resp.ok, "{:?}", list_resp.error);
+        let threads = list_resp.payload["threads"].as_array().expect("threads");
+        assert_eq!(threads.len(), 1, "only global thread should be visible");
+        assert_eq!(threads[0]["id"], global_thread.id);
+        assert!(!list_resp.payload.to_string().contains("/tmp/secret-ws"));
+
+        // thread.messages, thread.rename, thread.delete, and unmount must deny chat-only peer.
+        for (req_id, op, payload) in [
+            (
+                "r-msg",
+                ops::THREAD_MESSAGES,
+                json!({ "threadId": ws_thread.id }),
+            ),
+            (
+                "r-ren",
+                "thread.rename",
+                json!({ "threadId": ws_thread.id, "title": "hijacked" }),
+            ),
+            (
+                "r-del",
+                "thread.delete",
+                json!({ "threadId": ws_thread.id }),
+            ),
+            (
+                "r-unmount-missing",
+                "thread.mount_workspace",
+                json!({ "threadId": ws_thread.id }),
+            ),
+            (
+                "r-unmount-empty",
+                "thread.mount_workspace",
+                json!({ "threadId": ws_thread.id, "workspaceRoot": "" }),
+            ),
+        ] {
+            let resp = dispatch_rpc(chat_peer, make_req(req_id, op, payload), &db).await;
+            assert!(!resp.ok, "{op} ({req_id}) must fail for chat-only peer");
+            assert_eq!(resp.error.as_deref(), Some("permission-denied:tasks"));
+        }
+
+        // State must remain completely intact.
+        let intact = db
+            .get_bot_thread(&ws_thread.id)
+            .expect("get")
+            .expect("exists");
+        assert_eq!(intact.title, "ws thread");
+        assert_eq!(intact.workspace_root.as_deref(), Some("/tmp/secret-ws"));
+        assert_eq!(db.list_bot_messages(&ws_thread.id).expect("msgs").len(), 1);
+
+        // Tasks-enabled peer retains full access.
+        let task_list = dispatch_rpc(
+            task_peer,
+            make_req(
+                "t-list",
+                ops::THREAD_LIST,
+                json!({ "targetKind": "bot", "targetId": "bot-1" }),
+            ),
+            &db,
+        )
+        .await;
+        assert!(task_list.ok);
+        assert_eq!(task_list.payload["threads"].as_array().unwrap().len(), 2);
+
+        let task_msgs = dispatch_rpc(
+            task_peer,
+            make_req(
+                "t-msg",
+                ops::THREAD_MESSAGES,
+                json!({ "threadId": ws_thread.id }),
+            ),
+            &db,
+        )
+        .await;
+        assert!(task_msgs.ok);
+        assert_eq!(task_msgs.payload["messages"].as_array().unwrap().len(), 1);
     }
 
     #[test]
